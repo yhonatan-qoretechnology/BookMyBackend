@@ -21,8 +21,19 @@ import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface
  */
 export const PRO_SE_OFRECE = false;
 
-/** Días que duraría la prueba, el día que se vuelva a ofrecer. */
-export const DIAS_DE_PRUEBA = 30;
+/**
+ * Días que duraría la prueba, el día que se vuelva a ofrecer.
+ *
+ * Bajó de 30 a 7 (18/11/2026) porque la web nueva promete "7 días
+ * gratis" en la cabecera, en el pie y en las dos páginas de plan. El
+ * número vive aquí y en src/lib/web/oferta.ts del panel: si se cambia
+ * en un sitio hay que cambiarlo en el otro, o la web prometerá una cosa
+ * y el backend dará otra.
+ *
+ * OJO: mientras PRO_SE_OFRECE siga en false esto no se aplica a nadie,
+ * porque no se concede ninguna prueba.
+ */
+export const DIAS_DE_PRUEBA = 7;
 
 export interface EstadoPlan {
   /** Lo contratado: FREE o PRO. */
