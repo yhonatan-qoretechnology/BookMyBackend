@@ -34,6 +34,7 @@ import { CreatePaymentCardDto } from './dto/create-payment-card.dto';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { CreatePaymentItemDto } from './dto/create-payment-item.dto';
 import { CreateCobroOtroDto } from './dto/create-cobro-otro.dto';
+import { EnviarDianDto } from './dto/enviar-dian.dto';
 import { PaymentCardResponseDto } from './dto/payment-card-response.dto';
 import { UpdatePaymentCardDto } from './dto/update-payment-card.dto';
 import { PaymentService } from './payment.service';
@@ -192,6 +193,40 @@ export class PaymentController {
     @AuthUser() user: AuthenticatedUser,
   ) {
     return this.paymentService.facturar(id, user);
+  }
+
+  @Post('dian/enviar')
+  @Roles(Role.SUPER_ADMIN, Role.COMPANY_ADMIN, Role.BRANCH_ADMIN)
+  @ModuloPro('La facturación')
+  @UseGuards(PlanProGuard)
+  @ApiOperation({
+    summary: 'Enviar facturas a la DIAN',
+    description:
+      'Manda una o varias facturas juntas y las agrupa (FE-AAAAMMDD-NNN). Devuelve los grupos creados.',
+  })
+  async enviarDian(
+    @Body() dto: EnviarDianDto,
+    @AuthUser() user: AuthenticatedUser,
+  ) {
+    return this.paymentService.enviarDian(dto.paymentIds, user);
+  }
+
+  @Get('dian/envios')
+  @Roles(Role.SUPER_ADMIN, Role.COMPANY_ADMIN, Role.BRANCH_ADMIN)
+  @ModuloPro('La facturación')
+  @UseGuards(PlanProGuard)
+  @ApiOperation({ summary: 'Grupos de facturas enviados a la DIAN, con sus facturas' })
+  @ApiQuery({ name: 'empresaId', required: false })
+  @ApiQuery({ name: 'sedeId', required: false })
+  async enviosDian(
+    @AuthUser() user: AuthenticatedUser,
+    @Query('empresaId') empresaId?: string,
+    @Query('sedeId') sedeId?: string,
+  ) {
+    return this.paymentService.enviosDian(user, {
+      empresaId: empresaId ? Number(empresaId) : undefined,
+      sedeId: sedeId ? Number(sedeId) : undefined,
+    });
   }
 
   @Patch(':id/confirm')

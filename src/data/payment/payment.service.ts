@@ -963,6 +963,171 @@ export class PaymentService {
     );
   }
 
+  /* ── Envío de facturas a la DIAN ────────────────────────────────
+     Una o varias facturas se mandan juntas y quedan en un grupo
+     (FE-AAAAMMDD-NNN). Si se eligen facturas de varios negocios (solo
+     el superadmin puede), sale un grupo por negocio. Una factura ya
+     enviada no se vuelve a mandar. */
+  async enviarDian(paymentIds: number[], user: AuthenticatedUser) {
+    const ids = [...new Set(paymentIds.map(Number))].filter((n) => Number.isInteger(n) && n > 0);
+    if (!ids.length) throw new BadRequestException('Elige al menos una factura.');
+
+    const pagos = await this.prisma.payment.findMany({
+      where: { AND: [{ id: { in: ids } }, this.alcancePagos(user)] },
+      select: {
+        id: true,
+        tipoDocumento: true,
+        numeroFactura: true,
+        envioDianId: true,
+        totalAmount: true,
+        facturaEmpresaId: true,
+        appointment: { select: { sede: { select: { empresaId: true } } } },
+      },
+    });
+    if (pagos.length !== ids.length) {
+      throw new ForbiddenException('Alguna de las facturas no existe o no es de tu negocio.');
+    }
+    const noFactura = pagos.filter((p) => p.tipoDocumento !== 'FACTURA');
+    if (noFactura.length) {
+      throw new BadRequestException(
+        'Solo las facturas van a la DIAN: pasa primero los tickets a factura.',
+      );
+    }
+    const yaEnviadas = pagos.filter((p) => p.envioDianId != null);
+    if (yaEnviadas.length) {
+      const nums = yaEnviadas
+        .map((p) => `F-${String(p.numeroFactura ?? p.id).padStart(6, '0')}`)
+        .join(', ');
+      throw new BadRequestException(`Estas facturas ya se enviaron a la DIAN: ${nums}.`);
+    }
+
+    /* Un grupo por negocio */
+    const porEmpresa = new Map<number, typeof pagos>();
+    for (const p of pagos) {
+      const empresaId = p.facturaEmpresaId ?? p.appointment?.sede?.empresaId;
+      if (!empresaId) throw new BadRequestException('Una de las facturas no pertenece a ningún negocio.');
+      porEmpresa.set(empresaId, [...(porEmpresa.get(empresaId) ?? []), p]);
+    }
+
+    const creados: number[] = [];
+    for (const [empresaId, lista] of porEmpresa) {
+      const total = Number(lista.reduce((s, p) => s + Number(p.totalAmount || 0), 0).toFixed(2));
+      creados.push(await this.crearGrupoDian(empresaId, lista.map((p) => p.id), total, user));
+    }
+    for (const p of pagos) {
+      await this.registrarEvento(p.id, 'enviado_dian', 'app', { por: user.userId });
+    }
+    return this.enviosDian(user, { ids: creados });
+  }
+
+  /** Crea el grupo con el siguiente código del día; reintenta si dos envíos chocan. */
+  private async crearGrupoDian(
+    empresaId: number,
+    paymentIds: number[],
+    total: number,
+    user: AuthenticatedUser,
+  ): Promise<number> {
+    const hoy = new Date();
+    const dia = `${hoy.getFullYear()}${String(hoy.getMonth() + 1).padStart(2, '0')}${String(hoy.getDate()).padStart(2, '0')}`;
+    const prefijo = `FE-${dia}-`;
+    for (let intento = 0; intento < 6; intento++) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          const delDia = await tx.envioDian.count({ where: { codigo: { startsWith: prefijo } } });
+          const envio = await tx.envioDian.create({
+            data: {
+              codigo: `${prefijo}${String(delDia + 1 + intento).padStart(3, '0')}`,
+              empresaId,
+              total,
+              enviadoPor: user.userId,
+            },
+          });
+          const { count } = await tx.payment.updateMany({
+            where: { id: { in: paymentIds }, envioDianId: null },
+            data: { envioDianId: envio.id },
+          });
+          /* Otra persona envió alguna mientras tanto: se deshace todo */
+          if (count !== paymentIds.length) {
+            throw new BadRequestException('Alguna de las facturas se acaba de enviar desde otra sesión.');
+          }
+          return envio.id;
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') continue;
+        throw error;
+      }
+    }
+    throw new BadRequestException('No se pudo crear el envío. Inténtalo de nuevo.');
+  }
+
+  /**
+   * Grupos enviados a la DIAN con sus facturas, del más reciente al más
+   * antiguo. Cada rol ve los de su alcance (todo, su negocio o su sede).
+   */
+  async enviosDian(
+    user: AuthenticatedUser,
+    filtros: { ids?: number[]; empresaId?: number; sedeId?: number } = {},
+  ) {
+    const alcance = this.alcancePagos(user);
+    const where: Prisma.EnvioDianWhereInput = {
+      AND: [
+        filtros.ids ? { id: { in: filtros.ids } } : {},
+        user.role === Role.SUPER_ADMIN && filtros.empresaId ? { empresaId: filtros.empresaId } : {},
+        user.role === Role.COMPANY_ADMIN && user.empresaId ? { empresaId: user.empresaId } : {},
+        user.role !== Role.SUPER_ADMIN && user.role !== Role.COMPANY_ADMIN
+          ? { payments: { some: alcance } }
+          : {},
+        filtros.sedeId ? { payments: { some: { appointment: { sedeId: filtros.sedeId } } } } : {},
+      ],
+    };
+    const envios = await this.prisma.envioDian.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+      include: {
+        payments: {
+          where: alcance,
+          orderBy: { numeroFactura: 'asc' },
+          select: {
+            id: true,
+            numeroFactura: true,
+            totalAmount: true,
+            facturadaEn: true,
+            createdAt: true,
+            appointment: { select: { sedeId: true } },
+            user: { select: { email: true, UserData: { select: { name: true } } } },
+          },
+        },
+      },
+    });
+    const empresaIds = [...new Set(envios.map((e) => e.empresaId))];
+    const empresas = empresaIds.length
+      ? await this.prisma.empresa.findMany({
+          where: { id: { in: empresaIds } },
+          select: { id: true, nombre: true, nit: true },
+        })
+      : [];
+    const empresaDe = new Map(empresas.map((e) => [e.id, e]));
+    return envios.map((e) => ({
+      id: e.id,
+      codigo: e.codigo,
+      estado: e.estado,
+      total: e.total,
+      createdAt: e.createdAt,
+      empresaId: e.empresaId,
+      empresaNombre: empresaDe.get(e.empresaId)?.nombre ?? null,
+      empresaNit: empresaDe.get(e.empresaId)?.nit ?? null,
+      facturas: e.payments.map((p) => ({
+        paymentId: p.id,
+        numeroFactura: p.numeroFactura,
+        cliente: p.user?.UserData?.name || p.user?.email || null,
+        valor: p.totalAmount,
+        fecha: p.facturadaEn ?? p.createdAt,
+        sedeId: p.appointment?.sedeId ?? null,
+      })),
+    }));
+  }
+
   /** Servicio comodín «Otro servicio» (interno: no se lista en ningún lado). */
   private async servicioOtro() {
     const existente = await this.prisma.service.findFirst({

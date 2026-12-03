@@ -875,13 +875,39 @@ model Payment {
   numeroFactura     Int?      @map("numero_factura")
   facturaEmpresaId  Int?      @map("factura_empresa_id")
   facturadaEn       DateTime? @map("facturada_en")
+  /// Grupo con el que la factura se envió a la DIAN (null = sin enviar)
+  envioDianId       Int?      @map("envio_dian_id")
+  envioDian         EnvioDian? @relation(fields: [envioDianId], references: [id])
   events          PaymentEvent[]
 
   @@index([userId])
   @@index([serviceId])
   @@index([cardId])
   @@unique([facturaEmpresaId, numeroFactura])
+  @@index([envioDianId])
   @@map("payments")
+}
+
+/**
+ * Envío de facturas a la DIAN: cada vez que el negocio manda una o varias
+ * facturas se crea un grupo (FE-AAAAMMDD-NNN) con todas ellas. Las facturas
+ * de un grupo son siempre del mismo negocio.
+ */
+model EnvioDian {
+  id         Int       @id @default(autoincrement())
+  /// FE-20251128-001: fecha del envío y orden dentro del día
+  codigo     String    @unique @db.VarChar(30)
+  empresaId  Int       @map("empresa_id")
+  /// ENVIADO | PENDIENTE | RECHAZADO
+  estado     String    @default("ENVIADO") @db.VarChar(20)
+  /// Suma de las facturas del grupo en el momento del envío
+  total      Float
+  enviadoPor Int?      @map("enviado_por")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  payments   Payment[]
+
+  @@index([empresaId, createdAt])
+  @@map("envios_dian")
 }
 
 /**
