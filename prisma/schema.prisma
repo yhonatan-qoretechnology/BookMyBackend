@@ -623,6 +623,20 @@ model Profesional {
   /// Foto o PDF de soporte (p. ej. el certificado de incapacidad)
   soporteInactivoUrl        String?                     @map("soporte_inactivo_url")
   inactivoDesde             DateTime?                   @map("inactivo_desde")
+  /* ── Nómina ── (se configura desde Personal → Nómina) */
+  /// Salario base mensual en la moneda del país del negocio
+  salarioBase               Float?                      @map("salario_base")
+  /// % sobre los servicios cobrados que atendió en el mes (0 = sin comisión)
+  comisionPct               Float                       @default(0) @map("comision_pct")
+  departamento              String?                     @db.VarChar(60)
+  cargo                     String?                     @db.VarChar(80)
+  /// TRANSFERENCIA | EFECTIVO
+  metodoPagoNomina          String                      @default("TRANSFERENCIA") @map("metodo_pago_nomina") @db.VarChar(20)
+  /// España: 12 pagas o 14 (dos extra, en junio y diciembre)
+  pagasAnuales              Int                         @default(14) @map("pagas_anuales")
+  /// España: % de retención de IRPF que indica la gestoría
+  retencionIrpf             Float                       @default(0) @map("retencion_irpf")
+  nominaPagos               NominaPago[]
   phone                     String                      @unique @map("phone") @db.VarChar(20)
   state                     ClientState                 @default(enabled) @map("state")
   createdAt                 DateTime                    @default(now())
@@ -1952,4 +1966,46 @@ model ConfigMembresia {
   updatedAt       DateTime @updatedAt @map("updated_at")
 
   @@map("config_membresia")
+}
+
+/**
+ * Nómina: un pago por empleado y mes. «Procesar nómina» lo crea con el
+ * cálculo del país (Colombia: salud, pensión, auxilio de transporte y prima;
+ * España: Seguridad Social, IRPF y pagas extra) y queda PENDIENTE hasta que
+ * el negocio lo paga por su banco y lo marca como PAGADO (o FALLIDO).
+ * Bookmy no mueve el dinero.
+ */
+model NominaPago {
+  id                Int         @id @default(autoincrement())
+  empresaId         Int         @map("empresa_id")
+  sedeId            Int         @map("sede_id")
+  profesionalId     Int         @map("profesional_id")
+  profesional       Profesional @relation(fields: [profesionalId], references: [id])
+  /// AAAA-MM
+  periodo           String      @db.VarChar(7)
+  /// NP-2025-11-001: año, mes y orden dentro del negocio
+  comprobante       String      @db.VarChar(30)
+  pais              String      @db.Char(2)
+  moneda            String      @db.VarChar(3)
+  salarioBase       Float       @map("salario_base")
+  comisiones        Float       @default(0)
+  /// Auxilio de transporte (CO), prima (CO), paga extra (ES)…
+  otrosDevengos     Float       @default(0) @map("otros_devengos")
+  devengado         Float
+  deducciones       Float       @default(0)
+  neto              Float
+  /// Líneas del cálculo: [{concepto, tipo: DEVENGO|DEDUCCION, base?, pct?, valor}]
+  detalle           Json
+  metodo            String      @db.VarChar(20)
+  /// PENDIENTE | PAGADO | FALLIDO
+  estado            String      @default("PENDIENTE") @db.VarChar(15)
+  fechaPago         DateTime?   @map("fecha_pago")
+  procesadoPor      Int?        @map("procesado_por")
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+
+  @@unique([profesionalId, periodo])
+  @@unique([empresaId, comprobante])
+  @@index([empresaId, periodo])
+  @@map("nomina_pagos")
 }
