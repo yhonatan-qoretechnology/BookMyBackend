@@ -37,6 +37,7 @@ import { CreateCobroOtroDto } from './dto/create-cobro-otro.dto';
 import { EnviarDianDto } from './dto/enviar-dian.dto';
 import { PaymentCardResponseDto } from './dto/payment-card-response.dto';
 import { UpdatePaymentCardDto } from './dto/update-payment-card.dto';
+import { UpdateStripeCardDto } from './dto/update-stripe-card.dto';
 import { PaymentService } from './payment.service';
 
 @ApiTags('Payments')
@@ -114,6 +115,56 @@ export class PaymentController {
     @Headers('stripe-signature') firma?: string,
   ) {
     return this.paymentService.procesarWebhookStripe(req.rawBody, firma);
+  }
+
+  /* Tarjetas guardadas del usuario de la sesión. Siempre las suyas: el
+     cliente de Stripe sale del usuario autenticado, nunca de la petición. */
+
+  @Get('stripe/tarjetas')
+  @ApiOperation({ summary: 'Mis tarjetas guardadas en Stripe' })
+  listarTarjetasStripe(@AuthUser() user: AuthenticatedUser) {
+    return this.paymentService.listarTarjetasStripe(user);
+  }
+
+  @Post('stripe/tarjetas/alta')
+  @ApiOperation({
+    summary: 'Preparar el alta de una tarjeta',
+    description:
+      'Devuelve setupIntentClientSecret, customerId y customerSessionClientSecret para abrir la hoja de Stripe en modo "guardar tarjeta". El número nunca pasa por Bookmy.',
+  })
+  prepararAltaTarjetaStripe(@AuthUser() user: AuthenticatedUser) {
+    return this.paymentService.prepararAltaTarjetaStripe(user);
+  }
+
+  @Patch('stripe/tarjetas/:paymentMethodId/predeterminada')
+  @ApiOperation({ summary: 'Marcar una tarjeta como predeterminada' })
+  predeterminarTarjetaStripe(
+    @Param('paymentMethodId') paymentMethodId: string,
+    @AuthUser() user: AuthenticatedUser,
+  ) {
+    return this.paymentService.predeterminarTarjetaStripe(user, paymentMethodId);
+  }
+
+  @Patch('stripe/tarjetas/:paymentMethodId')
+  @ApiOperation({
+    summary: 'Actualizar caducidad o titular de una tarjeta',
+    description: 'Stripe no deja cambiar el número: para eso se borra y se añade otra.',
+  })
+  actualizarTarjetaStripe(
+    @Param('paymentMethodId') paymentMethodId: string,
+    @Body() datos: UpdateStripeCardDto,
+    @AuthUser() user: AuthenticatedUser,
+  ) {
+    return this.paymentService.actualizarTarjetaStripe(user, paymentMethodId, datos);
+  }
+
+  @Delete('stripe/tarjetas/:paymentMethodId')
+  @ApiOperation({ summary: 'Eliminar una tarjeta guardada' })
+  eliminarTarjetaStripe(
+    @Param('paymentMethodId') paymentMethodId: string,
+    @AuthUser() user: AuthenticatedUser,
+  ) {
+    return this.paymentService.eliminarTarjetaStripe(user, paymentMethodId);
   }
 
   @Post('stripe/:id/preparar')

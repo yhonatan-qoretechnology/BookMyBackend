@@ -575,6 +575,63 @@ export class PaymentService {
     return payment;
   }
 
+  /* ── Tarjetas guardadas en Stripe (pantalla "Métodos de pago") ───── */
+
+  private async clienteStripeDe(user: AuthenticatedUser) {
+    const usuario = await this.prisma.users.findUnique({
+      where: { id: user.userId },
+      select: { email: true, stripeCustomerId: true },
+    });
+    if (!usuario) throw new NotFoundException('El usuario no existe');
+    return usuario;
+  }
+
+  private async exigirClienteStripe(user: AuthenticatedUser) {
+    const usuario = await this.clienteStripeDe(user);
+    if (!usuario.stripeCustomerId)
+      throw new BadRequestException('Todavía no tiene tarjetas guardadas.');
+    return usuario.stripeCustomerId;
+  }
+
+  async listarTarjetasStripe(user: AuthenticatedUser) {
+    const usuario = await this.clienteStripeDe(user);
+    return this.stripeService.listarTarjetas(usuario.stripeCustomerId);
+  }
+
+  async prepararAltaTarjetaStripe(user: AuthenticatedUser) {
+    const usuario = await this.clienteStripeDe(user);
+    const alta = await this.stripeService.prepararAltaTarjeta({
+      userId: user.userId,
+      email: usuario.email,
+      customerIdGuardado: usuario.stripeCustomerId,
+    });
+    if (usuario.stripeCustomerId !== alta.customerId)
+      await this.prisma.users.update({
+        where: { id: user.userId },
+        data: { stripeCustomerId: alta.customerId },
+      });
+    return alta;
+  }
+
+  async eliminarTarjetaStripe(user: AuthenticatedUser, paymentMethodId: string) {
+    const cliente = await this.exigirClienteStripe(user);
+    return this.stripeService.eliminarTarjeta(cliente, paymentMethodId);
+  }
+
+  async predeterminarTarjetaStripe(user: AuthenticatedUser, paymentMethodId: string) {
+    const cliente = await this.exigirClienteStripe(user);
+    return this.stripeService.marcarPredeterminada(cliente, paymentMethodId);
+  }
+
+  async actualizarTarjetaStripe(
+    user: AuthenticatedUser,
+    paymentMethodId: string,
+    datos: { mesCaducidad?: number; anioCaducidad?: number; titular?: string },
+  ) {
+    const cliente = await this.exigirClienteStripe(user);
+    return this.stripeService.actualizarTarjeta(cliente, paymentMethodId, datos);
+  }
+
   /** Datos para abrir la hoja de pago de Stripe en la app. */
   async prepararCobroStripe(paymentId: number, user: AuthenticatedUser) {
     const payment = await this.pagoOnlineDe(paymentId, user);
