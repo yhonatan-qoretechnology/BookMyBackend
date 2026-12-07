@@ -43,6 +43,12 @@ export class AssistantService {
 
   private readonly MAX_TEST_ROUNDS = 4;
 
+  /** Categorías de la BD que se le cuentan al modelo en el system prompt,
+      para que sepa que BookMy no es solo de belleza. Se cachean 10 minutos:
+      una categoría nueva aparece sola, sin tocar código. */
+  private categoriasCache: { texto: string; hasta: number } | null = null;
+  private readonly CATEGORIAS_TTL_MS = 10 * 60 * 1000;
+
   constructor(
     private readonly configService: ConfigService,
     private readonly openAiProvider: OpenAiProvider,
@@ -144,6 +150,35 @@ export class AssistantService {
     await this.prisma.assistantConversation.createMany({ data: rows });
   }
 
+  private async categoriasDisponibles(): Promise<string> {
+    const ahora = Date.now();
+    if (this.categoriasCache && this.categoriasCache.hasta > ahora) {
+      return this.categoriasCache.texto;
+    }
+    try {
+      const filas = await this.prisma.categoryTranslation.findMany({
+        where: { language: 'es' },
+        select: { name: true },
+        orderBy: { name: 'asc' },
+      });
+      const nombres = [
+        ...new Set(filas.map((f) => f.name.trim()).filter(Boolean)),
+      ];
+      const texto = nombres.length
+        ? `\n\nCategorías que hay hoy en BookMy: ${nombres.join(', ')}.`
+        : '';
+      this.categoriasCache = { texto, hasta: ahora + this.CATEGORIAS_TTL_MS };
+      return texto;
+    } catch (error) {
+      // Sin la lista el asistente sigue funcionando: el prompt ya dice que
+      // hay muchos sectores y las tools consultan la BD igualmente.
+      this.logger.warn(
+        `[assistant] no se pudieron leer las categorías: ${(error as Error).message}`,
+      );
+      return this.categoriasCache?.texto ?? '';
+    }
+  }
+
   async chat(
     dto: AssistantChatDto,
     userContext?: { userId?: number; email?: string },
@@ -153,8 +188,10 @@ export class AssistantService {
     // El system prompt lo define y versiona el backend. Cualquier mensaje
     // "system" que mande el cliente se descarta para evitar prompts
     // duplicados o inconsistentes.
+    const systemPrompt =
+      ASSISTANT_SYSTEM_PROMPT + (await this.categoriasDisponibles());
     const conversation = [
-      { role: 'system' as const, content: ASSISTANT_SYSTEM_PROMPT },
+      { role: 'system' as const, content: systemPrompt },
       ...dto.messages.filter((m) => m.role !== 'system'),
     ];
 
