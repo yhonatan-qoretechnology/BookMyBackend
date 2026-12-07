@@ -237,8 +237,11 @@ export class MailService {
     asunto: string;
     titulo?: string;
     mensaje: string;
+    /** Cuerpo ya convertido a HTML seguro (campañas); si llega, sustituye a los párrafos de `mensaje`. */
+    html?: string;
     boton?: { texto: string; url: string };
-    adjuntos?: { filename: string; content: Buffer; contentType: string }[];
+    /** Con `cid`, la imagen va dentro del correo (<img src="cid:…">) en vez de como adjunto suelto. */
+    adjuntos?: { filename: string; content: Buffer; contentType: string; cid?: string }[];
   }) {
     const template = Handlebars.compile(await this.loadTemplate('generico.hbs'));
     await this.transporter.sendMail({
@@ -247,6 +250,7 @@ export class MailService {
       html: template({
         titulo: params.titulo ?? params.asunto,
         parrafos: params.mensaje.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean),
+        cuerpoHtml: params.html,
         boton: params.boton,
       }),
       ...(params.adjuntos?.length && { attachments: params.adjuntos }),

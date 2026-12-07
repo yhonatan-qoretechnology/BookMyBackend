@@ -132,7 +132,8 @@ export class GuardarCampanaDto {
   asunto?: string;
 
   @ApiProperty({ example: '¡Hola {{nombre}}! Esta semana tienes 20 % en {{negocio}}. Reserva aquí: {{enlace_reserva}}' })
-  @IsString() @MinLength(5) @MaxLength(1000)
+  /** Texto con marcas (*negrita*, _cursiva_, listas…): ver formato-mensaje.ts */
+  @IsString() @MinLength(5) @MaxLength(2000)
   mensaje: string;
 
   @ApiPropertyOptional({ description: 'Hasta 2 imágenes como data URL (JPG, PNG o WEBP; máx. 100 KB cada una)' })

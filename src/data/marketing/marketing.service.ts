@@ -13,6 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import { MailService } from '../email/mail.service';
 import { CriteriosFiltroDto, GuardarCampanaDto, GuardarFiltroDto } from './dto/marketing.dto';
+import { mensajeAHtmlCorreo, mensajeAWhatsapp, mensajePlano } from './formato-mensaje';
 
 /** Un cliente que cumple el filtro, con lo necesario para escribirle. */
 export interface ClienteFiltrado {
@@ -453,25 +454,31 @@ export class MarketingService {
 
     for (const d of destinos) {
       const texto = rellenar(c.mensaje, { nombre: primerNombre(d.nombre), negocio, enlace_reserva: enlace });
+      /* Las imágenes van dentro del correo, debajo del texto, como en la vista previa del panel */
+      const imagenesHtml = imagenes
+        .map((_, i) => `<img src="cid:campana-${c.id}-${i}@bookmy" alt="" style="display:block;width:100%;max-width:504px;height:auto;margin:0 0 14px;border-radius:12px;" />`)
+        .join('');
       try {
         if (c.canal === 'EMAIL') {
           await this.mail.sendGenerico({
             to: d.email as string,
             asunto: rellenar(c.asunto || c.nombre, { nombre: primerNombre(d.nombre), negocio, enlace_reserva: enlace }),
             titulo: negocio,
-            mensaje: texto,
+            mensaje: mensajePlano(texto),
+            html: mensajeAHtmlCorreo(texto) + imagenesHtml,
             boton: { texto: 'Reservar', url: enlace },
             adjuntos: imagenes.map((img, i) => ({
               filename: `imagen-${i + 1}.${ext(img.mime)}`,
               content: img.buffer,
               contentType: img.mime,
+              cid: `campana-${c.id}-${i}@bookmy`,
             })),
           });
         } else if (this.twilio) {
           await this.twilio.messages.create({
             from: `whatsapp:${this.whatsappFrom}`,
             to: `whatsapp:${d.telefono}`,
-            body: texto,
+            body: mensajeAWhatsapp(texto),
             ...(mediaUrl.length && { mediaUrl }),
           });
         } else {
