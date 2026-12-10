@@ -280,6 +280,21 @@ export class PaymentController {
     });
   }
 
+  @Patch(':id/marcar-pagado')
+  @Roles(Role.SUPER_ADMIN, Role.COMPANY_ADMIN, Role.BRANCH_ADMIN)
+  @ModuloPro('La facturación')
+  @UseGuards(PlanProGuard)
+  @ApiOperation({
+    summary: 'Marcar un ticket o factura como pagado',
+    description: 'Pasa de Pendiente (o reservado) a Pagado y lo anota en el historial del pago.',
+  })
+  async marcarPagado(
+    @Param('id', ParseIntPipe) id: number,
+    @AuthUser() user: AuthenticatedUser,
+  ) {
+    return this.paymentService.marcarPagado(id, user);
+  }
+
   @Patch(':id/confirm')
   @Roles(Role.SUPER_ADMIN, Role.COMPANY_ADMIN, Role.BRANCH_ADMIN)
   @ApiOperation({ summary: 'Confirmar pago restante en establecimiento' })

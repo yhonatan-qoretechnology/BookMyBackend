@@ -1,8 +1,12 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { BadRequestException, Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import * as fs from 'fs';
+import { ApiBody, ApiConsumes, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
+  ValidateNested,
   ArrayMaxSize,
   ArrayNotEmpty,
   IsArray,
@@ -20,7 +24,7 @@ import { Roles } from '../../auth/common/decorators/roles.decorator';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import { ModuloPro, PlanProGuard } from '../empresa/plan-pro.guard';
-import { ESTADOS_NOMINA, NominaService } from './nomina.service';
+import { ESTADOS_NOMINA, NominaService, TIPOS_CONTRATO } from './nomina.service';
 
 class ProcesarNominaDto {
   @ApiProperty({ example: '2026-11' })
@@ -55,6 +59,29 @@ class ConfigNominaBody {
   @ApiPropertyOptional({ enum: ['TRANSFERENCIA', 'EFECTIVO'] }) @IsOptional() @IsIn(['TRANSFERENCIA', 'EFECTIVO']) metodoPagoNomina?: string;
   @ApiPropertyOptional({ enum: [12, 14] }) @IsOptional() @Type(() => Number) @IsIn([12, 14]) pagasAnuales?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) retencionIrpf?: number;
+  @ApiPropertyOptional({ enum: TIPOS_CONTRATO }) @IsOptional() @IsString() @MaxLength(30) tipoContrato?: string | null;
+}
+
+class ConceptoNomina {
+  @IsString() @MaxLength(60) concepto!: string;
+  @IsIn(['DEVENGO', 'DEDUCCION']) tipo!: 'DEVENGO' | 'DEDUCCION';
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) pct?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) valor?: number;
+}
+
+class ConfigEmpresaNomina {
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() empresaId?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) salud?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) pension?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) fsp?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) smmlv?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) auxilioTransporte?: number;
+  @IsOptional() @IsBoolean() prima?: boolean;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) contingenciasComunes?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) desempleo?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) formacion?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) mei?: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(12) @ValidateNested({ each: true }) @Type(() => ConceptoNomina) otros?: ConceptoNomina[];
 }
 
 const num = (v?: string) => (v ? Number(v) : undefined);
@@ -100,6 +127,39 @@ export class NominaController {
   @ApiOperation({ summary: 'Marcar pagos como pagados' })
   pagar(@AuthUser() user: AuthenticatedUser, @Body() dto: MarcarPagadosDto) {
     return this.nomina.marcarPagados(user, dto.ids, dto.fechaPago);
+  }
+
+  @Get('config')
+  @ApiOperation({ summary: 'Porcentajes y conceptos de nómina de la empresa (con los valores oficiales por defecto)' })
+  verConfig(@AuthUser() user: AuthenticatedUser, @Query('empresaId') empresaId?: string) {
+    return this.nomina.verConfig(user, num(empresaId));
+  }
+
+  @Put('config')
+  @ApiOperation({ summary: 'Guardar los porcentajes y conceptos propios de la empresa' })
+  guardarConfig(@AuthUser() user: AuthenticatedUser, @Body() dto: ConfigEmpresaNomina) {
+    const { empresaId, ...ajustes } = dto;
+    return this.nomina.guardarConfig(user, empresaId, ajustes);
+  }
+
+  @Post(':id/comprobante')
+  @ApiOperation({ summary: 'Subir el comprobante del pago (foto o PDF) y, si se pide, marcarlo como pagado' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { comprobante: { type: 'string', format: 'binary' }, marcarPagado: { type: 'boolean' }, fechaPago: { type: 'string' } }, required: ['comprobante'] } })
+  @UseInterceptors(FileInterceptor('comprobante', { dest: './uploads/nomina/temp', limits: { fileSize: 10 * 1024 * 1024 } }))
+  async subirComprobante(
+    @AuthUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Body('marcarPagado') marcarPagado?: string,
+    @Body('fechaPago') fechaPago?: string,
+  ) {
+    if (!file) throw new BadRequestException('Adjunta el comprobante (foto o PDF).');
+    if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.mimetype)) {
+      fs.unlink(file.path, () => undefined);
+      throw new BadRequestException('El comprobante debe ser una foto (JPG, PNG, WEBP) o un PDF.');
+    }
+    return this.nomina.subirComprobante(user, id, file, marcarPagado === 'true' || marcarPagado === '1', fechaPago);
   }
 
   @Patch('empleado/:profesionalId')

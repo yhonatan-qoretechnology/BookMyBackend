@@ -1,8 +1,12 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
 import { ClientState, PaymentStatus, Prisma, Role } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
-import { calcularNomina } from './nomina.reglas';
+import { SftpStorageService } from '../../storage/sftp-storage.service';
+import { asegurarArchivoSeguro } from '../../storage/archivo-seguro';
+import { AjustesNomina, calcularNomina, valoresPais } from './nomina.reglas';
 
 const PERIODO_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const ESTADOS_NOMINA = ['PENDIENTE', 'PAGADO', 'FALLIDO'] as const;
@@ -15,11 +19,145 @@ export interface ConfigNominaDto {
   metodoPagoNomina?: string;
   pagasAnuales?: number;
   retencionIrpf?: number;
+  tipoContrato?: string | null;
 }
+
+export const TIPOS_CONTRATO = ['Indefinido', 'Fijo', 'Obra o labor', 'Prestación de servicios', 'Prácticas'] as const;
 
 @Injectable()
 export class NominaService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(NominaService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sftp: SftpStorageService,
+  ) {}
+
+  /* ── Configuración de la empresa (porcentajes y conceptos propios) ── */
+
+  /** La empresa cuya configuración se mira o cambia, según el rol. */
+  private async empresaDe(user: AuthenticatedUser, empresaId?: number): Promise<number> {
+    if (user.role === Role.SUPER_ADMIN) {
+      if (!empresaId) throw new BadRequestException('Elige la empresa.');
+      return empresaId;
+    }
+    if (user.role === Role.COMPANY_ADMIN && user.empresaId) return user.empresaId;
+    if (user.role === Role.BRANCH_ADMIN && user.sedeId) {
+      const sede = await this.prisma.sede.findUnique({ where: { id: user.sedeId }, select: { empresaId: true } });
+      if (sede?.empresaId) return sede.empresaId;
+    }
+    throw new ForbiddenException('No tienes acceso a la nómina.');
+  }
+
+  async verConfig(user: AuthenticatedUser, empresaId?: number) {
+    const id = await this.empresaDe(user, empresaId);
+    const e = await this.prisma.empresa.findUnique({
+      where: { id },
+      select: { nombre: true, nominaConfig: true, country: { select: { isoCode: true, moneda: true, decimalesMoneda: true } } },
+    });
+    if (!e) throw new NotFoundException('La empresa no existe.');
+    const pais = e.country?.isoCode ?? 'ES';
+    const ajustes = (e.nominaConfig ?? {}) as AjustesNomina;
+    return {
+      empresaId: id,
+      empresaNombre: e.nombre,
+      pais,
+      moneda: e.country?.moneda ?? 'EUR',
+      decimales: e.country?.decimalesMoneda ?? 2,
+      valores: valoresPais(pais, ajustes),
+      porDefecto: valoresPais(pais, {}),
+      otros: ajustes.otros ?? [],
+      editable: user.role !== Role.BRANCH_ADMIN,
+    };
+  }
+
+  async guardarConfig(user: AuthenticatedUser, empresaId: number | undefined, dto: AjustesNomina) {
+    if (user.role === Role.BRANCH_ADMIN) throw new ForbiddenException('La configuración la cambia el dueño del negocio.');
+    const id = await this.empresaDe(user, empresaId);
+    const pct = (v: unknown, campo: string) => {
+      if (v === undefined || v === null) return undefined;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0 || n > 100) throw new BadRequestException(`${campo}: debe ser un porcentaje entre 0 y 100.`);
+      return Math.round(n * 1000) / 1000;
+    };
+    const monto = (v: unknown, campo: string) => {
+      if (v === undefined || v === null) return undefined;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0 || n > 1e12) throw new BadRequestException(`${campo}: valor no válido.`);
+      return n;
+    };
+    const otros = (dto.otros ?? []).slice(0, 12).map((o, i) => {
+      const concepto = String(o?.concepto ?? '').trim().slice(0, 60);
+      if (!concepto) throw new BadRequestException(`Concepto ${i + 1}: falta el nombre.`);
+      if (o.tipo !== 'DEVENGO' && o.tipo !== 'DEDUCCION') throw new BadRequestException(`Concepto ${i + 1}: tipo no válido.`);
+      const p = pct(o.pct, concepto);
+      const v = monto(o.valor, concepto);
+      if (p === undefined && v === undefined) throw new BadRequestException(`${concepto}: pon un porcentaje o un valor fijo.`);
+      return { concepto, tipo: o.tipo, ...(p !== undefined ? { pct: p } : { valor: v }) };
+    });
+    const limpio: AjustesNomina = {
+      salud: pct(dto.salud, 'Salud'),
+      pension: pct(dto.pension, 'Pensión'),
+      fsp: pct(dto.fsp, 'Fondo de Solidaridad'),
+      smmlv: monto(dto.smmlv, 'Salario mínimo'),
+      auxilioTransporte: monto(dto.auxilioTransporte, 'Auxilio de transporte'),
+      prima: typeof dto.prima === 'boolean' ? dto.prima : undefined,
+      contingenciasComunes: pct(dto.contingenciasComunes, 'Contingencias comunes'),
+      desempleo: pct(dto.desempleo, 'Desempleo'),
+      formacion: pct(dto.formacion, 'Formación profesional'),
+      mei: pct(dto.mei, 'MEI'),
+      otros,
+    };
+    Object.keys(limpio).forEach((k) => (limpio as Record<string, unknown>)[k] === undefined && delete (limpio as Record<string, unknown>)[k]);
+    await this.prisma.empresa.update({ where: { id }, data: { nominaConfig: limpio as unknown as Prisma.InputJsonValue } });
+    return this.verConfig(user, id);
+  }
+
+  /* ── Comprobante del pago (foto o PDF) ── */
+  async subirComprobante(user: AuthenticatedUser, id: number, file: Express.Multer.File, marcarPagado: boolean, fechaPago?: string) {
+    const borrarTemp = () => fs.promises.unlink(file.path).catch(() => undefined);
+    try {
+      await this.pagosEnAlcance(user, [id]);
+    } catch (e) {
+      await borrarTemp();
+      throw e;
+    }
+    const ext = path.extname(file.originalname).toLowerCase() || (file.mimetype === 'application/pdf' ? '.pdf' : '.jpg');
+    const relativa = path.join('uploads', 'nomina', 'comprobantes', `${file.filename}${ext}`).replace(/\\/g, '/');
+    try {
+      if (this.sftp.isEnabled()) {
+        await this.sftp.uploadLocalFile({ localPath: file.path, remoteRelativePath: relativa, deleteLocalAfter: true });
+      } else {
+        asegurarArchivoSeguro(file.path, relativa);
+        const dir = path.join(process.cwd(), 'uploads', 'nomina', 'comprobantes');
+        await fs.promises.mkdir(dir, { recursive: true });
+        await fs.promises.rename(path.isAbsolute(file.path) ? file.path : path.join(process.cwd(), file.path), path.join(dir, `${file.filename}${ext}`));
+      }
+    } catch (e) {
+      await borrarTemp();
+      throw e;
+    }
+    const anterior = await this.prisma.nominaPago.findUnique({ where: { id }, select: { comprobanteUrl: true } });
+    const fecha = fechaPago ? new Date(fechaPago) : new Date();
+    const pago = await this.prisma.nominaPago.update({
+      where: { id },
+      data: {
+        comprobanteUrl: relativa,
+        ...(marcarPagado && { estado: 'PAGADO', fechaPago: Number.isNaN(fecha.getTime()) ? new Date() : fecha }),
+      },
+    });
+    if (anterior?.comprobanteUrl && anterior.comprobanteUrl !== relativa) await this.borrarArchivo(anterior.comprobanteUrl);
+    return pago;
+  }
+
+  private async borrarArchivo(ruta: string) {
+    try {
+      if (this.sftp.isEnabled()) await this.sftp.deleteByRelativePath(ruta.replace(/^\/+/, ''));
+      else await fs.promises.unlink(path.join(process.cwd(), ruta)).catch(() => undefined);
+    } catch (e) {
+      this.logger.warn(`No se pudo borrar ${ruta}: ${(e as Error).message}`);
+    }
+  }
 
   /** Profesionales que el usuario administra (todo, su negocio o su sede). */
   private alcance(user: AuthenticatedUser, filtros: { empresaId?: number; sedeId?: number } = {}): Prisma.ProfesionalWhereInput {
@@ -85,6 +223,8 @@ export class NominaService {
           metodoPagoNomina: p.metodoPagoNomina,
           pagasAnuales: p.pagasAnuales,
           retencionIrpf: p.retencionIrpf,
+          tipoContrato: p.tipoContrato,
+          email: p.emailPersonal,
           pago,
         };
       }),
@@ -138,7 +278,7 @@ export class NominaService {
           filtros.profesionalIds?.length ? { id: { in: filtros.profesionalIds } } : {},
         ],
       },
-      include: { sede: { select: { empresaId: true, empresa: { select: { country: { select: { isoCode: true, moneda: true, decimalesMoneda: true } } } } } } },
+      include: { sede: { select: { empresaId: true, empresa: { select: { nominaConfig: true, country: { select: { isoCode: true, moneda: true, decimalesMoneda: true } } } } } } },
     });
     if (!profesionales.length) {
       throw new BadRequestException(
@@ -175,6 +315,7 @@ export class NominaService {
         { salarioBase: p.salarioBase ?? 0, comisionPct: p.comisionPct, pagasAnuales: p.pagasAnuales, retencionIrpf: p.retencionIrpf },
         ventas.get(p.id) ?? 0,
         decimales,
+        (p.sede?.empresa?.nominaConfig ?? {}) as AjustesNomina,
       );
       for (let intento = 0; intento < 6; intento++) {
         try {
@@ -273,6 +414,10 @@ export class NominaService {
       data.pagasAnuales = Number(dto.pagasAnuales);
     }
     if (dto.retencionIrpf !== undefined) data.retencionIrpf = Math.min(60, Math.max(0, Number(dto.retencionIrpf)));
+    if (dto.tipoContrato !== undefined) {
+      if (dto.tipoContrato && !(TIPOS_CONTRATO as readonly string[]).includes(dto.tipoContrato)) throw new BadRequestException('Tipo de contrato no válido.');
+      data.tipoContrato = dto.tipoContrato || null;
+    }
     await this.prisma.profesional.update({ where: { id: profesionalId }, data });
     return { ok: true };
   }

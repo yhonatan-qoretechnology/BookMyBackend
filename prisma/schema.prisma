@@ -316,6 +316,8 @@ enum PlanEmpresa {
 }
 
 model Empresa {
+  /// Ajustes de nómina de la empresa (porcentajes, SMMLV, conceptos propios). Ver nomina.reglas.ts
+  nominaConfig Json? @map("nomina_config")
   /**
    * ── Plan y prueba gratuita ──────────────────────────────
    * Al darse de alta, el negocio elige Free o probar Pro 30 dias. La
@@ -469,6 +471,10 @@ model EmpresaPlanPago {
   vence     DateTime       @map("vence")
   pagadoEn  DateTime?      @map("pagado_en")
   estado    EstadoPagoPlan @default(PENDIENTE) @map("estado")
+  /// Moneda del cobro (ISO 4217). Null en los antiguos: se lee en EUR.
+  moneda    String?        @map("moneda") @db.VarChar(3)
+  /// TRANSFERENCIA | TARJETA | EFECTIVO | WISE | STRIPE | OTRO
+  metodo    String?        @map("metodo") @db.VarChar(20)
   /// MENSUAL | ANUAL
   ciclo          String    @default("MENSUAL") @map("ciclo") @db.VarChar(10)
   /// Sedes extra incluidas en este pago
@@ -636,6 +642,8 @@ model Profesional {
   pagasAnuales              Int                         @default(14) @map("pagas_anuales")
   /// España: % de retención de IRPF que indica la gestoría
   retencionIrpf             Float                       @default(0) @map("retencion_irpf")
+  /// Indefinido | Fijo | Obra o labor | Prestación de servicios | Prácticas
+  tipoContrato              String?                     @map("tipo_contrato") @db.VarChar(30)
   nominaPagos               NominaPago[]
   phone                     String                      @unique @map("phone") @db.VarChar(20)
   state                     ClientState                 @default(enabled) @map("state")
@@ -2000,6 +2008,8 @@ model NominaPago {
   /// PENDIENTE | PAGADO | FALLIDO
   estado            String      @default("PENDIENTE") @db.VarChar(15)
   fechaPago         DateTime?   @map("fecha_pago")
+  /// Soporte del pago (foto o PDF de la transferencia) que sube el negocio
+  comprobanteUrl    String?     @map("comprobante_url")
   procesadoPor      Int?        @map("procesado_por")
   createdAt         DateTime    @default(now()) @map("created_at")
   updatedAt         DateTime    @updatedAt @map("updated_at")
@@ -2008,4 +2018,34 @@ model NominaPago {
   @@unique([empresaId, comprobante])
   @@index([empresaId, periodo])
   @@map("nomina_pagos")
+}
+
+/**
+ * Prospectos: personas interesadas que aún no son clientes, en un tablero
+ * por columnas (NUEVO → CONTACTADO → EN_PROCESO → CONVERTIDO).
+ * empresaId null = prospectos de Bookmy (quien escribe al WhatsApp de
+ * Bookmy), los ve el superadmin. Qué pasa al convertir queda por definir.
+ */
+model Prospecto {
+  id             Int       @id @default(autoincrement())
+  empresaId      Int?      @map("empresa_id")
+  nombre         String    @db.VarChar(120)
+  telefono       String?   @db.VarChar(30)
+  email          String?   @db.VarChar(160)
+  /// Qué pidió o la última nota del seguimiento
+  nota           String?   @db.VarChar(500)
+  /// WHATSAPP | MANUAL | WEB | REDES | REFERIDO | OTRO
+  origen         String    @default("MANUAL") @db.VarChar(20)
+  /// NUEVO | CONTACTADO | EN_PROCESO | CONVERTIDO
+  estado         String    @default("NUEVO") @db.VarChar(20)
+  /// Posición dentro de su columna (se reordena al arrastrar)
+  orden          Float     @default(0)
+  ultimoContacto DateTime? @map("ultimo_contacto")
+  creadoPor      Int?      @map("creado_por")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([empresaId, telefono])
+  @@index([empresaId, estado, orden])
+  @@map("prospectos")
 }

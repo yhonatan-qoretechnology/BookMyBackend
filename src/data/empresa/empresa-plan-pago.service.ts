@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { EstadoPagoPlan } from '@prisma/client';
+import { EstadoPagoPlan, Prisma } from '@prisma/client';
 import { BOOKMY_EVENTS } from '../../common/events/event-names';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CrearEmpresaPlanPagoDto } from './dto/crear-empresa-plan-pago.dto';
@@ -20,8 +20,11 @@ export class EmpresaPlanPagoService {
   ) {}
 
   async crear(empresaId: number, dto: CrearEmpresaPlanPagoDto, creadoPorId?: number) {
-    const empresa = await this.prisma.empresa.findUnique({ where: { id: empresaId } });
+    const empresa = await this.prisma.empresa.findUnique({ where: { id: empresaId }, include: { country: { select: { moneda: true } } } });
     if (!empresa) throw new NotFoundException('La empresa no existe.');
+    /* Sin moneda elegida, la del país del negocio */
+    const moneda = dto.moneda ?? empresa.country?.moneda ?? 'EUR';
+    const metodo = dto.metodo ?? null;
 
     /* Si tiene meses de Pro ganados por referidos, esta cuota la cubre uno:
        queda pagada sin cobrar. Solo una petición gasta cada mes. */
@@ -38,6 +41,8 @@ export class EmpresaPlanPagoService {
             monto: dto.monto,
             vence: new Date(dto.vence),
             creadoPorId,
+            moneda,
+            metodo,
             estado: EstadoPagoPlan.PAGADO,
             pagadoEn: new Date(),
             cubiertoPorReferidos: true,
@@ -53,22 +58,43 @@ export class EmpresaPlanPagoService {
         monto: dto.monto,
         vence: new Date(dto.vence),
         creadoPorId,
+        moneda,
+        metodo,
       },
     });
   }
 
+  /**
+   * Un cobro PENDIENTE cuya fecha ya pasó es VENCIDO aunque el cron de las
+   * 8:00 aún no lo haya marcado (servidor reiniciado o apagado a esa hora).
+   * Se calcula al leer para que el panel nunca enseñe un vencido como pendiente.
+   */
+  private filtroEstado(estado?: EstadoPagoPlan): Prisma.EmpresaPlanPagoWhereInput {
+    const ahora = new Date();
+    if (estado === EstadoPagoPlan.VENCIDO) {
+      return { OR: [{ estado: EstadoPagoPlan.VENCIDO }, { estado: EstadoPagoPlan.PENDIENTE, vence: { lt: ahora } }] };
+    }
+    if (estado === EstadoPagoPlan.PENDIENTE) return { estado: EstadoPagoPlan.PENDIENTE, vence: { gte: ahora } };
+    return estado ? { estado } : {};
+  }
+
+  private conEstadoReal<T extends { estado: EstadoPagoPlan; vence: Date }>(p: T): T {
+    return p.estado === EstadoPagoPlan.PENDIENTE && p.vence < new Date() ? { ...p, estado: EstadoPagoPlan.VENCIDO } : p;
+  }
+
   async listarDeEmpresa(empresaId: number) {
-    return this.prisma.empresaPlanPago.findMany({
+    const pagos = await this.prisma.empresaPlanPago.findMany({
       where: { empresaId },
       orderBy: { vence: 'desc' },
     });
+    return pagos.map((p) => this.conEstadoReal(p));
   }
 
   async listarTodas(filtros: { estado?: EstadoPagoPlan; page?: number; limit?: number } = {}) {
     const page = filtros.page && filtros.page > 0 ? filtros.page : 1;
     const limit = filtros.limit && filtros.limit > 0 ? Math.min(filtros.limit, 100) : 25;
 
-    const where = filtros.estado ? { estado: filtros.estado } : {};
+    const where = this.filtroEstado(filtros.estado);
 
     const [items, total] = await Promise.all([
       this.prisma.empresaPlanPago.findMany({
@@ -82,7 +108,7 @@ export class EmpresaPlanPagoService {
     ]);
 
     return {
-      items,
+      items: items.map((p) => this.conEstadoReal(p)),
       pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
     };
   }
@@ -90,8 +116,8 @@ export class EmpresaPlanPagoService {
   /** Resumen para las tarjetas del panel. */
   async resumen() {
     const [pendientes, vencidas, pagadasEsteMes] = await Promise.all([
-      this.prisma.empresaPlanPago.count({ where: { estado: EstadoPagoPlan.PENDIENTE } }),
-      this.prisma.empresaPlanPago.count({ where: { estado: EstadoPagoPlan.VENCIDO } }),
+      this.prisma.empresaPlanPago.count({ where: this.filtroEstado(EstadoPagoPlan.PENDIENTE) }),
+      this.prisma.empresaPlanPago.count({ where: this.filtroEstado(EstadoPagoPlan.VENCIDO) }),
       this.prisma.empresaPlanPago.count({
         where: {
           estado: EstadoPagoPlan.PAGADO,
@@ -107,13 +133,13 @@ export class EmpresaPlanPagoService {
    * que, en el pase 2, acredita la recompensa de referidos si es el
    * primer pago de esta empresa y tiene quien la haya referido.
    */
-  async marcarPagado(pagoId: number) {
+  async marcarPagado(pagoId: number, metodo?: string) {
     const pago = await this.prisma.empresaPlanPago.findUnique({ where: { id: pagoId } });
     if (!pago) throw new NotFoundException('El pago no existe.');
 
     const actualizado = await this.prisma.empresaPlanPago.update({
       where: { id: pagoId },
-      data: { estado: EstadoPagoPlan.PAGADO, pagadoEn: new Date() },
+      data: { estado: EstadoPagoPlan.PAGADO, pagadoEn: new Date(), ...(metodo && { metodo }) },
     });
 
     this.eventEmitter.emit(BOOKMY_EVENTS.PLAN_PAGO_PAGADO, {

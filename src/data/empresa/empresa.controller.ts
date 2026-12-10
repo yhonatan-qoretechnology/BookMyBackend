@@ -35,7 +35,7 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import { CreateEmpresaWithFileDto } from '../empresa/dto/create-empresa-with-file.dto';
 import { CreateEmpresaDto } from './dto/create-empresa.dto';
-import { CrearEmpresaPlanPagoDto } from './dto/crear-empresa-plan-pago.dto';
+import { CrearEmpresaPlanPagoDto, MarcarPagoProDto } from './dto/crear-empresa-plan-pago.dto';
 import { GuardarCuentaPagoDto } from './dto/guardar-cuenta-pago.dto';
 import { EnviarKycDto } from './dto/enviar-kyc.dto';
 import { ArchivosKyc, KycService } from './kyc.service';
@@ -256,8 +256,11 @@ export class EmpresaController {
   @UseGuards(RolesGuard)
   @Roles(Role.SUPER_ADMIN)
   @ApiOperation({ summary: 'Marcar un pago de Pro como pagado' })
-  async planPagoMarcarPagado(@Param('pagoId', ParseIntPipe) pagoId: number) {
-    return this.empresaPlanPago.marcarPagado(pagoId);
+  async planPagoMarcarPagado(
+    @Param('pagoId', ParseIntPipe) pagoId: number,
+    @Body() dto: MarcarPagoProDto,
+  ) {
+    return this.empresaPlanPago.marcarPagado(pagoId, dto?.metodo);
   }
 
   @Post(':id/plan-pagos')

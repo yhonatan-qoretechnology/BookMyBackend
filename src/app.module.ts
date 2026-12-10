@@ -33,6 +33,7 @@ import { AutomatizacionModule } from './data/automatizacion/automatizacion.modul
 import { MarketingModule } from './data/marketing/marketing.module';
 import { MembresiaModule } from './data/membresia/membresia.module';
 import { NominaModule } from './data/nomina/nomina.module';
+import { ProspectoModule } from './data/prospecto/prospecto.module';
 import { WiseModule } from './data/wise/wise.module';
 import { GastoModule } from './data/gasto/gasto.module';
 import { HorarioSedeModule } from './data/HorarioSede/horario-sede.module';
@@ -195,6 +196,7 @@ import { ChatMessageModule } from './data/chatMessage/chatMessage.module';
     MarketingModule,
     MembresiaModule,
     NominaModule,
+    ProspectoModule,
     WiseModule,
     NotificationModule,
   ],

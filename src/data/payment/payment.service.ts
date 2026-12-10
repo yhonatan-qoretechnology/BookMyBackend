@@ -559,6 +559,29 @@ export class PaymentService {
     });
   }
 
+  /**
+   * «Marcar como pagado» desde Facturación: el negocio cobró (en el local,
+   * por transferencia…) un ticket o factura que seguía pendiente.
+   * Vale para PENDING y RESERVED; queda en el historial quién lo marcó.
+   */
+  async marcarPagado(paymentId: number, user: AuthenticatedUser) {
+    const payment = await this.pagoEnAlcance(paymentId, user);
+    if (payment.status === PaymentStatus.PAID) return payment;
+    if (payment.status !== PaymentStatus.PENDING && payment.status !== PaymentStatus.RESERVED) {
+      throw new BadRequestException('Solo un pago pendiente se puede marcar como pagado.');
+    }
+    const actualizado = await this.prisma.payment.update({
+      where: { id: paymentId },
+      data: { status: PaymentStatus.PAID, paidAmount: payment.totalAmount },
+    });
+    await this.registrarEvento(paymentId, 'cobrado', 'app', {
+      manual: true,
+      estadoAnterior: payment.status,
+      por: user.userId,
+    });
+    return actualizado;
+  }
+
   /* ── Pago online con Stripe ──────────────────────────────────────── */
 
   /** El pago tiene que ser del usuario de la sesión (o SUPER_ADMIN). */

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { EstadoPagoPlan, PlanEmpresa } from '@prisma/client';
@@ -17,7 +17,7 @@ const DIAS_ANTES_DE_AVISAR_TRIAL = 3;
  * best-effort que AccesoUsuarioService.
  */
 @Injectable()
-export class EmpresaPlanPagoCron {
+export class EmpresaPlanPagoCron implements OnApplicationBootstrap {
   private readonly logger = new Logger(EmpresaPlanPagoCron.name);
 
   constructor(
@@ -25,6 +25,16 @@ export class EmpresaPlanPagoCron {
     private readonly mailService: MailService,
     private readonly eventEmitter: EventEmitter2,
   ) {}
+
+  /* Si el servidor estaba apagado o se reinició a las 8:00, los vencidos de
+     ese día se quedaban como pendientes. Se revisan también al arrancar
+     (el aviso por correo no se repite: lo impide «notificado»). */
+  onApplicationBootstrap() {
+    if (process.env.NODE_ENV === 'test') return;
+    setTimeout(() => {
+      this.revisarPagosVencidos().catch((e) => this.logger.error(`Revisión de vencidos al arrancar: ${(e as Error).message}`));
+    }, 30_000).unref?.();
+  }
 
   @Cron(CronExpression.EVERY_DAY_AT_8AM)
   async revisarPagosYPruebas() {

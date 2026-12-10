@@ -69,6 +69,53 @@ export const ESPANA = {
   mei: 0.15,
 };
 
+/**
+ * Lo que cada empresa puede ajustar desde Nómina → Configuración. Lo que
+ * no ponga sale de las tablas de arriba (valores oficiales 2026).
+ */
+export interface AjustesNomina {
+  /* Colombia */
+  salud?: number;
+  pension?: number;
+  fsp?: number;
+  smmlv?: number;
+  auxilioTransporte?: number;
+  /** Prima de servicios en junio y diciembre (por defecto sí) */
+  prima?: boolean;
+  /* España */
+  contingenciasComunes?: number;
+  desempleo?: number;
+  formacion?: number;
+  mei?: number;
+  /** Descuentos o pagos propios de la empresa (p. ej. «Fondo de empleados 2 %», «Bono 50.000») */
+  otros?: { concepto: string; tipo: 'DEVENGO' | 'DEDUCCION'; pct?: number; valor?: number }[];
+}
+
+/** Los valores efectivos de un país: los oficiales con lo que haya cambiado la empresa. */
+export function valoresPais(pais: string, a: AjustesNomina = {}) {
+  if (pais === 'CO') {
+    return {
+      salud: a.salud ?? COLOMBIA.salud,
+      pension: a.pension ?? COLOMBIA.pension,
+      fsp: a.fsp ?? COLOMBIA.fsp,
+      smmlv: a.smmlv ?? COLOMBIA.smmlv,
+      auxilioTransporte: a.auxilioTransporte ?? COLOMBIA.auxilioTransporte,
+      prima: a.prima ?? true,
+    };
+  }
+  if (pais === 'ES') {
+    return {
+      contingenciasComunes: a.contingenciasComunes ?? ESPANA.contingenciasComunes,
+      desempleo: a.desempleo ?? ESPANA.desempleo,
+      formacion: a.formacion ?? ESPANA.formacion,
+      mei: a.mei ?? ESPANA.mei,
+    };
+  }
+  return {};
+}
+
+const pctTexto = (n: number) => `${String(n).replace('.', ',')} %`;
+
 const r = (n: number, decimales: number) => {
   const f = 10 ** decimales;
   return Math.round(n * f) / f;
@@ -86,6 +133,7 @@ export function calcularNomina(
   cfg: ConfigEmpleado,
   ventas: number,
   decimales: number,
+  ajustes: AjustesNomina = {},
 ): CalculoNomina {
   const mes = Number(periodo.slice(5, 7));
   const base = r(Math.max(0, cfg.salarioBase || 0), decimales);
@@ -103,14 +151,14 @@ export function calcularNomina(
   let deducciones = 0;
 
   if (pais === 'CO') {
-    const c = COLOMBIA;
+    const c = valoresPais('CO', ajustes) as ReturnType<typeof valoresPais> & typeof COLOMBIA & { prima: boolean };
     const salarial = base + comisiones;
     const aux = salarial > 0 && salarial <= 2 * c.smmlv ? c.auxilioTransporte : 0;
     if (aux) {
       detalle.push({ concepto: 'Auxilio de transporte', tipo: 'DEVENGO', valor: aux });
       otros += aux;
     }
-    if (mes === 6 || mes === 12) {
+    if (c.prima && (mes === 6 || mes === 12)) {
       /* Base de la prima: salario + lo variable del mes + auxilio (art. 306 CST) */
       const prima = r((base + comisiones + aux) / 2, decimales);
       if (prima > 0) {
@@ -120,11 +168,11 @@ export function calcularNomina(
     }
     /* El IBC no baja de un SMMLV (si trabaja el mes completo) */
     const ibc = salarial > 0 ? Math.max(salarial, c.smmlv) : 0;
-    deducciones += deduccion('Salud (4 %)', ibc, c.salud);
-    deducciones += deduccion('Pensión (4 %)', ibc, c.pension);
-    if (ibc >= 4 * c.smmlv) deducciones += deduccion('Fondo de Solidaridad Pensional (1 %)', ibc, c.fsp);
+    deducciones += deduccion(`Salud (${pctTexto(c.salud)})`, ibc, c.salud);
+    deducciones += deduccion(`Pensión (${pctTexto(c.pension)})`, ibc, c.pension);
+    if (ibc >= 4 * c.smmlv) deducciones += deduccion(`Fondo de Solidaridad Pensional (${pctTexto(c.fsp)})`, ibc, c.fsp);
   } else if (pais === 'ES') {
-    const e = ESPANA;
+    const e = valoresPais('ES', ajustes) as typeof ESPANA;
     const catorce = (cfg.pagasAnuales || 12) >= 14;
     if (catorce && (mes === 6 || mes === 12)) {
       detalle.push({ concepto: mes === 6 ? 'Paga extra de verano' : 'Paga extra de Navidad', tipo: 'DEVENGO', valor: base });
@@ -132,12 +180,22 @@ export function calcularNomina(
     }
     /* Base de cotización: lo del mes + la prorrata de las dos pagas extra */
     const baseCot = base + comisiones + (catorce ? (base * 2) / 12 : 0);
-    deducciones += deduccion('Contingencias comunes (4,70 %)', baseCot, e.contingenciasComunes);
-    deducciones += deduccion('Desempleo (1,55 %)', baseCot, e.desempleo);
-    deducciones += deduccion('Formación profesional (0,10 %)', baseCot, e.formacion);
-    deducciones += deduccion('MEI (0,15 %)', baseCot, e.mei);
+    deducciones += deduccion(`Contingencias comunes (${pctTexto(e.contingenciasComunes)})`, baseCot, e.contingenciasComunes);
+    deducciones += deduccion(`Desempleo (${pctTexto(e.desempleo)})`, baseCot, e.desempleo);
+    deducciones += deduccion(`Formación profesional (${pctTexto(e.formacion)})`, baseCot, e.formacion);
+    deducciones += deduccion(`MEI (${pctTexto(e.mei)})`, baseCot, e.mei);
     const sujeto = base + comisiones + otros;
     if (cfg.retencionIrpf > 0) deducciones += deduccion(`IRPF (${cfg.retencionIrpf} %)`, sujeto, cfg.retencionIrpf);
+  }
+
+  /* Conceptos propios de la empresa: % sobre el salario + comisiones, o un valor fijo */
+  for (const o of ajustes.otros ?? []) {
+    const sobre = base + comisiones;
+    const valor = r(o.pct != null ? (sobre * o.pct) / 100 : Math.max(0, o.valor ?? 0), decimales);
+    if (valor <= 0) continue;
+    detalle.push({ concepto: o.concepto, tipo: o.tipo, ...(o.pct != null && { base: r(sobre, decimales), pct: o.pct }), valor });
+    if (o.tipo === 'DEDUCCION') deducciones += valor;
+    else otros += valor;
   }
 
   const devengado = r(base + comisiones + otros, decimales);
