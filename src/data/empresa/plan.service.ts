@@ -48,10 +48,19 @@ export interface EstadoPlan {
   /** Membresía pagada online: hasta cuándo (ISO) y días que le quedan. */
   proPagadoHasta: string | null;
   diasProPagado: number;
+  /** Bookmy Platino activo hoy: todo Pro y además Contabilidad. */
+  platino: boolean;
+  /** Fin de Platino, en ISO. null si no tiene fecha de fin o no lo tiene. */
+  platinoHasta: string | null;
 }
 
 type EmpresaPlan = Pick<Empresa, 'plan' | 'trialEndsAt' | 'trialUsed'> &
-  Partial<Pick<Empresa, 'proGratisHasta' | 'mesesProCredito' | 'proPagadoHasta'>>;
+  Partial<
+    Pick<
+      Empresa,
+      'proGratisHasta' | 'mesesProCredito' | 'proPagadoHasta' | 'platino' | 'platinoHasta'
+    >
+  >;
 
 /** Campos que hace falta leer para calcular el plan. */
 const SELECT_PLAN = {
@@ -61,6 +70,8 @@ const SELECT_PLAN = {
   proGratisHasta: true,
   mesesProCredito: true,
   proPagadoHasta: true,
+  platino: true,
+  platinoHasta: true,
 } as const;
 
 /**
@@ -89,11 +100,18 @@ export class PlanService {
     /* Membresía pagada online (Stripe Checkout) */
     const pagado = empresa.proPagadoHasta ? new Date(empresa.proPagadoHasta) : null;
     const conProPagado = !!pagado && pagado.getTime() > ahora.getTime();
+    /* Platino: lo enciende el superadmin, con fecha de fin o sin ella. Como
+       la prueba, caduca solo al comparar con hoy. */
+    const finPlatino = empresa.platinoHasta ? new Date(empresa.platinoHasta) : null;
+    const conPlatino =
+      !!empresa.platino && (!finPlatino || finPlatino.getTime() > ahora.getTime());
 
     return {
       plan: empresa.plan,
+      /* Platino incluye Pro: quien lo tiene no pierde ningún módulo Pro
+         aunque su plan contratado siga diciendo FREE. */
       planEfectivo:
-        empresa.plan === PlanEmpresa.PRO || enPrueba || conProGratis || conProPagado
+        empresa.plan === PlanEmpresa.PRO || enPrueba || conProGratis || conProPagado || conPlatino
           ? PlanEmpresa.PRO
           : PlanEmpresa.FREE,
       trialEndsAt: fin ? fin.toISOString() : null,
@@ -107,6 +125,8 @@ export class PlanService {
       mesesProCredito: empresa.mesesProCredito ?? 0,
       proPagadoHasta: pagado ? pagado.toISOString() : null,
       diasProPagado: conProPagado ? Math.ceil((pagado!.getTime() - ahora.getTime()) / 86_400_000) : 0,
+      platino: conPlatino,
+      platinoHasta: conPlatino && finPlatino ? finPlatino.toISOString() : null,
     };
   }
 
@@ -221,6 +241,55 @@ export class PlanService {
         PRO_SE_OFRECE
           ? `${que} forma parte de Bookmy CRM Pro. Pruébalo gratis desde tu panel.`
           : `${que} forma parte de Bookmy CRM Pro, que todavía no está disponible.`,
+      );
+    }
+  }
+
+  /**
+   * Enciende o apaga Bookmy Platino (lo hace el superadmin cuando el
+   * negocio lo contrata o lo deja). `hasta` es opcional: sin fecha, vale
+   * hasta que se apague a mano.
+   */
+  async cambiarPlatino(empresaId: number, activo: boolean, hasta?: string | null) {
+    let fin: Date | null = null;
+    if (activo && hasta) {
+      fin = new Date(hasta);
+      if (Number.isNaN(fin.getTime())) {
+        throw new BadRequestException('La fecha de fin de Platino no es válida.');
+      }
+      if (fin.getTime() <= Date.now()) {
+        throw new BadRequestException('La fecha de fin de Platino tiene que ser futura.');
+      }
+    }
+
+    const empresa = await this.prisma.empresa.findUnique({
+      where: { id: empresaId },
+      select: { id: true },
+    });
+    if (!empresa) throw new NotFoundException('La empresa no existe.');
+
+    const actualizada = await this.prisma.empresa.update({
+      where: { id: empresaId },
+      data: { platino: activo, platinoHasta: fin },
+      select: SELECT_PLAN,
+    });
+    return this.estado(actualizada);
+  }
+
+  /**
+   * Corta el paso a lo que solo entra en Bookmy Platino (Contabilidad).
+   * Igual que exigirPro: el panel ya lo bloquea, pero el API no puede
+   * fiarse del panel.
+   */
+  async exigirPlatino(user: AuthenticatedUser | undefined, que: string) {
+    if (!user || user.role === Role.SUPER_ADMIN) return;
+    if (!user.empresaId) {
+      throw new ForbiddenException(`${que} forma parte de Bookmy Platino.`);
+    }
+    const estado = await this.estadoDe(user.empresaId);
+    if (!estado.platino) {
+      throw new ForbiddenException(
+        `${que} forma parte de Bookmy Platino. Escríbenos para activarlo.`,
       );
     }
   }

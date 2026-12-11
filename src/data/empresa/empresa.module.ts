@@ -12,6 +12,7 @@ import { EmpresaPlanPagoCron } from './empresa-plan-pago.cron';
 import { EmpresaPlanPagoService } from './empresa-plan-pago.service';
 import { EmpresaService } from './empresa.service';
 import { KycService } from './kyc.service';
+import { PlanPlatinoGuard } from './plan-platino.guard';
 import { PlanProGuard } from './plan-pro.guard';
 import { PlanService } from './plan.service';
 import { RegistroNegocioService } from './registro-negocio.service';
@@ -30,12 +31,13 @@ import { RegistroNegocioService } from './registro-negocio.service';
     PlanService,
     RegistroNegocioService,
     PlanProGuard,
+    PlanPlatinoGuard,
     EmpresaPlanPagoService,
     EmpresaPlanPagoCron,
     EmpresaCuentaPagoService,
     UsoProService,
     UsoProCron,
   ],
-  exports: [PlanService, PlanProGuard],
+  exports: [PlanService, PlanProGuard, PlanPlatinoGuard],
 })
 export class EmpresaModule {}

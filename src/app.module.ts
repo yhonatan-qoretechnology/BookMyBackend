@@ -10,6 +10,7 @@ import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
 import { ChatModule } from './chat/chat.module';
+import { ContabilidadModule } from './contabilidad/contabilidad.module';
 import { AppointmentModule } from './data/appointment/appointment.module';
 import { CategoryModule } from './data/category/category.module';
 import { DataModule } from './data/data.module';
@@ -94,6 +95,13 @@ import { ChatMessageModule } from './data/chatMessage/chatMessage.module';
         SFTP_USER: Joi.string().optional(),
         SFTP_PASSWORD: Joi.string().optional(),
         SFTP_REMOTE_ROOT_PATH: Joi.string().optional(),
+        /* Carpeta del SFTP para lo que NO se publica (documentos de
+           Contabilidad). Tiene que estar fuera de la raiz web. Con SFTP
+           activo y sin ella, el centro documental responde 503. */
+        SFTP_PRIVATE_ROOT_PATH: Joi.string().allow('').optional(),
+        /* Lo mismo en local (STORAGE_MODE=local o sin SFTP). Por defecto
+           ./privado; nunca dentro de ./uploads, que se sirve como estatico. */
+        PRIVATE_STORAGE_DIR: Joi.string().allow('').optional(),
         UPLOADS_PUBLIC_BASE_URL: Joi.string().optional(),
         /* Base publica ANTERIOR de los ficheros subidos. Solo sirve para poder
            BORRARLOS: ver SftpStorageService.deleteByPublicUrl. Si no esta
@@ -199,6 +207,8 @@ import { ChatMessageModule } from './data/chatMessage/chatMessage.module';
     ProspectoModule,
     WiseModule,
     NotificationModule,
+    /* Bookmy Platino: ver src/contabilidad */
+    ContabilidadModule,
   ],
   providers: [
     /* Guard global: las rutas nacen CERRADAS y se abren una a una con

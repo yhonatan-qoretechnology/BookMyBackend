@@ -248,4 +248,77 @@ export class SftpStorageService {
       }
     }
   }
+
+  /* ── Almacén privado ──────────────────────────────────────
+     Todo lo de arriba publica en el espacio web: cualquiera con la URL lo
+     abre. Los papeles de contabilidad no pueden vivir ahí, así que van a
+     otra carpeta del mismo servidor, FUERA de la raíz web
+     (SFTP_PRIVATE_ROOT_PATH), y solo salen por el API con sesión. Lo usa
+     AlmacenPrivadoService; nadie más debería llamar a esto. */
+
+  /** Carpeta privada del SFTP, o '' si no está configurada. */
+  getPrivateRootPath() {
+    return (this.configService.get<string>('SFTP_PRIVATE_ROOT_PATH') ?? '')
+      .trim()
+      .replace(/\/+$/g, '');
+  }
+
+  private getPrivatePath(relativePath: string) {
+    const root = this.getPrivateRootPath();
+    if (!root) {
+      throw new Error('SFTP_PRIVATE_ROOT_PATH no configurado');
+    }
+    return this.joinPosix(root, this.sanitizeRelativePath(relativePath));
+  }
+
+  /** Sube un archivo local a la carpeta privada. No devuelve URL: no la hay. */
+  async uploadPrivateFile(localPath: string, relativePath: string) {
+    const remoteFullPath = this.getPrivatePath(relativePath);
+    const client = await this.createClient();
+    try {
+      await client.connect(this.getSftpConfig());
+      await client.mkdir(path.posix.dirname(remoteFullPath), true);
+      await client.put(localPath, remoteFullPath);
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /** Lee un archivo de la carpeta privada. null si ya no está. */
+  async downloadPrivateFile(relativePath: string): Promise<Buffer | null> {
+    const remoteFullPath = this.getPrivatePath(relativePath);
+    const client = await this.createClient();
+    try {
+      await client.connect(this.getSftpConfig());
+      if (!(await client.exists(remoteFullPath))) return null;
+      return (await client.get(remoteFullPath)) as Buffer;
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async deletePrivateFile(relativePath: string) {
+    const remoteFullPath = this.getPrivatePath(relativePath);
+    const client = await this.createClient();
+    try {
+      await client.connect(this.getSftpConfig());
+      if (await client.exists(remoteFullPath)) {
+        await client.delete(remoteFullPath);
+      }
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // ignore
+      }
+    }
+  }
 }

@@ -35,6 +35,7 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import { CreateEmpresaWithFileDto } from '../empresa/dto/create-empresa-with-file.dto';
 import { CreateEmpresaDto } from './dto/create-empresa.dto';
+import { CambiarPlatinoDto } from './dto/cambiar-platino.dto';
 import { CrearEmpresaPlanPagoDto, MarcarPagoProDto } from './dto/crear-empresa-plan-pago.dto';
 import { GuardarCuentaPagoDto } from './dto/guardar-cuenta-pago.dto';
 import { EnviarKycDto } from './dto/enviar-kyc.dto';
@@ -115,6 +116,21 @@ export class EmpresaController {
     @Body('plan') plan: PlanEmpresa,
   ) {
     return this.planService.cambiarPlan(id, plan);
+  }
+
+  @Patch(':id/platino')
+  @UseGuards(RolesGuard)
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOperation({
+    summary: 'Activar o quitar Bookmy Platino a una empresa (solo SUPER_ADMIN)',
+    description:
+      'Platino incluye todo Pro y el módulo de Contabilidad. `hasta` (ISO) es opcional: sin fecha vale hasta que se apague.',
+  })
+  async cambiarPlatino(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CambiarPlatinoDto,
+  ) {
+    return this.planService.cambiarPlatino(id, dto.activo, dto.hasta);
   }
 
   /* ── Verificación de identidad del negocio (KYC) ──────────

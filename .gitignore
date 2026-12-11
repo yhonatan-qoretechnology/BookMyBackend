@@ -51,3 +51,5 @@ dist/
 uploads/
 .env
 .envBackup
+# Almacen privado en local (documentos de Contabilidad)
+/privado

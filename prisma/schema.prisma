@@ -51,6 +51,7 @@ model Users {
   referidosClienteHechos                            ReferidoCliente[]       @relation("ReferidoClienteReferidor")
   referidoClientePor                                ReferidoCliente[]       @relation("ReferidoClienteInvitado")
   cuponesCliente                                    CuponCliente[]
+  documentosContables                               DocumentoContable[]
 
   @@index([email])
   @@map("users")
@@ -338,6 +339,16 @@ model Empresa {
   cicloPro        String?   @map("ciclo_pro") @db.VarChar(10)
   /// Sedes compradas por encima de las incluidas en Pro.
   sedesExtra      Int       @default(0) @map("sedes_extra")
+  /**
+   * ── Bookmy Platino ──────────────────────────────────────
+   * Nivel por encima de Pro: incluye todo Pro y el módulo de Contabilidad.
+   * NO es un valor más de PlanEmpresa a propósito: medio sistema compara
+   * `plan === PRO`, y un tercer valor habría dejado a un negocio Platino
+   * sin sus módulos Pro. Lo activa el SUPER_ADMIN (ver PlanService).
+   */
+  platino         Boolean   @default(false) @map("platino")
+  /// Hasta cuándo vale Platino. null = sin fecha de fin.
+  platinoHasta    DateTime? @map("platino_hasta")
   /// Para no repetir el correo de "tu prueba acaba pronto" cada día que
   /// pasa el cron de EmpresaPlanPagoCron. Se resetea en activarPrueba().
   trialAvisoEnviado Boolean @default(false) @map("trial_aviso_enviado")
@@ -402,6 +413,7 @@ model Empresa {
   referidosCliente         ReferidoCliente[]
   cuponesCliente           CuponCliente[]
   avisosUsoPro      AvisoUsoPro[]
+  documentosContables DocumentoContable[]
 
   @@map("empresas")
 }
@@ -2048,4 +2060,65 @@ model Prospecto {
   @@unique([empresaId, telefono])
   @@index([empresaId, estado, orden])
   @@map("prospectos")
+}
+
+// ── Contabilidad (Bookmy Platino) ─────────────────────────────
+// Módulo de contabilidad del plan Platino. Ver src/contabilidad.
+
+/// Qué es el documento. Sirve para filtrar y para que las demás secciones
+/// de Contabilidad (portales, asistente) sepan qué pueden enseñar.
+enum TipoDocumentoContable {
+  CONTRATO
+  FACTURA_VENTA
+  FACTURA_COMPRA
+  COMPROBANTE
+  EXTRACTO
+  IMPUESTO
+  NOMINA
+  OTRO
+}
+
+/// Centro documental: contratos, facturas, comprobantes y demás papeles
+/// del negocio. El archivo NO va al espacio web público como las fotos:
+/// se guarda en el almacén privado y solo sale por un endpoint con sesión
+/// (ver AlmacenPrivadoService).
+model DocumentoContable {
+  id             Int                   @id @default(autoincrement())
+  empresaId      Int                   @map("empresa_id")
+  tipo           TipoDocumentoContable @default(OTRO)
+  titulo         String                @db.VarChar(160)
+  notas          String?               @db.VarChar(1000)
+  /// Cliente, proveedor o entidad a la que se refiere (opcional).
+  tercero        String?               @db.VarChar(160)
+  /// Número de factura, de contrato… el que lleve el papel.
+  numero         String?               @db.VarChar(60)
+  /// En la moneda del país del negocio.
+  importe        Float?
+  fechaDocumento DateTime?             @map("fecha_documento") @db.Date
+  /// Vencimiento (contratos, facturas por pagar). Con él se avisa.
+  venceEl        DateTime?             @map("vence_el") @db.Date
+  etiquetas      String[]              @default([])
+  /// Ruta relativa dentro del almacén privado. Nunca se devuelve al panel.
+  archivoRuta    String                @map("archivo_ruta") @db.VarChar(300)
+  /// Nombre con el que se subió: es el que se usa al descargar.
+  archivoNombre  String                @map("archivo_nombre") @db.VarChar(200)
+  mimeType       String                @map("mime_type") @db.VarChar(120)
+  /// Bytes.
+  tamano         Int
+  /// Huella del contenido: para no guardar dos veces el mismo archivo.
+  sha256         String                @db.Char(64)
+  subidoPorId    Int?                  @map("subido_por_id")
+  /// Papelera: con fecha, el documento está borrado pero se puede recuperar.
+  eliminadoEn    DateTime?             @map("eliminado_en")
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+
+  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  subidoPor Users?  @relation(fields: [subidoPorId], references: [id], onDelete: SetNull)
+
+  @@index([empresaId, eliminadoEn, createdAt])
+  @@index([empresaId, tipo])
+  @@index([empresaId, venceEl])
+  @@index([empresaId, sha256])
+  @@map("documentos_contables")
 }
