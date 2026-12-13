@@ -403,6 +403,8 @@ model Empresa {
   clientesEmpresa  ClienteEmpresa[]
   filtrosClientes  FiltroCliente[]
   campanasClientes CampanaCliente[]
+  plantillasMensaje PlantillaMensaje[]
+  conexionWhatsapp ConexionWhatsapp?
   codigoReferido    CodigoReferido?
   referidosHechos   Referido[]         @relation("ReferidosHechos")
   referidoPor       Referido?          @relation("ReferidoPor")
@@ -1837,6 +1839,49 @@ model CampanaCliente {
   @@index([empresaId])
   @@index([estado, programadaPara])
   @@map("campanas_clientes")
+}
+
+/// Plantilla de mensaje que guarda un negocio para reutilizarla en sus
+/// campañas: canal, asunto, texto con formato y hasta 2 imágenes.
+model PlantillaMensaje {
+  id          Int      @id @default(autoincrement())
+  empresaId   Int      @map("empresa_id")
+  nombre      String   @db.VarChar(120)
+  /// EMAIL | WHATSAPP
+  canal       String   @db.VarChar(10)
+  asunto      String?  @db.VarChar(200)
+  mensaje     String
+  /// Hasta 2 imágenes (data URL, máx. 100 KB cada una)
+  imagenes    Json?
+  creadoPorId Int?     @map("creado_por_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId])
+  @@map("plantillas_mensaje")
+}
+
+/// Número de WhatsApp propio de un negocio para sus campañas. Sin él, las
+/// campañas salen por el número de Bookmy (TWILIO_WHATSAPP_FROM).
+model ConexionWhatsapp {
+  id             Int      @id @default(autoincrement())
+  empresaId      Int      @unique @map("empresa_id")
+  /// TWILIO | META
+  proveedor      String   @db.VarChar(10)
+  /// Número que ven los clientes, con prefijo (+34600112233)
+  numero         String   @db.VarChar(20)
+  /// Credenciales del proveedor cifradas (AES-256-GCM); nunca salen al panel
+  credenciales   String
+  conectadaPorId Int?     @map("conectada_por_id")
+  verificadaEn   DateTime @map("verificada_en")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@map("conexiones_whatsapp")
 }
 
 // ── Referidos 2.0 ─────────────────────────────────────────────

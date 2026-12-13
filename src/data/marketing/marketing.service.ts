@@ -12,8 +12,26 @@ import { Twilio } from 'twilio';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import { MailService } from '../email/mail.service';
-import { CriteriosFiltroDto, GuardarCampanaDto, GuardarFiltroDto } from './dto/marketing.dto';
+import {
+  ConectarWhatsappDto,
+  CriteriosFiltroDto,
+  GuardarCampanaDto,
+  GuardarFiltroDto,
+  GuardarPlantillaDto,
+} from './dto/marketing.dto';
 import { mensajeAHtmlCorreo, mensajeAWhatsapp, mensajePlano } from './formato-mensaje';
+import {
+  cifrar,
+  type CredencialesMeta,
+  type CredencialesTwilio,
+  descifrar,
+  type EmisorWhatsapp,
+  emisorMeta,
+  emisorTwilio,
+  numeroE164,
+  verificarMeta,
+  verificarTwilio,
+} from './whatsapp-conexion';
 
 /** Un cliente que cumple el filtro, con lo necesario para escribirle. */
 export interface ClienteFiltrado {
@@ -310,8 +328,162 @@ export class MarketingService {
     return {
       ciudades,
       totalClientes: todos.length,
-      canales: { email: true, whatsapp: !!this.twilio },
+      canales: { email: true, whatsapp: !!(await this.emisorWhatsapp(alc.empresaId)) },
     };
+  }
+
+  /* ── Plantillas de mensaje ─────────────────────────────────── */
+
+  async listarPlantillas(user: AuthenticatedUser, empresaId?: number) {
+    const alc = await this.alcance(user, empresaId);
+    return this.prisma.plantillaMensaje.findMany({
+      where: { empresaId: alc.empresaId },
+      orderBy: { updatedAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  private async plantillaPropia(id: number, alc: Alcance) {
+    const p = await this.prisma.plantillaMensaje.findUnique({ where: { id } });
+    if (!p || p.empresaId !== alc.empresaId) throw new NotFoundException('La plantilla no existe.');
+    return p;
+  }
+
+  /** Lo común a crear y editar: el correo pide asunto; las imágenes, válidas. */
+  private datosPlantilla(dto: GuardarPlantillaDto) {
+    if (dto.canal === 'EMAIL' && !dto.asunto?.trim()) {
+      throw new BadRequestException('La plantilla de correo necesita un asunto.');
+    }
+    const imagenes = imagenesValidas(dto.imagenes);
+    return {
+      nombre: dto.nombre.trim(),
+      canal: dto.canal,
+      asunto: dto.canal === 'EMAIL' ? dto.asunto!.trim() : null,
+      mensaje: dto.mensaje,
+      imagenes: imagenes.length ? imagenes.map((x) => x.dataUrl) : Prisma.DbNull,
+    };
+  }
+
+  async crearPlantilla(user: AuthenticatedUser, dto: GuardarPlantillaDto) {
+    const alc = await this.alcance(user, dto.empresaId);
+    return this.prisma.plantillaMensaje.create({
+      data: { empresaId: alc.empresaId, ...this.datosPlantilla(dto), creadoPorId: user.userId },
+    });
+  }
+
+  async editarPlantilla(user: AuthenticatedUser, id: number, dto: GuardarPlantillaDto) {
+    const alc = await this.alcance(user, dto.empresaId);
+    await this.plantillaPropia(id, alc);
+    return this.prisma.plantillaMensaje.update({ where: { id }, data: this.datosPlantilla(dto) });
+  }
+
+  async borrarPlantilla(user: AuthenticatedUser, id: number, empresaId?: number) {
+    const alc = await this.alcance(user, empresaId);
+    await this.plantillaPropia(id, alc);
+    await this.prisma.plantillaMensaje.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  /* ── WhatsApp propio del negocio ───────────────────────────── */
+
+  private get secretoCredenciales(): string {
+    const s = this.config.get<string>('CREDENTIALS_KEY') || this.config.get<string>('JWT_SECRET_KEY');
+    if (!s) throw new Error('Falta CREDENTIALS_KEY (o JWT_SECRET_KEY) para cifrar las credenciales.');
+    return s;
+  }
+
+  /** Con qué se envían los WhatsApp de un negocio: su número o el de Bookmy. */
+  private async emisorWhatsapp(empresaId: number): Promise<EmisorWhatsapp | null> {
+    const con = await this.prisma.conexionWhatsapp.findUnique({ where: { empresaId } });
+    if (con) {
+      try {
+        return con.proveedor === 'META'
+          ? emisorMeta(descifrar<CredencialesMeta>(con.credenciales, this.secretoCredenciales))
+          : emisorTwilio(descifrar<CredencialesTwilio>(con.credenciales, this.secretoCredenciales), con.numero);
+      } catch (e) {
+        this.logger.error(`WhatsApp de la empresa ${empresaId} ilegible: ${(e as Error).message}`);
+        return null;
+      }
+    }
+    if (!this.twilio || !this.whatsappFrom) return null;
+    const twilio = this.twilio;
+    const from = this.whatsappFrom;
+    return {
+      async enviar(telefono, texto, mediaUrl) {
+        await twilio.messages.create({
+          from: `whatsapp:${from}`,
+          to: `whatsapp:${telefono}`,
+          body: texto,
+          ...(mediaUrl.length && { mediaUrl }),
+        });
+      },
+    };
+  }
+
+  /** Estado para el panel (sin credenciales). */
+  async estadoWhatsapp(user: AuthenticatedUser, empresaId?: number) {
+    const alc = await this.alcance(user, empresaId);
+    const con = await this.prisma.conexionWhatsapp.findUnique({
+      where: { empresaId: alc.empresaId },
+      select: { proveedor: true, numero: true, verificadaEn: true },
+    });
+    return {
+      conectado: !!con,
+      proveedor: con?.proveedor ?? null,
+      numero: con?.numero ?? null,
+      verificadaEn: con?.verificadaEn ?? null,
+      /* Sin número propio, ¿hay número de Bookmy de respaldo? */
+      respaldoBookmy: !!this.twilio,
+    };
+  }
+
+  async conectarWhatsapp(user: AuthenticatedUser, dto: ConectarWhatsappDto) {
+    const alc = await this.alcance(user, dto.empresaId);
+    let numero: string;
+    let credenciales: string;
+    if (dto.proveedor === 'TWILIO') {
+      const cred: CredencialesTwilio = {
+        accountSid: (dto.twilioAccountSid ?? '').trim(),
+        authToken: (dto.twilioAuthToken ?? '').trim(),
+      };
+      if (!/^AC[0-9a-fA-F]{32}$/.test(cred.accountSid)) {
+        throw new BadRequestException('El Account SID de Twilio empieza por AC y tiene 34 caracteres.');
+      }
+      if (!cred.authToken) throw new BadRequestException('Falta el Auth Token de Twilio.');
+      numero = numeroE164(dto.numero ?? '');
+      await verificarTwilio(cred, numero);
+      credenciales = cifrar(cred, this.secretoCredenciales);
+    } else {
+      const cred: CredencialesMeta = {
+        phoneNumberId: (dto.metaPhoneNumberId ?? '').trim(),
+        accessToken: (dto.metaAccessToken ?? '').trim(),
+      };
+      if (!/^\d{5,32}$/.test(cred.phoneNumberId)) {
+        throw new BadRequestException('El ID del número de teléfono de Meta son solo cifras.');
+      }
+      if (!cred.accessToken) throw new BadRequestException('Falta el token de acceso de Meta.');
+      numero = await verificarMeta(cred);
+      credenciales = cifrar(cred, this.secretoCredenciales);
+    }
+    const datos = {
+      proveedor: dto.proveedor,
+      numero,
+      credenciales,
+      conectadaPorId: user.userId,
+      verificadaEn: new Date(),
+    };
+    await this.prisma.conexionWhatsapp.upsert({
+      where: { empresaId: alc.empresaId },
+      create: { empresaId: alc.empresaId, ...datos },
+      update: datos,
+    });
+    return this.estadoWhatsapp(user, alc.empresaId);
+  }
+
+  async desconectarWhatsapp(user: AuthenticatedUser, empresaId?: number) {
+    const alc = await this.alcance(user, empresaId);
+    await this.prisma.conexionWhatsapp.deleteMany({ where: { empresaId: alc.empresaId } });
+    return this.estadoWhatsapp(user, alc.empresaId);
   }
 
   /* ── Campañas ──────────────────────────────────────────────── */
@@ -329,7 +501,7 @@ export class MarketingService {
   async crearCampana(user: AuthenticatedUser, dto: GuardarCampanaDto) {
     const alc = await this.alcance(user, dto.empresaId);
     await this.filtroPropio(dto.filtroId, alc);
-    if (dto.canal === 'WHATSAPP' && !this.twilio && !dto.borrador) {
+    if (dto.canal === 'WHATSAPP' && !dto.borrador && !(await this.emisorWhatsapp(alc.empresaId))) {
       throw new BadRequestException('WhatsApp no está configurado todavía. Envíala por correo o guárdala como borrador.');
     }
     if (dto.canal === 'EMAIL' && !dto.asunto?.trim()) {
@@ -374,7 +546,7 @@ export class MarketingService {
   async enviarAhora(user: AuthenticatedUser, id: number, empresaId?: number) {
     const alc = await this.alcance(user, empresaId);
     const c = await this.campanaPropia(id, alc);
-    if (c.canal === 'WHATSAPP' && !this.twilio) {
+    if (c.canal === 'WHATSAPP' && !(await this.emisorWhatsapp(c.empresaId))) {
       throw new BadRequestException('WhatsApp no está configurado todavía.');
     }
     const tomada = await this.prisma.campanaCliente.updateMany({
@@ -451,6 +623,8 @@ export class MarketingService {
     const enlace = `${(this.config.get<string>('APP_URL') || 'https://bookmy.es').replace(/\/$/, '')}`;
     let enviados = 0;
     let fallidos = 0;
+    /* El WhatsApp del negocio si lo conectó; si no, el de Bookmy */
+    const whatsapp = c.canal === 'WHATSAPP' ? await this.emisorWhatsapp(c.empresaId) : null;
 
     for (const d of destinos) {
       const texto = rellenar(c.mensaje, { nombre: primerNombre(d.nombre), negocio, enlace_reserva: enlace });
@@ -474,13 +648,8 @@ export class MarketingService {
               cid: `campana-${c.id}-${i}@bookmy`,
             })),
           });
-        } else if (this.twilio) {
-          await this.twilio.messages.create({
-            from: `whatsapp:${this.whatsappFrom}`,
-            to: `whatsapp:${d.telefono}`,
-            body: mensajeAWhatsapp(texto),
-            ...(mediaUrl.length && { mediaUrl }),
-          });
+        } else if (whatsapp) {
+          await whatsapp.enviar(d.telefono as string, mensajeAWhatsapp(texto), mediaUrl);
         } else {
           throw new Error('WhatsApp sin configurar');
         }

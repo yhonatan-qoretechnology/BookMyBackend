@@ -59,6 +59,9 @@ export const LOGIN_USER_SELECT = {
       idioma: true,
       gender: true,
       birthdate: true,
+      hijos: true,
+      hijosDetalle: true,
+      fechasEspeciales: true,
       country: {
         select: {
           id: true,
@@ -484,6 +487,18 @@ export class AuthService {
               idioma: dto.idioma,
               countryId: dto.countryId,
               birthdate: dto.birthdate ? new Date(dto.birthdate) : null,
+              /* Hijos y fechas especiales: para las campañas del negocio */
+              ...(dto.hijosDetalle && {
+                hijos: dto.hijosDetalle.length,
+                hijosDetalle: dto.hijosDetalle.map((h) => ({
+                  nombre: h.nombre.trim(),
+                  ...(h.fechaNacimiento && { fechaNacimiento: h.fechaNacimiento.slice(0, 10) }),
+                  ...(h.genero && { genero: h.genero }),
+                })),
+              }),
+              ...(dto.fechasEspeciales && {
+                fechasEspeciales: [...new Set(dto.fechasEspeciales)],
+              }),
             },
           },
         },
@@ -631,6 +646,8 @@ export class AuthService {
       gender,
       birthdate,
       countryId,
+      hijosDetalle,
+      fechasEspeciales,
       ...userFields
     } = dto;
 
@@ -648,7 +665,9 @@ export class AuthService {
       idioma !== undefined ||
       gender !== undefined ||
       birthdate !== undefined ||
-      countryId !== undefined
+      countryId !== undefined ||
+      hijosDetalle !== undefined ||
+      fechasEspeciales !== undefined
     ) {
       await this.prisma.userData.update({
         where: { userId },
@@ -662,6 +681,19 @@ export class AuthService {
             ? { birthdate: birthdate ? new Date(birthdate) : null }
             : {}),
           ...(countryId !== undefined ? { countryId } : {}),
+          ...(hijosDetalle !== undefined
+            ? {
+                hijos: hijosDetalle.length,
+                hijosDetalle: hijosDetalle.map((h) => ({
+                  nombre: h.nombre.trim(),
+                  ...(h.fechaNacimiento && { fechaNacimiento: h.fechaNacimiento.slice(0, 10) }),
+                  ...(h.genero && { genero: h.genero }),
+                })),
+              }
+            : {}),
+          ...(fechasEspeciales !== undefined
+            ? { fechasEspeciales: [...new Set(fechasEspeciales)] }
+            : {}),
         },
       });
     }

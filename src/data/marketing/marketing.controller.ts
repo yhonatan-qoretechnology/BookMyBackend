@@ -20,7 +20,7 @@ import { Roles } from '../../auth/common/decorators/roles.decorator';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import { ModuloPro, PlanProGuard } from '../empresa/plan-pro.guard';
-import { GuardarCampanaDto, GuardarFiltroDto, VistaPreviaFiltroDto } from './dto/marketing.dto';
+import { ConectarWhatsappDto, GuardarCampanaDto, GuardarFiltroDto, GuardarPlantillaDto, VistaPreviaFiltroDto } from './dto/marketing.dto';
 import { MarketingService } from './marketing.service';
 
 const empresaQ = (v?: string) => (v ? Number(v) || undefined : undefined);
@@ -82,6 +82,62 @@ export class MarketingController {
     @Query('empresaId') empresaId?: string,
   ) {
     return this.service.borrarFiltro(user, id, empresaQ(empresaId));
+  }
+
+  @Get('whatsapp')
+  @ApiQuery({ name: 'empresaId', required: false })
+  @ApiOperation({ summary: 'WhatsApp propio del negocio: si está conectado y con qué número' })
+  estadoWhatsapp(@AuthUser() user: AuthenticatedUser, @Query('empresaId') empresaId?: string) {
+    return this.service.estadoWhatsapp(user, empresaQ(empresaId));
+  }
+
+  @Post('whatsapp')
+  @Roles(Role.SUPER_ADMIN, Role.COMPANY_ADMIN)
+  @ApiOperation({ summary: 'Conectar el WhatsApp del negocio (Twilio o Meta); se verifica antes de guardar' })
+  conectarWhatsapp(@AuthUser() user: AuthenticatedUser, @Body() dto: ConectarWhatsappDto) {
+    return this.service.conectarWhatsapp(user, dto);
+  }
+
+  @Delete('whatsapp')
+  @Roles(Role.SUPER_ADMIN, Role.COMPANY_ADMIN)
+  @ApiQuery({ name: 'empresaId', required: false })
+  @ApiOperation({ summary: 'Desconectar el WhatsApp del negocio (vuelve al número de Bookmy)' })
+  desconectarWhatsapp(@AuthUser() user: AuthenticatedUser, @Query('empresaId') empresaId?: string) {
+    return this.service.desconectarWhatsapp(user, empresaQ(empresaId));
+  }
+
+  @Get('plantillas')
+  @ApiQuery({ name: 'empresaId', required: false })
+  @ApiOperation({ summary: 'Plantillas de mensaje del negocio' })
+  listarPlantillas(@AuthUser() user: AuthenticatedUser, @Query('empresaId') empresaId?: string) {
+    return this.service.listarPlantillas(user, empresaQ(empresaId));
+  }
+
+  @Post('plantillas')
+  @ApiOperation({ summary: 'Guardar una plantilla de mensaje (hasta 2 imágenes de 100 KB)' })
+  crearPlantilla(@AuthUser() user: AuthenticatedUser, @Body() dto: GuardarPlantillaDto) {
+    return this.service.crearPlantilla(user, dto);
+  }
+
+  @Patch('plantillas/:id')
+  @ApiOperation({ summary: 'Editar una plantilla de mensaje' })
+  editarPlantilla(
+    @AuthUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: GuardarPlantillaDto,
+  ) {
+    return this.service.editarPlantilla(user, id, dto);
+  }
+
+  @Delete('plantillas/:id')
+  @ApiQuery({ name: 'empresaId', required: false })
+  @ApiOperation({ summary: 'Borrar una plantilla de mensaje' })
+  borrarPlantilla(
+    @AuthUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('empresaId') empresaId?: string,
+  ) {
+    return this.service.borrarPlantilla(user, id, empresaQ(empresaId));
   }
 
   @Get('campanas')
