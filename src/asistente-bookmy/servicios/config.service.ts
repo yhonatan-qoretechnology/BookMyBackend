@@ -109,10 +109,34 @@ export class AsistenteConfigService {
     return {
       disponible: motivo === null,
       activo,
-      nombre: config.nombre,
-      saludo: config.saludo,
-      sugerencias: (config.sugerencias?.length ? config.sugerencias : SUGERENCIAS_POR_DEFECTO).slice(0, 4),
+      ...textosDe(config),
       motivo,
     };
   }
+
+  /**
+   * Lo que ve quien no es cliente ni superadmin (negocios, sedes,
+   * empleados): el asistente no es para ellos. No lee su preferencia.
+   */
+  async estadoSoloClientes(): Promise<EstadoAsistente> {
+    const config = await this.obtener();
+    return {
+      disponible: false,
+      activo: false,
+      ...textosDe(config),
+      motivo: 'solo_clientes',
+    };
+  }
+}
+
+/** Nombre, saludo y botones de arranque (máximo 4) que enseña la app. */
+function textosDe(config: AsistenteBookmyConfig) {
+  return {
+    nombre: config.nombre,
+    saludo: config.saludo,
+    sugerencias: (config.sugerencias?.length
+      ? config.sugerencias
+      : SUGERENCIAS_POR_DEFECTO
+    ).slice(0, 4),
+  };
 }

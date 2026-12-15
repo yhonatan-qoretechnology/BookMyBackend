@@ -24,11 +24,18 @@ import { ConfigAsistenteDto, PreferenciaAsistenteDto } from './dto/config-asiste
 import { AdminAsistenteService } from './servicios/admin.service';
 import { AsistenteConfigService } from './servicios/config.service';
 
+/** 403 de las rutas de la app para quien no es CLIENT ni SUPER_ADMIN. */
+const SOLO_CLIENTES_403 = 'El rol de la sesión no es cliente.';
+
 /**
- * Asistente Bookmy: chatbot de la app para cualquier usuario.
+ * Asistente Bookmy: chatbot de la app para los clientes.
  * Todas las rutas exigen sesión (guard global). Las de /admin, además,
- * SUPER_ADMIN. Quien no es CLIENT habla en MODO PRUEBA: el asistente
- * hace todo igual pero no crea ni cancela citas de verdad.
+ * SUPER_ADMIN. Por rol:
+ *  · CLIENT: lo usa de verdad.
+ *  · SUPER_ADMIN: habla en MODO PRUEBA; el asistente hace todo igual
+ *    pero no crea ni cancela citas de verdad.
+ *  · Cualquier otro rol: `estado` responde motivo `solo_clientes` y el
+ *    resto de rutas de la app responden 403.
  */
 @ApiTags('Asistente Bookmy')
 @ApiBearerAuth()
@@ -44,7 +51,7 @@ export class AsistenteBookmyController {
   @ApiOperation({
     summary: 'Si la app debe enseñar el asistente a este usuario',
     description:
-      '`disponible`: encendido para la plataforma y con proveedor de IA configurado. `activo`: el interruptor del propio usuario. La app lo enseña si los dos son true. Trae también nombre, saludo y botones de arranque.',
+      '`disponible`: encendido para la plataforma y con proveedor de IA configurado. `activo`: el interruptor del propio usuario. La app lo enseña si los dos son true. Trae también nombre, saludo y botones de arranque. Si el rol no es CLIENT ni SUPER_ADMIN, los dos son false y `motivo` es `solo_clientes`.',
   })
   estado(@AuthUser() u: AuthenticatedUser) {
     return this.asistente.estado(u);
@@ -52,12 +59,14 @@ export class AsistenteBookmyController {
 
   @Put('preferencia')
   @ApiOperation({ summary: 'Encender o apagar el asistente en la app de este usuario' })
+  @ApiResponse({ status: 403, description: SOLO_CLIENTES_403 })
   preferencia(@AuthUser() u: AuthenticatedUser, @Body() dto: PreferenciaAsistenteDto) {
     return this.asistente.guardarPreferencia(u, dto.activo);
   }
 
   @Get('conversacion')
   @ApiOperation({ summary: 'La conversación abierta (últimos 60 mensajes con sus tarjetas), para pintar el chat al abrirlo' })
+  @ApiResponse({ status: 403, description: SOLO_CLIENTES_403 })
   conversacion(@AuthUser() u: AuthenticatedUser) {
     return this.asistente.conversacionActual(u);
   }
@@ -65,6 +74,7 @@ export class AsistenteBookmyController {
   @Post('conversacion/nueva')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Empezar de cero (el botón ↻ del chat)' })
+  @ApiResponse({ status: 403, description: SOLO_CLIENTES_403 })
   nueva(@AuthUser() u: AuthenticatedUser) {
     return this.asistente.nuevaConversacion(u);
   }
@@ -78,7 +88,11 @@ export class AsistenteBookmyController {
     description:
       'El backend ejecuta las herramientas (buscar, huecos reales, extra, reservar, cancelar) con la sesión del usuario. Escribir es siempre en dos pasos: el asistente enseña una tarjeta `resumen` y la reserva solo se crea cuando el usuario la confirma (escribiendo "sí" o con `accion: { tipo: "confirmar", ref }`).',
   })
-  @ApiResponse({ status: 403, description: 'El asistente está apagado (para la plataforma o para este usuario).' })
+  @ApiResponse({
+    status: 403,
+    description:
+      'El asistente está apagado (para la plataforma o para este usuario) o el rol no es cliente.',
+  })
   @ApiResponse({ status: 429, description: 'Demasiados mensajes por minuto (trae retryAfterSeconds).' })
   chat(@AuthUser() u: AuthenticatedUser, @Body() dto: ChatAsistenteDto) {
     return this.asistente.chat(u, dto);

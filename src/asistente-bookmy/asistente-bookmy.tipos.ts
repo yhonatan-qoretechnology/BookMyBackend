@@ -272,5 +272,9 @@ export interface EstadoAsistente {
   nombre: string;
   saludo: string;
   sugerencias: string[];
-  motivo: 'apagado' | 'sin_proveedor' | null;
+  /**
+   * Por qué no está disponible. `solo_clientes`: el rol de la sesión no
+   * es CLIENT ni SUPER_ADMIN (negocios, sedes, empleados) y no puede usarlo.
+   */
+  motivo: 'apagado' | 'sin_proveedor' | 'solo_clientes' | null;
 }

@@ -1,14 +1,29 @@
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
    no los carga. Estas pruebas no usan ni el cron ni los eventos. */
-jest.mock('@nestjs/schedule', () => ({ Cron: () => () => undefined, CronExpression: {} }));
-jest.mock('@nestjs/event-emitter', () => ({ EventEmitter2: class {}, OnEvent: () => () => undefined }));
+jest.mock('@nestjs/schedule', () => ({
+  Cron: () => () => undefined,
+  CronExpression: {},
+}));
+jest.mock('@nestjs/event-emitter', () => ({
+  EventEmitter2: class {},
+  OnEvent: () => () => undefined,
+}));
 
 import { ForbiddenException } from '@nestjs/common';
 import { Role } from '@prisma/client';
-import { AsistenteBookmyService, ordenarTarjetas } from './asistente-bookmy.service';
-import { TEXTO_SIN_MODELO } from './asistente-bookmy.prompt';
+import {
+  AsistenteBookmyService,
+  ordenarTarjetas,
+  TEXTO_SOLO_CLIENTES,
+} from './asistente-bookmy.service';
+import {
+  TEXTO_SIN_MODELO,
+  TEXTO_TOPE_USUARIO,
+} from './asistente-bookmy.prompt';
 import { contextoVacio } from './logica/memoria';
 import { PerfilCliente, Tarjeta } from './asistente-bookmy.tipos';
+import { AuthenticatedUser } from '../auth/types/authenticated-user.interface';
+import { ChatAsistenteDto } from './dto/chat-asistente.dto';
 
 const CLIENTE = { userId: 7, email: 'lucia@ejemplo.es', role: Role.CLIENT };
 const SUPERADMIN = { userId: 1, email: 'admin@bookmy.es', role: Role.SUPER_ADMIN };
@@ -28,7 +43,15 @@ const perfil: PerfilCliente = {
   calculadoEn: new Date().toISOString(),
 };
 
-function montar(opciones: { contexto?: unknown; turnos?: number; configActiva?: boolean; mensajesHoy?: number } = {}) {
+function montar(
+  opciones: {
+    contexto?: unknown;
+    turnos?: number;
+    configActiva?: boolean;
+    preferencia?: boolean;
+    mensajesHoy?: number;
+  } = {},
+) {
   const creados: any[] = [];
   const prisma = {
     asistenteConversacion: {
@@ -60,7 +83,10 @@ function montar(opciones: { contexto?: unknown; turnos?: number; configActiva?: 
       topeDiario: 5000,
       modelo: null,
     }),
-    preferencia: jest.fn().mockResolvedValue(true),
+    preferencia: jest.fn().mockResolvedValue(opciones.preferencia ?? true),
+    guardarPreferencia: jest.fn().mockResolvedValue(undefined),
+    estadoPara: jest.fn().mockResolvedValue({ motivo: null }),
+    estadoSoloClientes: jest.fn().mockResolvedValue({ motivo: 'solo_clientes' }),
     proveedor: jest.fn().mockReturnValue({ nombre: 'anthropic', modelo: 'claude', claveConfigurada: true }),
     modeloElegido: jest.fn().mockReturnValue(undefined),
   };
@@ -76,7 +102,7 @@ function montar(opciones: { contexto?: unknown; turnos?: number; configActiva?: 
     anthropic as any,
     openai as any,
   );
-  return { servicio, prisma, config, herramientas, anthropic, creados };
+  return { servicio, prisma, config, herramientas, anthropic, openai, creados };
 }
 
 const tarjetaHuecos: Tarjeta = {
@@ -178,6 +204,111 @@ describe('AsistenteBookmyService.chat', () => {
     expect(r.mensaje.texto).toMatch(/Mañana sigo contigo/);
     expect(r.restantesHoy).toBe(0);
   });
+});
+
+describe('AsistenteBookmyService · quién puede usarlo', () => {
+  const NEGOCIOS = [Role.COMPANY_ADMIN, Role.BRANCH_ADMIN, Role.EMPLOYEE];
+  const hola: ChatAsistenteDto = { texto: 'Hola' };
+
+  it('el cliente: con el asistente apagado (plataforma o suyo) recibe 403', async () => {
+    const apagado = montar({ configActiva: false });
+    await expect(apagado.servicio.chat(CLIENTE, hola)).rejects.toThrow(
+      'El asistente no está disponible ahora mismo.',
+    );
+
+    const sinActivar = montar({ preferencia: false });
+    await expect(sinActivar.servicio.chat(CLIENTE, hola)).rejects.toThrow(
+      /Tienes el asistente apagado/,
+    );
+    expect(sinActivar.anthropic.chat).not.toHaveBeenCalled();
+
+    await apagado.servicio.estado(CLIENTE);
+    expect(apagado.config.estadoPara).toHaveBeenCalledWith(CLIENTE.userId);
+  });
+
+  it('el superadmin prueba aunque esté apagado para todos y para él', async () => {
+    const { servicio, config, anthropic } = montar({
+      configActiva: false,
+      preferencia: false,
+    });
+    anthropic.chat.mockResolvedValue({
+      content: 'Hola, ¿qué buscas?',
+      finishReason: 'stop',
+      model: 'claude',
+    });
+    const r = await servicio.chat(SUPERADMIN, hola);
+    expect(r.modoPrueba).toBe(true);
+    expect(r.mensaje.texto).toBe('Hola, ¿qué buscas?');
+    expect(config.preferencia).not.toHaveBeenCalled();
+  });
+
+  it('el superadmin también tiene el tope diario por usuario', async () => {
+    const { servicio, anthropic, prisma } = montar({ mensajesHoy: 81 });
+    const r = await servicio.chat(SUPERADMIN, hola);
+    expect(anthropic.chat).not.toHaveBeenCalled();
+    expect(r.mensaje.texto).toBe(TEXTO_TOPE_USUARIO);
+    expect(r.modoPrueba).toBe(true);
+    expect(r.restantesHoy).toBeNull();
+    /* Solo se cuentan sus mensajes: el tope global es del canal APP. */
+    expect(prisma.asistenteMensaje.count).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(NEGOCIOS)(
+    '%s: estado dice solo_clientes sin leer su preferencia',
+    async (role) => {
+      const { servicio, config } = montar();
+      const sesion: AuthenticatedUser = {
+        userId: 9,
+        email: 'x@negocio.es',
+        role,
+      };
+      const r = await servicio.estado(sesion);
+      expect(r.motivo).toBe('solo_clientes');
+      expect(config.estadoSoloClientes).toHaveBeenCalled();
+      expect(config.estadoPara).not.toHaveBeenCalled();
+      expect(config.preferencia).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(NEGOCIOS)(
+    '%s: 403 en preferencia, conversación, nueva y chat, sin tocar nada',
+    async (role) => {
+      const { servicio, prisma, config, anthropic, openai } = montar({
+        contexto: contextoVacio(),
+      });
+      const sesion: AuthenticatedUser = {
+        userId: 9,
+        email: 'x@negocio.es',
+        role,
+      };
+
+      const intentos: Array<() => Promise<unknown>> = [
+        () => servicio.guardarPreferencia(sesion, true),
+        () => servicio.conversacionActual(sesion),
+        () => servicio.nuevaConversacion(sesion),
+        () =>
+          servicio.chat(sesion, { texto: 'Hola', conversacionId: 'conv-1' }),
+      ];
+      for (const intento of intentos) {
+        const error = await intento().catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ForbiddenException);
+        expect((error as ForbiddenException).message).toBe(TEXTO_SOLO_CLIENTES);
+      }
+
+      expect(config.obtener).not.toHaveBeenCalled();
+      expect(config.guardarPreferencia).not.toHaveBeenCalled();
+      for (const tabla of [
+        prisma.asistenteConversacion,
+        prisma.asistenteMensaje,
+      ]) {
+        for (const fn of Object.values(tabla))
+          expect(fn).not.toHaveBeenCalled();
+      }
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(anthropic.chat).not.toHaveBeenCalled();
+      expect(openai.chat).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('ordenarTarjetas', () => {

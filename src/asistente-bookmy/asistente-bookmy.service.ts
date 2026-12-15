@@ -52,6 +52,24 @@ const inicioDelDiaUtc = () => {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 };
 
+/** El 403 de quien no es cliente ni superadmin. */
+export const TEXTO_SOLO_CLIENTES =
+  'El Asistente Bookmy es solo para los clientes de la app.';
+
+/**
+ * Quién usa el asistente:
+ *  · CLIENT: de verdad (reserva y cancela citas).
+ *  · SUPER_ADMIN: en MODO PRUEBA (todo simulado, canal PRUEBA), para
+ *    probarlo desde el panel aunque esté apagado.
+ *  · Cualquier otro rol (negocios, sedes, empleados): nadie. Así nadie
+ *    gasta IA fuera de los topes.
+ */
+export function accesoAsistente(role: Role): 'cliente' | 'prueba' | null {
+  if (role === Role.CLIENT) return 'cliente';
+  if (role === Role.SUPER_ADMIN) return 'prueba';
+  return null;
+}
+
 /** Lo que tocó el usuario en una tarjeta, escrito para el modelo. */
 function pistaDeAccion(dto: ChatAsistenteDto): string | null {
   const a = dto.accion;
@@ -114,9 +132,14 @@ export class AsistenteBookmyService {
     private readonly openai: OpenAiProvider,
   ) {}
 
-  /** Quien no es cliente (el superadmin desde el panel) prueba sin reservar de verdad. */
-  private modoPrueba(sesion: AuthenticatedUser) {
-    return sesion.role !== Role.CLIENT;
+  /**
+   * true si habla en modo prueba (el superadmin). Para los roles sin
+   * acceso lanza el 403 antes de leer ni escribir nada.
+   */
+  private modoPrueba(sesion: AuthenticatedUser): boolean {
+    const acceso = accesoAsistente(sesion.role);
+    if (!acceso) throw new ForbiddenException(TEXTO_SOLO_CLIENTES);
+    return acceso === 'prueba';
   }
 
   private proveedor(): LlmProvider {
@@ -124,10 +147,12 @@ export class AsistenteBookmyService {
   }
 
   estado(sesion: AuthenticatedUser): Promise<EstadoAsistente> {
+    if (!accesoAsistente(sesion.role)) return this.config.estadoSoloClientes();
     return this.config.estadoPara(sesion.userId);
   }
 
   async guardarPreferencia(sesion: AuthenticatedUser, activo: boolean): Promise<EstadoAsistente> {
+    this.modoPrueba(sesion); // 403 si su rol no puede usar el asistente
     await this.config.guardarPreferencia(sesion.userId, activo);
     return this.config.estadoPara(sesion.userId);
   }
@@ -144,7 +169,8 @@ export class AsistenteBookmyService {
 
   /** La conversación abierta del usuario, para pintar el chat al abrirlo. */
   async conversacionActual(sesion: AuthenticatedUser) {
-    const canal = this.modoPrueba(sesion) ? 'PRUEBA' : 'APP';
+    const modoPrueba = this.modoPrueba(sesion);
+    const canal = modoPrueba ? 'PRUEBA' : 'APP';
     const conv = await this.prisma.asistenteConversacion.findFirst({
       where: { userId: sesion.userId, canal, abierta: true },
       orderBy: { updatedAt: 'desc' },
@@ -160,7 +186,7 @@ export class AsistenteBookmyService {
     return {
       conversacionId: conv?.id ?? null,
       mensajes: conv ? conv.mensajes.reverse().map((m) => this.visible(m)) : [],
-      modoPrueba: this.modoPrueba(sesion),
+      modoPrueba,
     };
   }
 
@@ -194,10 +220,12 @@ export class AsistenteBookmyService {
   }
 
   async chat(sesion: AuthenticatedUser, dto: ChatAsistenteDto): Promise<RespuestaChat> {
-    const config = await this.config.obtener();
     const modoPrueba = this.modoPrueba(sesion);
+    const config = await this.config.obtener();
     const canal = modoPrueba ? 'PRUEBA' : 'APP';
 
+    /* El superadmin prueba aunque esté apagado (para la plataforma o
+       para él): así el panel puede probarlo antes de encenderlo. */
     if (!modoPrueba) {
       if (!config.activo) throw new ForbiddenException('El asistente no está disponible ahora mismo.');
       if (!(await this.config.preferencia(sesion.userId))) {
@@ -216,7 +244,8 @@ export class AsistenteBookmyService {
       select: { id: true },
     });
 
-    /* Topes: del usuario y de toda la plataforma (sin contar las pruebas). */
+    /* Topes del día (UTC). El del usuario vale también para el superadmin
+       en modo prueba; el de toda la plataforma solo cuenta el canal APP. */
     const hoy = inicioDelDiaUtc();
     const [delUsuarioHoy, globalHoy] = await Promise.all([
       this.prisma.asistenteMensaje.count({
@@ -227,8 +256,9 @@ export class AsistenteBookmyService {
         : this.prisma.asistenteMensaje.count({ where: { rol: 'user', createdAt: { gte: hoy }, conversacion: { is: { canal: 'APP' } } } }),
     ]);
     const restantesHoy = Math.max(0, config.topeUsuarioDia - delUsuarioHoy);
-    if (!modoPrueba && (delUsuarioHoy > config.topeUsuarioDia || globalHoy > config.topeDiario)) {
-      const aviso = delUsuarioHoy > config.topeUsuarioDia ? TEXTO_TOPE_USUARIO : TEXTO_TOPE_GLOBAL;
+    const sobreTopeUsuario = delUsuarioHoy > config.topeUsuarioDia;
+    if (sobreTopeUsuario || globalHoy > config.topeDiario) {
+      const aviso = sobreTopeUsuario ? TEXTO_TOPE_USUARIO : TEXTO_TOPE_GLOBAL;
       return this.responder({ convId: conv.id, turno, ctx, texto: aviso, tarjetas: [], restantesHoy, modoPrueba, error: false });
     }
 
