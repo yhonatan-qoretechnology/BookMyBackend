@@ -1,5 +1,10 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
-import { Prisma, Role } from '@prisma/client';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+import { AsistenteBookmyConfig, Prisma, Role } from '@prisma/client';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssistantMessageDto } from '../assistant/dto/assistant-chat.dto';
@@ -51,6 +56,16 @@ const inicioDelDiaUtc = () => {
   const d = new Date();
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 };
+
+/**
+ * Cuánto retiene un turno la conversación si el proceso muere a mitad.
+ * Un turno normal acaba mucho antes (peor caso, unos 90 s).
+ */
+const CERROJO_TURNO_MS = 2 * 60_000;
+
+/** El 409 de un mensaje que llega mientras se responde el anterior. */
+export const TEXTO_TURNO_OCUPADO =
+  'Todavía estoy con tu mensaje anterior. Espera un momento y vuelve a intentarlo.';
 
 /** El 403 de quien no es cliente ni superadmin. */
 export const TEXTO_SOLO_CLIENTES =
@@ -235,7 +250,110 @@ export class AsistenteBookmyService {
 
     const conv = await this.conversacionPara(sesion, canal, dto.conversacionId);
     const ctx: ContextoConversacion = leerContexto(conv.contexto);
-    const turno = conv.turnos + 1;
+    const turno = await this.tomarTurno(conv.id, conv.turnos, ctx);
+    try {
+      return await this.responderTurno({
+        sesion,
+        dto,
+        config,
+        conv,
+        ctx,
+        turno,
+        modoPrueba,
+      });
+    } catch (e) {
+      await this.soltarTurno(conv.id, turno, ctx);
+      throw e;
+    }
+  }
+
+  /**
+   * Un turno a la vez por conversación. Se reclama con un cerrojo
+   * optimista sobre `turnos` (solo gana quien leyó el valor actual) y
+   * deja en el contexto una marca con caducidad: mientras dure, otro
+   * mensaje de la misma conversación recibe 409. Si el proceso muere a
+   * mitad de turno, la marca caduca sola y la conversación no se queda
+   * bloqueada.
+   */
+  private async tomarTurno(
+    convId: string,
+    turnos: number,
+    ctx: ContextoConversacion,
+  ): Promise<number> {
+    const marca = ctx.enCurso;
+    if (
+      marca &&
+      marca.turno === turnos &&
+      Date.parse(marca.hasta) > Date.now()
+    ) {
+      throw new ConflictException(TEXTO_TURNO_OCUPADO);
+    }
+    const turno = turnos + 1;
+    ctx.enCurso = {
+      turno,
+      hasta: new Date(Date.now() + CERROJO_TURNO_MS).toISOString(),
+    };
+    const { count } = await this.prisma.asistenteConversacion.updateMany({
+      where: { id: convId, turnos },
+      data: {
+        turnos: turno,
+        contexto: ctx as unknown as Prisma.InputJsonValue,
+      },
+    });
+    if (count === 0) throw new ConflictException(TEXTO_TURNO_OCUPADO);
+    return turno;
+  }
+
+  /** Guarda la memoria a mitad de turno sin soltarlo. Falla si el turno ya no es suyo. */
+  private async guardarContexto(
+    convId: string,
+    turno: number,
+    ctx: ContextoConversacion,
+  ): Promise<void> {
+    const { count } = await this.prisma.asistenteConversacion.updateMany({
+      where: { id: convId, turnos: turno },
+      data: { contexto: ctx as unknown as Prisma.InputJsonValue },
+    });
+    if (count === 0) {
+      throw new Error(
+        `El turno ${turno} de la conversación ${convId} ya no está activo.`,
+      );
+    }
+  }
+
+  /**
+   * Si el turno falla a mitad, lo suelta para que el siguiente mensaje no
+   * espere. Si ni eso se puede guardar, la marca caduca sola.
+   */
+  private async soltarTurno(
+    convId: string,
+    turno: number,
+    ctx: ContextoConversacion,
+  ): Promise<void> {
+    ctx.enCurso = null;
+    try {
+      await this.prisma.asistenteConversacion.updateMany({
+        where: { id: convId, turnos: turno },
+        data: { contexto: ctx as unknown as Prisma.InputJsonValue },
+      });
+    } catch (e) {
+      this.logger.error(
+        `Asistente Bookmy: no se pudo soltar el turno ${turno} (conversación ${convId}): ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+
+  /** El turno ya es suyo: guarda el mensaje, mira los topes y habla con el modelo. */
+  private async responderTurno(t: {
+    sesion: AuthenticatedUser;
+    dto: ChatAsistenteDto;
+    config: AsistenteBookmyConfig;
+    conv: { id: string };
+    ctx: ContextoConversacion;
+    turno: number;
+    modoPrueba: boolean;
+  }): Promise<RespuestaChat> {
+    const { sesion, dto, config, conv, ctx, turno, modoPrueba } = t;
     const texto = dto.texto.trim();
 
     /* El mensaje del usuario se guarda siempre, conteste o no el modelo. */
@@ -313,6 +431,7 @@ export class AsistenteBookmyService {
       idioma: perfil.idioma,
       zona: perfil.zona,
       confirmadaConBoton: null,
+      guardarContexto: () => this.guardarContexto(conv.id, turno, ctx),
     };
 
     const tarjetas: Tarjeta[] = [];
@@ -438,7 +557,10 @@ export class AsistenteBookmyService {
     tokens?: { entrada: number; salida: number };
     citasCreadas?: number;
   }): Promise<RespuestaChat> {
-    const [mensaje] = await this.prisma.$transaction([
+    /* Cierre del turno: el mensaje y la memoria, y se suelta el turno.
+       `turnos` ya se subió al reclamarlo: aquí no se toca. */
+    const memoria = { ...p.ctx, enCurso: null };
+    const [mensaje, cierre] = await this.prisma.$transaction([
       this.prisma.asistenteMensaje.create({
         data: {
           conversacionId: p.convId,
@@ -453,15 +575,19 @@ export class AsistenteBookmyService {
         },
         select: { id: true, rol: true, texto: true, tarjetas: true, createdAt: true },
       }),
-      this.prisma.asistenteConversacion.update({
-        where: { id: p.convId },
+      this.prisma.asistenteConversacion.updateMany({
+        where: { id: p.convId, turnos: p.turno },
         data: {
-          turnos: p.turno,
-          contexto: p.ctx as unknown as Prisma.InputJsonValue,
+          contexto: memoria as unknown as Prisma.InputJsonValue,
           ...(p.citasCreadas ? { reservas: { increment: p.citasCreadas } } : {}),
         },
       }),
     ]);
+    if (cierre.count === 0) {
+      this.logger.warn(
+        `Asistente Bookmy: el turno ${p.turno} de la conversación ${p.convId} acabó después de caducar; su memoria no se guarda.`,
+      );
+    }
 
     return {
       conversacionId: p.convId,

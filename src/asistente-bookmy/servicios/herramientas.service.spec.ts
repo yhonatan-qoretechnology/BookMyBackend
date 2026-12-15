@@ -1,10 +1,16 @@
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
    no los carga. Estas pruebas no usan ni el cron ni los eventos. */
-jest.mock('@nestjs/schedule', () => ({ Cron: () => () => undefined, CronExpression: {} }));
-jest.mock('@nestjs/event-emitter', () => ({ EventEmitter2: class {}, OnEvent: () => () => undefined }));
+jest.mock('@nestjs/schedule', () => ({
+  Cron: () => () => undefined,
+  CronExpression: {},
+}));
+jest.mock('@nestjs/event-emitter', () => ({
+  EventEmitter2: class {},
+  OnEvent: () => () => undefined,
+}));
 
 import { Role } from '@prisma/client';
-import { HuecoGuardado } from '../asistente-bookmy.tipos';
+import { HuecoGuardado, PropuestaGuardada } from '../asistente-bookmy.tipos';
 import { contextoVacio } from '../logica/memoria';
 import { HerramientasService, TurnoHerramientas } from './herramientas.service';
 
@@ -55,6 +61,7 @@ function montar() {
   const servicio = new HerramientasService({} as any, {} as any, {} as any, agenda as any, reservas as any);
   const ctx = contextoVacio();
   ctx.huecos = [hueco];
+  const guardarContexto = jest.fn<Promise<void>, []>().mockResolvedValue();
   const turno = (n: number, extra: Partial<TurnoHerramientas> = {}): TurnoHerramientas => ({
     ctx,
     sesion: { userId: 7, email: 'lucia@ejemplo.es', role: Role.CLIENT },
@@ -64,9 +71,10 @@ function montar() {
     idioma: 'es',
     zona: 'Europe/Madrid',
     confirmadaConBoton: null,
+    guardarContexto,
     ...extra,
   });
-  return { servicio, agenda, reservas, ctx, turno };
+  return { servicio, agenda, reservas, ctx, turno, guardarContexto };
 }
 
 describe('HerramientasService · reservar en dos pasos', () => {
@@ -157,6 +165,111 @@ describe('HerramientasService · reservar en dos pasos', () => {
     const r = await servicio.ejecutar('confirmar', { propuesta: 'p1' }, turno(2));
     expect(r.datos.error).toMatch(/ya tiene una cita/);
     expect(ctx.huecos).toEqual([]);
+  });
+});
+
+describe('HerramientasService · una propuesta se usa una sola vez', () => {
+  const propuesta = (): PropuestaGuardada => ({
+    ref: 'p1',
+    tipo: 'RESERVA',
+    turno: 1,
+    expiraEn: '2099-01-01T00:00:00.000Z',
+    tramos: hueco.tramos,
+    sedeId: 3,
+    hora: '16:30',
+    dia: '2099-11-27',
+  });
+  const hecha = {
+    creadas: [{ id: 5, tramo: hueco.tramos[0] }],
+    fallidas: [],
+    recordatorio: null,
+  };
+
+  it('guarda la propuesta gastada antes de reservar', async () => {
+    const { servicio, reservas, ctx, turno, guardarContexto } = montar();
+    ctx.propuesta = propuesta();
+    let guardadaAlReservar: PropuestaGuardada | null | undefined;
+    guardarContexto.mockImplementation(() => {
+      guardadaAlReservar = ctx.propuesta;
+      return Promise.resolve();
+    });
+    reservas.reservar.mockResolvedValue(hecha);
+
+    const r = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p1' },
+      turno(2),
+    );
+
+    expect(r.tarjetas[0].tipo).toBe('confirmada');
+    expect(guardarContexto).toHaveBeenCalledTimes(1);
+    expect(guardadaAlReservar).toBeNull();
+    expect(guardarContexto.mock.invocationCallOrder[0]).toBeLessThan(
+      reservas.reservar.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('si no se puede guardar, no reserva', async () => {
+    const { servicio, reservas, ctx, turno, guardarContexto } = montar();
+    ctx.propuesta = propuesta();
+    guardarContexto.mockRejectedValue(new Error('la conversación cambió'));
+
+    const r = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p1' },
+      turno(2),
+    );
+
+    expect(r.datos.error).toBeDefined();
+    expect(reservas.reservar).not.toHaveBeenCalled();
+  });
+
+  it('confirmar otra vez la misma referencia no reserva de nuevo', async () => {
+    const { servicio, reservas, ctx, turno } = montar();
+    ctx.propuesta = propuesta();
+    reservas.reservar.mockResolvedValue(hecha);
+    await servicio.ejecutar('confirmar', { propuesta: 'p1' }, turno(2));
+
+    const r = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p1' },
+      turno(3),
+    );
+
+    expect(r.datos.error).toMatch(/No hay ninguna propuesta pendiente/);
+    expect(reservas.reservar).toHaveBeenCalledTimes(1);
+  });
+
+  it('una cancelación también se gasta antes de cancelar', async () => {
+    const { servicio, reservas, ctx, turno, guardarContexto } = montar();
+    ctx.propuesta = {
+      ref: 'c1',
+      tipo: 'CANCELACION',
+      turno: 1,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      citaId: 44,
+      cita: {
+        servicio: 'Manicura',
+        sede: 'Estudio Aura',
+        fecha: 'jueves 27',
+        hora: '16:30',
+        profesional: 'Andrea',
+      },
+    };
+    reservas.cancelar.mockResolvedValue({ ok: true });
+
+    await servicio.ejecutar('confirmar', { propuesta: 'c1' }, turno(2));
+    const otra = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'c1' },
+      turno(3),
+    );
+
+    expect(guardarContexto.mock.invocationCallOrder[0]).toBeLessThan(
+      reservas.cancelar.mock.invocationCallOrder[0],
+    );
+    expect(reservas.cancelar).toHaveBeenCalledTimes(1);
+    expect(otra.datos.error).toBeDefined();
   });
 });
 

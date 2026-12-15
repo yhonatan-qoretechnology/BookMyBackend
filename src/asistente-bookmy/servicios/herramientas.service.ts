@@ -41,6 +41,8 @@ export interface TurnoHerramientas {
   zona: string;
   /** referencia de la propuesta que el usuario confirmó con el botón en este turno */
   confirmadaConBoton: string | null;
+  /** guarda ya la memoria del chat, sin esperar al final del turno */
+  guardarContexto: () => Promise<void>;
 }
 
 export interface ResultadoHerramienta {
@@ -603,10 +605,16 @@ export class HerramientasService {
       return error('Antes de confirmar, enséñale la propuesta y espera a que diga que sí en su siguiente mensaje.', `confirmar ${p.ref}: bloqueado (mismo turno)`);
     }
 
+    /* La propuesta se gasta y se guarda ANTES de ejecutarla: aunque el
+       turno se corte después, la misma referencia no vuelve a reservar
+       ni a cancelar. Si no se puede guardar, no se ejecuta. */
+    t.ctx.propuesta = null;
+    if (p.tipo === 'CANCELACION') t.ctx.citas = [];
+    else t.ctx.huecos = [];
+    await t.guardarContexto();
+
     if (p.tipo === 'CANCELACION') {
       const r = await this.reservas.cancelar({ citaId: p.citaId!, sesion: t.sesion, modoPrueba: t.modoPrueba });
-      t.ctx.propuesta = null;
-      t.ctx.citas = [];
       if (!r.ok) return error(r.motivo ?? 'No se pudo cancelar.', `cancelar ${p.citaId}: ${r.motivo}`);
       return {
         datos: { ok: true, cancelada: p.cita, prueba: t.modoPrueba },
@@ -628,8 +636,6 @@ export class HerramientasService {
       modoPrueba: t.modoPrueba,
       notas: p.notas,
     });
-    t.ctx.propuesta = null;
-    t.ctx.huecos = [];
 
     if (r.creadas.length === 0) {
       const motivo = r.fallidas[0]?.motivo ?? 'No se pudo reservar.';

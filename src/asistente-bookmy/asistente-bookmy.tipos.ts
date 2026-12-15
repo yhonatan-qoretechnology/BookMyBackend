@@ -244,6 +244,18 @@ export interface ContextoConversacion {
   ultimoServicio: { id: number; nombre: string } | null;
   /** ya se enseñó la etiqueta «Cliente habitual» en esta conversación */
   etiquetaClienteMostrada: boolean;
+  /**
+   * Turno que se está respondiendo ahora: mientras no caduque, otro
+   * mensaje de esta conversación recibe 409. Lo pone y lo quita el backend.
+   */
+  enCurso: TurnoEnCurso | null;
+}
+
+export interface TurnoEnCurso {
+  /** valor de `turnos` que reclamó ese turno */
+  turno: number;
+  /** ISO: a partir de aquí la marca no vale (el proceso murió a mitad) */
+  hasta: string;
 }
 
 /* ── Contrato HTTP ─────────────────────────────────────────── */

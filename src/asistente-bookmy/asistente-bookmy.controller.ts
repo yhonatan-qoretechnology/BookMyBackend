@@ -93,6 +93,11 @@ export class AsistenteBookmyController {
     description:
       'El asistente está apagado (para la plataforma o para este usuario) o el rol no es cliente.',
   })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Aún se está respondiendo otro mensaje de esta conversación. Volver a intentarlo a mano; la app nunca lo reenvía sola.',
+  })
   @ApiResponse({ status: 429, description: 'Demasiados mensajes por minuto (trae retryAfterSeconds).' })
   chat(@AuthUser() u: AuthenticatedUser, @Body() dto: ChatAsistenteDto) {
     return this.asistente.chat(u, dto);

@@ -7,7 +7,11 @@
    seguir — qué se ofreció (con sus referencias h1, o2, c1…), la
    propuesta pendiente y el perfil del cliente.
 ============================================================ */
-import { ContextoConversacion, PerfilCliente } from '../asistente-bookmy.tipos';
+import {
+  ContextoConversacion,
+  PerfilCliente,
+  TurnoEnCurso,
+} from '../asistente-bookmy.tipos';
 import { ahoraLegible, fechaRelativa } from './formato';
 import { diaEnZona, minutosEnZona } from './tiempo';
 
@@ -23,6 +27,7 @@ export function contextoVacio(): ContextoConversacion {
     ultimaSede: null,
     ultimoServicio: null,
     etiquetaClienteMostrada: false,
+    enCurso: null,
   };
 }
 
@@ -42,7 +47,16 @@ export function leerContexto(valor: unknown): ContextoConversacion {
     ultimaSede: v.ultimaSede ?? null,
     ultimoServicio: v.ultimoServicio ?? null,
     etiquetaClienteMostrada: !!v.etiquetaClienteMostrada,
+    enCurso: leerEnCurso(v.enCurso),
   };
+}
+
+function leerEnCurso(valor: unknown): TurnoEnCurso | null {
+  if (!valor || typeof valor !== 'object') return null;
+  const { turno, hasta } = valor as Partial<TurnoEnCurso>;
+  return typeof turno === 'number' && typeof hasta === 'string'
+    ? { turno, hasta }
+    : null;
 }
 
 /** Siguiente número para las referencias de propuestas (p1, p2…). */
