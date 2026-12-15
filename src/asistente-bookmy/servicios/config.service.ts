@@ -55,6 +55,10 @@ export class AsistenteConfigService {
 
   async actualizar(datos: Partial<Omit<AsistenteBookmyConfig, 'id' | 'updatedAt'>>): Promise<AsistenteBookmyConfig> {
     await this.obtener();
+    /* El modelo se guarda sin espacios alrededor; vacío = null (el del proveedor). */
+    if (typeof datos.modelo === 'string') {
+      datos = { ...datos, modelo: datos.modelo.trim() || null };
+    }
     const valor = await this.prisma.asistenteBookmyConfig.update({ where: { id: 1 }, data: datos });
     this.cache = { valor, en: Date.now() };
     return valor;

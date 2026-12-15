@@ -55,3 +55,30 @@ describe('AsistenteConfigService.estadoSoloClientes', () => {
     expect(prisma.asistentePreferencia.findUnique).not.toHaveBeenCalled();
   });
 });
+
+describe('AsistenteConfigService.actualizar', () => {
+  it('guarda el modelo recortado y el vacío como null', async () => {
+    const fila = { id: 1, activo: true, modelo: null };
+    const prisma = {
+      asistenteBookmyConfig: {
+        upsert: jest.fn().mockResolvedValue(fila),
+        update: jest.fn().mockResolvedValue(fila),
+      },
+    };
+    const entorno = { get: jest.fn().mockReturnValue(undefined) };
+    const servicio = new AsistenteConfigService(
+      prisma as unknown as PrismaService,
+      entorno as unknown as ConfigService,
+    );
+
+    await servicio.actualizar({ modelo: '  gpt-4o-mini ' });
+    await servicio.actualizar({ modelo: '   ' });
+    await servicio.actualizar({ topeDiario: 10 });
+
+    expect(prisma.asistenteBookmyConfig.update.mock.calls).toEqual([
+      [{ where: { id: 1 }, data: { modelo: 'gpt-4o-mini' } }],
+      [{ where: { id: 1 }, data: { modelo: null } }],
+      [{ where: { id: 1 }, data: { topeDiario: 10 } }],
+    ]);
+  });
+});

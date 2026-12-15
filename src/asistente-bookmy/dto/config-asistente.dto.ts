@@ -7,6 +7,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -16,6 +17,15 @@ import {
 const recortado = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 /** Cadena vacía = quitar el valor. */
 const vacioANull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value);
+
+/** Días mínimos que se guardan las conversaciones. */
+export const DIAS_RETENCION_MINIMO = 7;
+
+/**
+ * Id de un modelo: empieza por letra o número y sigue con letras,
+ * números o . _ : / - (sin espacios), 80 caracteres como mucho.
+ */
+export const MODELO_VALIDO = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
 
 export class PreferenciaAsistenteDto {
   @ApiProperty({ example: true, description: 'Encender o apagar el Asistente Bookmy en la app de este usuario.' })
@@ -78,18 +88,31 @@ export class ConfigAsistenteDto {
   @Max(1_000_000)
   topeDiario?: number;
 
-  @ApiPropertyOptional({ example: 90 })
+  @ApiPropertyOptional({
+    example: 90,
+    minimum: DIAS_RETENCION_MINIMO,
+    maximum: 3650,
+    description: 'Días que se guardan las conversaciones: de 7 a 3650.',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(DIAS_RETENCION_MINIMO)
   @Max(3650)
   diasRetencion?: number;
 
-  @ApiPropertyOptional({ example: 'claude-haiku-5-5', description: 'Vacío = el modelo del proveedor (variables de entorno).' })
+  @ApiPropertyOptional({
+    example: 'claude-haiku-5-5',
+    description:
+      'Vacío o null = el modelo del proveedor (variables de entorno). Si no, el id del modelo: empieza por letra o número y sigue con letras, números o . _ : / - (sin espacios, 80 como mucho).',
+  })
   @IsOptional()
   @Transform(vacioANull)
   @IsString()
   @MaxLength(80)
+  @Matches(MODELO_VALIDO, {
+    message:
+      'modelo: empieza por letra o número y sigue con letras, números o . _ : / - (sin espacios).',
+  })
   modelo?: string | null;
 }
