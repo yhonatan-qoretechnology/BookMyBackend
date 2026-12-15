@@ -2129,11 +2129,13 @@ model DocumentoContable {
 }
 
 // ── Asistente Bookmy ──────────────────────────────────────────
-// Chatbot de la app para cualquier usuario: busca servicios, ofrece
-// huecos reales, sugiere un extra según el historial y reserva con
-// confirmación. El cliente lo enciende o lo apaga desde la app
+// Chatbot de la app para los clientes (rol CLIENT): busca servicios,
+// ofrece huecos reales, sugiere un extra según el historial y reserva
+// con confirmación. El cliente lo enciende o lo apaga desde la app
 // (AsistentePreferencia) y el SUPER_ADMIN lo gobierna desde el panel
-// (AsistenteBookmyConfig). Ver src/asistente-bookmy.
+// (AsistenteBookmyConfig) y lo prueba allí en modo prueba. Los demás
+// roles no pueden usarlo. Ver src/asistente-bookmy y
+// docs/asistente-bookmy.md.
 
 /// Configuración global del asistente. Una sola fila (id = 1), como
 /// ConfigMembresia.
@@ -2148,13 +2150,17 @@ model AsistenteBookmyConfig {
   sugerencias    String[] @default([])
   /// Texto libre que se suma a las instrucciones: promos, avisos, tono.
   indicaciones   String?  @db.VarChar(1500)
-  /// Mensajes por usuario y día.
+  /// Mensajes por usuario y día (día UTC), de 1 a 1000. También cuenta
+  /// para el SUPER_ADMIN en modo prueba.
   topeUsuarioDia Int      @default(80) @map("tope_usuario_dia")
-  /// Mensajes de toda la plataforma por día: el freno del gasto.
+  /// Mensajes de toda la plataforma por día (día UTC, solo el canal APP),
+  /// de 1 a 1.000.000: el freno del gasto.
   topeDiario     Int      @default(5000) @map("tope_diario")
-  /// Días que se guardan las conversaciones antes de borrarse solas.
+  /// Días que se guardan las conversaciones antes de borrarse solas (de 7
+  /// a 3650).
   diasRetencion  Int      @default(90) @map("dias_retencion")
-  /// Modelo concreto. Vacío = el del proveedor (ANTHROPIC_MODEL / OPENAI_MODEL).
+  /// Modelo concreto, sin espacios. Null = ASISTENTE_BOOKMY_MODEL y, si
+  /// tampoco está, el del proveedor (ANTHROPIC_MODEL / OPENAI_MODEL).
   modelo         String?  @db.VarChar(80)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
 
@@ -2162,7 +2168,9 @@ model AsistenteBookmyConfig {
 }
 
 /// Si el usuario tiene el asistente encendido en su app. Sin fila =
-/// encendido: así nadie tiene que activarlo para empezar a usarlo.
+/// apagado (ACTIVO_POR_DEFECTO en config.service.ts): cada cliente lo
+/// activa en la app. El backend siempre guarda `activo`: el @default no
+/// se usa.
 model AsistentePreferencia {
   userId    Int      @id @map("user_id")
   activo    Boolean  @default(true)
@@ -2175,17 +2183,21 @@ model AsistentePreferencia {
 model AsistenteConversacion {
   id        String   @id @default(uuid())
   userId    Int      @map("user_id")
-  /// APP (cliente real) | PRUEBA (desde el panel: no reserva ni cancela de verdad)
+  /// APP (cliente) | PRUEBA (el SUPER_ADMIN desde el panel: no reserva ni
+  /// cancela de verdad)
   canal     String   @default("APP") @db.VarChar(12)
   /// Abierta hasta que el usuario empieza otra.
   abierta   Boolean  @default(true)
-  /// Mensajes que ha escrito el usuario. Sirve para saber si una propuesta
-  /// se enseñó en un turno anterior antes de confirmarla.
+  /// Turnos empezados (uno por mensaje del usuario). Se sube al empezar el
+  /// turno con un cerrojo optimista: un turno a la vez por conversación
+  /// (ver contexto.enCurso). También dice si una propuesta se enseñó en un
+  /// turno anterior antes de confirmarla.
   turnos    Int      @default(0)
   /// Citas creadas desde esta conversación.
   reservas  Int      @default(0)
   /// Memoria corta del chat (huecos ofrecidos, propuesta pendiente, perfil
-  /// del cliente). Solo la lee y la escribe el backend.
+  /// del cliente) y la marca del turno en curso (enCurso, con caducidad).
+  /// Solo la lee y la escribe el backend.
   contexto  Json?
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -2232,7 +2244,9 @@ model AsistenteReserva {
   /// Es el extra que sugirió el asistente (va pegado a otra cita).
   esExtra               Boolean   @default(false) @map("es_extra")
   recordatorioPara      DateTime? @map("recordatorio_para")
-  /// PENDIENTE | ENVIADO | OMITIDO | FALLIDO
+  /// PENDIENTE | ENVIADO | OMITIDO. Antes de enviarlo se reclama pasándolo
+  /// de PENDIENTE a ENVIADO; si el envío falla, vuelve a PENDIENTE.
+  /// FALLIDO solo queda en filas antiguas.
   recordatorioEstado    String    @default("PENDIENTE") @map("recordatorio_estado") @db.VarChar(12)
   recordatorioEnviadoEn DateTime? @map("recordatorio_enviado_en")
   createdAt             DateTime  @default(now()) @map("created_at")
