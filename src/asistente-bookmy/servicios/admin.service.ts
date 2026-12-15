@@ -34,7 +34,7 @@ export class AdminAsistenteService {
       importes,
       tokens,
       errores,
-      apagados,
+      activados,
       recordatorios,
       serie,
     ] = await Promise.all([
@@ -51,7 +51,7 @@ export class AdminAsistenteService {
         _sum: { tokensEntrada: true, tokensSalida: true },
       }),
       this.prisma.asistenteMensaje.count({ where: { rol: 'assistant', error: true, createdAt: { gte: desde } } }),
-      this.prisma.asistentePreferencia.count({ where: { activo: false } }),
+      this.prisma.asistentePreferencia.count({ where: { activo: true } }),
       this.prisma.asistenteReserva.groupBy({ by: ['recordatorioEstado'], where: { createdAt: { gte: desde } }, _count: { _all: true } }),
       this.prisma.$queryRaw<Array<{ dia: Date; mensajes: bigint; reservas: bigint }>>(Prisma.sql`
         SELECT d.dia,
@@ -87,7 +87,7 @@ export class AdminAsistenteService {
       importes: importes.map((i) => ({ moneda: i.moneda, total: Math.round((i._sum.importe ?? 0) * 100) / 100 })),
       tokens: { entrada: tokens._sum.tokensEntrada ?? 0, salida: tokens._sum.tokensSalida ?? 0 },
       errores,
-      usuariosConAsistenteApagado: apagados,
+      usuariosConAsistenteActivo: activados,
       recordatorios: Object.fromEntries(recordatorios.map((r) => [r.recordatorioEstado, r._count._all])),
       hoy: { mensajes: mensajesHoy, tope: config.topeDiario },
       serie: serie.map((s) => ({ dia: new Date(s.dia).toISOString().slice(0, 10), mensajes: Number(s.mensajes), reservas: Number(s.reservas) })),

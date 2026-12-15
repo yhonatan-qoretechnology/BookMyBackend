@@ -4,7 +4,9 @@ Chatbot de la app para **cualquier usuario**. Busca servicios, ofrece **huecos
 reales** de la agenda, sugiere **un extra** según el historial y **reserva** con
 confirmación expresa. También consulta y cancela citas.
 
-- El usuario lo **enciende o apaga** desde la app (`PUT /asistente-bookmy/preferencia`).
+- Viene **apagado** para cada usuario: lo **activa** desde la app, en Ajustes o
+  en el propio chat (`PUT /asistente-bookmy/preferencia`). Para que venga
+  encendido, cambia `ACTIVO_POR_DEFECTO` en `servicios/config.service.ts`.
 - El **superadmin** lo gobierna desde el panel: interruptor general, saludo,
   botones de arranque, topes, modelo y conversaciones.
 - Código: `src/asistente-bookmy/`. Tablas: migración `20261123200000_asistente_bookmy`.
@@ -153,9 +155,10 @@ Pantallas de `accion`: `reserva` (`sedeId`, `servicioId`, opcional
    (`ANTHROPIC_API_KEY` u `OPENAI_API_KEY`) y, si hay las dos, `LLM_PROVIDER`.
    Opcional: `ASISTENTE_BOOKMY_MODEL`.
 2. Migración: `npx prisma migrate deploy` (o `npm run start:prod:migrated`).
-3. El asistente nace **encendido**. Se apaga desde el panel
-   (Asistente Bookmy → Configuración) o desde la base de datos
-   (`asistente_bookmy_config.activo`).
+3. Para la plataforma, el asistente nace **encendido**. Se apaga desde el
+   panel (Asistente Bookmy → Configuración) o desde la base de datos
+   (`asistente_bookmy_config.activo`). Para cada usuario nace **apagado** hasta
+   que lo activa en la app.
 
 ## Gasto y privacidad
 

@@ -11,6 +11,12 @@ export const SUGERENCIAS_POR_DEFECTO = [
   'Repite mi último servicio',
 ];
 
+/**
+ * Cada persona lo activa desde la app (Ajustes o el propio chat).
+ * Pon `true` si prefieres que venga encendido para todos.
+ */
+export const ACTIVO_POR_DEFECTO = false;
+
 export interface ProveedorConfigurado {
   nombre: 'anthropic' | 'openai' | null;
   modelo: string | null;
@@ -85,7 +91,7 @@ export class AsistenteConfigService {
 
   async preferencia(userId: number): Promise<boolean> {
     const fila = await this.prisma.asistentePreferencia.findUnique({ where: { userId } });
-    return fila?.activo ?? true;
+    return fila?.activo ?? ACTIVO_POR_DEFECTO;
   }
 
   async guardarPreferencia(userId: number, activo: boolean): Promise<void> {
