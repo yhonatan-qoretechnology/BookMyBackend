@@ -17,6 +17,7 @@ import {
   TEXTO_SIN_MODELO,
   TEXTO_TOPE_GLOBAL,
   TEXTO_TOPE_USUARIO,
+  textoTurnoLargo,
 } from './asistente-bookmy.prompt';
 import {
   ContextoConversacion,
@@ -34,6 +35,13 @@ import { PerfilClienteService } from './servicios/perfil.service';
 
 /** Vueltas máximas modelo → herramientas por mensaje del usuario. */
 const MAX_VUELTAS = 6;
+/**
+ * Pasado este tiempo desde que llegó el mensaje, no se empieza otra
+ * llamada al modelo: el turno se cierra con lo que ya haya. Con la última
+ * llamada (hasta 30 s) y sus herramientas, el peor caso ronda los 90 s;
+ * la app espera hasta 100 s.
+ */
+export const PRESUPUESTO_TURNO_MS = 45_000;
 /** El perfil del cliente se recalcula si tiene más de esto. */
 const PERFIL_VIGENTE_MS = 30 * 60_000;
 /** Orden en que se pintan las tarjetas de una respuesta. */
@@ -235,6 +243,7 @@ export class AsistenteBookmyService {
   }
 
   async chat(sesion: AuthenticatedUser, dto: ChatAsistenteDto): Promise<RespuestaChat> {
+    const inicio = Date.now();
     const modoPrueba = this.modoPrueba(sesion);
     const config = await this.config.obtener();
     const canal = modoPrueba ? 'PRUEBA' : 'APP';
@@ -260,6 +269,7 @@ export class AsistenteBookmyService {
         ctx,
         turno,
         modoPrueba,
+        inicio,
       });
     } catch (e) {
       await this.soltarTurno(conv.id, turno, ctx);
@@ -352,6 +362,8 @@ export class AsistenteBookmyService {
     ctx: ContextoConversacion;
     turno: number;
     modoPrueba: boolean;
+    /** Date.now() al llegar el mensaje */
+    inicio: number;
   }): Promise<RespuestaChat> {
     const { sesion, dto, config, conv, ctx, turno, modoPrueba } = t;
     const texto = dto.texto.trim();
@@ -458,11 +470,20 @@ export class AsistenteBookmyService {
     let ultimoTexto: string | null = null;
     let modelo: string | null = null;
     let fallo = false;
+    let cortadoPorTiempo = false;
     const tokens = { entrada: 0, salida: 0 };
     const opciones = { modelo: this.config.modeloElegido(config), maxTokens: 700, cachearPrompt: true };
 
     try {
       for (let vuelta = 1; vuelta <= MAX_VUELTAS; vuelta++) {
+        /* Sin tiempo para otra llamada: se cierra con lo que ya hay. */
+        if (Date.now() - t.inicio > PRESUPUESTO_TURNO_MS) {
+          cortadoPorTiempo = true;
+          this.logger.warn(
+            `Asistente Bookmy: turno cortado por tiempo tras ${vuelta - 1} llamadas al modelo (conversación ${conv.id}).`,
+          );
+          break;
+        }
         /* Las herramientas van siempre: Anthropic rechaza una conversación
            con tool_use si la petición no las declara. */
         const r = await this.proveedor().chat(mensajes, HERRAMIENTAS_ASISTENTE, true, opciones);
@@ -508,7 +529,12 @@ export class AsistenteBookmyService {
       this.logger.error(`Asistente Bookmy: el modelo no respondió (conversación ${conv.id}): ${e instanceof Error ? e.message : e}`);
     }
 
-    let textoLimpio = textoPlano(textoFinal ?? ultimoTexto ?? '');
+    /* Cortado por tiempo: texto fijo y todas las tarjetas que ya hay
+       (una reserva hecha nunca se pierde). */
+    let textoLimpio = cortadoPorTiempo
+      ? textoTurnoLargo(perfil.idioma)
+      : textoPlano(textoFinal ?? ultimoTexto ?? '');
+    if (cortadoPorTiempo && tarjetas.length === 0) fallo = true;
     if (!textoLimpio) {
       textoLimpio = textoDeRespaldo(tarjetas, perfil.idioma);
       if (tarjetas.length === 0) fallo = true;

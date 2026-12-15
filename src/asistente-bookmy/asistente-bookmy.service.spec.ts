@@ -14,12 +14,14 @@ import { Role } from '@prisma/client';
 import {
   AsistenteBookmyService,
   ordenarTarjetas,
+  PRESUPUESTO_TURNO_MS,
   TEXTO_SOLO_CLIENTES,
   TEXTO_TURNO_OCUPADO,
 } from './asistente-bookmy.service';
 import {
   TEXTO_SIN_MODELO,
   TEXTO_TOPE_USUARIO,
+  textoTurnoLargo,
 } from './asistente-bookmy.prompt';
 import { contextoVacio, leerContexto } from './logica/memoria';
 import {
@@ -640,6 +642,91 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
 
     expect(fila.turnos).toBe(4);
     expect(leerContexto(fila.contexto).enCurso).toBeNull();
+  });
+});
+
+describe('AsistenteBookmyService · tiempo del turno', () => {
+  let reloj = 0;
+  beforeEach(() => {
+    reloj = Date.now();
+    jest.spyOn(Date, 'now').mockImplementation(() => reloj);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const buscar: LlmChatResult = {
+    content: null,
+    toolCalls: [
+      {
+        id: 't1',
+        type: 'function',
+        function: { name: 'buscar_huecos', arguments: '{"sede_id":3}' },
+      },
+    ],
+    finishReason: 'tool_calls',
+    model: 'claude',
+  };
+
+  it('pasados 45 s no empieza otra llamada al modelo y devuelve lo que ya tiene', async () => {
+    const { servicio, herramientas, anthropic, creados } = montar({
+      contexto: contextoVacio(),
+    });
+    anthropic.chat.mockImplementation(() => {
+      reloj += PRESUPUESTO_TURNO_MS + 1_000;
+      return Promise.resolve(buscar);
+    });
+    herramientas.ejecutar.mockResolvedValue({
+      datos: {},
+      tarjetas: [tarjetaHuecos],
+      resumen: 'huecos',
+    });
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Hay hueco el viernes?',
+      conversacionId: 'conv-1',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(1);
+    expect(r.mensaje.texto).toBe(textoTurnoLargo('es'));
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).toContain('huecos');
+    expect(creados).toContainEqual(
+      expect.objectContaining({ rol: 'assistant', error: false }),
+    );
+  });
+
+  it('si la reserva del botón tarda, la tarjeta confirmada no se pierde', async () => {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil, idioma: 'en' };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.propuesta = {
+      ref: 'p4',
+      tipo: 'RESERVA',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00Z',
+    };
+    const { servicio, herramientas, anthropic, fila } = montar({
+      contexto: ctx,
+      turnos: 3,
+    });
+    herramientas.ejecutar.mockImplementation(() => {
+      reloj += PRESUPUESTO_TURNO_MS + 1_000;
+      return Promise.resolve({
+        datos: { ok: true },
+        tarjetas: [{ tipo: 'confirmada' }],
+        resumen: 'reserva 501',
+        citasCreadas: 1,
+      });
+    });
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Confirm',
+      conversacionId: 'conv-1',
+      accion: { tipo: 'confirmar', ref: 'p4' },
+    });
+
+    expect(anthropic.chat).not.toHaveBeenCalled();
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
+    expect(r.mensaje.texto).toBe(textoTurnoLargo('en'));
+    expect(fila.reservas).toBe(1);
   });
 });
 
