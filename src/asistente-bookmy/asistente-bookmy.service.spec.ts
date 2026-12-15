@@ -1,3 +1,8 @@
+/* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
+   no los carga. Estas pruebas no usan ni el cron ni los eventos. */
+jest.mock('@nestjs/schedule', () => ({ Cron: () => () => undefined, CronExpression: {} }));
+jest.mock('@nestjs/event-emitter', () => ({ EventEmitter2: class {}, OnEvent: () => () => undefined }));
+
 import { ForbiddenException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { AsistenteBookmyService, ordenarTarjetas } from './asistente-bookmy.service';
