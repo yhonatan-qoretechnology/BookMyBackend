@@ -2189,9 +2189,9 @@ model AsistenteConversacion {
   /// Abierta hasta que el usuario empieza otra.
   abierta   Boolean  @default(true)
   /// Turnos empezados (uno por mensaje del usuario). Se sube al empezar el
-  /// turno con un cerrojo optimista: un turno a la vez por conversación
-  /// (ver contexto.enCurso). También dice si una propuesta se enseñó en un
-  /// turno anterior antes de confirmarla.
+  /// turno con un cerrojo optimista sobre `turnos` y `contexto`: un turno a
+  /// la vez por conversación (ver contexto.enCurso). También dice si una
+  /// propuesta se enseñó en un turno anterior antes de confirmarla.
   turnos    Int      @default(0)
   /// Citas creadas desde esta conversación.
   reservas  Int      @default(0)
@@ -2243,9 +2243,12 @@ model AsistenteReserva {
   moneda                String    @default("EUR") @db.VarChar(3)
   /// Es el extra que sugirió el asistente (va pegado a otra cita).
   esExtra               Boolean   @default(false) @map("es_extra")
+  /// Cuándo se envía el recordatorio. Si el aviso de la app no se pudo
+  /// guardar, se aplaza 10 minutos para reintentarlo.
   recordatorioPara      DateTime? @map("recordatorio_para")
   /// PENDIENTE | ENVIADO | OMITIDO. Antes de enviarlo se reclama pasándolo
-  /// de PENDIENTE a ENVIADO; si el envío falla, vuelve a PENDIENTE.
+  /// de PENDIENTE a ENVIADO; si el aviso de la app no se pudo guardar,
+  /// vuelve a PENDIENTE. El correo es best-effort y no se reintenta.
   /// FALLIDO solo queda en filas antiguas.
   recordatorioEstado    String    @default("PENDIENTE") @map("recordatorio_estado") @db.VarChar(12)
   recordatorioEnviadoEn DateTime? @map("recordatorio_enviado_en")

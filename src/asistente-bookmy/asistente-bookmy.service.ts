@@ -17,17 +17,20 @@ import {
   TEXTO_SIN_MODELO,
   TEXTO_TOPE_GLOBAL,
   TEXTO_TOPE_USUARIO,
+  textoConfirmarFallido,
+  textoSiFaltaAlgo,
   textoTurnoLargo,
 } from './asistente-bookmy.prompt';
 import {
   ContextoConversacion,
   EstadoAsistente,
   MensajeVisible,
+  PropuestaGuardada,
   RespuestaChat,
   Tarjeta,
 } from './asistente-bookmy.tipos';
 import { ChatAsistenteDto } from './dto/chat-asistente.dto';
-import { textoPlano } from './logica/formato';
+import { Idioma, idiomaDe, textoPlano } from './logica/formato';
 import { contextoVacio, leerContexto, notaDeContexto, recortarHistorial } from './logica/memoria';
 import { AsistenteConfigService } from './servicios/config.service';
 import { HerramientasService, TurnoHerramientas } from './servicios/herramientas.service';
@@ -77,9 +80,23 @@ const CERROJO_TURNO_MS = 2 * 60_000;
 export const TEXTO_TURNO_OCUPADO =
   'Todavía estoy con tu mensaje anterior. Espera un momento y vuelve a intentarlo.';
 
+/** El 409 en el idioma del usuario (el de su perfil, si ya se conoce). */
+export function textoTurnoOcupado(idioma: Idioma): string {
+  return idioma === 'en'
+    ? 'I am still working on your previous message. Wait a moment and try again.'
+    : TEXTO_TURNO_OCUPADO;
+}
+
 /** El 403 de quien no es cliente ni superadmin. */
 export const TEXTO_SOLO_CLIENTES =
   'El Asistente Bookmy es solo para los clientes de la app.';
+
+/** El 403 de quien no es cliente ni superadmin, en el idioma de su cuenta. */
+export function textoSoloClientes(idioma: Idioma): string {
+  return idioma === 'en'
+    ? 'The Bookmy Assistant is only for app customers.'
+    : TEXTO_SOLO_CLIENTES;
+}
 
 /**
  * Quién usa el asistente:
@@ -130,6 +147,38 @@ export function textoDeRespaldo(tarjetas: Tarjeta[], idioma: 'es' | 'en'): strin
   return TEXTO_SIN_MODELO;
 }
 
+/**
+ * Texto de un turno cortado por tiempo. Encima de una reserva o una
+ * cancelación hecha, primero se dice que está hecha (nunca un texto que
+ * suene a fallo). Si el Confirmar del botón no salió, se dice. Si no,
+ * el cierre fijo.
+ */
+export function textoDeCorte(
+  tarjetas: Tarjeta[],
+  idioma: Idioma,
+  confirmarFallido: PropuestaGuardada['tipo'] | null,
+): string {
+  const tipos = new Set(tarjetas.map((t) => t.tipo));
+  if (tipos.has('confirmada') || tipos.has('cancelada')) {
+    return `${textoDeRespaldo(tarjetas, idioma)} ${textoSiFaltaAlgo(idioma)}`;
+  }
+  if (confirmarFallido) return textoConfirmarFallido(confirmarFallido, idioma);
+  return textoTurnoLargo(idioma);
+}
+
+/**
+ * Filtro «el contexto guardado sigue siendo exactamente el que se leyó»
+ * (igualdad de jsonb). Hay que pasarle el valor tal y como vino de la
+ * base de datos, no el ya normalizado por leerContexto.
+ */
+function mismoContexto(
+  leido: Prisma.JsonValue,
+): Prisma.AsistenteConversacionWhereInput['contexto'] {
+  return leido === null
+    ? { equals: Prisma.AnyNull }
+    : { equals: leido as Prisma.InputJsonValue };
+}
+
 /** Una tarjeta por tipo (la última), salvo los botones, y en orden fijo. */
 export function ordenarTarjetas(tarjetas: Tarjeta[]): Tarjeta[] {
   const ultimas = new Map<string, Tarjeta>();
@@ -160,12 +209,32 @@ export class AsistenteBookmyService {
 
   /**
    * true si habla en modo prueba (el superadmin). Para los roles sin
-   * acceso lanza el 403 antes de leer ni escribir nada.
+   * acceso lanza el 403, en el idioma de su cuenta, sin escribir nada ni
+   * tocar las conversaciones.
    */
-  private modoPrueba(sesion: AuthenticatedUser): boolean {
+  private async modoPrueba(sesion: AuthenticatedUser): Promise<boolean> {
     const acceso = accesoAsistente(sesion.role);
-    if (!acceso) throw new ForbiddenException(TEXTO_SOLO_CLIENTES);
+    if (!acceso) {
+      const idioma = await this.idiomaDeCuenta(sesion.userId);
+      throw new ForbiddenException(textoSoloClientes(idioma));
+    }
     return acceso === 'prueba';
+  }
+
+  /**
+   * Idioma de la cuenta (user_data.idioma), para los textos de error que
+   * salen antes de tener el perfil. Si no se puede leer, español.
+   */
+  private async idiomaDeCuenta(userId: number): Promise<Idioma> {
+    try {
+      const usuario = await this.prisma.users.findUnique({
+        where: { id: userId },
+        select: { UserData: { select: { idioma: true } } },
+      });
+      return idiomaDe(usuario?.UserData?.idioma);
+    } catch {
+      return 'es';
+    }
   }
 
   /**
@@ -207,7 +276,7 @@ export class AsistenteBookmyService {
   }
 
   async guardarPreferencia(sesion: AuthenticatedUser, activo: boolean): Promise<EstadoAsistente> {
-    this.modoPrueba(sesion); // 403 si su rol no puede usar el asistente
+    await this.modoPrueba(sesion); // 403 si su rol no puede usar el asistente
     await this.config.guardarPreferencia(sesion.userId, activo);
     return this.config.estadoPara(sesion.userId);
   }
@@ -224,7 +293,7 @@ export class AsistenteBookmyService {
 
   /** La conversación abierta del usuario, para pintar el chat al abrirlo. */
   async conversacionActual(sesion: AuthenticatedUser) {
-    const modoPrueba = this.modoPrueba(sesion);
+    const modoPrueba = await this.modoPrueba(sesion);
     const canal = modoPrueba ? 'PRUEBA' : 'APP';
     const conv = await this.prisma.asistenteConversacion.findFirst({
       where: { userId: sesion.userId, canal, abierta: true },
@@ -247,7 +316,7 @@ export class AsistenteBookmyService {
 
   /** Cierra la conversación abierta: el siguiente mensaje empieza otra. */
   async nuevaConversacion(sesion: AuthenticatedUser) {
-    const canal = this.modoPrueba(sesion) ? 'PRUEBA' : 'APP';
+    const canal = (await this.modoPrueba(sesion)) ? 'PRUEBA' : 'APP';
     await this.prisma.asistenteConversacion.updateMany({
       where: { userId: sesion.userId, canal, abierta: true },
       data: { abierta: false },
@@ -276,7 +345,7 @@ export class AsistenteBookmyService {
 
   async chat(sesion: AuthenticatedUser, dto: ChatAsistenteDto): Promise<RespuestaChat> {
     const inicio = Date.now();
-    const modoPrueba = this.modoPrueba(sesion);
+    const modoPrueba = await this.modoPrueba(sesion);
     const config = await this.config.obtener();
     const canal = modoPrueba ? 'PRUEBA' : 'APP';
 
@@ -291,7 +360,12 @@ export class AsistenteBookmyService {
 
     const conv = await this.conversacionPara(sesion, canal, dto.conversacionId);
     const ctx: ContextoConversacion = leerContexto(conv.contexto);
-    const turno = await this.tomarTurno(conv.id, conv.turnos, ctx);
+    const turno = await this.tomarTurno(
+      conv.id,
+      conv.turnos,
+      conv.contexto,
+      ctx,
+    );
     try {
       return await this.responderTurno({
         sesion,
@@ -304,31 +378,36 @@ export class AsistenteBookmyService {
         inicio,
       });
     } catch (e) {
-      await this.soltarTurno(conv.id, turno, ctx);
+      await this.soltarTurno(conv.id, turno);
       throw e;
     }
   }
 
   /**
    * Un turno a la vez por conversación. Se reclama con un cerrojo
-   * optimista sobre `turnos` (solo gana quien leyó el valor actual) y
-   * deja en el contexto una marca con caducidad: mientras dure, otro
-   * mensaje de la misma conversación recibe 409. Si el proceso muere a
-   * mitad de turno, la marca caduca sola y la conversación no se queda
-   * bloqueada.
+   * optimista: solo gana quien leyó los `turnos` y el `contexto` que
+   * siguen guardados. Así un turno nuevo nunca pisa con una copia vieja
+   * lo que otro escribió después de leerla (por ejemplo, una propuesta
+   * que gastó un turno que se pasó de su marca). Deja en el contexto una
+   * marca con caducidad: mientras dure, otro mensaje de la misma
+   * conversación recibe 409. Si el proceso muere a mitad de turno, la
+   * marca caduca sola y la conversación no se queda bloqueada.
    */
   private async tomarTurno(
     convId: string,
     turnos: number,
+    leido: Prisma.JsonValue,
     ctx: ContextoConversacion,
   ): Promise<number> {
+    const ocupado = () =>
+      new ConflictException(textoTurnoOcupado(ctx.perfil?.idioma ?? 'es'));
     const marca = ctx.enCurso;
     if (
       marca &&
       marca.turno === turnos &&
       Date.parse(marca.hasta) > Date.now()
     ) {
-      throw new ConflictException(TEXTO_TURNO_OCUPADO);
+      throw ocupado();
     }
     const turno = turnos + 1;
     ctx.enCurso = {
@@ -336,13 +415,13 @@ export class AsistenteBookmyService {
       hasta: new Date(Date.now() + CERROJO_TURNO_MS).toISOString(),
     };
     const { count } = await this.prisma.asistenteConversacion.updateMany({
-      where: { id: convId, turnos },
+      where: { id: convId, turnos, contexto: mismoContexto(leido) },
       data: {
         turnos: turno,
         contexto: ctx as unknown as Prisma.InputJsonValue,
       },
     });
-    if (count === 0) throw new ConflictException(TEXTO_TURNO_OCUPADO);
+    if (count === 0) throw ocupado();
     return turno;
   }
 
@@ -365,18 +444,31 @@ export class AsistenteBookmyService {
 
   /**
    * Si el turno falla a mitad, lo suelta para que el siguiente mensaje no
-   * espere. Si ni eso se puede guardar, la marca caduca sola.
+   * espere. Solo quita la marca de lo que ya está guardado: lo que el
+   * turno cambió en memoria (una propuesta, huecos, opciones…) no llegó a
+   * enseñarse y se descarta, para que nada se pueda confirmar sin que el
+   * usuario lo haya visto. Lo que sí se guardó a mitad de turno (la
+   * propuesta que gastó confirmar) se queda como está. Si ni eso se puede
+   * guardar, la marca caduca sola.
    */
-  private async soltarTurno(
-    convId: string,
-    turno: number,
-    ctx: ContextoConversacion,
-  ): Promise<void> {
-    ctx.enCurso = null;
+  private async soltarTurno(convId: string, turno: number): Promise<void> {
     try {
-      await this.prisma.asistenteConversacion.updateMany({
+      const fila = await this.prisma.asistenteConversacion.findFirst({
         where: { id: convId, turnos: turno },
-        data: { contexto: ctx as unknown as Prisma.InputJsonValue },
+        select: { contexto: true },
+      });
+      /* Sin fila, otro turno ya la reclamó: no hay nada que soltar. */
+      if (!fila) return;
+      const guardado = leerContexto(fila.contexto);
+      if (guardado.enCurso?.turno !== turno) return;
+      guardado.enCurso = null;
+      await this.prisma.asistenteConversacion.updateMany({
+        where: {
+          id: convId,
+          turnos: turno,
+          contexto: mismoContexto(fila.contexto),
+        },
+        data: { contexto: guardado as unknown as Prisma.InputJsonValue },
       });
     } catch (e) {
       this.logger.error(
@@ -490,10 +582,16 @@ export class AsistenteBookmyService {
 
     /* Botón Confirmar: la escritura la decide el usuario con el dedo, no
        el modelo. Se ejecuta aquí y el modelo solo redacta la respuesta. */
+    let confirmarFallido: PropuestaGuardada['tipo'] | null = null;
     if (dto.accion?.tipo === 'confirmar' && dto.accion.ref && ctx.propuesta?.ref === dto.accion.ref) {
+      const tipoPropuesta = ctx.propuesta.tipo;
       turnoHerramientas.confirmadaConBoton = dto.accion.ref;
       const args = { propuesta: dto.accion.ref };
       const r = await this.herramientas.ejecutar('confirmar', args, turnoHerramientas);
+      const hecho = r.tarjetas.some(
+        (x) => x.tipo === 'confirmada' || x.tipo === 'cancelada',
+      );
+      if (!hecho) confirmarFallido = tipoPropuesta;
       tarjetas.push(...r.tarjetas);
       usadas.push({ herramienta: 'confirmar (botón)', resumen: r.resumen });
       citasCreadas += r.citasCreadas ?? 0;
@@ -567,10 +665,10 @@ export class AsistenteBookmyService {
       this.logger.error(`Asistente Bookmy: el modelo no respondió (conversación ${conv.id}): ${e instanceof Error ? e.message : e}`);
     }
 
-    /* Cortado por tiempo: texto fijo y todas las tarjetas que ya hay
-       (una reserva hecha nunca se pierde). */
+    /* Cortado por tiempo: un texto fijo que encaje con lo que pasó y todas
+       las tarjetas que ya hay (una reserva hecha nunca se pierde). */
     let textoLimpio = cortadoPorTiempo
-      ? textoTurnoLargo(perfil.idioma)
+      ? textoDeCorte(tarjetas, perfil.idioma, confirmarFallido)
       : textoPlano(textoFinal ?? ultimoTexto ?? '');
     if (cortadoPorTiempo && tarjetas.length === 0) fallo = true;
     if (!textoLimpio) {

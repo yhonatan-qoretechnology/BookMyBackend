@@ -1,12 +1,21 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AsistenteBookmyConfig } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EstadoAsistente } from '../asistente-bookmy.tipos';
+import {
+  DIAS_RETENCION_MAXIMO,
+  DIAS_RETENCION_MINIMO,
+} from '../dto/config-asistente.dto';
 
+/**
+ * Botones de arranque si el panel no tiene ninguno. De varios sectores:
+ * Bookmy no es solo de belleza. La fila de la migración trae los suyos;
+ * se cambian desde el panel.
+ */
 export const SUGERENCIAS_POR_DEFECTO = [
-  'Quiero hacerme las uñas',
-  'Busca un corte de pelo cerca',
+  'Busca una barbería cerca',
+  'Busco veterinario para mi perro',
   '¿Cuándo es mi próxima cita?',
   'Repite mi último servicio',
 ];
@@ -54,6 +63,19 @@ export class AsistenteConfigService {
   }
 
   async actualizar(datos: Partial<Omit<AsistenteBookmyConfig, 'id' | 'updatedAt'>>): Promise<AsistenteBookmyConfig> {
+    /* Lo valida el DTO, pero también aquí: con menos de 7 días el cron de
+       las 4:00 borraría conversaciones de ayer. */
+    const dias = datos.diasRetencion;
+    if (
+      dias !== undefined &&
+      (!Number.isInteger(dias) ||
+        dias < DIAS_RETENCION_MINIMO ||
+        dias > DIAS_RETENCION_MAXIMO)
+    ) {
+      throw new BadRequestException(
+        `diasRetencion: de ${DIAS_RETENCION_MINIMO} a ${DIAS_RETENCION_MAXIMO} días.`,
+      );
+    }
     await this.obtener();
     /* El modelo se guarda sin espacios alrededor; vacío = null (el del proveedor). */
     if (typeof datos.modelo === 'string') {

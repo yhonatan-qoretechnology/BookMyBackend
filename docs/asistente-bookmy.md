@@ -79,10 +79,16 @@ sede** (Madrid, Canarias, Bogotá…).
 - Antes de enviar un recordatorio, el cron lo **reclama**: lo pasa de
   `PENDIENTE` a `ENVIADO` con un `updateMany` condicional y solo lo envía si
   ha cambiado una fila. Con dos servidores (o dos pasadas a la vez) sale una
-  sola vez. Si el envío falla, vuelve a `PENDIENTE` y lo reintenta la pasada
-  siguiente. Si el proceso muere justo mientras envía, queda `ENVIADO`: puede
-  faltar un recordatorio, pero nunca llega dos veces. Si la cita ya no sigue
-  en pie, queda `OMITIDO`.
+  sola vez.
+- Lo que cuenta como enviado es el **aviso en la app**
+  (`NotificationService.notificarUsuario`, que avisa si no se pudo guardar).
+  Si no se puede guardar, el recordatorio vuelve a `PENDIENTE` y se reintenta
+  a los **10 minutos** (se aplaza `recordatorioPara`, así no ocupa el lote de
+  cada pasada). Si la cita ya ha empezado o no sigue en pie, queda `OMITIDO`.
+- El **correo** va después y es best-effort: si falla, queda en el log y no se
+  reintenta, para no repetir el aviso de la app.
+- Si el proceso muere justo mientras envía, queda `ENVIADO`: puede faltar un
+  recordatorio, pero nunca llega dos veces.
 
 ### Quién puede usarlo
 
@@ -90,7 +96,7 @@ sede** (Madrid, Canarias, Bogotá…).
 |---|---|
 | `CLIENT` | Lo usa de verdad, si está encendido para la plataforma y para él. |
 | `SUPER_ADMIN` | **Modo prueba** (canal `PRUEBA`), también con el asistente apagado. Su tope diario por usuario cuenta igual. |
-| `COMPANY_ADMIN`, `BRANCH_ADMIN`, `EMPLOYEE` | `GET /estado` responde `disponible: false`, `activo: false` y `motivo: "solo_clientes"`. El resto de rutas de la app responde `403` «El Asistente Bookmy es solo para los clientes de la app.», sin llamar a la IA ni escribir nada. |
+| `COMPANY_ADMIN`, `BRANCH_ADMIN`, `EMPLOYEE` | `GET /estado` responde `disponible: false`, `activo: false` y `motivo: "solo_clientes"`. El resto de rutas de la app responde `403` «El Asistente Bookmy es solo para los clientes de la app.» (en inglés si la cuenta está en inglés), sin llamar a la IA ni escribir nada. |
 
 ### Modo prueba
 
@@ -101,26 +107,44 @@ aunque el asistente esté apagado para la plataforma.
 ### Un turno a la vez
 
 Cada conversación responde **un mensaje a la vez**. El turno se reclama con un
-cerrojo optimista sobre `turnos` y deja una marca con caducidad (`enCurso`, 2
-minutos) en el `contexto`. Si llega otro mensaje de la misma conversación
-mientras tanto (por ejemplo, un doble toque en **Confirmar**), recibe **`409`**
-con «Todavía estoy con tu mensaje anterior. Espera un momento y vuelve a
-intentarlo.». La app **nunca lo reenvía sola**: el usuario lo vuelve a intentar.
+cerrojo optimista: solo gana quien leyó los `turnos` y el `contexto` que siguen
+guardados, y deja una marca con caducidad (`enCurso`, 2 minutos) en el
+`contexto`. Si llega otro mensaje de la misma conversación mientras tanto (por
+ejemplo, un doble toque en **Confirmar**), recibe **`409`** con «Todavía estoy
+con tu mensaje anterior. Espera un momento y vuelve a intentarlo.» (en inglés
+si el usuario habla en inglés). La app **nunca lo reenvía sola**: el usuario lo
+vuelve a intentar.
 
-- Si el turno falla a mitad, se suelta. Si el proceso muere, la marca caduca
-  sola y la conversación no se queda bloqueada.
+- Si el turno falla a mitad, se suelta: solo se quita la marca de lo que ya
+  estaba guardado. Lo que el turno cambió y nadie llegó a ver (por ejemplo, una
+  propuesta nueva) se descarta, así nada se confirma sin que el usuario haya
+  visto su resumen. Si el proceso muere, la marca caduca sola y la conversación
+  no se queda bloqueada.
 - `confirmar` **gasta y guarda** la propuesta **antes** de reservar o cancelar:
   la misma referencia no se ejecuta dos veces, aunque el turno se corte
   después. Si no se puede guardar, no se ejecuta.
+- Un turno que se pasa de su marca ya no puede escribir en cuanto otro reclama
+  la conversación, y el que reclama nunca pisa con una copia vieja lo que el
+  anterior guardó (por ejemplo, una propuesta ya gastada): si el `contexto`
+  cambió desde que lo leyó, recibe `409`.
 
 ### Tiempo de un turno
 
 Pasados **45 s** desde que llegó el mensaje, el turno no empieza otra llamada
-al modelo: cierra con un texto fijo («Esto me está llevando demasiado tiempo,
-así que paro aquí. Si falta algo, escríbeme y sigo.», o en inglés) y con
-**todas** las tarjetas que ya tiene. Una reserva hecha (`confirmada`) nunca se
-pierde. Con la última llamada (hasta 30 s) y sus herramientas, el peor caso
-ronda los **90 s**; la app espera hasta **100 s**.
+al modelo: cierra con **todas** las tarjetas que ya tiene y un texto fijo (en
+español o en inglés) que encaja con lo que pasó:
+
+- Con una reserva o cancelación hecha, primero lo dice: «¡Hecho! Tu reserva
+  está confirmada. Si falta algo, escríbeme y sigo.». Nunca un texto que suene
+  a fallo encima de una reserva hecha.
+- Si el **Confirmar** del botón no salió: «No he podido hacer la reserva.
+  Escríbeme y te busco otra hora.» (o «No he podido cancelar la cita…»).
+- Si no: «Esto me está llevando demasiado tiempo, así que paro aquí. Si falta
+  algo, escríbeme y sigo.».
+
+Una reserva hecha (`confirmada`) nunca se pierde. Con la última llamada (hasta
+30 s) y sus herramientas, el peor caso ronda los **90 s**; la app espera hasta
+**100 s**.
 
 ## Endpoints
 
@@ -176,10 +200,11 @@ Respuesta:
 }
 ```
 
-Errores: `403` asistente apagado (plataforma o usuario) o el rol no es cliente
-· `409` aún se está respondiendo el mensaje anterior de esa conversación (no
-reenviar solo) · `429` más de 12 mensajes por minuto (trae
-`retryAfterSeconds`) · `400` validación. Un turno puede tardar hasta unos 90 s.
+Errores: `403` asistente apagado (plataforma o usuario) o el rol no es
+`CLIENT` ni `SUPER_ADMIN` · `409` aún se está respondiendo el mensaje anterior
+de esa conversación (no reenviar solo; el mensaje va en el idioma del usuario)
+· `429` más de 12 mensajes por minuto (trae `retryAfterSeconds`) · `400`
+validación. Un turno puede tardar hasta unos 90 s.
 
 ### Tarjetas
 
@@ -209,7 +234,7 @@ Pantallas de `accion`: `reserva` (`sedeId`, `servicioId`, opcional
 |---|---|
 | `topeUsuarioDia` | De 1 a 1000. |
 | `topeDiario` | De 1 a 1.000.000. |
-| `diasRetencion` | De 7 a 3650. |
+| `diasRetencion` | De 7 a 3650. El borrado de cada noche nunca usa menos de 7, aunque la fila tenga otro valor. |
 | `modelo` | `null` o vacío = el modelo por defecto. Si no, el id del modelo, recortado: empieza por letra o número y sigue con letras, números o `. _ : / -` (sin espacios, 80 caracteres como mucho). |
 
 El modelo que se usa: el del panel; si no hay, `ASISTENTE_BOOKMY_MODEL`; si
@@ -221,13 +246,33 @@ tampoco, el del proveedor (`ANTHROPIC_MODEL` / `OPENAI_MODEL`).
    (`ANTHROPIC_API_KEY` u `OPENAI_API_KEY`) y, si hay las dos, `LLM_PROVIDER`.
    Opcional: `ASISTENTE_BOOKMY_MODEL`. Ojo: `LLM_PROVIDER` también lo usa el
    asistente de voz; si lo cambias, cambian los dos.
-2. Migración: `npx prisma migrate deploy` (o `npm run start:prod:migrated`).
-   La CLI de Prisma lee `.env`: antes, comprueba a qué base de datos apunta
-   `DATABASE_URL`.
+2. Migración `20261123200000_asistente_bookmy`, **a mano**, antes de desplegar
+   el código. **No** ejecutes `npx prisma migrate deploy` ni
+   `npm run start:prod:migrated` desde una máquina cuyo `.env` apunte a
+   producción: la CLI de Prisma lee `DATABASE_URL` de `.env`, y el historial de
+   producción (`_prisma_migrations`) tiene migraciones que no están en este
+   repo, así que `migrate deploy` no sirve allí. En producción:
+   1. Haz una copia de seguridad de la base de datos.
+   2. Ejecuta `prisma/migrations/20261123200000_asistente_bookmy/migration.sql`
+      en una sola transacción, con la URL de esa base escrita a mano (por
+      ejemplo, `psql "<url>" -v ON_ERROR_STOP=1 --single-transaction -f migration.sql`).
+   3. Apúntala en `_prisma_migrations`: una fila con `id` = un UUID nuevo,
+      `migration_name` = `20261123200000_asistente_bookmy`, `checksum` = el
+      SHA-256 (en hexadecimal) de `migration.sql`, `applied_steps_count` = 1 y
+      `started_at` y `finished_at` = ahora.
+
+   En una base local o de desarrollo, lo mismo con `psql`. Usa `migrate deploy`
+   solo si esa base tiene su historial completo, y siempre con
+   `DATABASE_URL=…` en la misma línea.
 3. Para la plataforma, el asistente nace **encendido**. Se apaga desde el
    panel (Asistente Bookmy → Configuración) o desde la base de datos
    (`asistente_bookmy_config.activo`). Para cada usuario nace **apagado** hasta
    que lo activa en la app.
+4. La fila de configuración que crea la migración trae un saludo y dos botones
+   de arranque pensados para belleza («qué te apetece hacerte», uñas, corte de
+   pelo). Cámbialos desde el panel para que hablen de todos los sectores. Si
+   la fila no tiene botones, se usan los de `SUGERENCIAS_POR_DEFECTO`
+   (`servicios/config.service.ts`), que ya son de varios sectores.
 
 ## Gasto y privacidad
 
@@ -239,7 +284,8 @@ tampoco, el del proveedor (`ANTHROPIC_MODEL` / `OPENAI_MODEL`).
   (2:00 en verano); en Colombia, a las 19:00 del día anterior.
 - Instrucciones y herramientas se cachean en Anthropic (prompt caching): cada
   turno paga sobre todo lo nuevo.
-- Las conversaciones se borran solas a los `diasRetencion` días (90).
+- Las conversaciones se borran solas a los `diasRetencion` días (90; nunca
+  menos de 7).
 - El superadmin puede leer las conversaciones: conviene mencionarlo en la
   política de privacidad de la app.
 
@@ -248,6 +294,7 @@ tampoco, el del proveedor (`ANTHROPIC_MODEL` / `OPENAI_MODEL`).
 `npm test -- asistente-bookmy` corre los specs de la lógica de huecos, horarios,
 extra, formato, la confirmación en dos pasos, el ciclo modelo ↔ herramientas,
 quién puede usarlo, un turno a la vez (`409`, una sola cita con dos
-**Confirmar**), el tiempo del turno, los recordatorios, las instrucciones y los
-límites de la configuración. Todo con dobles en memoria: no tocan la base de
-datos.
+**Confirmar**, nada que confirmar que el usuario no viera si el turno falla),
+el tiempo del turno, los recordatorios (con el servicio de notificaciones de
+verdad), las instrucciones y los límites de la configuración. Todo con dobles
+en memoria: no tocan la base de datos.

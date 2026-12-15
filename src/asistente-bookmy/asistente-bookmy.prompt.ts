@@ -56,11 +56,36 @@ export const TEXTO_SIN_MODELO =
 export const TEXTO_TOPE_USUARIO =
   'Por hoy hemos hablado mucho. Mañana sigo contigo; mientras, puedes reservar desde la app como siempre.';
 
+/** Coletilla de un turno cortado por tiempo: el usuario puede seguir. */
+export function textoSiFaltaAlgo(idioma: 'es' | 'en'): string {
+  return idioma === 'en'
+    ? "If anything is missing, write to me and I'll carry on."
+    : 'Si falta algo, escríbeme y sigo.';
+}
+
 /** Cierre fijo cuando el turno se alarga: no se vuelve a llamar al modelo. */
 export function textoTurnoLargo(idioma: 'es' | 'en'): string {
   return idioma === 'en'
-    ? "This is taking me too long, so I'm stopping here. If anything is missing, write to me and I'll carry on."
-    : 'Esto me está llevando demasiado tiempo, así que paro aquí. Si falta algo, escríbeme y sigo.';
+    ? `This is taking me too long, so I'm stopping here. ${textoSiFaltaAlgo(idioma)}`
+    : `Esto me está llevando demasiado tiempo, así que paro aquí. ${textoSiFaltaAlgo(idioma)}`;
+}
+
+/**
+ * El usuario pulsó Confirmar y no salió (el hueco se ocupó, la propuesta
+ * caducó…), y el modelo no llegó a explicarlo.
+ */
+export function textoConfirmarFallido(
+  tipo: 'RESERVA' | 'CANCELACION',
+  idioma: 'es' | 'en',
+): string {
+  if (tipo === 'CANCELACION') {
+    return idioma === 'en'
+      ? "I couldn't cancel the appointment. Write to me and we'll try again."
+      : 'No he podido cancelar la cita. Escríbeme y lo intentamos de nuevo.';
+  }
+  return idioma === 'en'
+    ? "I couldn't make the booking. Write to me and I'll find you another time."
+    : 'No he podido hacer la reserva. Escríbeme y te busco otra hora.';
 }
 
 export const TEXTO_TOPE_GLOBAL =

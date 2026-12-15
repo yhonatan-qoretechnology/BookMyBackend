@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -80,5 +81,33 @@ describe('AsistenteConfigService.actualizar', () => {
       [{ where: { id: 1 }, data: { modelo: null } }],
       [{ where: { id: 1 }, data: { topeDiario: 10 } }],
     ]);
+  });
+
+  it('no guarda una retención de menos de 7 días ni de más de 3650', async () => {
+    const fila = { id: 1, activo: true, diasRetencion: 90 };
+    const prisma = {
+      asistenteBookmyConfig: {
+        upsert: jest.fn().mockResolvedValue(fila),
+        update: jest.fn().mockResolvedValue(fila),
+      },
+    };
+    const entorno = { get: jest.fn().mockReturnValue(undefined) };
+    const servicio = new AsistenteConfigService(
+      prisma as unknown as PrismaService,
+      entorno as unknown as ConfigService,
+    );
+
+    for (const dias of [1, 6, 3651, 7.5]) {
+      await expect(
+        servicio.actualizar({ diasRetencion: dias }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(prisma.asistenteBookmyConfig.update).not.toHaveBeenCalled();
+
+    await servicio.actualizar({ diasRetencion: 7 });
+    expect(prisma.asistenteBookmyConfig.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { diasRetencion: 7 },
+    });
   });
 });

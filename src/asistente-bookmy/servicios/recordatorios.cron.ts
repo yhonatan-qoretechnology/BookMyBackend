@@ -4,6 +4,7 @@ import { AppointmentStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../../data/email/mail.service';
 import { NotificationService } from '../../data/notification/notification.service';
+import { DIAS_RETENCION_MINIMO } from '../dto/config-asistente.dto';
 import { fechaRelativa, idiomaDe } from '../logica/formato';
 import { diaEnZona, minutosEnZona, hhmm, zonaValida } from '../logica/tiempo';
 import { traducir } from './catalogo.service';
@@ -11,6 +12,8 @@ import { AsistenteConfigService } from './config.service';
 
 const ZONA_POR_DEFECTO = process.env.APP_TIMEZONE || 'Europe/Madrid';
 const LOTE = 50;
+/** Si el aviso no se pudo guardar, se vuelve a intentar pasado esto. */
+export const REINTENTO_RECORDATORIO_MS = 10 * 60_000;
 
 /**
  * Recordatorios de las citas reservadas con el asistente (una
@@ -19,10 +22,16 @@ const LOTE = 50;
  *
  * Cada recordatorio se reclama antes de enviarlo: se marca ENVIADO solo
  * si sigue PENDIENTE (un updateMany condicional). Si hay dos servidores
- * o dos pasadas a la vez, solo uno lo envía. Si el envío falla, vuelve
- * a PENDIENTE y lo reintenta la pasada siguiente. Si el proceso muere
- * justo mientras envía, queda ENVIADO: puede faltar un recordatorio,
- * pero nunca llega dos veces.
+ * o dos pasadas a la vez, solo uno lo envía.
+ *
+ * Lo que cuenta como enviado es el aviso en la app. Si no se puede
+ * guardar, el recordatorio vuelve a PENDIENTE y se reintenta a los
+ * 10 minutos (se aplaza `recordatorioPara`, así no ocupa el lote de cada
+ * pasada); cuando la cita ya ha empezado, queda OMITIDO. El correo va
+ * después y es best-effort: si falla, queda en el log y no se reintenta,
+ * para no repetir el aviso de la app. Si el proceso muere justo mientras
+ * envía, queda ENVIADO: puede faltar un recordatorio, pero nunca llega
+ * dos veces.
  */
 @Injectable()
 export class RecordatoriosAsistenteCron {
@@ -115,12 +124,14 @@ export class RecordatoriosAsistenteCron {
             ? `${servicio} at ${cita.sede.nombre}, ${cuando} with ${cita.profesional.nombre}.`
             : `${servicio} en ${cita.sede.nombre}, ${cuando} con ${cita.profesional.nombre}.`;
 
-        await this.notificaciones.notificarActividad([r.userId], {
+        /* Si el aviso no se puede guardar, lanza: se suelta más abajo. */
+        await this.notificaciones.notificarUsuario(r.userId, {
           tipo: 'asistente.recordatorio',
           titulo,
           cuerpo,
           datos: { appointmentId: cita.id },
         });
+        /* El correo, best-effort: el aviso de la app ya está guardado. */
         const destino = cita.user?.UserData?.email || cita.user?.email;
         if (destino) {
           await this.correo
@@ -141,18 +152,28 @@ export class RecordatoriosAsistenteCron {
         this.logger.error(
           `Recordatorio ${r.id} fallido, se reintentará: ${e instanceof Error ? e.message : e}`,
         );
-        await this.soltar(r.id);
+        await this.soltar(
+          r.id,
+          new Date(ahora.getTime() + REINTENTO_RECORDATORIO_MS),
+        );
       }
     }
     return enviados;
   }
 
-  /** El envío falló: vuelve a PENDIENTE para que lo reintente la pasada siguiente. */
-  private async soltar(id: number): Promise<void> {
+  /**
+   * El aviso no se pudo guardar: vuelve a PENDIENTE y se aplaza hasta
+   * `reintentarEn`, para que no ocupe el lote de las pasadas siguientes.
+   */
+  private async soltar(id: number, reintentarEn: Date): Promise<void> {
     try {
       await this.prisma.asistenteReserva.updateMany({
         where: { id, recordatorioEstado: 'ENVIADO' },
-        data: { recordatorioEstado: 'PENDIENTE', recordatorioEnviadoEn: null },
+        data: {
+          recordatorioEstado: 'PENDIENTE',
+          recordatorioEnviadoEn: null,
+          recordatorioPara: reintentarEn,
+        },
       });
     } catch (e) {
       this.logger.error(
@@ -161,14 +182,19 @@ export class RecordatoriosAsistenteCron {
     }
   }
 
-  /** Cada noche borra las conversaciones más viejas que la retención. */
+  /**
+   * Cada noche borra las conversaciones más viejas que la retención.
+   * Nunca menos de 7 días, aunque la fila tenga otra cosa (por ejemplo,
+   * editada a mano en la base de datos).
+   */
   @Cron(CronExpression.EVERY_DAY_AT_4AM)
   async limpiarConversaciones() {
     try {
       const { diasRetencion } = await this.config.obtener();
-      const limite = new Date(Date.now() - Math.max(1, diasRetencion) * 86_400_000);
+      const dias = Math.max(DIAS_RETENCION_MINIMO, diasRetencion);
+      const limite = new Date(Date.now() - dias * 86_400_000);
       const { count } = await this.prisma.asistenteConversacion.deleteMany({ where: { updatedAt: { lt: limite } } });
-      if (count) this.logger.log(`Asistente: ${count} conversaciones borradas por antigüedad (${diasRetencion} días).`);
+      if (count) this.logger.log(`Asistente: ${count} conversaciones borradas por antigüedad (${dias} días).`);
     } catch (e) {
       this.logger.error(`Falló la limpieza de conversaciones del asistente: ${e instanceof Error ? e.message : e}`);
     }

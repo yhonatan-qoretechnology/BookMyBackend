@@ -32,6 +32,14 @@ export interface AppointmentChangedNotificationInput {
   profesionalNombre?: string | null;
 }
 
+/** Un aviso con el mismo texto para uno o varios usuarios. */
+export interface AvisoUsuario {
+  tipo: string;
+  titulo: string;
+  cuerpo: string;
+  datos?: Record<string, unknown>;
+}
+
 @Injectable()
 export class NotificationService {
   private readonly logger = new Logger(NotificationService.name);
@@ -41,14 +49,15 @@ export class NotificationService {
     private readonly gateway: NotificationGateway,
   ) {}
 
-  private async create(
+  /** Solo la guarda en la base de datos. */
+  private guardar(
     userId: number,
     type: string,
     title: string,
     body: string,
     data?: Record<string, unknown>,
   ) {
-    const notification = await this.prisma.notification.create({
+    return this.prisma.notification.create({
       data: {
         userId,
         type,
@@ -57,6 +66,16 @@ export class NotificationService {
         data: (data ?? undefined) as Prisma.InputJsonValue | undefined,
       },
     });
+  }
+
+  private async create(
+    userId: number,
+    type: string,
+    title: string,
+    body: string,
+    data?: Record<string, unknown>,
+  ) {
+    const notification = await this.guardar(userId, type, title, body, data);
 
     // Push en tiempo real si el destinatario está conectado. Si no lo
     // está, igual queda persistida y la va a ver la próxima vez que
@@ -67,12 +86,36 @@ export class NotificationService {
   }
 
   /**
+   * Un aviso a un solo usuario cuando quien llama necesita saber si llegó
+   * (por ejemplo, los recordatorios del Asistente Bookmy, que se
+   * reintentan). A diferencia de notificarActividad, si no se puede
+   * guardar lanza el error. El push en tiempo real es best-effort: la
+   * notificación ya está guardada y reintentarla la duplicaría.
+   */
+  async notificarUsuario(userId: number, aviso: AvisoUsuario): Promise<void> {
+    const notification = await this.guardar(
+      userId,
+      aviso.tipo.slice(0, 50),
+      aviso.titulo,
+      aviso.cuerpo,
+      aviso.datos,
+    );
+    try {
+      this.gateway.emitToUser(userId, notification);
+    } catch (e) {
+      this.logger.warn(
+        `Notificación ${notification.id} guardada, pero no se pudo empujar al usuario ${userId}: ${e instanceof Error ? e.message : e}`,
+      );
+    }
+  }
+
+  /**
    * Aviso genérico de actividad del panel (ActividadListener) o de una
    * automatización: el mismo texto a varios usuarios. Best-effort.
    */
   async notificarActividad(
     userIds: number[],
-    aviso: { tipo: string; titulo: string; cuerpo: string; datos?: Record<string, unknown> },
+    aviso: AvisoUsuario,
   ): Promise<void> {
     await Promise.all(
       userIds.map((id) =>

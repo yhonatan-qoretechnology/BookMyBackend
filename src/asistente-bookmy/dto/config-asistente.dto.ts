@@ -20,6 +20,8 @@ const vacioANull = ({ value }: { value: unknown }) => (typeof value === 'string'
 
 /** Días mínimos que se guardan las conversaciones. */
 export const DIAS_RETENCION_MINIMO = 7;
+/** Días máximos que se guardan las conversaciones (10 años). */
+export const DIAS_RETENCION_MAXIMO = 3650;
 
 /**
  * Id de un modelo: empieza por letra o número y sigue con letras,
@@ -91,14 +93,14 @@ export class ConfigAsistenteDto {
   @ApiPropertyOptional({
     example: 90,
     minimum: DIAS_RETENCION_MINIMO,
-    maximum: 3650,
+    maximum: DIAS_RETENCION_MAXIMO,
     description: 'Días que se guardan las conversaciones: de 7 a 3650.',
   })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(DIAS_RETENCION_MINIMO)
-  @Max(3650)
+  @Max(DIAS_RETENCION_MAXIMO)
   diasRetencion?: number;
 
   @ApiPropertyOptional({

@@ -25,7 +25,8 @@ import { AdminAsistenteService } from './servicios/admin.service';
 import { AsistenteConfigService } from './servicios/config.service';
 
 /** 403 de las rutas de la app para quien no es CLIENT ni SUPER_ADMIN. */
-const SOLO_CLIENTES_403 = 'El rol de la sesión no es cliente.';
+const SOLO_CLIENTES_403 =
+  'El rol no es CLIENT ni SUPER_ADMIN: «El Asistente Bookmy es solo para los clientes de la app.» (en inglés si la cuenta está en inglés).';
 
 /**
  * Asistente Bookmy: chatbot de la app para los clientes.
@@ -91,12 +92,12 @@ export class AsistenteBookmyController {
   @ApiResponse({
     status: 403,
     description:
-      'El asistente está apagado (para la plataforma o para este usuario) o el rol no es cliente.',
+      'El asistente está apagado (para la plataforma o para este usuario) o el rol no es CLIENT ni SUPER_ADMIN.',
   })
   @ApiResponse({
     status: 409,
     description:
-      'Aún se está respondiendo otro mensaje de esta conversación. Volver a intentarlo a mano; la app nunca lo reenvía sola.',
+      'Aún se está respondiendo otro mensaje de esta conversación (el mensaje va en el idioma del usuario). Volver a intentarlo a mano; la app nunca lo reenvía sola.',
   })
   @ApiResponse({ status: 429, description: 'Demasiados mensajes por minuto (trae retryAfterSeconds).' })
   chat(@AuthUser() u: AuthenticatedUser, @Body() dto: ChatAsistenteDto) {

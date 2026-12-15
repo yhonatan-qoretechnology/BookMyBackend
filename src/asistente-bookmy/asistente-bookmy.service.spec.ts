@@ -9,6 +9,7 @@ jest.mock('@nestjs/event-emitter', () => ({
   OnEvent: () => () => undefined,
 }));
 
+import { isDeepStrictEqual } from 'util';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import {
@@ -17,21 +18,28 @@ import {
   PRESUPUESTO_TURNO_MS,
   TEXTO_SOLO_CLIENTES,
   TEXTO_TURNO_OCUPADO,
+  textoDeCorte,
+  textoSoloClientes,
+  textoTurnoOcupado,
 } from './asistente-bookmy.service';
 import {
   TEXTO_SIN_MODELO,
   TEXTO_TOPE_USUARIO,
+  textoConfirmarFallido,
   textoTurnoLargo,
 } from './asistente-bookmy.prompt';
 import { contextoVacio, leerContexto } from './logica/memoria';
 import {
+  ContextoConversacion,
   PerfilCliente,
   Tarjeta,
   TramoGuardado,
+  TurnoEnCurso,
 } from './asistente-bookmy.tipos';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.interface';
 import { ChatAsistenteDto } from './dto/chat-asistente.dto';
 import { LlmChatResult } from '../assistant/providers/llm-provider.interface';
+import { AgendaAsistenteService } from './servicios/agenda.service';
 import {
   HerramientasService,
   TurnoHerramientas,
@@ -69,6 +77,8 @@ interface FiltroConversacion {
   id?: string;
   turnos?: number;
   abierta?: boolean;
+  /** como en jsonb: el contexto guardado tiene que ser igual a este */
+  contexto?: { equals: unknown };
 }
 
 interface CambiosConversacion {
@@ -96,6 +106,13 @@ function perezosa<T>(operacion: () => T): PromiseLike<T> {
   };
 }
 
+/** Igual, pero no corre hasta que se cumpla `abrir`. */
+function retenida<T>(abrir: Promise<void>, operacion: () => T): PromiseLike<T> {
+  return {
+    then: (bien, mal) => abrir.then(operacion).then(bien, mal),
+  };
+}
+
 function montar(
   opciones: {
     contexto?: unknown;
@@ -104,6 +121,8 @@ function montar(
     preferencia?: boolean;
     mensajesHoy?: number;
     categorias?: string[];
+    /** user_data.idioma de la cuenta */
+    idiomaCuenta?: string;
   } = {},
 ) {
   const creados: any[] = [];
@@ -115,11 +134,20 @@ function montar(
     reservas: 0,
     abierta: opciones.contexto !== undefined,
   };
+  /* Si se pone, el siguiente reclamo de turno espera a que se abra. */
+  let puerta: Promise<void> | null = null;
+  /* Como en la base de datos: cada campo del filtro tiene que coincidir. */
+  const encaja = (where: FiltroConversacion) =>
+    (where.id === undefined || where.id === fila.id) &&
+    (where.turnos === undefined || where.turnos === fila.turnos) &&
+    (where.abierta === undefined || where.abierta === fila.abierta) &&
+    (where.contexto === undefined ||
+      isDeepStrictEqual(where.contexto.equals, fila.contexto));
   const prisma = {
     asistenteConversacion: {
-      findFirst: jest.fn(() =>
+      findFirst: jest.fn((q: { where: FiltroConversacion }) =>
         perezosa(() =>
-          fila.abierta
+          encaja(q.where)
             ? {
                 id: fila.id,
                 turnos: fila.turnos,
@@ -130,16 +158,12 @@ function montar(
         ),
       ),
       /* Solo cambia la fila si encaja con el filtro: así se comporta el
-         cerrojo optimista sobre `turnos`. */
+         cerrojo optimista sobre `turnos` y `contexto`. */
       updateMany: jest.fn(
-        (q: { where: FiltroConversacion; data: CambiosConversacion }) =>
-          perezosa(() => {
+        (q: { where: FiltroConversacion; data: CambiosConversacion }) => {
+          const aplicar = () => {
             const { where, data } = q;
-            const encaja =
-              (where.id === undefined || where.id === fila.id) &&
-              (where.turnos === undefined || where.turnos === fila.turnos) &&
-              (where.abierta === undefined || where.abierta === fila.abierta);
-            if (!encaja) return { count: 0 };
+            if (!encaja(where)) return { count: 0 };
             if (data.turnos !== undefined) fila.turnos = data.turnos;
             if (data.contexto !== undefined) {
               fila.contexto = copia(data.contexto);
@@ -147,7 +171,14 @@ function montar(
             if (data.abierta !== undefined) fila.abierta = data.abierta;
             if (data.reservas) fila.reservas += data.reservas.increment;
             return { count: 1 };
-          }),
+          };
+          if (q.data.turnos !== undefined && puerta) {
+            const abrir = puerta;
+            puerta = null;
+            return retenida(abrir, aplicar);
+          }
+          return perezosa(aplicar);
+        },
       ),
       create: jest.fn((q: { data: { contexto: unknown } }) =>
         perezosa(() => {
@@ -180,6 +211,11 @@ function montar(
         .mockResolvedValue(
           (opciones.categorias ?? []).map((name) => ({ name })),
         ),
+    },
+    users: {
+      findUnique: jest.fn().mockResolvedValue({
+        UserData: { idioma: opciones.idiomaCuenta ?? 'es' },
+      }),
     },
     $transaction: jest.fn((ops: PromiseLike<unknown>[]) => Promise.all(ops)),
   };
@@ -221,6 +257,10 @@ function montar(
     openai,
     creados,
     fila,
+    /** El siguiente reclamo de turno no se aplica hasta que se cumpla `p`. */
+    retenerReclamo: (p: Promise<void>) => {
+      puerta = p;
+    },
   };
 }
 
@@ -428,6 +468,36 @@ describe('AsistenteBookmyService · quién puede usarlo', () => {
       expect(openai.chat).not.toHaveBeenCalled();
     },
   );
+
+  it('el 403 sale en el idioma de la cuenta y, si no se puede leer, en español', async () => {
+    const sesion: AuthenticatedUser = {
+      userId: 9,
+      email: 'x@negocio.es',
+      role: Role.COMPANY_ADMIN,
+    };
+    const ingles = montar({ contexto: contextoVacio(), idiomaCuenta: 'en' });
+    const enIngles = await ingles.servicio
+      .chat(sesion, hola)
+      .catch((e: unknown) => e);
+    expect(enIngles).toBeInstanceOf(ForbiddenException);
+    expect((enIngles as ForbiddenException).message).toBe(
+      textoSoloClientes('en'),
+    );
+    expect(ingles.prisma.users.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 9 } }),
+    );
+
+    const sinIdioma = montar({ contexto: contextoVacio() });
+    sinIdioma.prisma.users.findUnique.mockRejectedValue(
+      new Error('sin conexión'),
+    );
+    const enEspanol = await sinIdioma.servicio
+      .guardarPreferencia(sesion, true)
+      .catch((e: unknown) => e);
+    expect(enEspanol).toBeInstanceOf(ForbiddenException);
+    expect((enEspanol as ForbiddenException).message).toBe(TEXTO_SOLO_CLIENTES);
+    expect(sinIdioma.config.guardarPreferencia).not.toHaveBeenCalled();
+  });
 });
 
 describe('AsistenteBookmyService · un turno a la vez', () => {
@@ -453,8 +523,87 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     model: 'claude',
   });
 
+  /** El modelo pide una herramienta. */
+  const pide = (
+    nombre: string,
+    args: Record<string, unknown>,
+  ): LlmChatResult => ({
+    content: null,
+    toolCalls: [
+      {
+        id: `t-${nombre}`,
+        type: 'function',
+        function: { name: nombre, arguments: JSON.stringify(args) },
+      },
+    ],
+    finishReason: 'tool_calls',
+    model: 'claude',
+  });
+
+  /** Las herramientas de verdad, con la agenda y las reservas de mentira. */
+  function conHerramientas(ctx: ContextoConversacion, turnos: number) {
+    const m = montar({ contexto: ctx, turnos });
+    const reservas = { reservar: jest.fn(), cancelar: jest.fn() };
+    reservas.reservar.mockResolvedValue({
+      creadas: [{ id: 501, tramo }],
+      fallidas: [],
+      recordatorio: null,
+    });
+    /* El hueco h1 sigue libre: 16:30 con Andrea. */
+    const agenda = {
+      buscarHuecos: jest.fn().mockResolvedValue({
+        ok: true,
+        sede: { id: 3, nombre: 'Estudio Aura', direccion: 'C. Larios 4' },
+        zona: 'Europe/Madrid',
+        servicio: {
+          id: 1,
+          nombre: tramo.servicio,
+          tarifa: { importe: 25, duracion: 60, moneda: 'EUR' },
+          tarifas: [],
+        },
+        extra: null,
+        diaPedido: '2099-11-27',
+        dia: '2099-11-27',
+        huecos: [
+          {
+            dia: '2099-11-27',
+            inicioMin: 990,
+            profesionalId: 10,
+            profesional: 'Andrea',
+            tramos: [
+              {
+                servicioId: 1,
+                duracion: 60,
+                inicio: new Date(tramo.inicio),
+                fin: new Date(tramo.fin),
+              },
+            ],
+          },
+        ],
+        libresEseDia: 1,
+        otrosDias: [],
+      }),
+    };
+    const nada = {} as never;
+    const reales = new HerramientasService(
+      nada,
+      nada,
+      nada,
+      agenda as unknown as AgendaAsistenteService,
+      reservas as unknown as ReservasAsistenteService,
+    );
+    m.herramientas.ejecutar.mockImplementation(
+      (nombre: string, args: Record<string, unknown>, t: TurnoHerramientas) =>
+        reales.ejecutar(nombre, args, t),
+    );
+    m.anthropic.chat.mockResolvedValue(final('¡Hecho! Te esperamos.'));
+    return { ...m, reservas, agenda };
+  }
+
   /** Conversación con la propuesta p4 enseñada en el turno 3. */
-  function conPropuesta() {
+  function conPropuesta(
+    opciones: { turnos?: number; enCurso?: TurnoEnCurso } = {},
+  ) {
     const ctx = contextoVacio();
     ctx.perfil = { ...perfil };
     ctx.etiquetaClienteMostrada = true;
@@ -469,28 +618,28 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
       dia: '2099-11-27',
       hora: '16:30',
     };
-    const m = montar({ contexto: ctx, turnos: 3 });
-    /* Las herramientas de verdad, con la agenda de mentira. */
-    const reservas = { reservar: jest.fn(), cancelar: jest.fn() };
-    reservas.reservar.mockResolvedValue({
-      creadas: [{ id: 501, tramo }],
-      fallidas: [],
-      recordatorio: null,
-    });
-    const nada = {} as never;
-    const reales = new HerramientasService(
-      nada,
-      nada,
-      nada,
-      nada,
-      reservas as unknown as ReservasAsistenteService,
-    );
-    m.herramientas.ejecutar.mockImplementation(
-      (nombre: string, args: Record<string, unknown>, t: TurnoHerramientas) =>
-        reales.ejecutar(nombre, args, t),
-    );
-    m.anthropic.chat.mockResolvedValue(final('¡Hecho! Te esperamos.'));
-    return { ...m, reservas };
+    ctx.enCurso = opciones.enCurso ?? null;
+    return conHerramientas(ctx, opciones.turnos ?? 3);
+  }
+
+  /** Conversación con el hueco h1 enseñado y nada pendiente de confirmar. */
+  function conHueco() {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.huecos = [
+      {
+        ref: 'h1',
+        sedeId: 3,
+        sede: 'Estudio Aura',
+        dia: '2099-11-27',
+        hora: '16:30',
+        profesionalId: 10,
+        profesional: 'Andrea',
+        tramos: [tramo],
+      },
+    ];
+    return conHerramientas(ctx, 3);
   }
 
   /** Deja correr las promesas pendientes hasta que se cumpla la condición. */
@@ -651,6 +800,128 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     expect(fila.turnos).toBe(4);
     expect(leerContexto(fila.contexto).enCurso).toBeNull();
   });
+
+  it('el 409 sale en el idioma del usuario', async () => {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil, idioma: 'en' };
+    ctx.enCurso = { turno: 3, hasta: '2099-01-01T00:00:00.000Z' };
+    const { servicio, anthropic, creados } = montar({
+      contexto: ctx,
+      turnos: 3,
+    });
+
+    const error = await servicio
+      .chat(CLIENTE, { texto: 'Hello?', conversacionId: 'conv-1' })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).message).toBe(textoTurnoOcupado('en'));
+    expect(creados).toHaveLength(0);
+    expect(anthropic.chat).not.toHaveBeenCalled();
+  });
+
+  it('si el cierre del turno falla, la propuesta que nadie vio no queda pendiente', async () => {
+    const { servicio, anthropic, prisma, fila, reservas, creados } = conHueco();
+    anthropic.chat
+      .mockResolvedValueOnce(pide('preparar_reserva', { hueco: 'h1' }))
+      .mockResolvedValueOnce(final('¿Te lo reservo?'));
+    /* La respuesta (con la tarjeta resumen) no se puede guardar. */
+    prisma.$transaction.mockImplementationOnce(() =>
+      Promise.reject(new Error('P2024 pool timeout')),
+    );
+
+    await expect(
+      servicio.chat(CLIENTE, {
+        texto: 'A las 16:30',
+        conversacionId: 'conv-1',
+      }),
+    ).rejects.toThrow('P2024');
+
+    const guardados = creados as MensajeGuardado[];
+    expect(guardados.filter((m) => m.rol === 'assistant')).toHaveLength(0);
+    const guardado = leerContexto(fila.contexto);
+    expect(guardado.propuesta).toBeNull();
+    expect(guardado.huecos.map((h) => h.ref)).toEqual(['h1']);
+    expect(guardado.enCurso).toBeNull();
+    expect(fila.turnos).toBe(4);
+
+    /* Siguiente mensaje: «sí» y el modelo intenta confirmar p1. No hay
+       nada pendiente: no se reserva sin que el usuario viera el resumen. */
+    anthropic.chat
+      .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p1' }))
+      .mockResolvedValueOnce(final('No tengo nada pendiente de confirmar.'));
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Sí, resérvamelo',
+      conversacionId: 'conv-1',
+    });
+
+    expect(reservas.reservar).not.toHaveBeenCalled();
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).not.toContain('confirmada');
+  });
+
+  it('si el cierre falla después de reservar, la propuesta sigue gastada y el turno se suelta', async () => {
+    const { servicio, reservas, prisma, fila } = conPropuesta();
+    prisma.$transaction.mockImplementationOnce(() =>
+      Promise.reject(new Error('sin conexión')),
+    );
+
+    await expect(servicio.chat(CLIENTE, confirmar)).rejects.toThrow(
+      'sin conexión',
+    );
+    const guardado = leerContexto(fila.contexto);
+    expect(guardado.propuesta).toBeNull();
+    expect(guardado.enCurso).toBeNull();
+    expect(reservas.reservar).toHaveBeenCalledTimes(1);
+
+    /* El mismo Confirmar entra (sin 409) y no reserva otra vez. */
+    await servicio.chat(CLIENTE, confirmar);
+    expect(reservas.reservar).toHaveBeenCalledTimes(1);
+  });
+
+  it('con la marca caducada, un turno nuevo no resucita una propuesta ya gastada', async () => {
+    /* El turno 4 (A) sigue en marcha, pero su marca ya caducó. */
+    const caducada: TurnoEnCurso = {
+      turno: 4,
+      hasta: '2000-01-01T00:00:00.000Z',
+    };
+    const { servicio, reservas, prisma, fila, retenerReclamo } = conPropuesta({
+      turnos: 4,
+      enCurso: caducada,
+    });
+    let abrir: () => void = () => undefined;
+    retenerReclamo(
+      new Promise<void>((r) => {
+        abrir = r;
+      }),
+    );
+
+    /* B (otro Confirmar de p4) ya leyó la conversación, con p4 pendiente. */
+    const b = servicio.chat(CLIENTE, confirmar);
+    const reclamos = prisma.asistenteConversacion.updateMany.mock.calls;
+    await hasta(() => reclamos.length === 1);
+
+    /* Mientras, A gasta p4 con su turno y reserva. */
+    const deA = { ...leerContexto(fila.contexto), propuesta: null, huecos: [] };
+    const { count } = await prisma.asistenteConversacion.updateMany({
+      where: { id: 'conv-1', turnos: 4 },
+      data: { contexto: deA },
+    });
+    expect(count).toBe(1);
+    await reservas.reservar({});
+
+    /* B no puede reclamar con su copia vieja: 409 y nada más. */
+    abrir();
+    const error = await b.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConflictException);
+    expect(reservas.reservar).toHaveBeenCalledTimes(1);
+    expect(leerContexto(fila.contexto).propuesta).toBeNull();
+    expect(fila.turnos).toBe(4);
+
+    /* Lo vuelve a intentar: ya no hay propuesta que reservar. */
+    await servicio.chat(CLIENTE, confirmar);
+    expect(reservas.reservar).toHaveBeenCalledTimes(1);
+    expect(fila.turnos).toBe(5);
+  });
 });
 
 describe('AsistenteBookmyService · tiempo del turno', () => {
@@ -733,8 +1004,76 @@ describe('AsistenteBookmyService · tiempo del turno', () => {
 
     expect(anthropic.chat).not.toHaveBeenCalled();
     expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
-    expect(r.mensaje.texto).toBe(textoTurnoLargo('en'));
+    /* Primero que está hecha; nunca un texto que suene a fallo encima. */
+    expect(r.mensaje.texto).toBe(
+      "Done! Your booking is confirmed. If anything is missing, write to me and I'll carry on.",
+    );
     expect(fila.reservas).toBe(1);
+  });
+
+  it('si el Confirmar del botón no sale y se acaba el tiempo, lo dice', async () => {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.propuesta = {
+      ref: 'p4',
+      tipo: 'RESERVA',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00Z',
+    };
+    const { servicio, herramientas, anthropic, creados } = montar({
+      contexto: ctx,
+      turnos: 3,
+    });
+    herramientas.ejecutar.mockImplementation(() => {
+      reloj += PRESUPUESTO_TURNO_MS + 1_000;
+      return Promise.resolve({
+        datos: { error: 'No se pudo reservar: el hueco ya no está libre.' },
+        tarjetas: [],
+        resumen: 'reserva fallida',
+      });
+    });
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Confirmar',
+      conversacionId: 'conv-1',
+      accion: { tipo: 'confirmar', ref: 'p4' },
+    });
+
+    expect(anthropic.chat).not.toHaveBeenCalled();
+    expect(r.mensaje.texto).toBe(textoConfirmarFallido('RESERVA', 'es'));
+    expect(r.mensaje.tarjetas).toEqual([]);
+    expect(creados).toContainEqual(
+      expect.objectContaining({ rol: 'assistant', error: true }),
+    );
+  });
+});
+
+describe('textoDeCorte', () => {
+  const hecha = { tipo: 'confirmada' } as Tarjeta;
+  const cancelada = { tipo: 'cancelada' } as Tarjeta;
+
+  it('encima de una reserva o cancelación hecha, primero dice que está hecha', () => {
+    expect(textoDeCorte([hecha], 'es', null)).toBe(
+      '¡Hecho! Tu reserva está confirmada. Si falta algo, escríbeme y sigo.',
+    );
+    expect(textoDeCorte([cancelada], 'es', null)).toBe(
+      'Hecho, tu cita está cancelada. Si falta algo, escríbeme y sigo.',
+    );
+    /* Aunque antes fallara un Confirmar, lo hecho manda. */
+    expect(textoDeCorte([hecha], 'en', 'RESERVA')).toMatch(/^Done! /);
+  });
+
+  it('si el Confirmar falló, lo dice; si no, el cierre fijo', () => {
+    expect(textoDeCorte([], 'en', 'CANCELACION')).toBe(
+      textoConfirmarFallido('CANCELACION', 'en'),
+    );
+    expect(textoDeCorte([tarjetaHuecos], 'es', null)).toBe(
+      textoTurnoLargo('es'),
+    );
+    expect(textoTurnoLargo('es')).toBe(
+      'Esto me está llevando demasiado tiempo, así que paro aquí. Si falta algo, escríbeme y sigo.',
+    );
   });
 });
 
