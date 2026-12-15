@@ -1,14 +1,18 @@
 # Asistente Bookmy
 
-Chatbot de la app para **cualquier usuario**. Busca servicios, ofrece **huecos
-reales** de la agenda, sugiere **un extra** según el historial y **reserva** con
-confirmación expresa. También consulta y cancela citas.
+Chatbot de la app para los **clientes** (rol `CLIENT`). Busca servicios de
+cualquier sector (belleza, barbería, salud, veterinaria, reformas, hoteles…),
+ofrece **huecos reales** de la agenda, sugiere **un extra** según el historial y
+**reserva** con confirmación expresa. También consulta y cancela citas.
 
 - Viene **apagado** para cada usuario: lo **activa** desde la app, en Ajustes o
   en el propio chat (`PUT /asistente-bookmy/preferencia`). Para que venga
   encendido, cambia `ACTIVO_POR_DEFECTO` en `servicios/config.service.ts`.
 - El **superadmin** lo gobierna desde el panel: interruptor general, saludo,
-  botones de arranque, topes, modelo y conversaciones.
+  botones de arranque, topes, modelo y conversaciones. Y lo prueba allí en
+  **modo prueba**.
+- Los demás roles (negocio, sede, empleado) **no** pueden usarlo (ver
+  [Quién puede usarlo](#quién-puede-usarlo)).
 - Código: `src/asistente-bookmy/`. Tablas: migración `20261123200000_asistente_bookmy`.
 
 ## Cómo funciona
@@ -30,6 +34,13 @@ A diferencia del asistente de voz (`src/assistant`), aquí **la app no ejecuta
 nada**: manda texto y pinta la respuesta. Las tarjetas salen de los datos reales
 de cada herramienta, no del texto del modelo: la hora y el precio que ve el
 cliente son siempre los buenos.
+
+Las instrucciones (`asistente-bookmy.prompt.ts`) presentan Bookmy como
+**multisector**, como el asistente de voz: el modelo no puede rechazar una
+petición por ser de otro sector y, si no encuentra nada, vuelve a buscar con la
+palabra clave o un sinónimo antes de decir que no hay. Al final llevan las
+**categorías reales** de la base de datos (en español), que se leen cada
+10 minutos: una categoría nueva aparece sola.
 
 ### Herramientas
 
@@ -65,12 +76,51 @@ sede** (Madrid, Canarias, Bogotá…).
 - Cada cita queda en `asistente_reservas` con su **recordatorio**: 24 h antes (o
   2 h antes si la cita es antes). Lo manda un cron cada 5 minutos como
   notificación de la app y por correo.
+- Antes de enviar un recordatorio, el cron lo **reclama**: lo pasa de
+  `PENDIENTE` a `ENVIADO` con un `updateMany` condicional y solo lo envía si
+  ha cambiado una fila. Con dos servidores (o dos pasadas a la vez) sale una
+  sola vez. Si el envío falla, vuelve a `PENDIENTE` y lo reintenta la pasada
+  siguiente. Si el proceso muere justo mientras envía, queda `ENVIADO`: puede
+  faltar un recordatorio, pero nunca llega dos veces. Si la cita ya no sigue
+  en pie, queda `OMITIDO`.
+
+### Quién puede usarlo
+
+| Rol | Qué pasa |
+|---|---|
+| `CLIENT` | Lo usa de verdad, si está encendido para la plataforma y para él. |
+| `SUPER_ADMIN` | **Modo prueba** (canal `PRUEBA`), también con el asistente apagado. Su tope diario por usuario cuenta igual. |
+| `COMPANY_ADMIN`, `BRANCH_ADMIN`, `EMPLOYEE` | `GET /estado` responde `disponible: false`, `activo: false` y `motivo: "solo_clientes"`. El resto de rutas de la app responde `403` «El Asistente Bookmy es solo para los clientes de la app.», sin llamar a la IA ni escribir nada. |
 
 ### Modo prueba
 
-Quien no es `CLIENT` (el superadmin desde el panel) habla en **modo prueba**:
-el asistente hace todo igual, pero **no crea ni cancela citas de verdad**.
-El modo prueba funciona aunque el asistente esté apagado para la plataforma.
+El superadmin (desde el panel) habla en **modo prueba**: el asistente hace todo
+igual, pero **no crea ni cancela citas de verdad**. El modo prueba funciona
+aunque el asistente esté apagado para la plataforma.
+
+### Un turno a la vez
+
+Cada conversación responde **un mensaje a la vez**. El turno se reclama con un
+cerrojo optimista sobre `turnos` y deja una marca con caducidad (`enCurso`, 2
+minutos) en el `contexto`. Si llega otro mensaje de la misma conversación
+mientras tanto (por ejemplo, un doble toque en **Confirmar**), recibe **`409`**
+con «Todavía estoy con tu mensaje anterior. Espera un momento y vuelve a
+intentarlo.». La app **nunca lo reenvía sola**: el usuario lo vuelve a intentar.
+
+- Si el turno falla a mitad, se suelta. Si el proceso muere, la marca caduca
+  sola y la conversación no se queda bloqueada.
+- `confirmar` **gasta y guarda** la propuesta **antes** de reservar o cancelar:
+  la misma referencia no se ejecuta dos veces, aunque el turno se corte
+  después. Si no se puede guardar, no se ejecuta.
+
+### Tiempo de un turno
+
+Pasados **45 s** desde que llegó el mensaje, el turno no empieza otra llamada
+al modelo: cierra con un texto fijo («Esto me está llevando demasiado tiempo,
+así que paro aquí. Si falta algo, escríbeme y sigo.», o en inglés) y con
+**todas** las tarjetas que ya tiene. Una reserva hecha (`confirmada`) nunca se
+pierde. Con la última llamada (hasta 30 s) y sus herramientas, el peor caso
+ronda los **90 s**; la app espera hasta **100 s**.
 
 ## Endpoints
 
@@ -78,7 +128,7 @@ Todos exigen sesión (`Authorization: Bearer <token>`).
 
 | Método | Ruta | Para qué |
 |---|---|---|
-| `GET` | `/asistente-bookmy/estado` | ¿Se enseña? `disponible` (plataforma + proveedor) y `activo` (el del usuario). Trae `nombre`, `saludo` y `sugerencias`. |
+| `GET` | `/asistente-bookmy/estado` | ¿Se enseña? `disponible` (plataforma + proveedor) y `activo` (el del usuario). Trae `nombre`, `saludo`, `sugerencias` y `motivo`: `apagado`, `sin_proveedor`, `solo_clientes` o `null`. |
 | `PUT` | `/asistente-bookmy/preferencia` | `{ "activo": true }` — el interruptor de la app. |
 | `GET` | `/asistente-bookmy/conversacion` | Conversación abierta (últimos 60 mensajes con tarjetas). |
 | `POST` | `/asistente-bookmy/conversacion/nueva` | Empezar de cero (botón ↻). |
@@ -126,8 +176,10 @@ Respuesta:
 }
 ```
 
-Errores: `403` asistente apagado (plataforma o usuario) · `429` más de 12
-mensajes por minuto (trae `retryAfterSeconds`) · `400` validación.
+Errores: `403` asistente apagado (plataforma o usuario) o el rol no es cliente
+· `409` aún se está respondiendo el mensaje anterior de esa conversación (no
+reenviar solo) · `429` más de 12 mensajes por minuto (trae
+`retryAfterSeconds`) · `400` validación. Un turno puede tardar hasta unos 90 s.
 
 ### Tarjetas
 
@@ -149,12 +201,29 @@ Pantallas de `accion`: `reserva` (`sedeId`, `servicioId`, opcional
 `profesionalId`, `fecha` YYYY-MM-DD, `hora` HH:mm), `sede`, `mis_reservas`,
 `perfil`, `notificaciones`, `metodos_pago`.
 
+## Configuración del panel
+
+`PUT /asistente-bookmy/admin/config` (todo opcional):
+
+| Campo | Límites |
+|---|---|
+| `topeUsuarioDia` | De 1 a 1000. |
+| `topeDiario` | De 1 a 1.000.000. |
+| `diasRetencion` | De 7 a 3650. |
+| `modelo` | `null` o vacío = el modelo por defecto. Si no, el id del modelo, recortado: empieza por letra o número y sigue con letras, números o `. _ : / -` (sin espacios, 80 caracteres como mucho). |
+
+El modelo que se usa: el del panel; si no hay, `ASISTENTE_BOOKMY_MODEL`; si
+tampoco, el del proveedor (`ANTHROPIC_MODEL` / `OPENAI_MODEL`).
+
 ## Puesta en marcha
 
 1. Variables de entorno (ver `.env.example`): **una** clave de IA
    (`ANTHROPIC_API_KEY` u `OPENAI_API_KEY`) y, si hay las dos, `LLM_PROVIDER`.
-   Opcional: `ASISTENTE_BOOKMY_MODEL`.
+   Opcional: `ASISTENTE_BOOKMY_MODEL`. Ojo: `LLM_PROVIDER` también lo usa el
+   asistente de voz; si lo cambias, cambian los dos.
 2. Migración: `npx prisma migrate deploy` (o `npm run start:prod:migrated`).
+   La CLI de Prisma lee `.env`: antes, comprueba a qué base de datos apunta
+   `DATABASE_URL`.
 3. Para la plataforma, el asistente nace **encendido**. Se apaga desde el
    panel (Asistente Bookmy → Configuración) o desde la base de datos
    (`asistente_bookmy_config.activo`). Para cada usuario nace **apagado** hasta
@@ -164,6 +233,10 @@ Pantallas de `accion`: `reserva` (`sedeId`, `servicioId`, opcional
 
 - Topes: 12 mensajes/minuto por usuario, `topeUsuarioDia` (80) y `topeDiario`
   (5000) para toda la plataforma. Pasado el tope, contesta sin llamar al modelo.
+  El tope por usuario cuenta también al superadmin en modo prueba; el de la
+  plataforma solo cuenta el canal `APP`.
+- Los topes diarios vuelven a cero a **medianoche UTC**: en España, a la 1:00
+  (2:00 en verano); en Colombia, a las 19:00 del día anterior.
 - Instrucciones y herramientas se cachean en Anthropic (prompt caching): cada
   turno paga sobre todo lo nuevo.
 - Las conversaciones se borran solas a los `diasRetencion` días (90).
@@ -173,4 +246,8 @@ Pantallas de `accion`: `reserva` (`sedeId`, `servicioId`, opcional
 ## Pruebas
 
 `npm test -- asistente-bookmy` corre los specs de la lógica de huecos, horarios,
-extra, formato, la confirmación en dos pasos y el ciclo modelo ↔ herramientas.
+extra, formato, la confirmación en dos pasos, el ciclo modelo ↔ herramientas,
+quién puede usarlo, un turno a la vez (`409`, una sola cita con dos
+**Confirmar**), el tiempo del turno, los recordatorios, las instrucciones y los
+límites de la configuración. Todo con dobles en memoria: no tocan la base de
+datos.
