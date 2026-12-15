@@ -44,6 +44,8 @@ const MAX_VUELTAS = 6;
 export const PRESUPUESTO_TURNO_MS = 45_000;
 /** El perfil del cliente se recalcula si tiene más de esto. */
 const PERFIL_VIGENTE_MS = 30 * 60_000;
+/** Las categorías que se le cuentan al modelo se vuelven a leer pasado esto. */
+const CATEGORIAS_VIGENTES_MS = 10 * 60_000;
 /** Orden en que se pintan las tarjetas de una respuesta. */
 const ORDEN_TARJETAS: Tarjeta['tipo'][] = [
   'cliente',
@@ -145,6 +147,7 @@ export function ordenarTarjetas(tarjetas: Tarjeta[]): Tarjeta[] {
 @Injectable()
 export class AsistenteBookmyService {
   private readonly logger = new Logger(AsistenteBookmyService.name);
+  private categorias: { nombres: string[]; hasta: number } | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -163,6 +166,35 @@ export class AsistenteBookmyService {
     const acceso = accesoAsistente(sesion.role);
     if (!acceso) throw new ForbiddenException(TEXTO_SOLO_CLIENTES);
     return acceso === 'prueba';
+  }
+
+  /**
+   * Categorías que hay hoy en Bookmy, para que el modelo sepa que no es
+   * solo de belleza. Se guardan 10 minutos: una categoría nueva aparece
+   * sola, sin tocar código. Si no se pueden leer, sigue sin ellas.
+   */
+  private async categoriasDisponibles(): Promise<string[]> {
+    const ahora = Date.now();
+    if (this.categorias && this.categorias.hasta > ahora) {
+      return this.categorias.nombres;
+    }
+    try {
+      const filas = await this.prisma.categoryTranslation.findMany({
+        where: { language: 'es' },
+        select: { name: true },
+        orderBy: { name: 'asc' },
+      });
+      const nombres = [
+        ...new Set(filas.map((f) => f.name.trim()).filter(Boolean)),
+      ];
+      this.categorias = { nombres, hasta: ahora + CATEGORIAS_VIGENTES_MS };
+      return nombres;
+    } catch (e) {
+      this.logger.warn(
+        `Asistente Bookmy: no se pudieron leer las categorías: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return this.categorias?.nombres ?? [];
+    }
   }
 
   private proveedor(): LlmProvider {
@@ -425,7 +457,13 @@ export class AsistenteBookmyService {
 
     const pista = pistaDeAccion(dto);
     const mensajes: AssistantMessageDto[] = [
-      { role: 'system', content: instruccionesAsistente(config.nombre) },
+      {
+        role: 'system',
+        content: instruccionesAsistente(
+          config.nombre,
+          await this.categoriasDisponibles(),
+        ),
+      },
       {
         role: 'system',
         content: notaDeContexto(ctx, { ahora: new Date(), zona: perfil.zona, modoPrueba, indicaciones: config.indicaciones }),

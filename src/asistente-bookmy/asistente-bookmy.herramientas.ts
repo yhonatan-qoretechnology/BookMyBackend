@@ -17,7 +17,7 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
   {
     name: 'buscar_servicios',
     description:
-      'Busca dónde hacerse un servicio: devuelve hasta 6 opciones (servicio + negocio) con precio, duración, dirección y distancia si se conoce la ubicación. Úsala cuando la persona dice qué quiere ("manicura", "corte de pelo", "masaje") o nombra un negocio. Si no hay resultados, prueba con otra palabra (sinónimo o más general).',
+      'Busca dónde reservar un servicio de CUALQUIER sector: devuelve hasta 6 opciones (servicio + negocio) con precio, duración, dirección y distancia si se conoce la ubicación. Úsala cuando la persona dice qué quiere ("corte de barba", "veterinario", "reforma de cocina", "hotel", "dentista", "yoga", "manicura") o nombra un negocio. Si no hay resultados, prueba con la palabra clave principal o con otra palabra (sinónimo o más general) antes de decir que no hay.',
     parameters: {
       type: 'object',
       properties: {

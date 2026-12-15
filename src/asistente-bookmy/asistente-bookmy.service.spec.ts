@@ -103,6 +103,7 @@ function montar(
     configActiva?: boolean;
     preferencia?: boolean;
     mensajesHoy?: number;
+    categorias?: string[];
   } = {},
 ) {
   const creados: any[] = [];
@@ -172,6 +173,13 @@ function montar(
       ),
       count: jest.fn().mockResolvedValue(opciones.mensajesHoy ?? 1),
       findMany: jest.fn().mockResolvedValue([]),
+    },
+    categoryTranslation: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue(
+          (opciones.categorias ?? []).map((name) => ({ name })),
+        ),
     },
     $transaction: jest.fn((ops: PromiseLike<unknown>[]) => Promise.all(ops)),
   };
@@ -727,6 +735,60 @@ describe('AsistenteBookmyService · tiempo del turno', () => {
     expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
     expect(r.mensaje.texto).toBe(textoTurnoLargo('en'));
     expect(fila.reservas).toBe(1);
+  });
+});
+
+describe('AsistenteBookmyService · categorías en las instrucciones', () => {
+  afterEach(() => jest.restoreAllMocks());
+  const hola: ChatAsistenteDto = { texto: 'Hola', conversacionId: 'conv-1' };
+  /* Lo que recibió el modelo como primer mensaje de sistema. */
+  const primerSistema = (llamada: unknown) =>
+    (llamada as [Array<{ content: string }>])[0][0].content;
+
+  it('van al final de las instrucciones y se leen una vez cada 10 minutos', async () => {
+    let reloj = Date.now();
+    jest.spyOn(Date, 'now').mockImplementation(() => reloj);
+    const { servicio, prisma, anthropic } = montar({
+      contexto: contextoVacio(),
+      categorias: ['Veterinaria y mascotas', 'Remodelación y reformas'],
+    });
+    anthropic.chat.mockResolvedValue({
+      content: 'Hola',
+      finishReason: 'stop',
+      model: 'claude',
+    });
+
+    await servicio.chat(CLIENTE, hola);
+    await servicio.chat(CLIENTE, hola);
+    expect(prisma.categoryTranslation.findMany).toHaveBeenCalledTimes(1);
+    expect(primerSistema(anthropic.chat.mock.calls[1])).toMatch(
+      /CATEGORÍAS QUE HAY HOY EN BOOKMY\nVeterinaria y mascotas, Remodelación y reformas\.$/,
+    );
+
+    reloj += 10 * 60_000 + 1;
+    await servicio.chat(CLIENTE, hola);
+    expect(prisma.categoryTranslation.findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('si no se pueden leer, el chat sigue sin ellas', async () => {
+    const { servicio, prisma, anthropic } = montar({
+      contexto: contextoVacio(),
+    });
+    prisma.categoryTranslation.findMany.mockRejectedValue(
+      new Error('sin conexión'),
+    );
+    anthropic.chat.mockResolvedValue({
+      content: 'Hola',
+      finishReason: 'stop',
+      model: 'claude',
+    });
+
+    const r = await servicio.chat(CLIENTE, hola);
+
+    expect(r.mensaje.texto).toBe('Hola');
+    expect(primerSistema(anthropic.chat.mock.calls[0])).not.toMatch(
+      /CATEGORÍAS QUE HAY HOY/,
+    );
   });
 });
 
