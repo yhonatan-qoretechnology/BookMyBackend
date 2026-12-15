@@ -1,0 +1,276 @@
+/* ============================================================
+   Tipos compartidos del Asistente Bookmy
+   ------------------------------------------------------------
+   Las TARJETAS son lo que la app pinta debajo de cada mensaje
+   (huecos, resumen, confirmación…). Salen de los datos reales
+   que devolvió cada herramienta, no del texto del modelo: así
+   la hora y el precio que ve el cliente son siempre los buenos.
+   Este contrato es el que implementa el componente de Expo.
+============================================================ */
+
+export type Tarjeta =
+  | TarjetaCliente
+  | TarjetaOpciones
+  | TarjetaSede
+  | TarjetaHuecos
+  | TarjetaExtra
+  | TarjetaResumen
+  | TarjetaConfirmada
+  | TarjetaCancelacion
+  | TarjetaCancelada
+  | TarjetaCitas
+  | TarjetaAccion
+  | TarjetaAviso;
+
+/** «Cliente habitual · 14 visitas» */
+export interface TarjetaCliente {
+  tipo: 'cliente';
+  visitas: number;
+  texto: string;
+}
+
+/** Resultados de una búsqueda: un servicio en una sede. */
+export interface TarjetaOpciones {
+  tipo: 'opciones';
+  titulo: string;
+  opciones: Array<{
+    ref: string;
+    sedeId: number;
+    sede: string;
+    empresa: string | null;
+    direccion: string | null;
+    distancia: string | null;
+    servicioId: number;
+    servicio: string;
+    precio: string;
+    duracion: string;
+    imagen: string | null;
+    valoracion: number | null;
+  }>;
+}
+
+export interface TarjetaSede {
+  tipo: 'sede';
+  sedeId: number;
+  nombre: string;
+  empresa: string | null;
+  direccion: string | null;
+  imagen: string | null;
+  valoracion: number | null;
+  horario: string;
+  servicios: Array<{ servicioId: number; nombre: string; precio: string; duracion: string }>;
+}
+
+/** Chips de hora: tocar uno manda { accion: { tipo: 'elegir_hueco', ref } }. */
+export interface TarjetaHuecos {
+  tipo: 'huecos';
+  titulo: string;
+  fecha: string;
+  sede: string;
+  servicio: string;
+  huecos: Array<{ ref: string; hora: string; profesional: string; texto: string }>;
+}
+
+/** «¿Te lo añado por 8 €?» — botones Sí / No. */
+export interface TarjetaExtra {
+  tipo: 'extra';
+  servicioId: number;
+  servicio: string;
+  precio: string;
+  duracion: string;
+  motivo: 'historial' | 'combinado' | 'similar';
+  etiqueta: string;
+}
+
+/** Propuesta pendiente: botones Confirmar / Cambiar. */
+export interface TarjetaResumen {
+  tipo: 'resumen';
+  propuesta: string;
+  sede: string;
+  direccion: string | null;
+  fecha: string;
+  lineas: Array<{ servicio: string; profesional: string; hora: string; precio: string }>;
+  total: string;
+  pago: string;
+  prueba: boolean;
+}
+
+export interface TarjetaConfirmada {
+  tipo: 'confirmada';
+  citas: Array<{ id: number | null; servicio: string; profesional: string; hora: string }>;
+  sede: string;
+  direccion: string | null;
+  fecha: string;
+  total: string;
+  pago: string;
+  recordatorio: string | null;
+  prueba: boolean;
+  /** Algún tramo no se pudo reservar (p. ej. el extra se ocupó). */
+  avisos: string[];
+}
+
+export interface TarjetaCancelacion {
+  tipo: 'cancelacion';
+  propuesta: string;
+  cita: { servicio: string; sede: string; fecha: string; hora: string; profesional: string };
+  prueba: boolean;
+}
+
+export interface TarjetaCancelada {
+  tipo: 'cancelada';
+  cita: { servicio: string; sede: string; fecha: string; hora: string };
+  prueba: boolean;
+}
+
+export interface TarjetaCitas {
+  tipo: 'citas';
+  citas: Array<{
+    ref: string;
+    id: number;
+    servicio: string;
+    sede: string;
+    fecha: string;
+    hora: string;
+    profesional: string;
+    estado: string;
+  }>;
+}
+
+/** Botón que abre una pantalla de la app (lo resuelve la app). */
+export interface TarjetaAccion {
+  tipo: 'accion';
+  texto: string;
+  pantalla: PantallaApp;
+  params: Record<string, string | number>;
+}
+
+export interface TarjetaAviso {
+  tipo: 'aviso';
+  texto: string;
+}
+
+export type PantallaApp =
+  | 'reserva'
+  | 'sede'
+  | 'mis_reservas'
+  | 'perfil'
+  | 'notificaciones'
+  | 'metodos_pago';
+
+/* ── Memoria corta de la conversación ──────────────────────── */
+
+export interface OpcionGuardada {
+  ref: string;
+  sedeId: number;
+  sede: string;
+  servicioId: number;
+  servicio: string;
+  precio: string;
+}
+
+export interface TramoGuardado {
+  servicioId: number;
+  servicio: string;
+  profesionalId: number;
+  profesional: string;
+  inicio: string;
+  fin: string;
+  duracion: number;
+  importe: number;
+  moneda: string;
+}
+
+export interface HuecoGuardado {
+  ref: string;
+  sedeId: number;
+  sede: string;
+  dia: string;
+  hora: string;
+  profesionalId: number;
+  profesional: string;
+  tramos: TramoGuardado[];
+}
+
+export interface PropuestaGuardada {
+  ref: string;
+  tipo: 'RESERVA' | 'CANCELACION';
+  /** turno en que se enseñó: confirmar exige un turno posterior */
+  turno: number;
+  expiraEn: string;
+  sedeId?: number;
+  sede?: string;
+  direccion?: string | null;
+  dia?: string;
+  hora?: string;
+  tramos?: TramoGuardado[];
+  total?: number;
+  moneda?: string;
+  notas?: string | null;
+  citaId?: number;
+  cita?: TarjetaCancelacion['cita'];
+}
+
+export interface CitaGuardada {
+  ref: string;
+  id: number;
+  resumen: string;
+}
+
+export interface PerfilCliente {
+  nombre: string | null;
+  idioma: 'es' | 'en';
+  visitas: number;
+  ultimaVisita: { servicioId: number; servicio: string; sedeId: number; sede: string; profesional: string; dia: string } | null;
+  servicioHabitual: { id: number; nombre: string } | null;
+  profesionalHabitual: { id: number; nombre: string; sedeId: number } | null;
+  /** servicios que valoró con 4 o 5 estrellas */
+  serviciosQueLeEncantaron: number[];
+  ciudad: string | null;
+  lat: number | null;
+  lng: number | null;
+  zona: string;
+  calculadoEn: string;
+}
+
+export interface ContextoConversacion {
+  version: 1;
+  contador: number;
+  opciones: OpcionGuardada[];
+  huecos: HuecoGuardado[];
+  citas: CitaGuardada[];
+  propuesta: PropuestaGuardada | null;
+  perfil: PerfilCliente | null;
+  ultimaSede: { id: number; nombre: string } | null;
+  ultimoServicio: { id: number; nombre: string } | null;
+  /** ya se enseñó la etiqueta «Cliente habitual» en esta conversación */
+  etiquetaClienteMostrada: boolean;
+}
+
+/* ── Contrato HTTP ─────────────────────────────────────────── */
+
+export interface MensajeVisible {
+  id: number;
+  rol: 'user' | 'assistant';
+  texto: string | null;
+  tarjetas: Tarjeta[];
+  createdAt: string;
+}
+
+export interface RespuestaChat {
+  conversacionId: string;
+  mensaje: MensajeVisible;
+  modoPrueba: boolean;
+  /** mensajes que le quedan hoy a este usuario */
+  restantesHoy: number | null;
+}
+
+export interface EstadoAsistente {
+  /** el asistente está encendido para la plataforma y hay proveedor configurado */
+  disponible: boolean;
+  /** el usuario lo tiene encendido en su app */
+  activo: boolean;
+  nombre: string;
+  saludo: string;
+  sugerencias: string[];
+  motivo: 'apagado' | 'sin_proveedor' | null;
+}

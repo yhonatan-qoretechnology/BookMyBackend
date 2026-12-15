@@ -16,6 +16,23 @@ export interface LlmChatResult {
   toolCalls?: LlmToolCall[];
   finishReason: 'stop' | 'tool_calls' | 'length' | 'content_filter';
   model: string;
+  /** Tokens consumidos, si el proveedor los informa (para medir el gasto). */
+  usage?: { entrada: number; salida: number };
+}
+
+/**
+ * Ajustes opcionales por llamada. Sin ellos, cada proveedor se comporta
+ * exactamente como antes (lo usa el asistente de voz tal cual).
+ */
+export interface LlmOpcionesChat {
+  /** Modelo concreto para esta llamada; si no, el de la variable de entorno. */
+  modelo?: string;
+  maxTokens?: number;
+  /**
+   * Solo Anthropic: guarda en caché el PRIMER mensaje de sistema y el
+   * catálogo de herramientas, que se repiten idénticos en cada turno.
+   */
+  cachearPrompt?: boolean;
 }
 
 export const LLM_PROVIDER = 'LLM_PROVIDER';
@@ -31,5 +48,6 @@ export interface LlmProvider {
     messages: AssistantMessageDto[],
     tools: AssistantToolDefinition[],
     toolsEnabled: boolean,
+    opciones?: LlmOpcionesChat,
   ): Promise<LlmChatResult>;
 }

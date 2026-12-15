@@ -1,0 +1,790 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
+import { PrismaService } from '../../prisma/prisma.service';
+import {
+  ContextoConversacion,
+  HuecoGuardado,
+  PantallaApp,
+  PropuestaGuardada,
+  Tarjeta,
+  TarjetaAccion,
+  TramoGuardado,
+} from '../asistente-bookmy.tipos';
+import { CandidatoExtra, elegirExtra, etiquetaExtra } from '../logica/extra';
+import {
+  distanciaLegible,
+  duracionLegible,
+  fechaLarga,
+  fechaRelativa,
+  formatearPrecio,
+  Idioma,
+  recortar,
+} from '../logica/formato';
+import { siguienteRef } from '../logica/memoria';
+import { diaEnZona, esDiaValido, hhmm, minutosDeHHmm, sumarDias } from '../logica/tiempo';
+import { AgendaAsistenteService } from './agenda.service';
+import { CatalogoAsistenteService, RELACION_RESERVABLE, tarifaBase, traducir } from './catalogo.service';
+import { ESTADOS_ANULADOS, PerfilClienteService } from './perfil.service';
+import { ReservasAsistenteService } from './reservas.service';
+
+/** Minutos que vale una propuesta antes de tener que volver a comprobarla. */
+const VIGENCIA_PROPUESTA_MIN = 20;
+
+export interface TurnoHerramientas {
+  ctx: ContextoConversacion;
+  sesion: AuthenticatedUser;
+  conversacionId: string;
+  turno: number;
+  modoPrueba: boolean;
+  idioma: Idioma;
+  /** zona del usuario (para "hoy" y "mañana" cuando no hay sede) */
+  zona: string;
+  /** referencia de la propuesta que el usuario confirmó con el botón en este turno */
+  confirmadaConBoton: string | null;
+}
+
+export interface ResultadoHerramienta {
+  /** lo que lee el modelo (JSON) */
+  datos: Record<string, unknown>;
+  tarjetas: Tarjeta[];
+  /** una línea para la auditoría del panel */
+  resumen: string;
+  citasCreadas?: number;
+}
+
+const num = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+};
+const str = (v: unknown, max = 200): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+const error = (mensaje: string, resumen = mensaje): ResultadoHerramienta => ({ datos: { error: mensaje }, tarjetas: [], resumen });
+
+const PANTALLAS: PantallaApp[] = ['reserva', 'sede', 'mis_reservas', 'perfil', 'notificaciones', 'metodos_pago'];
+const TEXTO_BOTON: Record<PantallaApp, string> = {
+  reserva: 'Terminar la reserva en la app',
+  sede: 'Ver el negocio',
+  mis_reservas: 'Ver mis reservas',
+  perfil: 'Ir a mi perfil',
+  notificaciones: 'Ver notificaciones',
+  metodos_pago: 'Mis métodos de pago',
+};
+
+/**
+ * Ejecuta las herramientas del asistente con la sesión del usuario y
+ * va dejando en la memoria de la conversación lo que hace falta para
+ * el siguiente paso (opciones, huecos, propuesta…).
+ */
+@Injectable()
+export class HerramientasService {
+  private readonly logger = new Logger(HerramientasService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalogo: CatalogoAsistenteService,
+    private readonly perfil: PerfilClienteService,
+    private readonly agenda: AgendaAsistenteService,
+    private readonly reservas: ReservasAsistenteService,
+  ) {}
+
+  async ejecutar(nombre: string, args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    try {
+      switch (nombre) {
+        case 'buscar_servicios':
+          return await this.buscarServicios(args, t);
+        case 'ver_sede':
+          return await this.verSede(args, t);
+        case 'mi_historial':
+          return await this.miHistorial(args, t);
+        case 'buscar_huecos':
+          return await this.buscarHuecos(args, t);
+        case 'sugerir_extra':
+          return await this.sugerirExtra(args, t);
+        case 'preparar_reserva':
+          return await this.prepararReserva(args, t);
+        case 'confirmar':
+          return await this.confirmar(args, t);
+        case 'mis_citas':
+          return await this.misCitas(t);
+        case 'preparar_cancelacion':
+          return await this.prepararCancelacion(args, t);
+        case 'abrir_en_app':
+          return this.abrirEnApp(args);
+        default:
+          return error(`La herramienta ${nombre} no existe.`);
+      }
+    } catch (e) {
+      this.logger.error(`Herramienta ${nombre} falló: ${e instanceof Error ? e.stack ?? e.message : e}`);
+      return error('No se pudo consultar ahora mismo. Inténtalo de otra forma o más tarde.', `${nombre}: error interno`);
+    }
+  }
+
+  /* ── Buscar ───────────────────────────────────────────────── */
+
+  private async buscarServicios(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    const texto = str(args.texto, 80);
+    if (!texto) return error('Falta qué buscar.');
+    const r = await this.catalogo.buscarServicios({
+      texto,
+      ciudad: str(args.ciudad, 60),
+      idioma: t.idioma,
+      lat: t.ctx.perfil?.lat ?? null,
+      lng: t.ctx.perfil?.lng ?? null,
+      maximo: 6,
+    });
+
+    t.ctx.opciones = r.opciones.map((o, i) => ({
+      ref: `o${i + 1}`,
+      sedeId: o.sedeId,
+      sede: o.sede,
+      servicioId: o.servicioId,
+      servicio: o.servicio,
+      precio: formatearPrecio(o.tarifa.importe, o.tarifa.moneda, t.idioma),
+    }));
+    const sedesDistintas = new Set(r.opciones.map((o) => o.sedeId));
+    if (sedesDistintas.size === 1) t.ctx.ultimaSede = { id: r.opciones[0].sedeId, nombre: r.opciones[0].sede };
+
+    const datos = {
+      opciones: r.opciones.map((o, i) => ({
+        ref: `o${i + 1}`,
+        sede_id: o.sedeId,
+        sede: o.sede,
+        negocio: o.empresa,
+        ciudad: o.ciudad,
+        distancia: o.distanciaKm != null ? distanciaLegible(o.distanciaKm) : null,
+        valoracion: o.valoracion,
+        servicio_id: o.servicioId,
+        servicio: o.servicio,
+        descripcion: o.descripcion,
+        precio: `${o.variasTarifas ? 'desde ' : ''}${formatearPrecio(o.tarifa.importe, o.tarifa.moneda, t.idioma)}`,
+        duracion: duracionLegible(o.tarifa.duracion),
+      })),
+      negocios_por_nombre: r.sedesPorNombre.map((s) => ({ sede_id: s.sedeId, sede: s.sede, negocio: s.empresa, direccion: s.direccion })),
+      nota:
+        r.opciones.length === 0
+          ? 'Sin resultados para ese servicio. Prueba con otra palabra (más general o un sinónimo) o pregunta en qué ciudad.'
+          : 'Enseñadas en una tarjeta. Pregunta cuál le encaja (o propón la más cercana).',
+    };
+
+    const tarjetas: Tarjeta[] = r.opciones.length
+      ? [
+          {
+            tipo: 'opciones',
+            titulo: t.idioma === 'en' ? `Options for “${texto}”` : `Opciones para «${texto}»`,
+            opciones: r.opciones.map((o, i) => ({
+              ref: `o${i + 1}`,
+              sedeId: o.sedeId,
+              sede: o.sede,
+              empresa: o.empresa,
+              direccion: o.direccion,
+              distancia: o.distanciaKm != null ? distanciaLegible(o.distanciaKm) : null,
+              servicioId: o.servicioId,
+              servicio: o.servicio,
+              precio: `${o.variasTarifas ? (t.idioma === 'en' ? 'from ' : 'desde ') : ''}${formatearPrecio(o.tarifa.importe, o.tarifa.moneda, t.idioma)}`,
+              duracion: duracionLegible(o.tarifa.duracion),
+              imagen: o.imagen,
+              valoracion: o.valoracion,
+            })),
+          },
+        ]
+      : [];
+    return { datos, tarjetas, resumen: `buscar «${texto}»: ${r.opciones.length} opciones` };
+  }
+
+  private async verSede(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    const sedeId = num(args.sede_id);
+    if (!sedeId) return error('Falta sede_id.');
+    const s = await this.catalogo.verSede(sedeId, t.idioma);
+    if (!s) return error('Esa sede no existe o no acepta reservas ahora mismo.');
+    t.ctx.ultimaSede = { id: s.sedeId, nombre: s.nombre };
+
+    return {
+      datos: {
+        sede_id: s.sedeId,
+        nombre: s.nombre,
+        negocio: s.empresa,
+        descripcion: s.descripcion,
+        direccion: s.direccion,
+        valoracion: s.valoracion,
+        horario: s.horario,
+        profesionales: s.profesionales.map((p) => ({ profesional_id: p.id, nombre: p.nombre })),
+        servicios: s.servicios.slice(0, 40).map((x) => ({
+          servicio_id: x.servicioId,
+          nombre: x.nombre,
+          categoria: x.categoria,
+          precio: x.precio,
+          duracion: x.duracion,
+          profesionales: x.profesionales,
+        })),
+      },
+      tarjetas: [
+        {
+          tipo: 'sede',
+          sedeId: s.sedeId,
+          nombre: s.nombre,
+          empresa: s.empresa,
+          direccion: s.direccion,
+          imagen: s.imagen,
+          valoracion: s.valoracion,
+          horario: s.horario,
+          servicios: s.servicios.slice(0, 6).map((x) => ({ servicioId: x.servicioId, nombre: x.nombre, precio: x.precio, duracion: x.duracion })),
+        },
+      ],
+      resumen: `ver sede ${s.nombre}: ${s.servicios.length} servicios`,
+    };
+  }
+
+  private async miHistorial(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    const sedeId = num(args.sede_id) ?? undefined;
+    const h = await this.perfil.historial(t.sesion.userId, t.idioma, t.zona, sedeId);
+    return {
+      datos: { ...h, servicios_que_valoro_bien: t.ctx.perfil?.serviciosQueLeEncantaron ?? [] },
+      tarjetas: [],
+      resumen: `historial: ${h.visitas} visitas`,
+    };
+  }
+
+  /* ── Huecos y extra ───────────────────────────────────────── */
+
+  private async buscarHuecos(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    const sedeId = num(args.sede_id);
+    const servicioId = num(args.servicio_id);
+    if (!sedeId || !servicioId) return error('Faltan sede_id y servicio_id.');
+    const extraId = num(args.extra_servicio_id);
+    const profesionalId = num(args.profesional_id);
+    const habitual = t.ctx.perfil?.profesionalHabitual;
+
+    const r = await this.agenda.buscarHuecos({
+      sedeId,
+      servicioId,
+      extraServicioId: extraId && extraId !== servicioId ? extraId : null,
+      profesionalId,
+      profesionalPreferidoId: habitual && habitual.sedeId === sedeId ? habitual.id : null,
+      fecha: str(args.fecha, 10),
+      soloEseDia: args.solo_ese_dia === true,
+      horaPreferida: str(args.hora_preferida, 5),
+      franja: str(args.franja, 10),
+      duracion: num(args.duracion),
+      idioma: t.idioma,
+      maximo: 4,
+    });
+    if (!r.ok) return error(r.motivo);
+
+    t.ctx.ultimaSede = { id: r.sede.id, nombre: r.sede.nombre };
+    t.ctx.ultimoServicio = { id: r.servicio.id, nombre: r.servicio.nombre };
+    const hoy = diaEnZona(new Date(), r.zona);
+
+    if (!r.dia || r.huecos.length === 0) {
+      t.ctx.huecos = [];
+      const hasta = sumarDias(r.diaPedido, args.solo_ese_dia === true ? 0 : 13);
+      return {
+        datos: {
+          huecos: [],
+          nota:
+            args.solo_ese_dia === true
+              ? `No queda ningún hueco ${fechaRelativa(r.diaPedido, hoy, t.idioma)} para ${r.servicio.nombre} en ${r.sede.nombre}. Ofrece mirar otro día.`
+              : `No hay huecos para ${r.servicio.nombre} en ${r.sede.nombre} entre ${r.diaPedido} y ${hasta}${args.franja ? ' en esa franja' : ''}. Ofrece otra franja, otro profesional u otro negocio.`,
+        },
+        tarjetas: [],
+        resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre}: ninguno`,
+      };
+    }
+
+    const nombreDe = (servicioIdTramo: number) => (r.extra && servicioIdTramo === r.extra.id ? r.extra.nombre : r.servicio.nombre);
+    const tarifaDe = (servicioIdTramo: number) => (r.extra && servicioIdTramo === r.extra.id ? r.extra.tarifa : r.servicio.tarifa);
+
+    const guardados: HuecoGuardado[] = r.huecos.map((h, i) => ({
+      ref: `h${i + 1}`,
+      sedeId: r.sede.id,
+      sede: r.sede.nombre,
+      dia: h.dia,
+      hora: hhmm(h.inicioMin),
+      profesionalId: h.profesionalId,
+      profesional: h.profesional,
+      tramos: h.tramos.map<TramoGuardado>((tr) => ({
+        servicioId: tr.servicioId,
+        servicio: nombreDe(tr.servicioId),
+        profesionalId: h.profesionalId,
+        profesional: h.profesional,
+        inicio: tr.inicio.toISOString(),
+        fin: tr.fin.toISOString(),
+        duracion: tr.duracion,
+        importe: tarifaDe(tr.servicioId).importe,
+        moneda: tarifaDe(tr.servicioId).moneda,
+      })),
+    }));
+    t.ctx.huecos = guardados;
+
+    const total = guardados[0].tramos.reduce((s, x) => s + x.importe, 0);
+    const moneda = guardados[0].tramos[0].moneda;
+    const diaTexto = fechaRelativa(r.dia, hoy, t.idioma);
+    const servicioTexto = r.extra ? `${r.servicio.nombre} + ${r.extra.nombre}` : r.servicio.nombre;
+
+    return {
+      datos: {
+        sede: r.sede.nombre,
+        servicio: servicioTexto,
+        dia: r.dia,
+        dia_texto: diaTexto,
+        dia_pedido_sin_hueco: r.dia !== r.diaPedido ? r.diaPedido : null,
+        huecos: guardados.map((h) => ({ ref: h.ref, hora: h.hora, profesional: h.profesional, profesional_id: h.profesionalId })),
+        mas_huecos_ese_dia: Math.max(0, r.libresEseDia - guardados.length),
+        otros_dias_con_hueco: r.otrosDias.map((d) => fechaRelativa(d, hoy, t.idioma)),
+        precio: formatearPrecio(total, moneda, t.idioma),
+        duracion: duracionLegible(guardados[0].tramos.reduce((s, x) => s + x.duracion, 0)),
+        nota: 'Enseñados en una tarjeta. Menciona una o dos horas y pregunta cuál prefiere.',
+      },
+      tarjetas: [
+        {
+          tipo: 'huecos',
+          titulo: fechaLarga(r.dia, t.idioma),
+          fecha: diaTexto,
+          sede: r.sede.nombre,
+          servicio: servicioTexto,
+          huecos: guardados.map((h) => ({
+            ref: h.ref,
+            hora: h.hora,
+            profesional: h.profesional,
+            texto: t.idioma === 'en' ? `${h.hora} with ${h.profesional}` : `${h.hora} con ${h.profesional}`,
+          })),
+        },
+      ],
+      resumen: `huecos ${servicioTexto} en ${r.sede.nombre} ${r.dia}: ${guardados.map((h) => h.hora).join(', ')}`,
+    };
+  }
+
+  private async sugerirExtra(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    const sedeId = num(args.sede_id);
+    const servicioId = num(args.servicio_id);
+    if (!sedeId || !servicioId) return error('Faltan sede_id y servicio_id.');
+    const profesionalId = num(args.profesional_id);
+
+    const relaciones = await this.prisma.serviceSedeProfesional.findMany({
+      where: { ...RELACION_RESERVABLE, sedeId, ...(profesionalId ? { profesionalId } : {}), service: { is: { interno: false } } },
+      select: {
+        service: {
+          select: {
+            id: true,
+            categoryId: true,
+            translations: { select: { language: true, name: true } },
+            prices: { select: { amount: true, duration: true, currency: true } },
+          },
+        },
+      },
+    });
+    const sede = await this.prisma.sede.findUnique({
+      where: { id: sedeId },
+      select: { empresa: { select: { country: { select: { moneda: true } } } } },
+    });
+    const moneda = sede?.empresa?.country?.moneda ?? 'EUR';
+
+    const porId = new Map<number, CandidatoExtra>();
+    for (const r of relaciones) {
+      const s = r.service;
+      if (porId.has(s.id)) continue;
+      const { base } = tarifaBase(s.prices, moneda);
+      if (!base) continue;
+      porId.set(s.id, {
+        servicioId: s.id,
+        nombre: traducir(s.translations, t.idioma).nombre,
+        categoriaId: s.categoryId,
+        importe: base.importe,
+        duracion: base.duracion,
+        moneda: base.moneda,
+      });
+    }
+    const principal = porId.get(servicioId) ?? (await this.servicioSuelto(servicioId, t.idioma, moneda));
+    if (!principal) return error('Ese servicio no se ofrece en esta sede.');
+    const candidatos = [...porId.values()].filter((c) => c.servicioId !== servicioId);
+    if (candidatos.length === 0) {
+      return { datos: { extra: null, nota: 'No hay un extra que encaje. Sigue con la reserva.' }, tarjetas: [], resumen: 'extra: ninguno' };
+    }
+
+    const ids = candidatos.map((c) => c.servicioId);
+    const hace180 = new Date(Date.now() - 180 * 86_400_000);
+    const [delUsuario, deLaSede] = await Promise.all([
+      this.prisma.appointment.findMany({
+        where: { userId: t.sesion.userId, serviceId: { in: ids }, estado: { notIn: ESTADOS_ANULADOS }, horaInicio: { lt: new Date() } },
+        orderBy: { horaInicio: 'desc' },
+        take: 100,
+        select: { serviceId: true, horaInicio: true },
+      }),
+      this.prisma.appointment.findMany({
+        where: { sedeId, serviceId: { in: [servicioId, ...ids] }, estado: { notIn: ESTADOS_ANULADOS }, horaInicio: { gte: hace180 } },
+        take: 3000,
+        select: { userId: true, serviceId: true, horaInicio: true },
+      }),
+    ]);
+
+    const hoy = diaEnZona(new Date(), t.zona);
+    const historial = new Map<number, { veces: number; ultimoDia: string }>();
+    for (const c of delUsuario) {
+      const ya = historial.get(c.serviceId);
+      const dia = diaEnZona(c.horaInicio, t.zona);
+      if (ya) ya.veces += 1;
+      else historial.set(c.serviceId, { veces: 1, ultimoDia: fechaRelativa(dia, hoy, t.idioma) });
+    }
+    const grupos = new Map<string, Set<number>>();
+    for (const c of deLaSede) {
+      const clave = `${c.userId}|${c.horaInicio.toISOString().slice(0, 10)}`;
+      if (!grupos.has(clave)) grupos.set(clave, new Set());
+      grupos.get(clave)!.add(c.serviceId);
+    }
+    const combinados = new Map<number, number>();
+    for (const servicios of grupos.values()) {
+      if (!servicios.has(servicioId)) continue;
+      for (const s of servicios) if (s !== servicioId) combinados.set(s, (combinados.get(s) ?? 0) + 1);
+    }
+
+    const elegido = elegirExtra(candidatos, {
+      principal: { servicioId, categoriaId: principal.categoriaId, importe: principal.importe, duracion: principal.duracion },
+      historial,
+      encantaron: new Set(t.ctx.perfil?.serviciosQueLeEncantaron ?? []),
+      combinados,
+    });
+    if (!elegido) {
+      return { datos: { extra: null, nota: 'No hay un extra que encaje con sentido. Sigue con la reserva.' }, tarjetas: [], resumen: 'extra: ninguno' };
+    }
+
+    const c = elegido.candidato;
+    const precio = formatearPrecio(c.importe, c.moneda, t.idioma);
+    return {
+      datos: {
+        extra: {
+          servicio_id: c.servicioId,
+          nombre: c.nombre,
+          precio,
+          duracion: duracionLegible(c.duracion),
+          motivo: elegido.motivo,
+          por_que: elegido.detalle,
+          le_encanto: elegido.leEncanto,
+        },
+        nota: 'Pregúntale UNA vez si lo añade (di el precio). Si dice que sí, usa preparar_reserva con extra_servicio_id.',
+      },
+      tarjetas: [
+        {
+          tipo: 'extra',
+          servicioId: c.servicioId,
+          servicio: c.nombre,
+          precio: `+${precio}`,
+          duracion: duracionLegible(c.duracion),
+          motivo: elegido.motivo,
+          etiqueta: etiquetaExtra(elegido.motivo, t.idioma),
+        },
+      ],
+      resumen: `extra: ${c.nombre} (${elegido.motivo})`,
+    };
+  }
+
+  private async servicioSuelto(id: number, idioma: Idioma, moneda: string): Promise<CandidatoExtra | null> {
+    const s = await this.prisma.service.findUnique({
+      where: { id },
+      select: { id: true, categoryId: true, translations: { select: { language: true, name: true } }, prices: { select: { amount: true, duration: true, currency: true } } },
+    });
+    if (!s) return null;
+    const { base } = tarifaBase(s.prices, moneda);
+    if (!base) return null;
+    return { servicioId: s.id, nombre: traducir(s.translations, idioma).nombre, categoriaId: s.categoryId, importe: base.importe, duracion: base.duracion, moneda: base.moneda };
+  }
+
+  /* ── Reservar ─────────────────────────────────────────────── */
+
+  private async prepararReserva(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    const ref = str(args.hueco, 8);
+    const hueco = t.ctx.huecos.find((h) => h.ref === ref);
+    if (!hueco) return error('Ese hueco ya no está en la lista. Vuelve a buscar huecos.');
+
+    const principal = hueco.tramos[0];
+    const extraPedido = num(args.extra_servicio_id);
+    const yaTraeExtra = hueco.tramos.length > 1;
+    const extraId = extraPedido && extraPedido !== principal.servicioId && !yaTraeExtra ? extraPedido : yaTraeExtra ? hueco.tramos[1].servicioId : null;
+
+    /* Se vuelve a mirar la agenda: entre que se enseñó el hueco y ahora
+       otro cliente pudo quedárselo. */
+    const r = await this.agenda.buscarHuecos({
+      sedeId: hueco.sedeId,
+      servicioId: principal.servicioId,
+      extraServicioId: extraId,
+      profesionalId: hueco.profesionalId,
+      fecha: hueco.dia,
+      soloEseDia: true,
+      soloInicioMin: minutosDeHHmm(hueco.hora),
+      duracion: principal.duracion,
+      idioma: t.idioma,
+    });
+    if (!r.ok) return error(r.motivo);
+    const valido = r.huecos[0];
+    if (!valido) {
+      return error(
+        extraId
+          ? `El extra no cabe justo después con ${hueco.profesional} a las ${hueco.hora}. Ofrécele otra hora (buscar_huecos con extra_servicio_id) o reservar sin el extra.`
+          : `El hueco de las ${hueco.hora} con ${hueco.profesional} se acaba de ocupar. Busca huecos de nuevo.`,
+      );
+    }
+
+    const tramos: TramoGuardado[] = valido.tramos.map((tr, i) => {
+      const s = i === 0 ? r.servicio : r.extra!;
+      return {
+        servicioId: tr.servicioId,
+        servicio: s.nombre,
+        profesionalId: valido.profesionalId,
+        profesional: valido.profesional,
+        inicio: tr.inicio.toISOString(),
+        fin: tr.fin.toISOString(),
+        duracion: tr.duracion,
+        importe: s.tarifa.importe,
+        moneda: s.tarifa.moneda,
+      };
+    });
+    const total = tramos.reduce((s, x) => s + x.importe, 0);
+    const moneda = tramos[0].moneda;
+
+    const propuesta: PropuestaGuardada = {
+      ref: siguienteRef(t.ctx, 'p'),
+      tipo: 'RESERVA',
+      turno: t.turno,
+      expiraEn: new Date(Date.now() + VIGENCIA_PROPUESTA_MIN * 60_000).toISOString(),
+      sedeId: r.sede.id,
+      sede: r.sede.nombre,
+      direccion: r.sede.direccion,
+      dia: hueco.dia,
+      hora: hueco.hora,
+      tramos,
+      total,
+      moneda,
+      notas: str(args.notas, 300),
+    };
+    t.ctx.propuesta = propuesta;
+
+    const hoy = diaEnZona(new Date(), r.zona);
+    const pago = t.idioma === 'en' ? 'Pay at the venue' : 'Pagas en el local';
+
+    return {
+      datos: {
+        propuesta: propuesta.ref,
+        sede: r.sede.nombre,
+        direccion: r.sede.direccion,
+        cuando: `${fechaRelativa(hueco.dia, hoy, t.idioma)} a las ${hueco.hora}`,
+        lineas: tramos.map((x) => ({ servicio: x.servicio, profesional: x.profesional, precio: formatearPrecio(x.importe, x.moneda, t.idioma) })),
+        total: formatearPrecio(total, moneda, t.idioma),
+        pago: 'en el local',
+        nota: 'Enseñado en una tarjeta con el botón Confirmar. Pregunta si lo confirma y espera su respuesta: NO llames a confirmar en esta misma respuesta.',
+      },
+      tarjetas: [
+        {
+          tipo: 'resumen',
+          propuesta: propuesta.ref,
+          sede: r.sede.nombre,
+          direccion: r.sede.direccion,
+          fecha: fechaLarga(hueco.dia, t.idioma),
+          lineas: tramos.map((x) => ({
+            servicio: x.servicio,
+            profesional: x.profesional,
+            hora: this.horaDeTramo(x, propuesta),
+            precio: formatearPrecio(x.importe, x.moneda, t.idioma),
+          })),
+          total: formatearPrecio(total, moneda, t.idioma),
+          pago,
+          prueba: t.modoPrueba,
+        },
+      ],
+      resumen: `propuesta ${propuesta.ref}: ${tramos.map((x) => x.servicio).join(' + ')} ${hueco.dia} ${hueco.hora} (${formatearPrecio(total, moneda)})`,
+    };
+  }
+
+  private async confirmar(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    const ref = str(args.propuesta, 8);
+    const p = t.ctx.propuesta;
+    if (!p || p.ref !== ref) return error('No hay ninguna propuesta pendiente con esa referencia.');
+    if (new Date(p.expiraEn).getTime() < Date.now()) {
+      t.ctx.propuesta = null;
+      return error('La propuesta caducó. Vuelve a comprobar el hueco antes de confirmar.');
+    }
+    if (p.turno >= t.turno && t.confirmadaConBoton !== p.ref) {
+      return error('Antes de confirmar, enséñale la propuesta y espera a que diga que sí en su siguiente mensaje.', `confirmar ${p.ref}: bloqueado (mismo turno)`);
+    }
+
+    if (p.tipo === 'CANCELACION') {
+      const r = await this.reservas.cancelar({ citaId: p.citaId!, sesion: t.sesion, modoPrueba: t.modoPrueba });
+      t.ctx.propuesta = null;
+      t.ctx.citas = [];
+      if (!r.ok) return error(r.motivo ?? 'No se pudo cancelar.', `cancelar ${p.citaId}: ${r.motivo}`);
+      return {
+        datos: { ok: true, cancelada: p.cita, prueba: t.modoPrueba },
+        tarjetas: [
+          {
+            tipo: 'cancelada',
+            cita: { servicio: p.cita!.servicio, sede: p.cita!.sede, fecha: p.cita!.fecha, hora: p.cita!.hora },
+            prueba: t.modoPrueba,
+          },
+        ],
+        resumen: `cita ${p.citaId} cancelada${t.modoPrueba ? ' (prueba)' : ''}`,
+      };
+    }
+
+    const r = await this.reservas.reservar({
+      propuesta: p,
+      sesion: t.sesion,
+      conversacionId: t.conversacionId,
+      modoPrueba: t.modoPrueba,
+      notas: p.notas,
+    });
+    t.ctx.propuesta = null;
+    t.ctx.huecos = [];
+
+    if (r.creadas.length === 0) {
+      const motivo = r.fallidas[0]?.motivo ?? 'No se pudo reservar.';
+      return error(`No se pudo reservar: ${motivo}. Busca huecos de nuevo y ofrécele otra hora.`, `reserva fallida: ${motivo}`);
+    }
+
+    const hoy = diaEnZona(new Date(), t.zona);
+    const total = r.creadas.reduce((s, c) => s + c.tramo.importe, 0);
+    const moneda = r.creadas[0].tramo.moneda;
+    const recordatorio = r.recordatorio
+      ? t.idioma === 'en'
+        ? 'We will remind you before your appointment.'
+        : 'Te avisaremos antes de la cita.'
+      : null;
+    const avisos = r.fallidas.map((f) =>
+      t.idioma === 'en' ? `${f.tramo.servicio} could not be added: ${f.motivo}` : `No se pudo añadir ${f.tramo.servicio}: ${f.motivo}`,
+    );
+    const pago = t.idioma === 'en' ? 'Pay at the venue' : 'Pagas en el local';
+    const realesCreadas = r.creadas.filter((c) => c.id != null).length;
+
+    return {
+      datos: {
+        ok: true,
+        prueba: t.modoPrueba,
+        citas: r.creadas.map((c) => ({ servicio: c.tramo.servicio, profesional: c.tramo.profesional })),
+        cuando: `${p.dia ? fechaRelativa(p.dia, hoy, t.idioma) : ''} a las ${p.hora}`,
+        sede: p.sede,
+        total: formatearPrecio(total, moneda, t.idioma),
+        pago: 'en el local',
+        recordatorio: !!r.recordatorio,
+        no_se_pudo_anadir: r.fallidas.map((f) => ({ servicio: f.tramo.servicio, motivo: f.motivo })),
+        nota: t.modoPrueba
+          ? 'MODO PRUEBA: no se ha creado ninguna cita de verdad. Dilo al confirmar.'
+          : 'Reserva hecha. Confírmaselo en una frase con el total y la hora; menciona el recordatorio.',
+      },
+      tarjetas: [
+        {
+          tipo: 'confirmada',
+          citas: r.creadas.map((c) => ({
+            id: c.id,
+            servicio: c.tramo.servicio,
+            profesional: c.tramo.profesional,
+            hora: this.horaDeTramo(c.tramo, p),
+          })),
+          sede: p.sede ?? '',
+          direccion: p.direccion ?? null,
+          fecha: p.dia ? fechaLarga(p.dia, t.idioma) : '',
+          total: formatearPrecio(total, moneda, t.idioma),
+          pago,
+          recordatorio,
+          prueba: t.modoPrueba,
+          avisos,
+        },
+      ],
+      resumen: `reserva ${t.modoPrueba ? '(prueba) ' : ''}${r.creadas.map((c) => c.id ?? '—').join(', ')}${avisos.length ? ` · ${avisos.join(' · ')}` : ''}`,
+      citasCreadas: realesCreadas,
+    };
+  }
+
+  /** Hora de pared de un tramo a partir de la hora del primero. */
+  private horaDeTramo(tramo: TramoGuardado, p: PropuestaGuardada): string {
+    const primero = p.tramos?.[0];
+    if (!primero || !p.hora) return '';
+    const diff = Math.round((new Date(tramo.inicio).getTime() - new Date(primero.inicio).getTime()) / 60_000);
+    return hhmm(minutosDeHHmm(p.hora) + diff);
+  }
+
+  /* ── Citas y cancelación ─────────────────────────────────── */
+
+  private async misCitas(t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    const citas = await this.perfil.proximasCitas(t.sesion.userId, t.idioma, t.zona);
+    t.ctx.citas = citas.map((c, i) => ({
+      ref: `c${i + 1}`,
+      id: c.id,
+      resumen: `${c.servicio} en ${c.sede}, ${c.fecha} a las ${c.hora} con ${c.profesional}`,
+    }));
+    if (citas.length === 0) {
+      return { datos: { citas: [], nota: 'No tiene citas próximas. Ofrécele buscar una.' }, tarjetas: [], resumen: 'mis citas: ninguna' };
+    }
+    return {
+      datos: {
+        citas: citas.map((c, i) => ({ ref: `c${i + 1}`, servicio: c.servicio, sede: c.sede, fecha: c.fecha, hora: c.hora, profesional: c.profesional, estado: c.estado })),
+      },
+      tarjetas: [
+        {
+          tipo: 'citas',
+          citas: citas.map((c, i) => ({
+            ref: `c${i + 1}`,
+            id: c.id,
+            servicio: c.servicio,
+            sede: c.sede,
+            fecha: c.fecha,
+            hora: c.hora,
+            profesional: c.profesional,
+            estado: c.estado,
+          })),
+        },
+      ],
+      resumen: `mis citas: ${citas.length}`,
+    };
+  }
+
+  private async prepararCancelacion(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
+    const ref = str(args.cita, 8);
+    const guardada = t.ctx.citas.find((c) => c.ref === ref);
+    if (!guardada) return error('Esa cita no está en la lista. Usa primero mis_citas.');
+    const actuales = await this.perfil.proximasCitas(t.sesion.userId, t.idioma, t.zona);
+    const cita = actuales.find((c) => c.id === guardada.id);
+    if (!cita) return error('Esa cita ya no está activa (puede que ya se haya cancelado o pasado).');
+
+    const propuesta: PropuestaGuardada = {
+      ref: siguienteRef(t.ctx, 'p'),
+      tipo: 'CANCELACION',
+      turno: t.turno,
+      expiraEn: new Date(Date.now() + VIGENCIA_PROPUESTA_MIN * 60_000).toISOString(),
+      citaId: cita.id,
+      cita: { servicio: cita.servicio, sede: cita.sede, fecha: cita.fecha, hora: cita.hora, profesional: cita.profesional },
+    };
+    t.ctx.propuesta = propuesta;
+    return {
+      datos: {
+        propuesta: propuesta.ref,
+        cita: propuesta.cita,
+        nota: 'Pregúntale si confirma la cancelación y espera su respuesta: NO llames a confirmar en esta misma respuesta.',
+      },
+      tarjetas: [{ tipo: 'cancelacion', propuesta: propuesta.ref, cita: propuesta.cita!, prueba: t.modoPrueba }],
+      resumen: `propuesta ${propuesta.ref}: cancelar cita ${cita.id}`,
+    };
+  }
+
+  /* ── Abrir en la app ─────────────────────────────────────── */
+
+  private abrirEnApp(args: Record<string, unknown>): ResultadoHerramienta {
+    const pantalla = str(args.pantalla, 20) as PantallaApp | null;
+    if (!pantalla || !PANTALLAS.includes(pantalla)) return error('Pantalla desconocida.');
+    const params: Record<string, string | number> = {};
+    const sedeId = num(args.sede_id);
+    const servicioId = num(args.servicio_id);
+    const profesionalId = num(args.profesional_id);
+    const fecha = str(args.fecha, 10);
+    const hora = str(args.hora, 5);
+    if (sedeId) params.sedeId = sedeId;
+    if (servicioId) params.servicioId = servicioId;
+    if (profesionalId) params.profesionalId = profesionalId;
+    if (fecha && esDiaValido(fecha)) params.fecha = fecha;
+    if (hora && !Number.isNaN(minutosDeHHmm(hora))) params.hora = hora;
+    if (pantalla === 'reserva' && (!params.sedeId || !params.servicioId)) return error('Para abrir la reserva hacen falta sede_id y servicio_id.');
+    if (pantalla === 'sede' && !params.sedeId) return error('Para abrir el negocio hace falta sede_id.');
+
+    const tarjeta: TarjetaAccion = {
+      tipo: 'accion',
+      texto: recortar(str(args.texto_boton, 40) ?? TEXTO_BOTON[pantalla], 40),
+      pantalla,
+      params,
+    };
+    return { datos: { ok: true, boton: tarjeta.texto, nota: 'La app enseña el botón. Dile que lo pulse para seguir allí.' }, tarjetas: [tarjeta], resumen: `abrir ${pantalla}` };
+  }
+}

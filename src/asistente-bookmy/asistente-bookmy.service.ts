@@ -1,0 +1,444 @@
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { Prisma, Role } from '@prisma/client';
+import { AuthenticatedUser } from '../auth/types/authenticated-user.interface';
+import { PrismaService } from '../prisma/prisma.service';
+import { AssistantMessageDto } from '../assistant/dto/assistant-chat.dto';
+import { AnthropicProvider } from '../assistant/providers/anthropic.provider';
+import { LlmProvider, LlmToolCall } from '../assistant/providers/llm-provider.interface';
+import { OpenAiProvider } from '../assistant/providers/openai.provider';
+import { HERRAMIENTAS_ASISTENTE } from './asistente-bookmy.herramientas';
+import {
+  instruccionesAsistente,
+  TEXTO_SIN_MODELO,
+  TEXTO_TOPE_GLOBAL,
+  TEXTO_TOPE_USUARIO,
+} from './asistente-bookmy.prompt';
+import {
+  ContextoConversacion,
+  EstadoAsistente,
+  MensajeVisible,
+  RespuestaChat,
+  Tarjeta,
+} from './asistente-bookmy.tipos';
+import { ChatAsistenteDto } from './dto/chat-asistente.dto';
+import { textoPlano } from './logica/formato';
+import { contextoVacio, leerContexto, notaDeContexto, recortarHistorial } from './logica/memoria';
+import { AsistenteConfigService } from './servicios/config.service';
+import { HerramientasService, TurnoHerramientas } from './servicios/herramientas.service';
+import { PerfilClienteService } from './servicios/perfil.service';
+
+/** Vueltas máximas modelo → herramientas por mensaje del usuario. */
+const MAX_VUELTAS = 6;
+/** El perfil del cliente se recalcula si tiene más de esto. */
+const PERFIL_VIGENTE_MS = 30 * 60_000;
+/** Orden en que se pintan las tarjetas de una respuesta. */
+const ORDEN_TARJETAS: Tarjeta['tipo'][] = [
+  'cliente',
+  'opciones',
+  'sede',
+  'citas',
+  'huecos',
+  'extra',
+  'resumen',
+  'cancelacion',
+  'confirmada',
+  'cancelada',
+  'accion',
+  'aviso',
+];
+
+const inicioDelDiaUtc = () => {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+};
+
+/** Lo que tocó el usuario en una tarjeta, escrito para el modelo. */
+function pistaDeAccion(dto: ChatAsistenteDto): string | null {
+  const a = dto.accion;
+  if (!a) return null;
+  switch (a.tipo) {
+    case 'elegir_hueco':
+      return a.ref ? `(En pantalla: eligió el hueco ${a.ref})` : null;
+    case 'elegir_opcion':
+      return a.ref ? `(En pantalla: eligió la opción ${a.ref})` : null;
+    case 'aceptar_extra':
+      return a.servicioId ? `(En pantalla: acepta el extra servicio_id ${a.servicioId})` : '(En pantalla: acepta el extra)';
+    case 'rechazar_extra':
+      return '(En pantalla: no quiere el extra)';
+    case 'confirmar':
+      return a.ref ? `(En pantalla: pulsó Confirmar en la propuesta ${a.ref})` : null;
+    case 'cancelar_cita':
+      return a.ref ? `(En pantalla: quiere cancelar la cita ${a.ref})` : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Texto cuando el modelo no escribe nada: si hay tarjetas, una frase
+ * que les dé paso (nunca un "no puedo ayudarte" encima de una reserva
+ * que sí se hizo); si no hay nada, el texto de reserva.
+ */
+export function textoDeRespaldo(tarjetas: Tarjeta[], idioma: 'es' | 'en'): string {
+  const tipos = new Set(tarjetas.map((t) => t.tipo));
+  if (tipos.has('confirmada')) return idioma === 'en' ? 'Done! Your booking is confirmed.' : '¡Hecho! Tu reserva está confirmada.';
+  if (tipos.has('cancelada')) return idioma === 'en' ? 'Done, your appointment is cancelled.' : 'Hecho, tu cita está cancelada.';
+  if (tipos.size > 0) return idioma === 'en' ? 'Here you go:' : 'Mira:';
+  return TEXTO_SIN_MODELO;
+}
+
+/** Una tarjeta por tipo (la última), salvo los botones, y en orden fijo. */
+export function ordenarTarjetas(tarjetas: Tarjeta[]): Tarjeta[] {
+  const ultimas = new Map<string, Tarjeta>();
+  const acciones: Tarjeta[] = [];
+  for (const t of tarjetas) {
+    if (t.tipo === 'accion') acciones.push(t);
+    else ultimas.set(t.tipo, t);
+  }
+  /* Una propuesta ya ejecutada no se vuelve a enseñar. */
+  if (ultimas.has('confirmada')) ultimas.delete('resumen');
+  if (ultimas.has('cancelada')) ultimas.delete('cancelacion');
+  return [...ultimas.values(), ...acciones].sort((a, b) => ORDEN_TARJETAS.indexOf(a.tipo) - ORDEN_TARJETAS.indexOf(b.tipo));
+}
+
+@Injectable()
+export class AsistenteBookmyService {
+  private readonly logger = new Logger(AsistenteBookmyService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: AsistenteConfigService,
+    private readonly perfil: PerfilClienteService,
+    private readonly herramientas: HerramientasService,
+    private readonly anthropic: AnthropicProvider,
+    private readonly openai: OpenAiProvider,
+  ) {}
+
+  /** Quien no es cliente (el superadmin desde el panel) prueba sin reservar de verdad. */
+  private modoPrueba(sesion: AuthenticatedUser) {
+    return sesion.role !== Role.CLIENT;
+  }
+
+  private proveedor(): LlmProvider {
+    return this.config.proveedor().nombre === 'anthropic' ? this.anthropic : this.openai;
+  }
+
+  estado(sesion: AuthenticatedUser): Promise<EstadoAsistente> {
+    return this.config.estadoPara(sesion.userId);
+  }
+
+  async guardarPreferencia(sesion: AuthenticatedUser, activo: boolean): Promise<EstadoAsistente> {
+    await this.config.guardarPreferencia(sesion.userId, activo);
+    return this.config.estadoPara(sesion.userId);
+  }
+
+  private visible(m: { id: number; rol: string; texto: string | null; tarjetas: Prisma.JsonValue; createdAt: Date }): MensajeVisible {
+    return {
+      id: m.id,
+      rol: m.rol === 'user' ? 'user' : 'assistant',
+      texto: m.texto,
+      tarjetas: Array.isArray(m.tarjetas) ? (m.tarjetas as unknown as Tarjeta[]) : [],
+      createdAt: m.createdAt.toISOString(),
+    };
+  }
+
+  /** La conversación abierta del usuario, para pintar el chat al abrirlo. */
+  async conversacionActual(sesion: AuthenticatedUser) {
+    const canal = this.modoPrueba(sesion) ? 'PRUEBA' : 'APP';
+    const conv = await this.prisma.asistenteConversacion.findFirst({
+      where: { userId: sesion.userId, canal, abierta: true },
+      orderBy: { updatedAt: 'desc' },
+      select: {
+        id: true,
+        mensajes: {
+          orderBy: { id: 'desc' },
+          take: 60,
+          select: { id: true, rol: true, texto: true, tarjetas: true, createdAt: true },
+        },
+      },
+    });
+    return {
+      conversacionId: conv?.id ?? null,
+      mensajes: conv ? conv.mensajes.reverse().map((m) => this.visible(m)) : [],
+      modoPrueba: this.modoPrueba(sesion),
+    };
+  }
+
+  /** Cierra la conversación abierta: el siguiente mensaje empieza otra. */
+  async nuevaConversacion(sesion: AuthenticatedUser) {
+    const canal = this.modoPrueba(sesion) ? 'PRUEBA' : 'APP';
+    await this.prisma.asistenteConversacion.updateMany({
+      where: { userId: sesion.userId, canal, abierta: true },
+      data: { abierta: false },
+    });
+    return { ok: true };
+  }
+
+  private async conversacionPara(sesion: AuthenticatedUser, canal: string, id?: string) {
+    if (id) {
+      const existente = await this.prisma.asistenteConversacion.findFirst({
+        where: { id, userId: sesion.userId, canal, abierta: true },
+        select: { id: true, turnos: true, contexto: true, mensajes: { select: { id: true }, take: 1 } },
+      });
+      if (existente) return { ...existente, nueva: existente.mensajes.length === 0 };
+    }
+    await this.prisma.asistenteConversacion.updateMany({
+      where: { userId: sesion.userId, canal, abierta: true },
+      data: { abierta: false },
+    });
+    const creada = await this.prisma.asistenteConversacion.create({
+      data: { userId: sesion.userId, canal, contexto: contextoVacio() as unknown as Prisma.InputJsonValue },
+      select: { id: true, turnos: true, contexto: true },
+    });
+    return { ...creada, nueva: true };
+  }
+
+  async chat(sesion: AuthenticatedUser, dto: ChatAsistenteDto): Promise<RespuestaChat> {
+    const config = await this.config.obtener();
+    const modoPrueba = this.modoPrueba(sesion);
+    const canal = modoPrueba ? 'PRUEBA' : 'APP';
+
+    if (!modoPrueba) {
+      if (!config.activo) throw new ForbiddenException('El asistente no está disponible ahora mismo.');
+      if (!(await this.config.preferencia(sesion.userId))) {
+        throw new ForbiddenException('Tienes el asistente apagado. Actívalo en los ajustes de la app.');
+      }
+    }
+
+    const conv = await this.conversacionPara(sesion, canal, dto.conversacionId);
+    const ctx: ContextoConversacion = leerContexto(conv.contexto);
+    const turno = conv.turnos + 1;
+    const texto = dto.texto.trim();
+
+    /* El mensaje del usuario se guarda siempre, conteste o no el modelo. */
+    const mensajeUsuario = await this.prisma.asistenteMensaje.create({
+      data: { conversacionId: conv.id, rol: 'user', texto },
+      select: { id: true },
+    });
+
+    /* Topes: del usuario y de toda la plataforma (sin contar las pruebas). */
+    const hoy = inicioDelDiaUtc();
+    const [delUsuarioHoy, globalHoy] = await Promise.all([
+      this.prisma.asistenteMensaje.count({
+        where: { rol: 'user', createdAt: { gte: hoy }, conversacion: { is: { userId: sesion.userId } } },
+      }),
+      modoPrueba
+        ? Promise.resolve(0)
+        : this.prisma.asistenteMensaje.count({ where: { rol: 'user', createdAt: { gte: hoy }, conversacion: { is: { canal: 'APP' } } } }),
+    ]);
+    const restantesHoy = Math.max(0, config.topeUsuarioDia - delUsuarioHoy);
+    if (!modoPrueba && (delUsuarioHoy > config.topeUsuarioDia || globalHoy > config.topeDiario)) {
+      const aviso = delUsuarioHoy > config.topeUsuarioDia ? TEXTO_TOPE_USUARIO : TEXTO_TOPE_GLOBAL;
+      return this.responder({ convId: conv.id, turno, ctx, texto: aviso, tarjetas: [], restantesHoy, modoPrueba, error: false });
+    }
+
+    /* Perfil del cliente (nombre, visitas, habitual…), refrescado cada
+       media hora. La ubicación que mande la app se aplica siempre. */
+    const caducado = !ctx.perfil || Date.now() - new Date(ctx.perfil.calculadoEn).getTime() > PERFIL_VIGENTE_MS;
+    if (caducado) {
+      ctx.perfil = await this.perfil.calcularPerfil(sesion.userId, dto.ubicacion ?? null);
+    } else if (dto.ubicacion && ctx.perfil) {
+      ctx.perfil.lat = dto.ubicacion.lat;
+      ctx.perfil.lng = dto.ubicacion.lng;
+    }
+    const perfil = ctx.perfil!;
+
+    const proveedor = this.config.proveedor();
+    if (!proveedor.claveConfigurada) {
+      this.logger.warn('Asistente Bookmy sin proveedor de IA configurado (falta ANTHROPIC_API_KEY u OPENAI_API_KEY).');
+      return this.responder({ convId: conv.id, turno, ctx, texto: TEXTO_SIN_MODELO, tarjetas: [], restantesHoy, modoPrueba, error: true });
+    }
+
+    /* Historial: el texto de los turnos anteriores (sin el mensaje de ahora). */
+    const anteriores = await this.prisma.asistenteMensaje.findMany({
+      where: { conversacionId: conv.id, id: { lt: mensajeUsuario.id } },
+      orderBy: { id: 'desc' },
+      take: 24,
+      select: { rol: true, texto: true },
+    });
+    const historial = recortarHistorial(
+      anteriores
+        .reverse()
+        .filter((m) => m.texto)
+        .map((m) => ({ rol: m.rol === 'user' ? ('user' as const) : ('assistant' as const), texto: m.texto! })),
+    );
+
+    const pista = pistaDeAccion(dto);
+    const mensajes: AssistantMessageDto[] = [
+      { role: 'system', content: instruccionesAsistente(config.nombre) },
+      {
+        role: 'system',
+        content: notaDeContexto(ctx, { ahora: new Date(), zona: perfil.zona, modoPrueba, indicaciones: config.indicaciones }),
+      },
+      ...historial.map<AssistantMessageDto>((m) => ({ role: m.rol, content: m.texto })),
+      { role: 'user', content: pista ? `${texto}\n\n${pista}` : texto },
+    ];
+
+    const turnoHerramientas: TurnoHerramientas = {
+      ctx,
+      sesion,
+      conversacionId: conv.id,
+      turno,
+      modoPrueba,
+      idioma: perfil.idioma,
+      zona: perfil.zona,
+      confirmadaConBoton: null,
+    };
+
+    const tarjetas: Tarjeta[] = [];
+    const usadas: Array<{ herramienta: string; resumen: string }> = [];
+    let citasCreadas = 0;
+
+    /* Botón Confirmar: la escritura la decide el usuario con el dedo, no
+       el modelo. Se ejecuta aquí y el modelo solo redacta la respuesta. */
+    if (dto.accion?.tipo === 'confirmar' && dto.accion.ref && ctx.propuesta?.ref === dto.accion.ref) {
+      turnoHerramientas.confirmadaConBoton = dto.accion.ref;
+      const args = { propuesta: dto.accion.ref };
+      const r = await this.herramientas.ejecutar('confirmar', args, turnoHerramientas);
+      tarjetas.push(...r.tarjetas);
+      usadas.push({ herramienta: 'confirmar (botón)', resumen: r.resumen });
+      citasCreadas += r.citasCreadas ?? 0;
+      const id = `boton_${turno}`;
+      mensajes.push(
+        { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'confirmar', arguments: JSON.stringify(args) } }] },
+        { role: 'tool', tool_call_id: id, name: 'confirmar', content: JSON.stringify(r.datos) },
+      );
+    }
+
+    let textoFinal: string | null = null;
+    let ultimoTexto: string | null = null;
+    let modelo: string | null = null;
+    let fallo = false;
+    const tokens = { entrada: 0, salida: 0 };
+    const opciones = { modelo: this.config.modeloElegido(config), maxTokens: 700, cachearPrompt: true };
+
+    try {
+      for (let vuelta = 1; vuelta <= MAX_VUELTAS; vuelta++) {
+        /* Las herramientas van siempre: Anthropic rechaza una conversación
+           con tool_use si la petición no las declara. */
+        const r = await this.proveedor().chat(mensajes, HERRAMIENTAS_ASISTENTE, true, opciones);
+        modelo = r.model;
+        tokens.entrada += r.usage?.entrada ?? 0;
+        tokens.salida += r.usage?.salida ?? 0;
+        if (r.content) ultimoTexto = r.content;
+
+        const llamadas: LlmToolCall[] = r.toolCalls ?? [];
+        if (llamadas.length === 0) {
+          textoFinal = r.content;
+          break;
+        }
+        /* Última vuelta y aún quiere herramientas: se corta aquí. */
+        if (vuelta === MAX_VUELTAS) {
+          this.logger.warn(`Asistente Bookmy: ${MAX_VUELTAS} vueltas sin respuesta final (conversación ${conv.id}).`);
+          break;
+        }
+
+        mensajes.push({ role: 'assistant', content: r.content, tool_calls: llamadas });
+        for (const llamada of llamadas) {
+          let args: Record<string, unknown> = {};
+          try {
+            const leido = JSON.parse(llamada.function.arguments || '{}');
+            if (leido && typeof leido === 'object') args = leido;
+          } catch {
+            /* argumentos rotos: la herramienta contestará qué falta */
+          }
+          const res = await this.herramientas.ejecutar(llamada.function.name, args, turnoHerramientas);
+          tarjetas.push(...res.tarjetas);
+          usadas.push({ herramienta: llamada.function.name, resumen: res.resumen });
+          citasCreadas += res.citasCreadas ?? 0;
+          mensajes.push({
+            role: 'tool',
+            tool_call_id: llamada.id,
+            name: llamada.function.name,
+            content: JSON.stringify(res.datos),
+          });
+        }
+      }
+    } catch (e) {
+      fallo = true;
+      this.logger.error(`Asistente Bookmy: el modelo no respondió (conversación ${conv.id}): ${e instanceof Error ? e.message : e}`);
+    }
+
+    let textoLimpio = textoPlano(textoFinal ?? ultimoTexto ?? '');
+    if (!textoLimpio) {
+      textoLimpio = textoDeRespaldo(tarjetas, perfil.idioma);
+      if (tarjetas.length === 0) fallo = true;
+    }
+
+    /* «Cliente habitual · 14 visitas», una vez por conversación. */
+    if (!ctx.etiquetaClienteMostrada && perfil.visitas > 0) {
+      ctx.etiquetaClienteMostrada = true;
+      tarjetas.unshift({
+        tipo: 'cliente',
+        visitas: perfil.visitas,
+        texto:
+          perfil.idioma === 'en'
+            ? `Regular client · ${perfil.visitas} ${perfil.visitas === 1 ? 'visit' : 'visits'}`
+            : `Cliente habitual · ${perfil.visitas} ${perfil.visitas === 1 ? 'visita' : 'visitas'}`,
+      });
+    }
+
+    return this.responder({
+      convId: conv.id,
+      turno,
+      ctx,
+      texto: textoLimpio,
+      tarjetas: ordenarTarjetas(tarjetas),
+      restantesHoy,
+      modoPrueba,
+      error: fallo,
+      herramientas: usadas,
+      modelo,
+      tokens,
+      citasCreadas,
+    });
+  }
+
+  private async responder(p: {
+    convId: string;
+    turno: number;
+    ctx: ContextoConversacion;
+    texto: string;
+    tarjetas: Tarjeta[];
+    restantesHoy: number;
+    modoPrueba: boolean;
+    error: boolean;
+    herramientas?: Array<{ herramienta: string; resumen: string }>;
+    modelo?: string | null;
+    tokens?: { entrada: number; salida: number };
+    citasCreadas?: number;
+  }): Promise<RespuestaChat> {
+    const [mensaje] = await this.prisma.$transaction([
+      this.prisma.asistenteMensaje.create({
+        data: {
+          conversacionId: p.convId,
+          rol: 'assistant',
+          texto: p.texto,
+          tarjetas: p.tarjetas as unknown as Prisma.InputJsonValue,
+          ...(p.herramientas?.length ? { herramientas: p.herramientas as unknown as Prisma.InputJsonValue } : {}),
+          modelo: p.modelo ?? null,
+          tokensEntrada: p.tokens?.entrada || null,
+          tokensSalida: p.tokens?.salida || null,
+          error: p.error,
+        },
+        select: { id: true, rol: true, texto: true, tarjetas: true, createdAt: true },
+      }),
+      this.prisma.asistenteConversacion.update({
+        where: { id: p.convId },
+        data: {
+          turnos: p.turno,
+          contexto: p.ctx as unknown as Prisma.InputJsonValue,
+          ...(p.citasCreadas ? { reservas: { increment: p.citasCreadas } } : {}),
+        },
+      }),
+    ]);
+
+    return {
+      conversacionId: p.convId,
+      mensaje: this.visible(mensaje),
+      modoPrueba: p.modoPrueba,
+      restantesHoy: p.modoPrueba ? null : Math.max(0, p.restantesHoy),
+    };
+  }
+
+}

@@ -10,6 +10,7 @@ import { AssistantToolDefinition } from '../assistant-tools';
 import { AssistantMessageDto } from '../dto/assistant-chat.dto';
 import {
   LlmChatResult,
+  LlmOpcionesChat,
   LlmProvider,
   LlmToolCall,
 } from './llm-provider.interface';
@@ -43,9 +44,12 @@ export class OpenAiProvider implements LlmProvider {
     messages: AssistantMessageDto[],
     tools: AssistantToolDefinition[],
     toolsEnabled: boolean,
+    opciones?: LlmOpcionesChat,
   ): Promise<LlmChatResult> {
+    const modelo = opciones?.modelo || this.model;
     const body: Record<string, unknown> = {
-      model: this.model,
+      model: modelo,
+      ...(opciones?.maxTokens ? { max_completion_tokens: opciones.maxTokens } : {}),
       messages: messages.map((m) => ({
         role: m.role,
         content: m.content ?? null,
@@ -94,11 +98,21 @@ export class OpenAiProvider implements LlmProvider {
           }))
         : undefined;
 
+      const usage = response.data?.usage;
+
       return {
         content: message.content ?? null,
         toolCalls,
         finishReason: choice?.finish_reason ?? 'stop',
-        model: response.data?.model ?? this.model,
+        model: response.data?.model ?? modelo,
+        ...(usage
+          ? {
+              usage: {
+                entrada: usage.prompt_tokens ?? 0,
+                salida: usage.completion_tokens ?? 0,
+              },
+            }
+          : {}),
       };
     } catch (error: any) {
       this.logger.error(

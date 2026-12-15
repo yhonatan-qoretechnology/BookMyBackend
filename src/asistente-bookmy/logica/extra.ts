@@ -1,0 +1,100 @@
+/* ============================================================
+   Qué extra proponer (o ninguno)
+   ------------------------------------------------------------
+   «Vende con sentido»: el extra tiene que salir de algo que se
+   sepa del cliente o del negocio, nunca al azar.
+     1. Lo pidió antes (y mejor si lo valoró con 4 o 5 ★).
+     2. En este negocio se suele reservar junto al servicio.
+     3. Es de la misma categoría (desempate flojo).
+   Y tiene que ser un extra de verdad: corto y no más caro que
+   el servicio principal.
+============================================================ */
+
+export interface CandidatoExtra {
+  servicioId: number;
+  nombre: string;
+  categoriaId: number | null;
+  importe: number;
+  duracion: number;
+  moneda: string;
+}
+
+export interface SenalesExtra {
+  principal: { servicioId: number; categoriaId: number | null; importe: number; duracion: number };
+  /** servicioId → veces que el usuario lo ha pedido y su último día */
+  historial: Map<number, { veces: number; ultimoDia: string }>;
+  /** servicios que el usuario valoró con 4 o 5 estrellas */
+  encantaron: Set<number>;
+  /** servicioId → veces que se reservó el mismo día que el principal en esta sede */
+  combinados: Map<number, number>;
+}
+
+export type MotivoExtra = 'historial' | 'combinado' | 'similar';
+
+export interface ExtraElegido {
+  candidato: CandidatoExtra;
+  motivo: MotivoExtra;
+  puntos: number;
+  /** para el modelo: por qué se propone */
+  detalle: string;
+  leEncanto: boolean;
+}
+
+export const DURACION_MAXIMA_EXTRA = 60;
+
+export function esExtraRazonable(c: CandidatoExtra, principal: SenalesExtra['principal']): boolean {
+  if (c.servicioId === principal.servicioId) return false;
+  if (c.duracion <= 0 || c.duracion > DURACION_MAXIMA_EXTRA) return false;
+  if (principal.duracion > 0 && c.duracion > principal.duracion * 1.5) return false;
+  if (principal.importe > 0 && c.importe > principal.importe * 1.2) return false;
+  return true;
+}
+
+export function elegirExtra(candidatos: CandidatoExtra[], s: SenalesExtra): ExtraElegido | null {
+  let mejor: ExtraElegido | null = null;
+  for (const c of candidatos) {
+    if (!esExtraRazonable(c, s.principal)) continue;
+
+    let puntos = 0;
+    let motivo: MotivoExtra = 'similar';
+    let detalle = '';
+    const h = s.historial.get(c.servicioId);
+    const leEncanto = s.encantaron.has(c.servicioId);
+    const juntos = s.combinados.get(c.servicioId) ?? 0;
+
+    if (h) {
+      puntos += 3 + Math.min(h.veces, 3) * 0.2 + (leEncanto ? 1 : 0);
+      motivo = 'historial';
+      detalle = `Ya se lo ha hecho ${h.veces === 1 ? 'una vez' : `${h.veces} veces`} (la última, ${h.ultimoDia})${leEncanto ? ' y lo valoró muy bien' : ''}.`;
+    }
+    if (juntos > 0) {
+      puntos += 2 * Math.min(1, juntos / 3);
+      if (!h) {
+        motivo = 'combinado';
+        detalle = `En este negocio se reserva a menudo junto a este servicio (${juntos} ${juntos === 1 ? 'vez' : 'veces'} en los últimos meses).`;
+      }
+    }
+    if (s.principal.categoriaId != null && c.categoriaId === s.principal.categoriaId) {
+      puntos += h || juntos ? 0.3 : 1;
+      if (!h && !juntos) detalle = 'Es de la misma categoría que el servicio elegido.';
+    }
+    if (puntos < 1) continue;
+
+    const candidato: ExtraElegido = { candidato: c, motivo, puntos, detalle, leEncanto };
+    if (
+      !mejor ||
+      candidato.puntos > mejor.puntos + 1e-9 ||
+      (Math.abs(candidato.puntos - mejor.puntos) < 1e-9 && c.importe < mejor.candidato.importe)
+    ) {
+      mejor = candidato;
+    }
+  }
+  return mejor;
+}
+
+export function etiquetaExtra(motivo: MotivoExtra, idioma: 'es' | 'en' = 'es'): string {
+  if (idioma === 'en') {
+    return motivo === 'historial' ? 'Suggested from your history' : motivo === 'combinado' ? 'Often booked together' : 'You might like it';
+  }
+  return motivo === 'historial' ? 'Sugerencia según tu historial' : motivo === 'combinado' ? 'Se suele reservar junto' : 'Te puede interesar';
+}

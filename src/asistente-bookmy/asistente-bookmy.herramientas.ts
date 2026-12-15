@@ -1,0 +1,142 @@
+/* ============================================================
+   Herramientas del Asistente Bookmy
+   ------------------------------------------------------------
+   A diferencia del asistente de voz (src/assistant), aquí las
+   herramientas las ejecuta el BACKEND con la sesión del usuario
+   (HerramientasService). La app solo manda el texto y pinta la
+   respuesta con sus tarjetas.
+
+   Escribir es siempre en dos pasos: preparar_reserva y
+   preparar_cancelacion dejan una propuesta; confirmar la ejecuta
+   solo si se enseñó en un turno anterior (o si el usuario pulsó
+   el botón Confirmar de la tarjeta).
+============================================================ */
+import { AssistantToolDefinition } from '../assistant/assistant-tools';
+
+export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
+  {
+    name: 'buscar_servicios',
+    description:
+      'Busca dónde hacerse un servicio: devuelve hasta 6 opciones (servicio + negocio) con precio, duración, dirección y distancia si se conoce la ubicación. Úsala cuando la persona dice qué quiere ("manicura", "corte de pelo", "masaje") o nombra un negocio. Si no hay resultados, prueba con otra palabra (sinónimo o más general).',
+    parameters: {
+      type: 'object',
+      properties: {
+        texto: { type: 'string', description: 'Lo que busca: servicio o nombre del negocio. Pocas palabras.' },
+        ciudad: { type: 'string', description: 'Ciudad o zona si la ha dicho (opcional).' },
+      },
+      required: ['texto'],
+    },
+  },
+  {
+    name: 'ver_sede',
+    description:
+      'Ficha de un negocio (sede): dirección, valoración, horario de la semana y su carta de servicios con precios. Úsala cuando ya se sabe el negocio y hace falta ver qué ofrece.',
+    parameters: {
+      type: 'object',
+      properties: { sede_id: { type: 'number' } },
+      required: ['sede_id'],
+    },
+  },
+  {
+    name: 'mi_historial',
+    description:
+      'Historial del usuario: visitas, sus últimos servicios y profesionales, y sus próximas citas. Úsala para "lo de siempre", "repite mi último servicio" o para personalizar la propuesta. Puede filtrarse por sede.',
+    parameters: {
+      type: 'object',
+      properties: { sede_id: { type: 'number', description: 'Opcional: solo lo de esta sede.' } },
+    },
+  },
+  {
+    name: 'buscar_huecos',
+    description:
+      'Huecos reales libres para un servicio en una sede, ya validados contra el horario, festivos, cierres, la disponibilidad de cada profesional y sus citas. Devuelve pocas horas (referencias h1, h2…) del primer día con hueco desde la fecha pedida. Si la persona quiere un extra, pásalo en extra_servicio_id para buscar huecos donde quepan los dos seguidos.',
+    parameters: {
+      type: 'object',
+      properties: {
+        sede_id: { type: 'number' },
+        servicio_id: { type: 'number' },
+        fecha: { type: 'string', description: 'Día a buscar, YYYY-MM-DD (hora del negocio). Por defecto, hoy.' },
+        solo_ese_dia: { type: 'boolean', description: 'true si solo le vale esa fecha. Por defecto se buscan los días siguientes si ese día no hay hueco.' },
+        hora_preferida: { type: 'string', description: 'HH:mm si ha dicho una hora ("hacia las 5" → 17:00).' },
+        franja: { type: 'string', enum: ['manana', 'tarde', 'noche'], description: 'Si ha dicho mañana, tarde o noche.' },
+        profesional_id: { type: 'number', description: 'Solo si ha pedido un profesional concreto.' },
+        extra_servicio_id: { type: 'number', description: 'Servicio extra que va justo después, con el mismo profesional.' },
+        duracion: { type: 'number', description: 'Minutos, solo si el servicio tiene varias tarifas por duración.' },
+      },
+      required: ['sede_id', 'servicio_id'],
+    },
+  },
+  {
+    name: 'sugerir_extra',
+    description:
+      'Propone UN extra que encaje con el servicio elegido en esa sede, según el historial del usuario o lo que se suele combinar. Devuelve nada si no hay uno bueno. Úsala una vez, después de que elija hora y antes de preparar la reserva.',
+    parameters: {
+      type: 'object',
+      properties: {
+        sede_id: { type: 'number' },
+        servicio_id: { type: 'number' },
+        profesional_id: { type: 'number', description: 'El del hueco elegido, para que pueda hacerlo él mismo.' },
+      },
+      required: ['sede_id', 'servicio_id'],
+    },
+  },
+  {
+    name: 'preparar_reserva',
+    description:
+      'Prepara la reserva de un hueco enseñado (h1, h2…) y enseña el resumen con el total para que la persona confirme. No reserva nada todavía. Si acepta un extra, pásalo en extra_servicio_id: se comprueba que cabe justo después con el mismo profesional.',
+    parameters: {
+      type: 'object',
+      properties: {
+        hueco: { type: 'string', description: 'Referencia del hueco elegido, por ejemplo "h2".' },
+        extra_servicio_id: { type: 'number' },
+        notas: { type: 'string', description: 'Algo que el negocio deba saber (opcional, breve).' },
+      },
+      required: ['hueco'],
+    },
+  },
+  {
+    name: 'confirmar',
+    description:
+      'Ejecuta una propuesta pendiente (reserva o cancelación) cuando la persona la ha confirmado de forma expresa en su último mensaje ("sí", "confírmala", "dale"). Solo funciona si la propuesta se enseñó en un mensaje anterior.',
+    parameters: {
+      type: 'object',
+      properties: { propuesta: { type: 'string', description: 'Referencia, por ejemplo "p4".' } },
+      required: ['propuesta'],
+    },
+  },
+  {
+    name: 'mis_citas',
+    description: 'Próximas citas del usuario (referencias c1, c2…), para consultarlas o cancelarlas.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'preparar_cancelacion',
+    description:
+      'Prepara la cancelación de una de sus próximas citas (c1, c2… de mis_citas) y enseña cuál es para que confirme. No cancela todavía.',
+    parameters: {
+      type: 'object',
+      properties: { cita: { type: 'string', description: 'Referencia, por ejemplo "c1".' } },
+      required: ['cita'],
+    },
+  },
+  {
+    name: 'abrir_en_app',
+    description:
+      'Pone un botón para abrir una pantalla de la app: "reserva" (para pagar con tarjeta o terminar allí, con sede_id y servicio_id y, si los hay, profesional_id, fecha y hora), "sede" (ficha del negocio), "mis_reservas", "perfil", "notificaciones" o "metodos_pago".',
+    parameters: {
+      type: 'object',
+      properties: {
+        pantalla: { type: 'string', enum: ['reserva', 'sede', 'mis_reservas', 'perfil', 'notificaciones', 'metodos_pago'] },
+        sede_id: { type: 'number' },
+        servicio_id: { type: 'number' },
+        profesional_id: { type: 'number' },
+        fecha: { type: 'string', description: 'YYYY-MM-DD' },
+        hora: { type: 'string', description: 'HH:mm' },
+        texto_boton: { type: 'string', description: 'Texto corto del botón, por ejemplo "Pagar con tarjeta".' },
+      },
+      required: ['pantalla'],
+    },
+  },
+];
+
+export const NOMBRES_HERRAMIENTAS = HERRAMIENTAS_ASISTENTE.map((h) => h.name);

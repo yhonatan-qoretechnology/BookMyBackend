@@ -6,6 +6,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { SwaggerModule } from '@nestjs/swagger';
 import * as Joi from 'joi';
 import { AssistantModule } from './assistant/assistant.module';
+import { AsistenteBookmyModule } from './asistente-bookmy/asistente-bookmy.module';
 import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
@@ -187,6 +188,8 @@ import { ChatMessageModule } from './data/chatMessage/chatMessage.module';
     ChatMessageModule,
     GastoModule,
     AssistantModule,
+    /* Chatbot de la app (cualquier usuario): ver src/asistente-bookmy */
+    AsistenteBookmyModule,
     SearchModule,
     FestivoModule,
     BackupModule,
