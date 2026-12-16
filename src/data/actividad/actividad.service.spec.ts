@@ -31,6 +31,8 @@ describe('ActividadService · rutas ignoradas', () => {
     ['PUT', '/asistente-bookmy/preferencia'],
     ['POST', '/asistente-bookmy/conversacion/nueva'],
     ['PUT', '/asistente-bookmy/admin/config'],
+    ['POST', '/api/assistant/chat'],
+    ['POST', '/api/assistant/chat/test'],
   ])('%s %s no cuenta como actividad', async (metodo, ruta) => {
     const { prisma, eventos, registrar } = montar();
     await registrar(metodo, ruta);
