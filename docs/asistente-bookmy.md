@@ -42,19 +42,95 @@ palabra clave o un sinónimo antes de decir que no hay. Al final llevan las
 **categorías reales** de la base de datos (en español), que se leen cada
 10 minutos: una categoría nueva aparece sola.
 
+La nota de contexto de cada turno lleva el **idioma de la app** (el modelo
+contesta en ese idioma, salvo que el usuario escriba en otro), las **visitas
+pasadas** y las **citas que tiene por delante** por separado (se cuentan en cada
+turno: no tener visitas pasadas no quiere decir que no tenga citas), dónde está
+(si la app manda su posición, no se le pregunta la ciudad) y la hora con su
+huso horario, escrito de forma que no se lea como su ciudad.
+
+### Sus citas
+
+Si pregunta por sus propias citas («¿cuándo es mi próxima cita?», «¿qué citas
+tengo?», «cancela la del viernes», «when is my next appointment?»…), la
+**primera** llamada al modelo lleva `tool_choice` con `mis_citas`: tiene que
+mirarlas antes de contestar, nunca de memoria. No se fuerza si tocó una
+tarjeta o si hay una propuesta esperando su respuesta. La detección está en
+`logica/intencion.ts` (español e inglés). Las instrucciones dicen además que
+use **siempre** `mis_citas` primero para cualquier pregunta sobre sus citas.
+
+### Nada se da por hecho sin tarjeta
+
+Las tarjetas mandan: el texto nunca puede decir que algo está preparado,
+reservado, confirmado o cancelado (ni pedir que lo confirme) si ninguna
+herramienta lo ha hecho en esa respuesta. Las instrucciones lo dicen, y además
+el servidor lo comprueba (`logica/afirmaciones.ts`, español e inglés, sin
+tildes ni mayúsculas; una frase negada no cuenta):
+
+1. Si el texto final afirma algo así sin una tarjeta que lo respalde (o una
+   propuesta pendiente, o algo ejecutado en ese turno o en los dos
+   anteriores), se hace **una** llamada más al modelo con una nota de sistema
+   corta («REVISIÓN DEL SISTEMA: …») para que lo arregle. Solo si queda tiempo
+   dentro de los 45 s del turno.
+2. Si aun así lo sigue afirmando, el texto se **sustituye** por uno fijo (en el
+   idioma de la app) que pide elegir otra vez, por ejemplo «Todavía no he
+   preparado nada para confirmar. Elige de nuevo el servicio y la hora y te
+   enseño el resumen.».
+
+Las dos cosas quedan en las herramientas del mensaje (`revisión`), que el
+panel enseña.
+
 ### Herramientas
 
 | Herramienta | Qué hace |
 |---|---|
-| `buscar_servicios` | Servicio + negocio, con precio, duración y distancia. |
-| `ver_sede` | Ficha y carta de servicios de un negocio. |
+| `buscar_servicios` | Servicio + negocio, con precio, duración y distancia. Ver [Búsqueda](#búsqueda). |
+| `ver_sede` | Ficha y carta de servicios de un negocio. Con `nombre` (el negocio que nombró el usuario), comprueba que el `sede_id` es ese: si no, error y sin tarjeta, para que lo busque por su nombre. |
 | `mi_historial` | Visitas, últimos servicios y profesionales, próximas citas. |
 | `buscar_huecos` | Huecos libres reales (opcionalmente con el extra seguido). |
-| `sugerir_extra` | Un extra con sentido: historial, «se suele reservar junto» o misma categoría. |
+| `sugerir_extra` | Un extra con sentido: historial, «se suele reservar junto» o misma categoría. Las señales se suman: una más nunca le baja la nota ni lo deja fuera. |
 | `preparar_reserva` | Vuelve a comprobar el hueco y enseña el resumen con el total. **No reserva.** |
 | `confirmar` | Ejecuta la propuesta. Solo si se enseñó en un turno anterior o si el usuario pulsó **Confirmar**. |
-| `mis_citas` / `preparar_cancelacion` | Consultar y cancelar (también en dos pasos). |
-| `abrir_en_app` | Botón para seguir en una pantalla de la app (p. ej. pagar con tarjeta). |
+| `mis_citas` / `preparar_cancelacion` | Consultar y cancelar (también en dos pasos). `mis_citas` va primero en cualquier pregunta sobre sus citas. |
+| `abrir_en_app` | Botón para seguir en una pantalla de la app (p. ej. pagar con tarjeta). Ver [Botón a la app](#botón-a-la-app). |
+
+### Búsqueda
+
+`buscar_servicios` lee **todas** las sedes que ofrecen lo buscado de forma
+reservable (hasta 2000, siempre por id) y elige después, así que la misma
+búsqueda da siempre lo mismo y la sede más cercana sale aunque vaya la 50 por
+id:
+
+- **Con la ubicación** del usuario, la ciudad que diga es una **preferencia**:
+  primero las de esa ciudad, por cercanía, y luego las más cercanas de fuera.
+- **Sin ubicación**, la ciudad **filtra**: solo las de esa ciudad, por
+  valoración. Si no hay ninguna, lo dice.
+- La ciudad se compara **sin tildes ni mayúsculas** en los dos lados
+  («malaga» encuentra «Málaga»), en municipio, localidad, provincia, dirección
+  o nombre de la sede.
+
+Con las 12 primeras sedes se arman las opciones (cercanía en tramos de 100 m,
+luego valoración y precio).
+
+### Botón a la app
+
+`abrir_en_app` con la pantalla `reserva`:
+
+- Si el chat ya tiene el **hueco** elegido (el que tocó el usuario, el que pasa
+  el modelo en `hueco`, o el de esa fecha y hora) o la **propuesta**
+  pendiente, el botón lleva **sus** datos (sede, servicio, profesional, fecha y
+  hora), ya comprobados con la agenda.
+- Si no, se comprueba lo que manda el modelo: la sede existe y acepta
+  reservas, ofrece ese servicio, el profesional lo hace allí (si no, se quita
+  y se le dice), y la fecha y la hora son válidas y no han pasado. Si algo no
+  cuadra, **no hay botón**: la herramienta devuelve un error.
+- La app no recibe el extra ni la tarifa elegida (abre con la primera tarifa
+  del servicio). Si la propuesta tiene extra o una tarifa distinta, el texto
+  del botón lo dice («Pagar con tarjeta (añade el extra en la app)», «… (elige
+  la tarifa en la app)») y el resultado de la herramienta también, para que el
+  modelo lo explique.
+
+La pantalla `sede` también comprueba que la sede existe.
 
 ### Huecos reales
 
@@ -76,6 +152,16 @@ sede** (Madrid, Canarias, Bogotá…).
 - Cada cita queda en `asistente_reservas` con su **recordatorio**: 24 h antes (o
   2 h antes si la cita es antes). Lo manda un cron cada 5 minutos como
   notificación de la app y por correo.
+- El recordatorio **sigue a la cita**: en cada pasada se calcula con la hora que
+  la cita tiene ahora (`logica/recordatorio.ts`). Si se ha movido a más tarde,
+  no sale a la hora vieja: se aplaza a 24 h (o 2 h) antes de la nueva. Si se ha
+  movido a antes, sale en cuanto toque, aunque `recordatorioPara` dijera otra
+  cosa. La regla de 24 h / 2 h se cuenta desde el momento de la reserva. Solo
+  se siguen los recordatorios `PENDIENTE`.
+- El correo del recordatorio va en el idioma de la cuenta y su pie dice por qué
+  le llega: «Recibes este correo porque reservaste esta cita con el Asistente
+  Bookmy.» (el resto de correos que usan la plantilla `generico.hbs` no
+  cambian).
 - Antes de enviar un recordatorio, el cron lo **reclama**: lo pasa de
   `PENDIENTE` a `ENVIADO` con un `updateMany` condicional y solo lo envía si
   ha cambiado una fila. Con dos servidores (o dos pasadas a la vez) sale una
@@ -95,14 +181,17 @@ sede** (Madrid, Canarias, Bogotá…).
 | Rol | Qué pasa |
 |---|---|
 | `CLIENT` | Lo usa de verdad, si está encendido para la plataforma y para él. |
-| `SUPER_ADMIN` | **Modo prueba** (canal `PRUEBA`), también con el asistente apagado. Su tope diario por usuario cuenta igual. |
+| `SUPER_ADMIN` | **Modo prueba** (canal `PRUEBA`), también con el asistente apagado. Su tope diario por usuario cuenta igual y `restantesHoy` le dice cuántos mensajes le quedan. |
 | `COMPANY_ADMIN`, `BRANCH_ADMIN`, `EMPLOYEE` | `GET /estado` responde `disponible: false`, `activo: false` y `motivo: "solo_clientes"`. El resto de rutas de la app responde `403` «El Asistente Bookmy es solo para los clientes de la app.» (en inglés si la cuenta está en inglés), sin llamar a la IA ni escribir nada. |
 
 ### Modo prueba
 
 El superadmin (desde el panel) habla en **modo prueba**: el asistente hace todo
 igual, pero **no crea ni cancela citas de verdad**. El modo prueba funciona
-aunque el asistente esté apagado para la plataforma.
+aunque el asistente esté apagado para la plataforma. Cuando «reserva» o
+«cancela», la respuesta siempre dice que es una prueba: si el modelo no lo
+dice, se añade «Es una prueba: no se ha creado ninguna cita de verdad.» (o
+«…cancelado…», en inglés si toca).
 
 ### Un turno a la vez
 
@@ -123,6 +212,14 @@ vuelve a intentar.
 - `confirmar` **gasta y guarda** la propuesta **antes** de reservar o cancelar:
   la misma referencia no se ejecuta dos veces, aunque el turno se corte
   después. Si no se puede guardar, no se ejecuta.
+- Lo ejecutado se recuerda (`contexto.ultimaEjecutada`: referencia, tipo,
+  turno y su tarjeta) y se guarda en cuanto se hace. Si vuelve a llegar el
+  **Confirmar** de esa misma referencia (un doble toque que entra después, o
+  el botón de una tarjeta vieja), se contesta **sin el modelo** y sin volver a
+  reservar ni cancelar: «Esa reserva ya está hecha.» / «That booking is
+  already done.» (o «Esa cita ya está cancelada.»), con la tarjeta
+  `confirmada` o `cancelada` otra vez. Si el modelo intenta `confirmar` esa
+  referencia, la herramienta le dice que ya está hecha (`ya_hecha`).
 - Un turno que se pasa de su marca ya no puede escribir en cuanto otro reclama
   la conversación, y el que reclama nunca pisa con una copia vieja lo que el
   anterior guardó (por ejemplo, una propuesta ya gastada): si el `contexto`
@@ -200,11 +297,23 @@ Respuesta:
 }
 ```
 
+`restantesHoy` es siempre un número: los mensajes que le quedan hoy con su
+tope por usuario (también al superadmin en modo prueba).
+
 Errores: `403` asistente apagado (plataforma o usuario) o el rol no es
-`CLIENT` ni `SUPER_ADMIN` · `409` aún se está respondiendo el mensaje anterior
-de esa conversación (no reenviar solo; el mensaje va en el idioma del usuario)
-· `429` más de 12 mensajes por minuto (trae `retryAfterSeconds`) · `400`
-validación. Un turno puede tardar hasta unos 90 s.
+`CLIENT` ni `SUPER_ADMIN` (en el idioma de la cuenta) · `409` aún se está
+respondiendo el mensaje anterior de esa conversación (no reenviar solo; el
+mensaje va en el idioma del usuario) · `429` más de 12 mensajes por minuto ·
+`400` validación. Un turno puede tardar hasta unos 90 s.
+
+El `429` dice lo que de verdad falta para poder escribir: lo que le queda al
+**bloqueo** (`timeToBlockExpire`), no a la ventana del contador. La cabecera
+`Retry-After` la pone la librería con ese valor (el guard solo la pone si
+falta) y el cuerpo trae los mismos segundos en `retryAfterSeconds` y el aviso
+en el idioma de la cuenta: «Vas muy rápido. Espera 61 segundos y vuelve a
+escribir.» / «You're going too fast. Wait 61 seconds and write again.». Ni la
+app ni el panel reintentan solos: el usuario vuelve a escribir o pulsa
+**Reintentar**.
 
 ### Tarjetas
 
@@ -217,14 +326,34 @@ validación. Un turno puede tardar hasta unos 90 s.
 | `extra` | «Sugerencia según tu historial» | Sí → `aceptar_extra` · No → `rechazar_extra` |
 | `resumen` | Resumen con total y forma de pago | **Confirmar** → `confirmar` · Cambiar → texto |
 | `confirmada` | Reserva hecha (o simulada en prueba) | — |
-| `citas` | Próximas citas | Cancelar → `cancelar_cita` |
+| `citas` | Próximas citas (`estado` es un texto para leer: «Confirmada», «Pendiente» / «Confirmed», «Pending»…, no el enum) | Cancelar → `cancelar_cita` |
 | `cancelacion` / `cancelada` | Cancelación pendiente / hecha | Sí → `confirmar` |
 | `accion` | Botón a una pantalla de la app | Abre `pantalla` con `params` |
 | `aviso` | Texto informativo | — |
 
 Pantallas de `accion`: `reserva` (`sedeId`, `servicioId`, opcional
 `profesionalId`, `fecha` YYYY-MM-DD, `hora` HH:mm), `sede`, `mis_reservas`,
-`perfil`, `notificaciones`, `metodos_pago`.
+`perfil`, `notificaciones`, `metodos_pago`. Los `params` de `reserva` salen del
+hueco o la propuesta del chat, o se comprueban en la base de datos (ver
+[Botón a la app](#botón-a-la-app)). El `texto` del botón puede llevar detrás lo
+que falta por elegir en la app («(añade el extra en la app)»).
+
+### Textos en el idioma de la app
+
+Los textos fijos del backend salen en español o en inglés: el idioma del
+perfil del chat o, antes de tenerlo, el de la cuenta (`user_data.idioma`; si no
+se puede leer, español). Son: el tope del día, «sin modelo», el `403`, el
+`409`, el `429`, el texto que sustituye una afirmación sin respaldo, el aviso
+de modo prueba, la respuesta a un **Confirmar** repetido, los textos de las
+tarjetas (botones de `accion`, `estado` de `citas`, «Pagas en el local»,
+horario de la sede, distancias) y el recordatorio.
+
+`GET /estado` (y la respuesta de `PUT /preferencia`) trae `saludo` y
+`sugerencias` en el idioma de la cuenta **solo si siguen siendo los de
+fábrica** (los de la migración, también los de su primera versión, y los de
+`SUGERENCIAS_POR_DEFECTO`): a una cuenta en inglés le llegan en inglés. Lo que
+el panel haya escrito llega tal cual se guardó, sin traducir. Sin cambios en la
+base de datos.
 
 ## Configuración del panel
 
@@ -238,7 +367,14 @@ Pantallas de `accion`: `reserva` (`sedeId`, `servicioId`, opcional
 | `modelo` | `null` o vacío = el modelo por defecto. Si no, el id del modelo, recortado: empieza por letra o número y sigue con letras, números o `. _ : / -` (sin espacios, 80 caracteres como mucho). |
 
 El modelo que se usa: el del panel; si no hay, `ASISTENTE_BOOKMY_MODEL`; si
-tampoco, el del proveedor (`ANTHROPIC_MODEL` / `OPENAI_MODEL`).
+tampoco, el del proveedor (`ANTHROPIC_MODEL` / `OPENAI_MODEL`, o su valor por
+defecto).
+
+`GET /asistente-bookmy/admin/config` trae `proveedor: { nombre, modelo,
+claveConfigurada }`. `proveedor.modelo` es el modelo que de verdad se usa
+cuando el campo del panel está vacío: `ASISTENTE_BOOKMY_MODEL` si está; si no,
+el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
+`gpt-4o-mini`).
 
 ## Puesta en marcha
 
@@ -268,16 +404,24 @@ tampoco, el del proveedor (`ANTHROPIC_MODEL` / `OPENAI_MODEL`).
    panel (Asistente Bookmy → Configuración) o desde la base de datos
    (`asistente_bookmy_config.activo`). Para cada usuario nace **apagado** hasta
    que lo activa en la app.
-4. La fila de configuración que crea la migración trae un saludo y dos botones
-   de arranque pensados para belleza («qué te apetece hacerte», uñas, corte de
-   pelo). Cámbialos desde el panel para que hablen de todos los sectores. Si
-   la fila no tiene botones, se usan los de `SUGERENCIAS_POR_DEFECTO`
-   (`servicios/config.service.ts`), que ya son de varios sectores.
+4. La fila de configuración que crea la migración trae textos de varios
+   sectores, los mismos que `SALUDO_POR_DEFECTO` y `SUGERENCIAS_POR_DEFECTO`
+   (`servicios/config.service.ts`):
+   - Saludo: «¡Hola! Soy tu Asistente Bookmy. Dime qué quieres reservar y te
+     busco hueco.»
+   - Botones: «Busca una barbería cerca», «Busco veterinario para mi perro»,
+     «¿Cuándo es mi próxima cita?», «Repite mi último servicio».
+
+   Una base creada con la primera versión de esta migración tiene los textos
+   viejos (belleza): cámbialos desde el panel o en la fila. A una cuenta en
+   inglés le llegan en inglés mientras no se cambien (ver
+   [Textos en el idioma de la app](#textos-en-el-idioma-de-la-app)).
 
 ## Gasto y privacidad
 
 - Topes: 12 mensajes/minuto por usuario, `topeUsuarioDia` (80) y `topeDiario`
-  (5000) para toda la plataforma. Pasado el tope, contesta sin llamar al modelo.
+  (5000) para toda la plataforma. Pasado el tope, contesta sin llamar al modelo
+  (en el idioma de la app).
   El tope por usuario cuenta también al superadmin en modo prueba; el de la
   plataforma solo cuenta el canal `APP`.
 - Los topes diarios vuelven a cero a **medianoche UTC**: en España, a la 1:00
@@ -288,13 +432,19 @@ tampoco, el del proveedor (`ANTHROPIC_MODEL` / `OPENAI_MODEL`).
   menos de 7).
 - El superadmin puede leer las conversaciones: conviene mencionarlo en la
   política de privacidad de la app.
+- Ni el chat (`/asistente-bookmy`) ni el asistente de voz (`/api/assistant`)
+  cuentan como actividad del negocio en el panel (`RUTAS_IGNORADAS`).
 
 ## Pruebas
 
 `npm test -- asistente-bookmy` corre los specs de la lógica de huecos, horarios,
 extra, formato, la confirmación en dos pasos, el ciclo modelo ↔ herramientas,
 quién puede usarlo, un turno a la vez (`409`, una sola cita con dos
-**Confirmar**, nada que confirmar que el usuario no viera si el turno falla),
-el tiempo del turno, los recordatorios (con el servicio de notificaciones de
-verdad), las instrucciones y los límites de la configuración. Todo con dobles
-en memoria: no tocan la base de datos.
+**Confirmar**, un **Confirmar** repetido que no reserva otra vez, nada que
+confirmar que el usuario no viera si el turno falla), el tiempo del turno, las
+preguntas por sus citas (`mis_citas` obligada), las afirmaciones sin respaldo
+(revisión y texto fijo), la búsqueda (ciudad sin tildes, cercanía con más de 40
+sedes), el botón a la app, los textos en inglés, el `429`, los recordatorios
+que siguen a la cita (con el servicio de notificaciones de verdad), las
+instrucciones y los límites de la configuración. Todo con dobles en memoria:
+no tocan la base de datos.
