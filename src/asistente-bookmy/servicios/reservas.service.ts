@@ -5,6 +5,7 @@ import { AppointmentService } from '../../data/appointment/appointment.service';
 import { CreateAppointmentDto } from '../../data/appointment/dto/create-appointment.dto';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import { PropuestaGuardada, TramoGuardado } from '../asistente-bookmy.tipos';
+import { momentoRecordatorio } from '../logica/recordatorio';
 
 /** Mensaje legible de un error de Nest (o de cualquier otro). */
 export function mensajeDeError(e: unknown): string {
@@ -16,19 +17,6 @@ export function mensajeDeError(e: unknown): string {
     if (typeof m === 'string') return m;
   }
   return e instanceof Error ? e.message : 'Error desconocido';
-}
-
-/**
- * Cuándo avisar: un día antes; si la cita es antes de eso, dos horas
- * antes; si tampoco da tiempo, no se avisa.
- */
-export function momentoRecordatorio(inicio: Date, ahora = new Date()): Date | null {
-  const margen = ahora.getTime() + 10 * 60_000;
-  const diaAntes = inicio.getTime() - 24 * 60 * 60_000;
-  if (diaAntes >= margen) return new Date(diaAntes);
-  const dosHoras = inicio.getTime() - 2 * 60 * 60_000;
-  if (dosHoras >= margen) return new Date(dosHoras);
-  return null;
 }
 
 export interface ResultadoReserva {

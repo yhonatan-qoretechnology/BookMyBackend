@@ -19,6 +19,7 @@ import { NotificationService } from '../../data/notification/notification.servic
 import { PrismaService } from '../../prisma/prisma.service';
 import { AsistenteConfigService } from './config.service';
 import {
+  PIE_CORREO_RECORDATORIO,
   RecordatoriosAsistenteCron,
   REINTENTO_RECORDATORIO_MS,
 } from './recordatorios.cron';
@@ -27,15 +28,42 @@ const AHORA = new Date('2099-11-26T15:30:00.000Z');
 const HORA_CITA = new Date('2099-11-27T15:30:00.000Z');
 const minutosDespues = (base: Date, minutos: number) =>
   new Date(base.getTime() + minutos * 60_000);
+const horasDespues = (base: Date, horas: number) =>
+  minutosDespues(base, horas * 60);
 
-/** La fila de asistente_reservas, como la tendría la base de datos. */
+/** La fila de asistente_reservas (y la hora de su cita), como en la base de datos. */
 interface FilaReserva {
   id: number;
   userId: number;
+  createdAt: Date;
   recordatorioEstado: string;
   recordatorioEnviadoEn: Date | null;
   recordatorioPara: Date;
   estadoCita: AppointmentStatus;
+  horaInicio: Date;
+  idioma: string;
+}
+
+/** Los dos filtros que usa el cron, evaluados como lo haría la base de datos. */
+interface ConsultaReservas {
+  where: {
+    recordatorioEstado: string;
+    recordatorioPara: { lte?: Date; gt?: Date };
+    appointment?: { is: { horaInicio: { lte: Date } } };
+  };
+}
+
+function encaja(fila: FilaReserva, q: ConsultaReservas): boolean {
+  const { where } = q;
+  if (fila.recordatorioEstado !== where.recordatorioEstado) return false;
+  const para = fila.recordatorioPara.getTime();
+  if (where.recordatorioPara.lte && para > where.recordatorioPara.lte.getTime())
+    return false;
+  if (where.recordatorioPara.gt && para <= where.recordatorioPara.gt.getTime())
+    return false;
+  const inicio = where.appointment?.is.horaInicio.lte;
+  if (inicio && fila.horaInicio.getTime() > inicio.getTime()) return false;
+  return true;
 }
 
 interface FiltroReserva {
@@ -44,7 +72,7 @@ interface FiltroReserva {
 }
 
 interface CambiosReserva {
-  recordatorioEstado: string;
+  recordatorioEstado?: string;
   recordatorioEnviadoEn?: Date | null;
   recordatorioPara?: Date;
 }
@@ -57,20 +85,27 @@ interface NotificacionGuardada {
 }
 
 function montar(estadoCita: AppointmentStatus = AppointmentStatus.CONFIRMED) {
+  /* Reservada tres días antes; el recordatorio, un día antes de la cita. */
   const fila: FilaReserva = {
     id: 1,
     userId: 7,
+    createdAt: horasDespues(AHORA, -72),
     recordatorioEstado: 'PENDIENTE',
     recordatorioEnviadoEn: null,
     recordatorioPara: AHORA,
     estadoCita,
+    horaInicio: HORA_CITA,
+    idioma: 'es',
   };
   const cita = () => ({
     id: 501,
     estado: fila.estadoCita,
-    horaInicio: HORA_CITA,
+    horaInicio: fila.horaInicio,
     service: {
-      translations: [{ language: 'es', name: 'Manicura semipermanente' }],
+      translations: [
+        { language: 'es', name: 'Manicura semipermanente' },
+        { language: 'en', name: 'Gel manicure' },
+      ],
     },
     profesional: { nombre: 'Andrea' },
     sede: {
@@ -81,19 +116,29 @@ function montar(estadoCita: AppointmentStatus = AppointmentStatus.CONFIRMED) {
     },
     user: {
       email: 'lucia@ejemplo.es',
-      UserData: { name: 'Lucía', idioma: 'es', email: 'lucia@ejemplo.es' },
+      UserData: {
+        name: 'Lucía',
+        idioma: fila.idioma,
+        email: 'lucia@ejemplo.es',
+      },
     },
   });
   /* Las notificaciones que quedan guardadas (lo que ve el usuario). */
   const avisos: NotificacionGuardada[] = [];
   const prisma = {
     asistenteReserva: {
-      findMany: jest.fn((q: { where: { recordatorioPara: { lte: Date } } }) =>
+      findMany: jest.fn((q: ConsultaReservas) =>
         Promise.resolve(
-          fila.recordatorioEstado === 'PENDIENTE' &&
-            fila.recordatorioPara.getTime() <=
-              q.where.recordatorioPara.lte.getTime()
-            ? [{ id: fila.id, userId: fila.userId, appointment: cita() }]
+          encaja(fila, q)
+            ? [
+                {
+                  id: fila.id,
+                  userId: fila.userId,
+                  createdAt: fila.createdAt,
+                  recordatorioPara: fila.recordatorioPara,
+                  appointment: cita(),
+                },
+              ]
             : [],
         ),
       ),
@@ -106,7 +151,9 @@ function montar(estadoCita: AppointmentStatus = AppointmentStatus.CONFIRMED) {
           ) {
             return Promise.resolve({ count: 0 });
           }
-          fila.recordatorioEstado = q.data.recordatorioEstado;
+          if (q.data.recordatorioEstado !== undefined) {
+            fila.recordatorioEstado = q.data.recordatorioEstado;
+          }
           if (q.data.recordatorioEnviadoEn !== undefined) {
             fila.recordatorioEnviadoEn = q.data.recordatorioEnviadoEn;
           }
@@ -239,6 +286,94 @@ describe('RecordatoriosAsistenteCron.enviarLote', () => {
     expect(await nuevoCron().enviarLote(AHORA)).toBe(0);
     expect(fila.recordatorioEstado).toBe('OMITIDO');
     expect(avisos).toHaveLength(0);
+  });
+
+  it('si la cita se mueve a más tarde, no avisa a la hora vieja sino un día antes de la nueva', async () => {
+    const { fila, avisos, nuevoCron } = montar();
+    fila.horaInicio = horasDespues(HORA_CITA, 72);
+    const cron = nuevoCron();
+
+    expect(await cron.enviarLote(AHORA)).toBe(0);
+    expect(avisos).toHaveLength(0);
+    expect(fila.recordatorioEstado).toBe('PENDIENTE');
+    expect(fila.recordatorioPara).toEqual(horasDespues(AHORA, 72));
+
+    expect(await cron.enviarLote(horasDespues(AHORA, 71))).toBe(0);
+    expect(await cron.enviarLote(horasDespues(AHORA, 72))).toBe(1);
+    expect(avisos).toHaveLength(1);
+    expect(fila.recordatorioEstado).toBe('ENVIADO');
+  });
+
+  it('si la cita se mueve a antes y ya toca, avisa en la siguiente pasada', async () => {
+    const { fila, avisos, nuevoCron } = montar();
+    /* Era para dentro de tres días (aviso dentro de dos); ahora es dentro de 5 horas. */
+    fila.recordatorioPara = horasDespues(AHORA, 48);
+    fila.horaInicio = horasDespues(AHORA, 5);
+
+    expect(await nuevoCron().enviarLote(AHORA)).toBe(1);
+    expect(avisos).toHaveLength(1);
+    expect(fila.recordatorioEstado).toBe('ENVIADO');
+  });
+
+  it('si la cita se mueve a antes pero aún no toca, avisa un día antes de la nueva hora', async () => {
+    const { fila, avisos, nuevoCron } = montar();
+    fila.recordatorioPara = horasDespues(AHORA, 48);
+    fila.horaInicio = horasDespues(AHORA, 30);
+    const cron = nuevoCron();
+
+    expect(await cron.enviarLote(AHORA)).toBe(0);
+    expect(await cron.enviarLote(horasDespues(AHORA, 5))).toBe(0);
+    expect(avisos).toHaveLength(0);
+    expect(await cron.enviarLote(horasDespues(AHORA, 6))).toBe(1);
+    expect(avisos).toHaveLength(1);
+  });
+
+  it('una cita reservada con menos de un día sale dos horas antes, sin tocar la fila antes', async () => {
+    const { fila, prisma, avisos, nuevoCron } = montar();
+    fila.createdAt = AHORA;
+    fila.horaInicio = horasDespues(AHORA, 10);
+    fila.recordatorioPara = horasDespues(AHORA, 8);
+    const cron = nuevoCron();
+
+    expect(await cron.enviarLote(horasDespues(AHORA, 1))).toBe(0);
+    expect(prisma.asistenteReserva.updateMany).not.toHaveBeenCalled();
+    expect(await cron.enviarLote(horasDespues(AHORA, 8))).toBe(1);
+    expect(avisos).toHaveLength(1);
+  });
+
+  it('el correo del recordatorio dice que lo reservó con el asistente, en su idioma', async () => {
+    const { fila, correo, nuevoCron } = montar();
+    fila.idioma = 'en';
+
+    expect(await nuevoCron().enviarLote(AHORA)).toBe(1);
+    const enviado = (correo.sendGenerico.mock.calls as unknown[][])[0][0] as {
+      asunto: string;
+      mensaje: string;
+      pie: string;
+      idioma: string;
+    };
+    expect(enviado.asunto).toBe('Appointment reminder');
+    expect(enviado.mensaje).toContain(
+      'Gel manicure at Estudio Aura, tomorrow at ',
+    );
+    expect(enviado.pie).toBe(PIE_CORREO_RECORDATORIO.en);
+    expect(enviado.idioma).toBe('en');
+  });
+
+  it('en español, el pie en español', async () => {
+    const { correo, nuevoCron } = montar();
+
+    expect(await nuevoCron().enviarLote(AHORA)).toBe(1);
+    const enviado = (correo.sendGenerico.mock.calls as unknown[][])[0][0] as {
+      mensaje: string;
+      pie: string;
+      idioma: string;
+    };
+    expect(enviado.mensaje).toContain(
+      'Manicura semipermanente en Estudio Aura, mañana a las ',
+    );
+    expect(enviado.pie).toBe(PIE_CORREO_RECORDATORIO.es);
+    expect(enviado.idioma).toBe('es');
   });
 });
 

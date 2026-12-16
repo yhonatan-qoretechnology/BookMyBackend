@@ -6,14 +6,22 @@ import { MailService } from '../../data/email/mail.service';
 import { NotificationService } from '../../data/notification/notification.service';
 import { DIAS_RETENCION_MINIMO } from '../dto/config-asistente.dto';
 import { fechaRelativa, idiomaDe } from '../logica/formato';
+import { recordatorioDebido } from '../logica/recordatorio';
 import { diaEnZona, minutosEnZona, hhmm, zonaValida } from '../logica/tiempo';
 import { traducir } from './catalogo.service';
 import { AsistenteConfigService } from './config.service';
 
 const ZONA_POR_DEFECTO = process.env.APP_TIMEZONE || 'Europe/Madrid';
 const LOTE = 50;
+const HORA_MS = 60 * 60_000;
 /** Si el aviso no se pudo guardar, se vuelve a intentar pasado esto. */
 export const REINTENTO_RECORDATORIO_MS = 10 * 60_000;
+
+/** Pie del correo del recordatorio: lo reservó el cliente, no su negocio. */
+export const PIE_CORREO_RECORDATORIO = {
+  es: 'Recibes este correo porque reservaste esta cita con el Asistente Bookmy.',
+  en: 'You are receiving this email because you booked this appointment with the Bookmy Assistant.',
+} as const;
 
 /**
  * Recordatorios de las citas reservadas con el asistente (una
@@ -23,6 +31,12 @@ export const REINTENTO_RECORDATORIO_MS = 10 * 60_000;
  * Cada recordatorio se reclama antes de enviarlo: se marca ENVIADO solo
  * si sigue PENDIENTE (un updateMany condicional). Si hay dos servidores
  * o dos pasadas a la vez, solo uno lo envía.
+ *
+ * El recordatorio sigue a la cita: en cada pasada se calcula con la hora
+ * que la cita tiene ahora (recordatorioDebido), por si se ha movido.
+ * Si se ha movido a más tarde, se aplaza `recordatorioPara` y no sale a
+ * la hora vieja; si se ha movido a antes, sale en cuanto toque (aunque
+ * `recordatorioPara` dijera otra cosa).
  *
  * Lo que cuenta como enviado es el aviso en la app. Si no se puede
  * guardar, el recordatorio vuelve a PENDIENTE y se reintenta a los
@@ -59,36 +73,69 @@ export class RecordatoriosAsistenteCron {
   }
 
   async enviarLote(ahora = new Date()): Promise<number> {
-    const pendientes = await this.prisma.asistenteReserva.findMany({
-      where: { recordatorioEstado: 'PENDIENTE', recordatorioPara: { lte: ahora } },
-      orderBy: { recordatorioPara: 'asc' },
-      take: LOTE,
-      select: {
-        id: true,
-        userId: true,
-        appointment: {
-          select: {
-            id: true,
-            estado: true,
-            horaInicio: true,
-            service: { select: { translations: { select: { language: true, name: true } } } },
-            profesional: { select: { nombre: true } },
-            sede: {
-              select: {
-                nombre: true,
-                direccion: true,
-                zonaHoraria: true,
-                country: { select: { zonaHoraria: true } },
-              },
+    const seleccion = {
+      id: true,
+      userId: true,
+      createdAt: true,
+      recordatorioPara: true,
+      appointment: {
+        select: {
+          id: true,
+          estado: true,
+          horaInicio: true,
+          service: {
+            select: {
+              translations: { select: { language: true, name: true } },
             },
-            user: { select: { email: true, UserData: { select: { name: true, idioma: true, email: true } } } },
+          },
+          profesional: { select: { nombre: true } },
+          sede: {
+            select: {
+              nombre: true,
+              direccion: true,
+              zonaHoraria: true,
+              country: { select: { zonaHoraria: true } },
+            },
+          },
+          user: {
+            select: {
+              email: true,
+              UserData: { select: { name: true, idioma: true, email: true } },
+            },
           },
         },
       },
+    } as const;
+    /* Los que tocan según lo guardado (y los reintentos ya cumplidos)… */
+    const tocan = await this.prisma.asistenteReserva.findMany({
+      where: {
+        recordatorioEstado: 'PENDIENTE',
+        recordatorioPara: { lte: ahora },
+      },
+      orderBy: { recordatorioPara: 'asc' },
+      take: LOTE,
+      select: seleccion,
+    });
+    /* …y los que aún no tocaban pero cuya cita empieza en menos de un día:
+       puede que se haya movido a antes. Sin los que esperan un reintento
+       (aplazados como mucho 10 minutos). */
+    const quizaAntes = await this.prisma.asistenteReserva.findMany({
+      where: {
+        recordatorioEstado: 'PENDIENTE',
+        recordatorioPara: {
+          gt: new Date(ahora.getTime() + REINTENTO_RECORDATORIO_MS),
+        },
+        appointment: {
+          is: { horaInicio: { lte: new Date(ahora.getTime() + 24 * HORA_MS) } },
+        },
+      },
+      orderBy: { appointment: { horaInicio: 'asc' } },
+      take: LOTE,
+      select: seleccion,
     });
 
     let enviados = 0;
-    for (const r of pendientes) {
+    for (const r of [...tocan, ...quizaAntes]) {
       const cita = r.appointment;
       const sigueEnPie =
         (cita.estado === AppointmentStatus.PENDING || cita.estado === AppointmentStatus.CONFIRMED) &&
@@ -98,6 +145,22 @@ export class RecordatoriosAsistenteCron {
           where: { id: r.id, recordatorioEstado: 'PENDIENTE' },
           data: { recordatorioEstado: 'OMITIDO' },
         });
+        continue;
+      }
+
+      /* La hora de la cita manda: si aún no toca, se guarda cuándo toca. */
+      const debido = recordatorioDebido(
+        cita.horaInicio,
+        r.createdAt,
+        r.recordatorioPara,
+      );
+      if (debido.getTime() > ahora.getTime()) {
+        if (debido.getTime() !== r.recordatorioPara?.getTime()) {
+          await this.prisma.asistenteReserva.updateMany({
+            where: { id: r.id, recordatorioEstado: 'PENDIENTE' },
+            data: { recordatorioPara: debido },
+          });
+        }
         continue;
       }
 
@@ -116,7 +179,7 @@ export class RecordatoriosAsistenteCron {
         const zc = cita.sede.zonaHoraria || cita.sede.country?.zonaHoraria;
         const zona = zonaValida(zc) ? zc : ZONA_POR_DEFECTO;
         const dia = diaEnZona(cita.horaInicio, zona);
-        const cuando = `${fechaRelativa(dia, diaEnZona(ahora, zona), idioma)} a las ${hhmm(minutosEnZona(cita.horaInicio, zona))}`;
+        const cuando = `${fechaRelativa(dia, diaEnZona(ahora, zona), idioma)} ${idioma === 'en' ? 'at' : 'a las'} ${hhmm(minutosEnZona(cita.horaInicio, zona))}`;
         const servicio = traducir(cita.service.translations, idioma).nombre;
         const titulo = idioma === 'en' ? 'Appointment reminder' : 'Recordatorio de tu cita';
         const cuerpo =
@@ -144,6 +207,8 @@ export class RecordatoriosAsistenteCron {
                   ? 'If you cannot make it, cancel it from the app so someone else can take the slot.'
                   : 'Si no puedes ir, cancélala desde la app para que otra persona aproveche el hueco.'
               }`,
+              pie: PIE_CORREO_RECORDATORIO[idioma],
+              idioma,
             })
             .catch((e) => this.logger.warn(`Recordatorio ${r.id}: no se pudo enviar el correo: ${e instanceof Error ? e.message : e}`));
         }
