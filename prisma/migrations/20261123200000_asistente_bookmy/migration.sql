@@ -6,7 +6,7 @@ CREATE TABLE "asistente_bookmy_config" (
     "id" INTEGER NOT NULL DEFAULT 1,
     "activo" BOOLEAN NOT NULL DEFAULT true,
     "nombre" VARCHAR(60) NOT NULL DEFAULT 'Asistente Bookmy',
-    "saludo" VARCHAR(400) NOT NULL DEFAULT '¡Hola! Soy tu Asistente Bookmy. Dime qué te apetece hacerte y te busco hueco.',
+    "saludo" VARCHAR(400) NOT NULL DEFAULT '¡Hola! Soy tu Asistente Bookmy. Dime qué quieres reservar y te busco hueco.',
     "sugerencias" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "indicaciones" VARCHAR(1500),
     "tope_usuario_dia" INTEGER NOT NULL DEFAULT 80,
@@ -18,7 +18,7 @@ CREATE TABLE "asistente_bookmy_config" (
 );
 
 INSERT INTO "asistente_bookmy_config" ("id", "sugerencias")
-VALUES (1, ARRAY['Quiero hacerme las uñas', 'Busca un corte de pelo cerca', '¿Cuándo es mi próxima cita?', 'Repite mi último servicio'])
+VALUES (1, ARRAY['Busca una barbería cerca', 'Busco veterinario para mi perro', '¿Cuándo es mi próxima cita?', 'Repite mi último servicio'])
 ON CONFLICT ("id") DO NOTHING;
 
 CREATE TABLE "asistente_preferencias" (

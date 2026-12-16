@@ -2145,7 +2145,7 @@ model AsistenteBookmyConfig {
   activo         Boolean  @default(true)
   nombre         String   @default("Asistente Bookmy") @db.VarChar(60)
   /// Primer mensaje del chat, antes de que el usuario escriba.
-  saludo         String   @default("¡Hola! Soy tu Asistente Bookmy. Dime qué te apetece hacerte y te busco hueco.") @db.VarChar(400)
+  saludo         String   @default("¡Hola! Soy tu Asistente Bookmy. Dime qué quieres reservar y te busco hueco.") @db.VarChar(400)
   /// Botones de arranque del chat (máximo 4).
   sugerencias    String[] @default([])
   /// Texto libre que se suma a las instrucciones: promos, avisos, tono.

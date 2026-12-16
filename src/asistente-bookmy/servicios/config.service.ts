@@ -7,11 +7,12 @@ import {
   DIAS_RETENCION_MAXIMO,
   DIAS_RETENCION_MINIMO,
 } from '../dto/config-asistente.dto';
+import { Idioma, idiomaDe } from '../logica/formato';
 
 /**
  * Botones de arranque si el panel no tiene ninguno. De varios sectores:
- * Bookmy no es solo de belleza. La fila de la migración trae los suyos;
- * se cambian desde el panel.
+ * Bookmy no es solo de belleza. La fila de la migración trae estos
+ * mismos; se cambian desde el panel.
  */
 export const SUGERENCIAS_POR_DEFECTO = [
   'Busca una barbería cerca',
@@ -19,6 +20,56 @@ export const SUGERENCIAS_POR_DEFECTO = [
   '¿Cuándo es mi próxima cita?',
   'Repite mi último servicio',
 ];
+
+/** El saludo de fábrica (el @default de schema.prisma y de la migración). */
+export const SALUDO_POR_DEFECTO =
+  '¡Hola! Soy tu Asistente Bookmy. Dime qué quieres reservar y te busco hueco.';
+
+/**
+ * Los textos de fábrica en inglés, para las cuentas en inglés. Solo se
+ * traduce un texto que sigue siendo exactamente el de fábrica; lo que el
+ * panel haya cambiado llega tal cual se guardó. Incluye los de la primera
+ * versión de la migración (bases de desarrollo creadas con ella).
+ */
+const TEXTOS_DE_FABRICA_EN: Record<string, string> = {
+  [SALUDO_POR_DEFECTO]:
+    "Hi! I'm your Bookmy Assistant. Tell me what you'd like to book and I'll find you a slot.",
+  '¡Hola! Soy tu Asistente Bookmy. Dime qué te apetece hacerte y te busco hueco.':
+    "Hi! I'm your Bookmy Assistant. Tell me what you'd like to book and I'll find you a slot.",
+  'Busca una barbería cerca': 'Find a barber shop near me',
+  'Busco veterinario para mi perro': 'I need a vet for my dog',
+  '¿Cuándo es mi próxima cita?': 'When is my next appointment?',
+  'Repite mi último servicio': 'Book my last service again',
+  'Quiero hacerme las uñas': 'I want to get my nails done',
+  'Busca un corte de pelo cerca': 'Find a haircut near me',
+};
+
+/** Un texto del panel en el idioma de la cuenta (ver TEXTOS_DE_FABRICA_EN). */
+export function textoEnIdioma(texto: string, idioma: Idioma): string {
+  return idioma === 'en'
+    ? (TEXTOS_DE_FABRICA_EN[texto.trim()] ?? texto)
+    : texto;
+}
+
+/**
+ * Idioma de la cuenta (user_data.idioma), para los textos que salen antes
+ * de tener el perfil del chat (403, 429, estado). Si no se puede leer,
+ * español.
+ */
+export async function idiomaDeCuenta(
+  prisma: PrismaService,
+  userId: number,
+): Promise<Idioma> {
+  try {
+    const usuario = await prisma.users.findUnique({
+      where: { id: userId },
+      select: { UserData: { select: { idioma: true } } },
+    });
+    return idiomaDe(usuario?.UserData?.idioma);
+  } catch {
+    return 'es';
+  }
+}
 
 /**
  * Cada persona lo activa desde la app (Ajustes o el propio chat).
@@ -28,6 +79,11 @@ export const ACTIVO_POR_DEFECTO = false;
 
 export interface ProveedorConfigurado {
   nombre: 'anthropic' | 'openai' | null;
+  /**
+   * El modelo que usa el asistente si el panel no elige ninguno:
+   * ASISTENTE_BOOKMY_MODEL y, si no está, el del proveedor
+   * (ANTHROPIC_MODEL / OPENAI_MODEL o su valor por defecto).
+   */
   modelo: string | null;
   claveConfigurada: boolean;
 }
@@ -101,18 +157,29 @@ export class AsistenteConfigService {
     else if (claveAnthropic) nombre = 'anthropic';
 
     const claveConfigurada = nombre === 'anthropic' ? claveAnthropic : nombre === 'openai' ? claveOpenAi : false;
-    const modelo =
+    /* Mismo orden que modeloElegido() cuando el panel no elige: así el
+       panel enseña el modelo que de verdad se usa. */
+    const delProveedor =
       nombre === 'anthropic'
         ? this.configService.get<string>('ANTHROPIC_MODEL') ?? 'claude-sonnet-5'
         : nombre === 'openai'
           ? this.configService.get<string>('OPENAI_MODEL') ?? 'gpt-4o-mini'
           : null;
+    const modelo = nombre ? (this.modeloPropio() ?? delProveedor) : null;
     return { nombre, modelo, claveConfigurada };
+  }
+
+  /** ASISTENTE_BOOKMY_MODEL, sin espacios; vacío = no está. */
+  private modeloPropio(): string | undefined {
+    return (
+      this.configService.get<string>('ASISTENTE_BOOKMY_MODEL')?.trim() ||
+      undefined
+    );
   }
 
   /** Modelo de esta funcionalidad: el del panel, la variable propia o el del proveedor. */
   modeloElegido(config: AsistenteBookmyConfig): string | undefined {
-    return config.modelo?.trim() || this.configService.get<string>('ASISTENTE_BOOKMY_MODEL') || undefined;
+    return config.modelo?.trim() || this.modeloPropio();
   }
 
   async preferencia(userId: number): Promise<boolean> {
@@ -128,14 +195,17 @@ export class AsistenteConfigService {
     });
   }
 
-  async estadoPara(userId: number): Promise<EstadoAsistente> {
+  async estadoPara(
+    userId: number,
+    idioma: Idioma = 'es',
+  ): Promise<EstadoAsistente> {
     const [config, activo] = await Promise.all([this.obtener(), this.preferencia(userId)]);
     const proveedor = this.proveedor();
     const motivo = !config.activo ? 'apagado' : !proveedor.claveConfigurada ? 'sin_proveedor' : null;
     return {
       disponible: motivo === null,
       activo,
-      ...textosDe(config),
+      ...textosDe(config, idioma),
       motivo,
     };
   }
@@ -144,25 +214,30 @@ export class AsistenteConfigService {
    * Lo que ve quien no es cliente ni superadmin (negocios, sedes,
    * empleados): el asistente no es para ellos. No lee su preferencia.
    */
-  async estadoSoloClientes(): Promise<EstadoAsistente> {
+  async estadoSoloClientes(idioma: Idioma = 'es'): Promise<EstadoAsistente> {
     const config = await this.obtener();
     return {
       disponible: false,
       activo: false,
-      ...textosDe(config),
+      ...textosDe(config, idioma),
       motivo: 'solo_clientes',
     };
   }
 }
 
-/** Nombre, saludo y botones de arranque (máximo 4) que enseña la app. */
-function textosDe(config: AsistenteBookmyConfig) {
+/**
+ * Nombre, saludo y botones de arranque (máximo 4) que enseña la app. A una
+ * cuenta en inglés, los textos de fábrica le llegan en inglés.
+ */
+function textosDe(config: AsistenteBookmyConfig, idioma: Idioma) {
   return {
     nombre: config.nombre,
-    saludo: config.saludo,
+    saludo: textoEnIdioma(config.saludo, idioma),
     sugerencias: (config.sugerencias?.length
       ? config.sugerencias
       : SUGERENCIAS_POR_DEFECTO
-    ).slice(0, 4),
+    )
+      .slice(0, 4)
+      .map((t) => textoEnIdioma(t, idioma)),
   };
 }
