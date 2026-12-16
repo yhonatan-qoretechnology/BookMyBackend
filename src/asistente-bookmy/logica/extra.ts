@@ -6,6 +6,10 @@
      1. Lo pidió antes (y mejor si lo valoró con 4 o 5 ★).
      2. En este negocio se suele reservar junto al servicio.
      3. Es de la misma categoría (desempate flojo).
+   Las señales se suman: una señal más nunca baja la nota ni deja
+   fuera a un candidato que ya entraba. Entra si tiene una señal
+   fuerte (historial, o reservado junto varias veces) o si es de
+   la misma categoría.
    Y tiene que ser un extra de verdad: corto y no más caro que
    el servicio principal.
 ============================================================ */
@@ -55,30 +59,32 @@ export function elegirExtra(candidatos: CandidatoExtra[], s: SenalesExtra): Extr
   for (const c of candidatos) {
     if (!esExtraRazonable(c, s.principal)) continue;
 
-    let puntos = 0;
-    let motivo: MotivoExtra = 'similar';
-    let detalle = '';
     const h = s.historial.get(c.servicioId);
     const leEncanto = s.encantaron.has(c.servicioId);
     const juntos = s.combinados.get(c.servicioId) ?? 0;
+    const mismaCategoria =
+      s.principal.categoriaId != null &&
+      c.categoriaId === s.principal.categoriaId;
 
+    const porHistorial = h
+      ? 3 + Math.min(h.veces, 3) * 0.2 + (leEncanto ? 1 : 0)
+      : 0;
+    const porCombinado = juntos > 0 ? 2 * Math.min(1, juntos / 3) : 0;
+    /* Sin una señal fuerte ni la misma categoría, no hay razón. */
+    if (porHistorial + porCombinado < 1 && !mismaCategoria) continue;
+    const puntos = porHistorial + porCombinado + (mismaCategoria ? 0.3 : 0);
+
+    let motivo: MotivoExtra = 'similar';
+    let detalle = 'Es de la misma categoría que el servicio elegido.';
     if (h) {
-      puntos += 3 + Math.min(h.veces, 3) * 0.2 + (leEncanto ? 1 : 0);
       motivo = 'historial';
       detalle = `Ya se lo ha hecho ${h.veces === 1 ? 'una vez' : `${h.veces} veces`} (la última, ${h.ultimoDia})${leEncanto ? ' y lo valoró muy bien' : ''}.`;
+    } else if (porCombinado >= 1) {
+      motivo = 'combinado';
+      detalle = `En este negocio se reserva a menudo junto a este servicio (${juntos} veces en los últimos meses).`;
+    } else if (juntos > 0) {
+      detalle = `Es de la misma categoría y en este negocio se ha reservado junto a este servicio ${juntos === 1 ? 'una vez' : `${juntos} veces`}.`;
     }
-    if (juntos > 0) {
-      puntos += 2 * Math.min(1, juntos / 3);
-      if (!h) {
-        motivo = 'combinado';
-        detalle = `En este negocio se reserva a menudo junto a este servicio (${juntos} ${juntos === 1 ? 'vez' : 'veces'} en los últimos meses).`;
-      }
-    }
-    if (s.principal.categoriaId != null && c.categoriaId === s.principal.categoriaId) {
-      puntos += h || juntos ? 0.3 : 1;
-      if (!h && !juntos) detalle = 'Es de la misma categoría que el servicio elegido.';
-    }
-    if (puntos < 1) continue;
 
     const candidato: ExtraElegido = { candidato: c, motivo, puntos, detalle, leEncanto };
     if (

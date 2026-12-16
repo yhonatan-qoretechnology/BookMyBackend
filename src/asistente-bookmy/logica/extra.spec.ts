@@ -56,4 +56,62 @@ describe('elegirExtra', () => {
   it('sin ninguna razón, no propone nada', () => {
     expect(elegirExtra([cejas], senales())).toBeNull();
   });
+
+  it('una señal más nunca deja fuera a un extra de la misma categoría', () => {
+    /* Misma categoría y reservado junto una vez: antes sumaba menos
+       que la categoría sola y se quedaba fuera. */
+    const r = elegirExtra(
+      [parafina],
+      senales({ combinados: new Map([[2, 1]]) }),
+    );
+    expect(r?.candidato.servicioId).toBe(2);
+    expect(r?.motivo).toBe('similar');
+    expect(r?.detalle).toContain('una vez');
+  });
+
+  it('más pruebas nunca bajan la nota', () => {
+    const sola = elegirExtra([parafina], senales());
+    const conJuntos = elegirExtra(
+      [parafina],
+      senales({ combinados: new Map([[2, 1]]) }),
+    );
+    const conMasJuntos = elegirExtra(
+      [parafina],
+      senales({ combinados: new Map([[2, 3]]) }),
+    );
+    const conHistorial = elegirExtra(
+      [parafina],
+      senales({
+        combinados: new Map([[2, 3]]),
+        historial: new Map([[2, { veces: 1, ultimoDia: 'ayer' }]]),
+      }),
+    );
+    const conEncanto = elegirExtra(
+      [parafina],
+      senales({
+        combinados: new Map([[2, 3]]),
+        historial: new Map([[2, { veces: 1, ultimoDia: 'ayer' }]]),
+        encantaron: new Set([2]),
+      }),
+    );
+    const notas = [sola, conJuntos, conMasJuntos, conHistorial, conEncanto].map(
+      (r) => r?.puntos ?? -1,
+    );
+    for (let i = 1; i < notas.length; i++)
+      expect(notas[i]).toBeGreaterThan(notas[i - 1]);
+  });
+
+  it('el extra con una señal de más gana al que solo comparte categoría', () => {
+    const r = elegirExtra(
+      [decoracion, parafina],
+      senales({ combinados: new Map([[2, 1]]) }),
+    );
+    expect(r?.candidato.servicioId).toBe(2);
+  });
+
+  it('reservado junto una sola vez, sin la misma categoría, no basta', () => {
+    expect(
+      elegirExtra([cejas], senales({ combinados: new Map([[5, 1]]) })),
+    ).toBeNull();
+  });
 });
