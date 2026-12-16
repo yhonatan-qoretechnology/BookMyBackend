@@ -30,10 +30,17 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
   {
     name: 'ver_sede',
     description:
-      'Ficha de un negocio (sede): dirección, valoración, horario de la semana y su carta de servicios con precios. Úsala cuando ya se sabe el negocio y hace falta ver qué ofrece.',
+      'Ficha de un negocio (sede): dirección, valoración, horario de la semana y su carta de servicios con precios. Úsala cuando ya se sabe el negocio y hace falta ver qué ofrece. Si la persona lo nombró, pasa ese nombre: si no es esa sede, te lo dirá (entonces búscalo con buscar_servicios).',
     parameters: {
       type: 'object',
-      properties: { sede_id: { type: 'number' } },
+      properties: {
+        sede_id: { type: 'number' },
+        nombre: {
+          type: 'string',
+          description:
+            'El negocio tal y como lo dijo la persona, si lo dijo (opcional).',
+        },
+      },
       required: ['sede_id'],
     },
   },
@@ -106,7 +113,8 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
   },
   {
     name: 'mis_citas',
-    description: 'Próximas citas del usuario (referencias c1, c2…), para consultarlas o cancelarlas.',
+    description:
+      'Próximas citas del usuario (referencias c1, c2…). Úsala siempre que pregunte por sus citas (cuándo es la próxima, cuáles tiene) y antes de cancelar o cambiar una.',
     parameters: { type: 'object', properties: {} },
   },
   {
@@ -122,11 +130,16 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
   {
     name: 'abrir_en_app',
     description:
-      'Pone un botón para abrir una pantalla de la app: "reserva" (para pagar con tarjeta o terminar allí, con sede_id y servicio_id y, si los hay, profesional_id, fecha y hora), "sede" (ficha del negocio), "mis_reservas", "perfil", "notificaciones" o "metodos_pago".',
+      'Pone un botón para abrir una pantalla de la app: "reserva" (para pagar con tarjeta o terminar allí: si ya hay un hueco elegido o una propuesta, pasa el hueco y se usan sus datos; si no, sede_id y servicio_id y, si los hay, profesional_id, fecha y hora, que se comprueban), "sede" (ficha del negocio, con sede_id), "mis_reservas", "perfil", "notificaciones" o "metodos_pago".',
     parameters: {
       type: 'object',
       properties: {
         pantalla: { type: 'string', enum: ['reserva', 'sede', 'mis_reservas', 'perfil', 'notificaciones', 'metodos_pago'] },
+        hueco: {
+          type: 'string',
+          description:
+            'Solo en "reserva": el hueco elegido (h1, h2…), si lo hay.',
+        },
         sede_id: { type: 'number' },
         servicio_id: { type: 'number' },
         profesional_id: { type: 'number' },

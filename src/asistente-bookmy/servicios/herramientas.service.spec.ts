@@ -56,9 +56,29 @@ function agendaOk(conExtra: boolean) {
 }
 
 function montar() {
-  const agenda = { buscarHuecos: jest.fn() };
+  const agenda = {
+    buscarHuecos: jest.fn(),
+    zonaDeSede: jest.fn().mockResolvedValue('Europe/Madrid'),
+  };
   const reservas = { reservar: jest.fn(), cancelar: jest.fn() };
-  const servicio = new HerramientasService({} as any, {} as any, {} as any, agenda as any, reservas as any);
+  const catalogo = { verSede: jest.fn() };
+  /* Lo que abrir_en_app comprueba en la base de datos. */
+  const prisma = {
+    sede: { findFirst: jest.fn().mockResolvedValue({ id: 3 }) },
+    serviceSedeProfesional: {
+      findMany: jest.fn().mockResolvedValue([{ profesionalId: 10 }]),
+    },
+    price: {
+      findFirst: jest.fn().mockResolvedValue({ amount: 25, duration: 60 }),
+    },
+  };
+  const servicio = new HerramientasService(
+    prisma as any,
+    catalogo as any,
+    {} as any,
+    agenda as any,
+    reservas as any,
+  );
   const ctx = contextoVacio();
   ctx.huecos = [hueco];
   const guardarContexto = jest.fn<Promise<void>, []>().mockResolvedValue();
@@ -74,7 +94,16 @@ function montar() {
     guardarContexto,
     ...extra,
   });
-  return { servicio, agenda, reservas, ctx, turno, guardarContexto };
+  return {
+    servicio,
+    agenda,
+    reservas,
+    catalogo,
+    prisma,
+    ctx,
+    turno,
+    guardarContexto,
+  };
 }
 
 describe('HerramientasService · reservar en dos pasos', () => {
@@ -202,11 +231,37 @@ describe('HerramientasService · una propuesta se usa una sola vez', () => {
     );
 
     expect(r.tarjetas[0].tipo).toBe('confirmada');
-    expect(guardarContexto).toHaveBeenCalledTimes(1);
+    /* Una vez antes de reservar (la propuesta gastada) y otra después
+       (lo ejecutado, para reconocer un segundo Confirmar). */
+    expect(guardarContexto).toHaveBeenCalledTimes(2);
     expect(guardadaAlReservar).toBeNull();
     expect(guardarContexto.mock.invocationCallOrder[0]).toBeLessThan(
       reservas.reservar.mock.invocationCallOrder[0],
     );
+    expect(ctx.ultimaEjecutada).toMatchObject({
+      ref: 'p1',
+      tipo: 'RESERVA',
+      turno: 2,
+    });
+    expect(ctx.ultimaEjecutada?.tarjeta.tipo).toBe('confirmada');
+  });
+
+  it('si después no se puede guardar lo ejecutado, la reserva sigue hecha', async () => {
+    const { servicio, reservas, ctx, turno, guardarContexto } = montar();
+    ctx.propuesta = propuesta();
+    guardarContexto
+      .mockResolvedValueOnce()
+      .mockRejectedValueOnce(new Error('la conversación cambió'));
+    reservas.reservar.mockResolvedValue(hecha);
+
+    const r = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p1' },
+      turno(2),
+    );
+
+    expect(r.datos.ok).toBe(true);
+    expect(r.tarjetas[0].tipo).toBe('confirmada');
   });
 
   it('si no se puede guardar, no reserva', async () => {
@@ -236,8 +291,26 @@ describe('HerramientasService · una propuesta se usa una sola vez', () => {
       turno(3),
     );
 
-    expect(r.datos.error).toMatch(/No hay ninguna propuesta pendiente/);
+    expect(r.datos.ya_hecha).toBe(true);
+    expect(r.tarjetas).toHaveLength(1);
+    expect(r.tarjetas[0].tipo).toBe('confirmada');
     expect(reservas.reservar).toHaveBeenCalledTimes(1);
+  });
+
+  it('una referencia que nunca existió sigue siendo un error', async () => {
+    const { servicio, reservas, ctx, turno } = montar();
+    ctx.propuesta = propuesta();
+    reservas.reservar.mockResolvedValue(hecha);
+    await servicio.ejecutar('confirmar', { propuesta: 'p1' }, turno(2));
+
+    const r = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p9' },
+      turno(3),
+    );
+
+    expect(r.datos.error).toMatch(/No hay ninguna propuesta pendiente/);
+    expect(r.tarjetas).toEqual([]);
   });
 
   it('una cancelación también se gasta antes de cancelar', async () => {
@@ -269,25 +342,258 @@ describe('HerramientasService · una propuesta se usa una sola vez', () => {
       reservas.cancelar.mock.invocationCallOrder[0],
     );
     expect(reservas.cancelar).toHaveBeenCalledTimes(1);
-    expect(otra.datos.error).toBeDefined();
+    expect(otra.datos.ya_hecha).toBe(true);
+    expect(otra.tarjetas[0].tipo).toBe('cancelada');
   });
 });
 
 describe('HerramientasService · abrir_en_app', () => {
   it('la reserva en la app necesita sede y servicio', async () => {
     const { servicio, turno } = montar();
-    expect((await servicio.ejecutar('abrir_en_app', { pantalla: 'reserva' }, turno(1))).datos.error).toBeDefined();
-    const r = await servicio.ejecutar('abrir_en_app', { pantalla: 'reserva', sede_id: 3, servicio_id: '1', hora: '16:30', fecha: '2099-11-27' }, turno(1));
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva' },
+      turno(1),
+    );
+    expect(r.datos.error).toBeDefined();
+    expect(r.tarjetas).toEqual([]);
+  });
+
+  it('con un hueco enseñado, el botón lleva los datos del hueco', async () => {
+    const { servicio, turno } = montar();
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      {
+        pantalla: 'reserva',
+        sede_id: 3,
+        servicio_id: '1',
+        hora: '16:30',
+        fecha: '2099-11-27',
+      },
+      turno(1),
+    );
     expect(r.tarjetas[0]).toEqual({
       tipo: 'accion',
       texto: 'Terminar la reserva en la app',
       pantalla: 'reserva',
-      params: { sedeId: 3, servicioId: 1, fecha: '2099-11-27', hora: '16:30' },
+      params: {
+        sedeId: 3,
+        servicioId: 1,
+        profesionalId: 10,
+        fecha: '2099-11-27',
+        hora: '16:30',
+      },
     });
+  });
+
+  it('el hueco que tocó el usuario manda sobre la fecha y la hora del modelo', async () => {
+    const { servicio, turno } = montar();
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      {
+        pantalla: 'reserva',
+        sede_id: 3,
+        servicio_id: 1,
+        fecha: '2099-11-30',
+        hora: '10:00',
+      },
+      turno(1, { huecoElegido: 'h1' }),
+    );
+    expect(r.tarjetas[0]).toMatchObject({
+      params: { fecha: '2099-11-27', hora: '16:30', profesionalId: 10 },
+    });
+  });
+
+  it('con la propuesta y su extra, el botón dice qué falta por elegir en la app', async () => {
+    const { servicio, ctx, turno } = montar();
+    ctx.huecos = [];
+    ctx.propuesta = {
+      ref: 'p1',
+      tipo: 'RESERVA',
+      turno: 1,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      sedeId: 3,
+      dia: '2099-11-27',
+      hora: '16:30',
+      tramos: [
+        ...hueco.tramos,
+        {
+          ...hueco.tramos[0],
+          servicioId: 2,
+          servicio: 'Tratamiento de parafina',
+          duracion: 20,
+          importe: 8,
+        },
+      ],
+    };
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', texto_boton: 'Pagar con tarjeta' },
+      turno(2),
+    );
+    expect(r.tarjetas[0]).toMatchObject({
+      texto: 'Pagar con tarjeta (añade el extra en la app)',
+      params: {
+        sedeId: 3,
+        servicioId: 1,
+        profesionalId: 10,
+        fecha: '2099-11-27',
+        hora: '16:30',
+      },
+    });
+    expect(r.datos.aviso).toMatch(/El extra no pasa a la app/);
+  });
+
+  it('si la tarifa no es la que abre la app, lo dice', async () => {
+    const { servicio, prisma, turno } = montar();
+    prisma.price.findFirst.mockResolvedValue({ amount: 30, duration: 45 });
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', hueco: 'h1' },
+      turno(1, { idioma: 'en' }),
+    );
+    expect(r.tarjetas[0]).toMatchObject({
+      texto: 'Finish the booking in the app (pick the rate in the app)',
+    });
+    expect(r.datos.aviso).toMatch(/tarifa por defecto/);
+  });
+
+  it('sin hueco ni propuesta, comprueba lo que manda el modelo y quita el profesional que no cuadra', async () => {
+    const { servicio, ctx, turno } = montar();
+    ctx.huecos = [];
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      {
+        pantalla: 'reserva',
+        sede_id: 3,
+        servicio_id: 1,
+        profesional_id: 99,
+        fecha: '2099-11-28',
+        hora: '9:05',
+      },
+      turno(1),
+    );
+    expect(r.tarjetas[0]).toMatchObject({
+      params: { sedeId: 3, servicioId: 1, fecha: '2099-11-28', hora: '09:05' },
+    });
+    expect(
+      (r.tarjetas[0] as { params: Record<string, unknown> }).params
+        .profesionalId,
+    ).toBeUndefined();
+    expect(r.datos.descartado).toEqual([
+      expect.stringContaining('profesional_id'),
+    ]);
+  });
+
+  it('un servicio que la sede no ofrece no da botón', async () => {
+    const { servicio, prisma, ctx, turno } = montar();
+    ctx.huecos = [];
+    prisma.serviceSedeProfesional.findMany.mockResolvedValue([]);
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', sede_id: 3, servicio_id: 77 },
+      turno(1),
+    );
+    expect(r.datos.error).toMatch(/no se ofrece en esa sede/);
+    expect(r.tarjetas).toEqual([]);
+  });
+
+  it('una sede que no existe no da botón', async () => {
+    const { servicio, prisma, ctx, turno } = montar();
+    ctx.huecos = [];
+    prisma.sede.findFirst.mockResolvedValue(null);
+    expect(
+      (
+        await servicio.ejecutar(
+          'abrir_en_app',
+          { pantalla: 'reserva', sede_id: 404, servicio_id: 1 },
+          turno(1),
+        )
+      ).tarjetas,
+    ).toEqual([]);
+    expect(
+      (
+        await servicio.ejecutar(
+          'abrir_en_app',
+          { pantalla: 'sede', sede_id: 404 },
+          turno(1),
+        )
+      ).tarjetas,
+    ).toEqual([]);
+  });
+
+  it('una fecha o una hora que ya han pasado no dan botón', async () => {
+    const { servicio, ctx, turno } = montar();
+    ctx.huecos = [];
+    const pasada = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', sede_id: 3, servicio_id: 1, fecha: '2000-01-01' },
+      turno(1),
+    );
+    expect(pasada.datos.error).toMatch(/ya ha pasado/);
+    expect(pasada.tarjetas).toEqual([]);
+    const inventada = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', sede_id: 3, servicio_id: 1, fecha: '2099-02-30' },
+      turno(1),
+    );
+    expect(inventada.tarjetas).toEqual([]);
+    const malHora = await servicio.ejecutar(
+      'abrir_en_app',
+      {
+        pantalla: 'reserva',
+        sede_id: 3,
+        servicio_id: 1,
+        fecha: '2099-11-28',
+        hora: '25:00',
+      },
+      turno(1),
+    );
+    expect(malHora.tarjetas).toEqual([]);
   });
 
   it('una pantalla desconocida es un error, no un botón roto', async () => {
     const { servicio, turno } = montar();
     expect((await servicio.ejecutar('abrir_en_app', { pantalla: 'admin' }, turno(1))).tarjetas).toEqual([]);
+  });
+});
+
+describe('HerramientasService · ver_sede', () => {
+  const sede = {
+    sedeId: 3,
+    nombre: 'Estudio Aura',
+    empresa: 'Aura Beauty',
+    descripcion: null,
+    direccion: 'C. Larios 4, Málaga',
+    imagen: null,
+    valoracion: null,
+    horario: 'L-V 9:00-20:00',
+    profesionales: [],
+    servicios: [],
+  };
+
+  it('si el usuario nombra otro negocio, no enseña la sede de la memoria', async () => {
+    const { servicio, catalogo, ctx, turno } = montar();
+    catalogo.verSede.mockResolvedValue(sede);
+    const r = await servicio.ejecutar(
+      'ver_sede',
+      { sede_id: 3, nombre: 'Barbería Paco' },
+      turno(1),
+    );
+    expect(r.datos.error).toMatch(/no «Barbería Paco»/);
+    expect(r.tarjetas).toEqual([]);
+    expect(ctx.ultimaSede).toBeNull();
+  });
+
+  it('si el nombre cuadra (aunque sea sin tildes o solo una parte), la enseña', async () => {
+    const { servicio, catalogo, ctx, turno } = montar();
+    catalogo.verSede.mockResolvedValue(sede);
+    const r = await servicio.ejecutar(
+      'ver_sede',
+      { sede_id: 3, nombre: 'estudio aura' },
+      turno(1),
+    );
+    expect(r.tarjetas[0].tipo).toBe('sede');
+    expect(ctx.ultimaSede).toEqual({ id: 3, nombre: 'Estudio Aura' });
   });
 });

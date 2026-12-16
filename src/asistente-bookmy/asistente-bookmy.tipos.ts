@@ -132,11 +132,16 @@ export interface TarjetaCitas {
     fecha: string;
     hora: string;
     profesional: string;
+    /** «Confirmada», «Pendiente»… (o «Confirmed», «Pending»…), no el enum */
     estado: string;
   }>;
 }
 
-/** Botón que abre una pantalla de la app (lo resuelve la app). */
+/**
+ * Botón que abre una pantalla de la app (lo resuelve la app). Los
+ * `params` de la pantalla `reserva` salen del hueco o la propuesta del
+ * chat, o se comprueban contra la base de datos: nunca un id inventado.
+ */
 export interface TarjetaAccion {
   tipo: 'accion';
   texto: string;
@@ -225,6 +230,12 @@ export interface PerfilCliente {
   profesionalHabitual: { id: number; nombre: string; sedeId: number } | null;
   /** servicios que valoró con 4 o 5 estrellas */
   serviciosQueLeEncantaron: number[];
+  /**
+   * Citas que tiene por delante (pendientes o confirmadas), contadas aparte
+   * de las visitas pasadas. Se vuelve a contar en cada turno; null si no se
+   * pudo contar. Falta en los perfiles guardados antes de existir.
+   */
+  proximas?: number | null;
   ciudad: string | null;
   lat: number | null;
   lng: number | null;
@@ -245,10 +256,24 @@ export interface ContextoConversacion {
   /** ya se enseñó la etiqueta «Cliente habitual» en esta conversación */
   etiquetaClienteMostrada: boolean;
   /**
+   * La última propuesta que se ejecutó (reserva o cancelación) y su
+   * tarjeta. Si llega otra vez su Confirmar, se contesta que ya está hecha,
+   * sin el modelo y sin volver a reservar ni cancelar.
+   */
+  ultimaEjecutada: EjecucionGuardada | null;
+  /**
    * Turno que se está respondiendo ahora: mientras no caduque, otro
    * mensaje de esta conversación recibe 409. Lo pone y lo quita el backend.
    */
   enCurso: TurnoEnCurso | null;
+}
+
+export interface EjecucionGuardada {
+  ref: string;
+  tipo: PropuestaGuardada['tipo'];
+  /** turno en que se ejecutó */
+  turno: number;
+  tarjeta: TarjetaConfirmada | TarjetaCancelada;
 }
 
 export interface TurnoEnCurso {
@@ -272,7 +297,10 @@ export interface RespuestaChat {
   conversacionId: string;
   mensaje: MensajeVisible;
   modoPrueba: boolean;
-  /** mensajes que le quedan hoy a este usuario */
+  /**
+   * Mensajes que le quedan hoy a este usuario. También al superadmin en
+   * modo prueba (su tope por usuario cuenta igual).
+   */
   restantesHoy: number | null;
 }
 
@@ -282,6 +310,11 @@ export interface EstadoAsistente {
   /** el usuario lo tiene encendido en su app */
   activo: boolean;
   nombre: string;
+  /**
+   * Saludo y botones de arranque. Los que siguen siendo los de fábrica
+   * llegan en inglés a las cuentas en inglés; los que el panel cambió,
+   * tal cual se guardaron.
+   */
   saludo: string;
   sugerencias: string[];
   /**

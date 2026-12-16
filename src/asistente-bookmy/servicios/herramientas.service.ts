@@ -8,12 +8,15 @@ import {
   PropuestaGuardada,
   Tarjeta,
   TarjetaAccion,
+  TarjetaCancelada,
+  TarjetaConfirmada,
   TramoGuardado,
 } from '../asistente-bookmy.tipos';
 import { CandidatoExtra, elegirExtra, etiquetaExtra } from '../logica/extra';
 import {
   distanciaLegible,
   duracionLegible,
+  estadoDeCita,
   fechaLarga,
   fechaRelativa,
   formatearPrecio,
@@ -21,9 +24,22 @@ import {
   recortar,
 } from '../logica/formato';
 import { siguienteRef } from '../logica/memoria';
-import { diaEnZona, esDiaValido, hhmm, minutosDeHHmm, sumarDias } from '../logica/tiempo';
+import {
+  diaEnZona,
+  esDiaValido,
+  hhmm,
+  horaLocalAInstante,
+  minutosDeHHmm,
+  sumarDias,
+} from '../logica/tiempo';
 import { AgendaAsistenteService } from './agenda.service';
-import { CatalogoAsistenteService, RELACION_RESERVABLE, tarifaBase, traducir } from './catalogo.service';
+import {
+  CatalogoAsistenteService,
+  nombreEncaja,
+  RELACION_RESERVABLE,
+  tarifaBase,
+  traducir,
+} from './catalogo.service';
 import { ESTADOS_ANULADOS, PerfilClienteService } from './perfil.service';
 import { ReservasAsistenteService } from './reservas.service';
 
@@ -41,6 +57,8 @@ export interface TurnoHerramientas {
   zona: string;
   /** referencia de la propuesta que el usuario confirmó con el botón en este turno */
   confirmadaConBoton: string | null;
+  /** hueco que tocó en la tarjeta en este turno (h1, h2…), si tocó uno */
+  huecoElegido?: string | null;
   /** guarda ya la memoria del chat, sin esperar al final del turno */
   guardarContexto: () => Promise<void>;
 }
@@ -62,14 +80,58 @@ const str = (v: unknown, max = 200): string | null => (typeof v === 'string' && 
 const error = (mensaje: string, resumen = mensaje): ResultadoHerramienta => ({ datos: { error: mensaje }, tarjetas: [], resumen });
 
 const PANTALLAS: PantallaApp[] = ['reserva', 'sede', 'mis_reservas', 'perfil', 'notificaciones', 'metodos_pago'];
-const TEXTO_BOTON: Record<PantallaApp, string> = {
-  reserva: 'Terminar la reserva en la app',
-  sede: 'Ver el negocio',
-  mis_reservas: 'Ver mis reservas',
-  perfil: 'Ir a mi perfil',
-  notificaciones: 'Ver notificaciones',
-  metodos_pago: 'Mis métodos de pago',
+const TEXTO_BOTON: Record<Idioma, Record<PantallaApp, string>> = {
+  es: {
+    reserva: 'Terminar la reserva en la app',
+    sede: 'Ver el negocio',
+    mis_reservas: 'Ver mis reservas',
+    perfil: 'Ir a mi perfil',
+    notificaciones: 'Ver notificaciones',
+    metodos_pago: 'Mis métodos de pago',
+  },
+  en: {
+    reserva: 'Finish the booking in the app',
+    sede: 'See the business',
+    mis_reservas: 'See my bookings',
+    perfil: 'Go to my profile',
+    notificaciones: 'See notifications',
+    metodos_pago: 'My payment methods',
+  },
 };
+
+/**
+ * Lo que el botón de reserva no puede llevar a la app: el extra (la app
+ * reserva un servicio) y una tarifa que no es la que la app pone por
+ * defecto. Se dice en el propio botón.
+ */
+function coletillaReserva(
+  falta: { extra: boolean; tarifa: boolean },
+  idioma: Idioma,
+): string {
+  if (falta.extra && falta.tarifa) {
+    return idioma === 'en'
+      ? ' (add the extra and pick the rate in the app)'
+      : ' (añade el extra y elige la tarifa en la app)';
+  }
+  if (falta.extra)
+    return idioma === 'en'
+      ? ' (add the extra in the app)'
+      : ' (añade el extra en la app)';
+  if (falta.tarifa)
+    return idioma === 'en'
+      ? ' (pick the rate in the app)'
+      : ' (elige la tarifa en la app)';
+  return '';
+}
+
+/** Lo que se abre en la pantalla de reserva cuando sale del chat (un hueco o la propuesta). */
+interface OrigenReserva {
+  sedeId: number;
+  profesionalId: number;
+  dia: string;
+  hora: string;
+  tramos: TramoGuardado[];
+}
 
 /**
  * Ejecuta las herramientas del asistente con la sesión del usuario y
@@ -110,7 +172,7 @@ export class HerramientasService {
         case 'preparar_cancelacion':
           return await this.prepararCancelacion(args, t);
         case 'abrir_en_app':
-          return this.abrirEnApp(args);
+          return await this.abrirEnApp(args, t);
         default:
           return error(`La herramienta ${nombre} no existe.`);
       }
@@ -125,9 +187,11 @@ export class HerramientasService {
   private async buscarServicios(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
     const texto = str(args.texto, 80);
     if (!texto) return error('Falta qué buscar.');
+    const ciudad = str(args.ciudad, 60);
+    const conUbicacion = t.ctx.perfil?.lat != null && t.ctx.perfil?.lng != null;
     const r = await this.catalogo.buscarServicios({
       texto,
-      ciudad: str(args.ciudad, 60),
+      ciudad,
       idioma: t.idioma,
       lat: t.ctx.perfil?.lat ?? null,
       lng: t.ctx.perfil?.lng ?? null,
@@ -152,7 +216,11 @@ export class HerramientasService {
         sede: o.sede,
         negocio: o.empresa,
         ciudad: o.ciudad,
-        distancia: o.distanciaKm != null ? distanciaLegible(o.distanciaKm) : null,
+        ...(ciudad ? { en_la_ciudad_pedida: o.enCiudad } : {}),
+        distancia:
+          o.distanciaKm != null
+            ? distanciaLegible(o.distanciaKm, t.idioma)
+            : null,
         valoracion: o.valoracion,
         servicio_id: o.servicioId,
         servicio: o.servicio,
@@ -161,10 +229,14 @@ export class HerramientasService {
         duracion: duracionLegible(o.tarifa.duracion),
       })),
       negocios_por_nombre: r.sedesPorNombre.map((s) => ({ sede_id: s.sedeId, sede: s.sede, negocio: s.empresa, direccion: s.direccion })),
-      nota:
-        r.opciones.length === 0
-          ? 'Sin resultados para ese servicio. Prueba con otra palabra (más general o un sinónimo) o pregunta en qué ciudad.'
-          : 'Enseñadas en una tarjeta. Pregunta cuál le encaja (o propón la más cercana).',
+      nota: notaDeBusqueda({
+        hay: r.opciones.length > 0,
+        ciudad,
+        ciudadSinResultados: r.ciudadSinResultados,
+        fueraDeLaCiudad: r.opciones.some((o) => !o.enCiudad),
+        conUbicacion,
+        texto,
+      }),
     };
 
     const tarjetas: Tarjeta[] = r.opciones.length
@@ -178,7 +250,10 @@ export class HerramientasService {
               sede: o.sede,
               empresa: o.empresa,
               direccion: o.direccion,
-              distancia: o.distanciaKm != null ? distanciaLegible(o.distanciaKm) : null,
+              distancia:
+                o.distanciaKm != null
+                  ? distanciaLegible(o.distanciaKm, t.idioma)
+                  : null,
               servicioId: o.servicioId,
               servicio: o.servicio,
               precio: `${o.variasTarifas ? (t.idioma === 'en' ? 'from ' : 'desde ') : ''}${formatearPrecio(o.tarifa.importe, o.tarifa.moneda, t.idioma)}`,
@@ -197,6 +272,14 @@ export class HerramientasService {
     if (!sedeId) return error('Falta sede_id.');
     const s = await this.catalogo.verSede(sedeId, t.idioma);
     if (!s) return error('Esa sede no existe o no acepta reservas ahora mismo.');
+    /* Pidió otro negocio: el sede_id de la memoria no vale. */
+    const pedido = str(args.nombre, 80);
+    if (pedido && !nombreEncaja(pedido, `${s.nombre} ${s.empresa ?? ''}`)) {
+      return error(
+        `Esa sede es «${s.nombre}», no «${pedido}». Busca «${pedido}» por su nombre con buscar_servicios.`,
+        `ver sede ${sedeId}: no es «${pedido}»`,
+      );
+    }
     t.ctx.ultimaSede = { id: s.sedeId, nombre: s.nombre };
 
     return {
@@ -565,10 +648,10 @@ export class HerramientasService {
         propuesta: propuesta.ref,
         sede: r.sede.nombre,
         direccion: r.sede.direccion,
-        cuando: `${fechaRelativa(hueco.dia, hoy, t.idioma)} a las ${hueco.hora}`,
+        cuando: `${fechaRelativa(hueco.dia, hoy, t.idioma)} ${t.idioma === 'en' ? 'at' : 'a las'} ${hueco.hora}`,
         lineas: tramos.map((x) => ({ servicio: x.servicio, profesional: x.profesional, precio: formatearPrecio(x.importe, x.moneda, t.idioma) })),
         total: formatearPrecio(total, moneda, t.idioma),
-        pago: 'en el local',
+        pago: t.idioma === 'en' ? 'at the venue' : 'en el local',
         nota: 'Enseñado en una tarjeta con el botón Confirmar. Pregunta si lo confirma y espera su respuesta: NO llames a confirmar en esta misma respuesta.',
       },
       tarjetas: [
@@ -596,7 +679,23 @@ export class HerramientasService {
   private async confirmar(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
     const ref = str(args.propuesta, 8);
     const p = t.ctx.propuesta;
-    if (!p || p.ref !== ref) return error('No hay ninguna propuesta pendiente con esa referencia.');
+    if (!p || p.ref !== ref) {
+      /* Ya se ejecutó en un mensaje anterior: no se repite. */
+      const hecha = t.ctx.ultimaEjecutada;
+      if (ref && hecha?.ref === ref) {
+        return {
+          datos: {
+            ya_hecha: true,
+            tipo: hecha.tipo === 'RESERVA' ? 'reserva' : 'cancelacion',
+            prueba: hecha.tarjeta.prueba,
+            nota: 'Ya se hizo en un mensaje anterior y no se ha repetido. Díselo en una frase.',
+          },
+          tarjetas: [hecha.tarjeta],
+          resumen: `confirmar ${ref}: ya estaba hecha, no se repite`,
+        };
+      }
+      return error('No hay ninguna propuesta pendiente con esa referencia.');
+    }
     if (new Date(p.expiraEn).getTime() < Date.now()) {
       t.ctx.propuesta = null;
       return error('La propuesta caducó. Vuelve a comprobar el hueco antes de confirmar.');
@@ -616,15 +715,27 @@ export class HerramientasService {
     if (p.tipo === 'CANCELACION') {
       const r = await this.reservas.cancelar({ citaId: p.citaId!, sesion: t.sesion, modoPrueba: t.modoPrueba });
       if (!r.ok) return error(r.motivo ?? 'No se pudo cancelar.', `cancelar ${p.citaId}: ${r.motivo}`);
+      const cancelada: TarjetaCancelada = {
+        tipo: 'cancelada',
+        cita: {
+          servicio: p.cita!.servicio,
+          sede: p.cita!.sede,
+          fecha: p.cita!.fecha,
+          hora: p.cita!.hora,
+        },
+        prueba: t.modoPrueba,
+      };
+      await this.recordarEjecutada(t, p, cancelada);
       return {
-        datos: { ok: true, cancelada: p.cita, prueba: t.modoPrueba },
-        tarjetas: [
-          {
-            tipo: 'cancelada',
-            cita: { servicio: p.cita!.servicio, sede: p.cita!.sede, fecha: p.cita!.fecha, hora: p.cita!.hora },
-            prueba: t.modoPrueba,
-          },
-        ],
+        datos: {
+          ok: true,
+          cancelada: p.cita,
+          prueba: t.modoPrueba,
+          ...(t.modoPrueba
+            ? { nota: 'MODO PRUEBA: no se ha cancelado nada de verdad. Dilo.' }
+            : {}),
+        },
+        tarjetas: [cancelada],
         resumen: `cita ${p.citaId} cancelada${t.modoPrueba ? ' (prueba)' : ''}`,
       };
     }
@@ -655,44 +766,69 @@ export class HerramientasService {
     );
     const pago = t.idioma === 'en' ? 'Pay at the venue' : 'Pagas en el local';
     const realesCreadas = r.creadas.filter((c) => c.id != null).length;
+    const confirmada: TarjetaConfirmada = {
+      tipo: 'confirmada',
+      citas: r.creadas.map((c) => ({
+        id: c.id,
+        servicio: c.tramo.servicio,
+        profesional: c.tramo.profesional,
+        hora: this.horaDeTramo(c.tramo, p),
+      })),
+      sede: p.sede ?? '',
+      direccion: p.direccion ?? null,
+      fecha: p.dia ? fechaLarga(p.dia, t.idioma) : '',
+      total: formatearPrecio(total, moneda, t.idioma),
+      pago,
+      recordatorio,
+      prueba: t.modoPrueba,
+      avisos,
+    };
+    await this.recordarEjecutada(t, p, confirmada);
 
     return {
       datos: {
         ok: true,
         prueba: t.modoPrueba,
         citas: r.creadas.map((c) => ({ servicio: c.tramo.servicio, profesional: c.tramo.profesional })),
-        cuando: `${p.dia ? fechaRelativa(p.dia, hoy, t.idioma) : ''} a las ${p.hora}`,
+        cuando: `${p.dia ? fechaRelativa(p.dia, hoy, t.idioma) : ''} ${t.idioma === 'en' ? 'at' : 'a las'} ${p.hora}`,
         sede: p.sede,
         total: formatearPrecio(total, moneda, t.idioma),
-        pago: 'en el local',
+        pago: t.idioma === 'en' ? 'at the venue' : 'en el local',
         recordatorio: !!r.recordatorio,
         no_se_pudo_anadir: r.fallidas.map((f) => ({ servicio: f.tramo.servicio, motivo: f.motivo })),
         nota: t.modoPrueba
           ? 'MODO PRUEBA: no se ha creado ninguna cita de verdad. Dilo al confirmar.'
           : 'Reserva hecha. Confírmaselo en una frase con el total y la hora; menciona el recordatorio.',
       },
-      tarjetas: [
-        {
-          tipo: 'confirmada',
-          citas: r.creadas.map((c) => ({
-            id: c.id,
-            servicio: c.tramo.servicio,
-            profesional: c.tramo.profesional,
-            hora: this.horaDeTramo(c.tramo, p),
-          })),
-          sede: p.sede ?? '',
-          direccion: p.direccion ?? null,
-          fecha: p.dia ? fechaLarga(p.dia, t.idioma) : '',
-          total: formatearPrecio(total, moneda, t.idioma),
-          pago,
-          recordatorio,
-          prueba: t.modoPrueba,
-          avisos,
-        },
-      ],
+      tarjetas: [confirmada],
       resumen: `reserva ${t.modoPrueba ? '(prueba) ' : ''}${r.creadas.map((c) => c.id ?? '—').join(', ')}${avisos.length ? ` · ${avisos.join(' · ')}` : ''}`,
       citasCreadas: realesCreadas,
     };
+  }
+
+  /**
+   * Recuerda lo que se acaba de ejecutar: si llega otra vez su Confirmar,
+   * se contesta que ya está hecho. Se guarda ya (best-effort): así vale
+   * aunque el cierre del turno falle.
+   */
+  private async recordarEjecutada(
+    t: TurnoHerramientas,
+    p: PropuestaGuardada,
+    tarjeta: TarjetaConfirmada | TarjetaCancelada,
+  ): Promise<void> {
+    t.ctx.ultimaEjecutada = {
+      ref: p.ref,
+      tipo: p.tipo,
+      turno: t.turno,
+      tarjeta,
+    };
+    await t
+      .guardarContexto()
+      .catch((e: unknown) =>
+        this.logger.warn(
+          `No se pudo guardar ya la propuesta ejecutada ${p.ref}: ${e instanceof Error ? e.message : String(e)}`,
+        ),
+      );
   }
 
   /** Hora de pared de un tramo a partir de la hora del primero. */
@@ -717,7 +853,15 @@ export class HerramientasService {
     }
     return {
       datos: {
-        citas: citas.map((c, i) => ({ ref: `c${i + 1}`, servicio: c.servicio, sede: c.sede, fecha: c.fecha, hora: c.hora, profesional: c.profesional, estado: c.estado })),
+        citas: citas.map((c, i) => ({
+          ref: `c${i + 1}`,
+          servicio: c.servicio,
+          sede: c.sede,
+          fecha: c.fecha,
+          hora: c.hora,
+          profesional: c.profesional,
+          estado: estadoDeCita(c.estado, t.idioma),
+        })),
       },
       tarjetas: [
         {
@@ -730,7 +874,7 @@ export class HerramientasService {
             fecha: c.fecha,
             hora: c.hora,
             profesional: c.profesional,
-            estado: c.estado,
+            estado: estadoDeCita(c.estado, t.idioma),
           })),
         },
       ],
@@ -768,29 +912,276 @@ export class HerramientasService {
 
   /* ── Abrir en la app ─────────────────────────────────────── */
 
-  private abrirEnApp(args: Record<string, unknown>): ResultadoHerramienta {
+  private async abrirEnApp(
+    args: Record<string, unknown>,
+    t: TurnoHerramientas,
+  ): Promise<ResultadoHerramienta> {
     const pantalla = str(args.pantalla, 20) as PantallaApp | null;
     if (!pantalla || !PANTALLAS.includes(pantalla)) return error('Pantalla desconocida.');
+    const textoBoton = str(args.texto_boton, 40);
+    if (pantalla === 'reserva') return this.abrirReserva(args, t, textoBoton);
+
     const params: Record<string, string | number> = {};
+    if (pantalla === 'sede') {
+      const sedeId = num(args.sede_id);
+      if (!sedeId) return error('Para abrir el negocio hace falta sede_id.');
+      if (!(await this.sedeReservable(sedeId)))
+        return error('Esa sede no existe o no acepta reservas ahora mismo.');
+      params.sedeId = sedeId;
+    }
+    return this.boton({ pantalla, params, textoBoton, idioma: t.idioma });
+  }
+
+  /**
+   * La pantalla de reserva de la app. Si el chat ya tiene el hueco elegido
+   * o la propuesta, van SUS datos (ya comprobados con la agenda). Si no, se
+   * comprueban los del modelo: la sede existe, ofrece el servicio, el
+   * profesional lo hace allí (si no, se quita) y la fecha y la hora son
+   * válidas y no han pasado. Si algo no cuadra, no hay botón.
+   */
+  private async abrirReserva(
+    args: Record<string, unknown>,
+    t: TurnoHerramientas,
+    textoBoton: string | null,
+  ): Promise<ResultadoHerramienta> {
     const sedeId = num(args.sede_id);
     const servicioId = num(args.servicio_id);
-    const profesionalId = num(args.profesional_id);
     const fecha = str(args.fecha, 10);
     const hora = str(args.hora, 5);
-    if (sedeId) params.sedeId = sedeId;
-    if (servicioId) params.servicioId = servicioId;
-    if (profesionalId) params.profesionalId = profesionalId;
-    if (fecha && esDiaValido(fecha)) params.fecha = fecha;
-    if (hora && !Number.isNaN(minutosDeHHmm(hora))) params.hora = hora;
-    if (pantalla === 'reserva' && (!params.sedeId || !params.servicioId)) return error('Para abrir la reserva hacen falta sede_id y servicio_id.');
-    if (pantalla === 'sede' && !params.sedeId) return error('Para abrir el negocio hace falta sede_id.');
 
+    const origen = this.origenDeReserva(args, t, {
+      sedeId,
+      servicioId,
+      fecha,
+      hora,
+    });
+    if (origen) {
+      const principal = origen.tramos[0];
+      return this.boton({
+        pantalla: 'reserva',
+        params: {
+          sedeId: origen.sedeId,
+          servicioId: principal.servicioId,
+          profesionalId: origen.profesionalId,
+          fecha: origen.dia,
+          hora: origen.hora,
+        },
+        textoBoton,
+        idioma: t.idioma,
+        falta: {
+          extra: origen.tramos.length > 1,
+          tarifa: await this.tarifaDistintaEnLaApp(principal),
+        },
+      });
+    }
+
+    if (!sedeId || !servicioId)
+      return error('Para abrir la reserva hacen falta sede_id y servicio_id.');
+    if (!(await this.sedeReservable(sedeId)))
+      return error('Esa sede no existe o no acepta reservas ahora mismo.');
+    const relaciones = await this.prisma.serviceSedeProfesional.findMany({
+      where: {
+        ...RELACION_RESERVABLE,
+        sedeId,
+        serviceId: servicioId,
+        service: { is: { interno: false } },
+      },
+      select: { profesionalId: true },
+    });
+    if (relaciones.length === 0) {
+      return error(
+        'Ese servicio no se ofrece en esa sede. Compruébalo con ver_sede antes de poner el botón.',
+      );
+    }
+
+    const params: Record<string, string | number> = { sedeId, servicioId };
+    const descartado: string[] = [];
+    const profesionalId = num(args.profesional_id);
+    if (profesionalId) {
+      if (relaciones.some((r) => r.profesionalId === profesionalId))
+        params.profesionalId = profesionalId;
+      else descartado.push('profesional_id: no hace ese servicio en esa sede');
+    }
+    if (fecha) {
+      if (!esDiaValido(fecha))
+        return error('La fecha tiene que ser YYYY-MM-DD y existir.');
+      const zona = await this.agenda.zonaDeSede(sedeId);
+      if (fecha < diaEnZona(new Date(), zona))
+        return error('Esa fecha ya ha pasado.');
+      params.fecha = fecha;
+      if (hora) {
+        const minutos = /^\d{1,2}:\d{2}$/.test(hora)
+          ? minutosDeHHmm(hora)
+          : NaN;
+        if (Number.isNaN(minutos) || minutos >= 24 * 60)
+          return error('La hora tiene que ser HH:mm.');
+        if (horaLocalAInstante(fecha, minutos, zona).getTime() <= Date.now())
+          return error('Esa hora ya ha pasado.');
+        params.hora = hhmm(minutos);
+      }
+    } else if (hora) {
+      descartado.push('hora: sin fecha no se puede usar');
+    }
+    return this.boton({
+      pantalla: 'reserva',
+      params,
+      textoBoton,
+      idioma: t.idioma,
+      descartado,
+    });
+  }
+
+  /**
+   * El hueco o la propuesta del chat de los que sale la reserva, si el
+   * modelo no pide otra sede u otro servicio: el hueco que pasa (o el que
+   * se tocó en este turno), el de esa fecha y hora, o la propuesta pendiente.
+   */
+  private origenDeReserva(
+    args: Record<string, unknown>,
+    t: TurnoHerramientas,
+    pedido: {
+      sedeId: number | null;
+      servicioId: number | null;
+      fecha: string | null;
+      hora: string | null;
+    },
+  ): OrigenReserva | null {
+    const encaja = (sedeId: number, servicioId: number | undefined) =>
+      (!pedido.sedeId || pedido.sedeId === sedeId) &&
+      (!pedido.servicioId || pedido.servicioId === servicioId);
+    const desdeHueco = (h: HuecoGuardado): OrigenReserva => ({
+      sedeId: h.sedeId,
+      profesionalId: h.profesionalId,
+      dia: h.dia,
+      hora: h.hora,
+      tramos: h.tramos,
+    });
+
+    for (const ref of [str(args.hueco, 8), t.huecoElegido ?? null]) {
+      const h = ref ? t.ctx.huecos.find((x) => x.ref === ref) : undefined;
+      if (h?.tramos.length && encaja(h.sedeId, h.tramos[0].servicioId))
+        return desdeHueco(h);
+    }
+    if (pedido.fecha && pedido.hora) {
+      const h = t.ctx.huecos.find(
+        (x) =>
+          x.dia === pedido.fecha &&
+          x.hora === pedido.hora &&
+          x.tramos.length > 0 &&
+          encaja(x.sedeId, x.tramos[0].servicioId),
+      );
+      if (h) return desdeHueco(h);
+    }
+    const p = t.ctx.propuesta;
+    if (
+      p?.tipo === 'RESERVA' &&
+      p.sedeId &&
+      p.dia &&
+      p.hora &&
+      p.tramos?.length &&
+      new Date(p.expiraEn).getTime() > Date.now() &&
+      encaja(p.sedeId, p.tramos[0].servicioId)
+    ) {
+      return {
+        sedeId: p.sedeId,
+        profesionalId: p.tramos[0].profesionalId,
+        dia: p.dia,
+        hora: p.hora,
+        tramos: p.tramos,
+      };
+    }
+    return null;
+  }
+
+  private async sedeReservable(sedeId: number): Promise<boolean> {
+    const sede = await this.prisma.sede.findFirst({
+      where: { id: sedeId, empresa: { is: { bloqueada: false } } },
+      select: { id: true },
+    });
+    return !!sede;
+  }
+
+  /**
+   * ¿La tarifa del tramo no es la que la app pone por defecto al abrir la
+   * reserva (el primer precio del servicio)?
+   */
+  private async tarifaDistintaEnLaApp(tramo: TramoGuardado): Promise<boolean> {
+    const primera = await this.prisma.price.findFirst({
+      where: { serviceId: tramo.servicioId },
+      orderBy: { id: 'asc' },
+      select: { amount: true, duration: true },
+    });
+    if (!primera) return false;
+    return (
+      primera.duration !== tramo.duracion ||
+      Math.abs(primera.amount - tramo.importe) > 0.005
+    );
+  }
+
+  private boton(b: {
+    pantalla: PantallaApp;
+    params: Record<string, string | number>;
+    textoBoton: string | null;
+    idioma: Idioma;
+    falta?: { extra: boolean; tarifa: boolean };
+    descartado?: string[];
+  }): ResultadoHerramienta {
+    const coletilla = b.falta ? coletillaReserva(b.falta, b.idioma) : '';
     const tarjeta: TarjetaAccion = {
       tipo: 'accion',
-      texto: recortar(str(args.texto_boton, 40) ?? TEXTO_BOTON[pantalla], 40),
-      pantalla,
-      params,
+      texto: `${recortar(b.textoBoton ?? TEXTO_BOTON[b.idioma][b.pantalla], 40)}${coletilla}`,
+      pantalla: b.pantalla,
+      params: b.params,
     };
-    return { datos: { ok: true, boton: tarjeta.texto, nota: 'La app enseña el botón. Dile que lo pulse para seguir allí.' }, tarjetas: [tarjeta], resumen: `abrir ${pantalla}` };
+    const aviso = [
+      b.falta?.extra
+        ? 'El extra no pasa a la app: tendrá que añadirlo allí.'
+        : null,
+      b.falta?.tarifa
+        ? 'La app abre con la tarifa por defecto del servicio: tendrá que elegir allí la de la propuesta.'
+        : null,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return {
+      datos: {
+        ok: true,
+        boton: tarjeta.texto,
+        params: b.params,
+        ...(aviso ? { aviso } : {}),
+        ...(b.descartado?.length ? { descartado: b.descartado } : {}),
+        nota: `La app enseña el botón. Dile que lo pulse para seguir allí.${aviso ? ' Dile en pocas palabras lo que tendrá que elegir allí.' : ''}`,
+      },
+      tarjetas: [tarjeta],
+      resumen: `abrir ${b.pantalla}${aviso ? ' (con aviso)' : ''}`,
+    };
   }
+}
+
+/** Lo que se le dice al modelo sobre una búsqueda. */
+function notaDeBusqueda(b: {
+  hay: boolean;
+  ciudad: string | null;
+  ciudadSinResultados: boolean;
+  fueraDeLaCiudad: boolean;
+  conUbicacion: boolean;
+  texto: string;
+}): string {
+  if (!b.hay) {
+    if (b.ciudadSinResultados) {
+      return `No hay «${b.texto}» en ${b.ciudad}. Díselo y ofrécele buscar en otra ciudad o con otra palabra.`;
+    }
+    return b.conUbicacion
+      ? 'Sin resultados para ese servicio. Prueba con otra palabra (más general o un sinónimo).'
+      : 'Sin resultados para ese servicio. Prueba con otra palabra (más general o un sinónimo) o pregunta en qué ciudad.';
+  }
+  if (b.ciudadSinResultados) {
+    return `Ninguna está en ${b.ciudad}: son las más cercanas a su ubicación. Díselo. Enseñadas en una tarjeta.`;
+  }
+  if (b.fueraDeLaCiudad) {
+    return `Primero las de ${b.ciudad}; detrás, las más cercanas a su ubicación (en_la_ciudad_pedida: false). Enseñadas en una tarjeta. Pregunta cuál le encaja.`;
+  }
+  return b.conUbicacion
+    ? 'Enseñadas en una tarjeta, de la más cercana a la más lejana. Pregunta cuál le encaja (o propón la más cercana).'
+    : 'Enseñadas en una tarjeta. Pregunta cuál le encaja.';
 }

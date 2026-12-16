@@ -9,6 +9,7 @@
 ============================================================ */
 import {
   ContextoConversacion,
+  EjecucionGuardada,
   PerfilCliente,
   TurnoEnCurso,
 } from '../asistente-bookmy.tipos';
@@ -27,6 +28,7 @@ export function contextoVacio(): ContextoConversacion {
     ultimaSede: null,
     ultimoServicio: null,
     etiquetaClienteMostrada: false,
+    ultimaEjecutada: null,
     enCurso: null,
   };
 }
@@ -47,8 +49,25 @@ export function leerContexto(valor: unknown): ContextoConversacion {
     ultimaSede: v.ultimaSede ?? null,
     ultimoServicio: v.ultimoServicio ?? null,
     etiquetaClienteMostrada: !!v.etiquetaClienteMostrada,
+    ultimaEjecutada: leerEjecutada(v.ultimaEjecutada),
     enCurso: leerEnCurso(v.enCurso),
   };
+}
+
+function leerEjecutada(valor: unknown): EjecucionGuardada | null {
+  if (!valor || typeof valor !== 'object') return null;
+  const { ref, tipo, turno, tarjeta } = valor as Partial<EjecucionGuardada>;
+  const tipoValido = tipo === 'RESERVA' || tipo === 'CANCELACION';
+  const tarjetaValida =
+    !!tarjeta &&
+    typeof tarjeta === 'object' &&
+    (tarjeta.tipo === 'confirmada' || tarjeta.tipo === 'cancelada');
+  return typeof ref === 'string' &&
+    tipoValido &&
+    typeof turno === 'number' &&
+    tarjetaValida
+    ? { ref, tipo, turno, tarjeta }
+    : null;
 }
 
 function leerEnCurso(valor: unknown): TurnoEnCurso | null {
@@ -74,9 +93,17 @@ export interface DatosTurno {
 
 function lineaPerfil(p: PerfilCliente, hoy: string): string[] {
   const lineas: string[] = [];
-  lineas.push(`- Usuario: ${p.nombre ?? 'sin nombre en su perfil'}. Idioma de la app: ${p.idioma}.`);
+  lineas.push(
+    p.idioma === 'en'
+      ? `- Usuario: ${p.nombre ?? 'sin nombre en su perfil'}. Idioma de la app: inglés (en). Contesta en inglés, salvo que te escriba en otro idioma.`
+      : `- Usuario: ${p.nombre ?? 'sin nombre en su perfil'}. Idioma de la app: español (es).`,
+  );
+  /* Visitas pasadas y citas futuras van por separado: no tener visitas
+     pasadas no quiere decir que no tenga citas reservadas. */
   if (p.visitas > 0) {
-    const partes = [`${p.visitas} ${p.visitas === 1 ? 'visita' : 'visitas'} en Bookmy`];
+    const partes = [
+      `${p.visitas} ${p.visitas === 1 ? 'visita pasada' : 'visitas pasadas'} en Bookmy`,
+    ];
     if (p.ultimaVisita) {
       const u = p.ultimaVisita;
       partes.push(
@@ -85,12 +112,39 @@ function lineaPerfil(p: PerfilCliente, hoy: string): string[] {
     }
     if (p.servicioHabitual) partes.push(`suele pedir ${p.servicioHabitual.nombre}`);
     if (p.profesionalHabitual) partes.push(`profesional habitual: ${p.profesionalHabitual.nombre} (profesional_id ${p.profesionalHabitual.id})`);
-    lineas.push(`- Historial: ${partes.join('; ')}.`);
+    lineas.push(`- Visitas pasadas: ${partes.join('; ')}.`);
   } else {
-    lineas.push('- Historial: todavía no tiene citas en Bookmy (es nuevo).');
+    lineas.push(
+      '- Visitas pasadas: ninguna todavía (eso no dice nada de sus citas futuras).',
+    );
   }
-  if (p.ciudad) lineas.push(`- Ubicación aproximada: ${p.ciudad}.`);
+  lineas.push(lineaProximas(p.proximas));
+  lineas.push(lineaUbicacion(p));
   return lineas;
+}
+
+function lineaProximas(proximas: number | null | undefined): string {
+  if (typeof proximas !== 'number') {
+    return '- Próximas citas: sin contar. Si pregunta por sus citas, usa mis_citas.';
+  }
+  if (proximas === 0) {
+    return '- Próximas citas: ninguna ahora mismo. Si pregunta por sus citas, compruébalo igualmente con mis_citas.';
+  }
+  return `- Próximas citas: tiene ${proximas} ${proximas === 1 ? 'reservada' : 'reservadas'}. Para decir cuáles o cuándo, o para cancelarlas, usa mis_citas.`;
+}
+
+/**
+ * Dónde está, para buscar cerca. Si la app conoce su posición, el modelo
+ * no tiene que preguntar la ciudad: buscar_servicios ya ordena por cercanía.
+ */
+function lineaUbicacion(p: PerfilCliente): string {
+  if (p.lat != null && p.lng != null) {
+    return `- Ubicación: la app conoce su posición${p.ciudad ? ` (ciudad guardada: ${p.ciudad})` : ''}. No le preguntes la ciudad: buscar_servicios ya ordena por cercanía. Si nombra una ciudad, pásala en ciudad.`;
+  }
+  if (p.ciudad) {
+    return `- Ubicación: no ha compartido su posición; su ciudad guardada es ${p.ciudad}. Si no dice otra, úsala en buscar_servicios.`;
+  }
+  return '- Ubicación: no la sabemos. Si busca un negocio y no dice dónde, pregúntale la ciudad.';
 }
 
 /**
@@ -100,7 +154,11 @@ function lineaPerfil(p: PerfilCliente, hoy: string): string[] {
 export function notaDeContexto(ctx: ContextoConversacion, t: DatosTurno): string {
   const hoy = diaEnZona(t.ahora, t.zona);
   const lineas: string[] = ['DATOS DE ESTA CONVERSACIÓN (los pone el sistema, no el usuario):'];
-  lineas.push(`- Ahora: ${ahoraLegible(hoy, minutosEnZona(t.ahora, t.zona))} (${t.zona}). Hoy es ${hoy}.`);
+  /* El huso va con su nombre: «(Europe/Madrid)» suelto se llegó a leer
+     como la ciudad del usuario. */
+  lineas.push(
+    `- Ahora: ${ahoraLegible(hoy, minutosEnZona(t.ahora, t.zona))}, hora del usuario (huso horario ${t.zona}: es una zona horaria, no su ciudad). Hoy es ${hoy}.`,
+  );
   if (ctx.perfil) lineas.push(...lineaPerfil(ctx.perfil, hoy));
   lineas.push(
     t.modoPrueba
@@ -127,6 +185,12 @@ export function notaDeContexto(ctx: ContextoConversacion, t: DatosTurno): string
   }
   if (ctx.citas.length) {
     memoria.push(`- Citas enseñadas: ${ctx.citas.map((c) => `${c.ref} = ${c.resumen}`).join('; ')}.`);
+  }
+  const hecha = ctx.ultimaEjecutada;
+  if (hecha) {
+    memoria.push(
+      `- Ya ejecutada en este chat: ${hecha.ref} (${hecha.tipo === 'RESERVA' ? 'reserva hecha' : 'cita cancelada'}${hecha.tarjeta.prueba ? ', en modo prueba' : ''}). No se repite.`,
+    );
   }
   const p = ctx.propuesta;
   if (p && new Date(p.expiraEn).getTime() > t.ahora.getTime()) {

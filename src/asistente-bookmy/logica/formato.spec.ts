@@ -1,4 +1,12 @@
-import { fechaLarga, fechaRelativa, formatearPrecio, textoPlano } from './formato';
+import {
+  distanciaLegible,
+  estadoDeCita,
+  fechaLarga,
+  fechaRelativa,
+  formatearPrecio,
+  textoPlano,
+} from './formato';
+import { resumenSemanal } from './horario';
 import { contextoVacio, notaDeContexto, recortarHistorial } from './memoria';
 
 describe('formato', () => {
@@ -86,5 +94,35 @@ describe('memoria', () => {
     expect(nota).toContain('MODO PRUEBA');
     expect(nota).toContain('10 % en pedicura');
     expect(nota).toContain('15:30');
+  });
+});
+
+describe('textos de las tarjetas en el idioma de la app', () => {
+  it('el estado de una cita, legible y no el enum', () => {
+    expect(estadoDeCita('CONFIRMED')).toBe('Confirmada');
+    expect(estadoDeCita('PENDING', 'en')).toBe('Pending');
+    expect(estadoDeCita('NO_SHOW', 'en')).toBe('No-show');
+    expect(estadoDeCita('OTRO')).toBe('OTRO');
+  });
+
+  it('la distancia, con la coma o el punto de cada idioma', () => {
+    expect(distanciaLegible(2.43)).toBe('2,4 km');
+    expect(distanciaLegible(2.43, 'en')).toBe('2.4 km');
+    expect(distanciaLegible(0.34, 'en')).toBe('350 m');
+  });
+
+  it('el horario de la semana, en inglés para una cuenta en inglés', () => {
+    const filas = [1, 2, 3, 4, 5].map((d) => ({
+      diaSemana: d,
+      horaApertura: '09:00',
+      horaCierre: '20:00',
+      activo: true,
+    }));
+    expect(resumenSemanal(filas, null)).toBe(
+      'lun 09:00–20:00 · mar 09:00–20:00 · mié 09:00–20:00 · jue 09:00–20:00 · vie 09:00–20:00 · sáb cerrado · dom cerrado',
+    );
+    expect(resumenSemanal(filas, null, 'en')).toBe(
+      'Mon 09:00–20:00 · Tue 09:00–20:00 · Wed 09:00–20:00 · Thu 09:00–20:00 · Fri 09:00–20:00 · Sat closed · Sun closed',
+    );
   });
 });

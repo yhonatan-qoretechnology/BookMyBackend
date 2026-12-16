@@ -132,6 +132,12 @@ export class AnthropicProvider implements LlmProvider {
           ? { cache_control: { type: 'ephemeral' } }
           : {}),
       }));
+      if (opciones?.herramientaObligatoria) {
+        body.tool_choice = {
+          type: 'tool',
+          name: opciones.herramientaObligatoria,
+        };
+      }
     }
 
     try {

@@ -81,8 +81,25 @@ export function distanciaKm(lat1: number, lon1: number, lat2: number, lon2: numb
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export function distanciaLegible(km: number): string {
-  return km < 1 ? `${Math.max(50, Math.round((km * 1000) / 50) * 50)} m` : `${km < 10 ? km.toFixed(1).replace('.', ',') : Math.round(km)} km`;
+/** "350 m", "2,4 km" ("2.4 km" en inglés), "15 km". */
+export function distanciaLegible(km: number, idioma: Idioma = 'es'): string {
+  if (km < 1) return `${Math.max(50, Math.round((km * 1000) / 50) * 50)} m`;
+  if (km >= 10) return `${Math.round(km)} km`;
+  const texto = km.toFixed(1);
+  return `${idioma === 'en' ? texto : texto.replace('.', ',')} km`;
+}
+
+const ESTADOS_CITA: Record<string, { es: string; en: string }> = {
+  PENDING: { es: 'Pendiente', en: 'Pending' },
+  CONFIRMED: { es: 'Confirmada', en: 'Confirmed' },
+  COMPLETED: { es: 'Completada', en: 'Completed' },
+  CANCELLED: { es: 'Cancelada', en: 'Cancelled' },
+  NO_SHOW: { es: 'No asistió', en: 'No-show' },
+};
+
+/** «Confirmada» / «Confirmed» en vez del enum CONFIRMED. */
+export function estadoDeCita(estado: string, idioma: Idioma = 'es'): string {
+  return ESTADOS_CITA[estado]?.[idioma] ?? estado;
 }
 
 /** Recorta un texto largo sin partir palabras. */

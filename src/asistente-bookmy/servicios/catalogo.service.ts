@@ -8,7 +8,7 @@ import {
   Idioma,
   recortar,
 } from '../logica/formato';
-import { resumenSemanal } from '../logica/horario';
+import { normalizarClave, resumenSemanal } from '../logica/horario';
 
 type Traduccion = { language: string; name: string; description?: string | null };
 
@@ -46,12 +46,124 @@ export const RELACION_RESERVABLE: Prisma.ServiceSedeProfesionalWhereInput = {
   sede: { is: { empresa: { is: { bloqueada: false } } } },
 };
 
+/**
+ * Sedes que ofrecen lo buscado que se leen como mucho en una búsqueda,
+ * siempre en el mismo orden (por id): de ellas salen las más cercanas o
+ * las mejor valoradas, no las primeras que devuelva la base de datos.
+ */
+export const MAX_SEDES_CANDIDATAS = 2000;
+/** Sedes con las que se arman las opciones de una búsqueda. */
+export const MAX_SEDES_OPCIONES = 12;
+/** Servicios que se leen de esas sedes. */
+const MAX_SERVICIOS = 200;
+
+interface LugarDeSede {
+  nombre: string;
+  direccion: string | null;
+  provincia: string | null;
+  municipio: string | null;
+  localidad: string | null;
+}
+
+/**
+ * ¿Está la sede en esa ciudad? Sin tildes ni mayúsculas en los dos lados
+ * («malaga» encuentra «Málaga»), en municipio, localidad, provincia,
+ * dirección o nombre.
+ */
+export function sedeEnCiudad(sede: LugarDeSede, ciudad: string): boolean {
+  const buscada = normalizarClave(ciudad).replace(/\s+/g, ' ');
+  if (!buscada) return true;
+  return [
+    sede.municipio,
+    sede.localidad,
+    sede.provincia,
+    sede.direccion,
+    sede.nombre,
+  ].some(
+    (valor) =>
+      !!valor && normalizarClave(valor).replace(/\s+/g, ' ').includes(buscada),
+  );
+}
+
+/** Palabras que no distinguen un negocio de otro. */
+const PALABRAS_VACIAS = new Set([
+  'de',
+  'del',
+  'la',
+  'las',
+  'el',
+  'los',
+  'y',
+  'en',
+  'the',
+  'of',
+  'and',
+  'sede',
+  'negocio',
+  'local',
+]);
+
+/**
+ * ¿El nombre que dijo el usuario es el de esta sede (o su empresa)? Cada
+ * palabra que distingue («centro» en «Demo Centro») tiene que estar, sin
+ * tildes ni mayúsculas («juan» vale por «Juanito»).
+ */
+export function nombreEncaja(pedido: string, real: string): boolean {
+  const palabras = (texto: string) =>
+    normalizarClave(texto)
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((p) => p.length >= 3 && !PALABRAS_VACIAS.has(p));
+  const delReal = palabras(real);
+  return palabras(pedido).every((p) =>
+    delReal.some((r) => r.startsWith(p) || p.startsWith(r)),
+  );
+}
+
+export interface SedeOrdenable {
+  id: number;
+  distanciaKm: number | null;
+  enCiudad: boolean;
+  valoracion?: number | null;
+}
+
+/**
+ * Orden de las sedes de una búsqueda.
+ *  · Con la ubicación del usuario, la ciudad es una preferencia: primero
+ *    las de esa ciudad, por cercanía, y luego las demás, por cercanía.
+ *  · Sin ubicación, la ciudad filtra: solo las de esa ciudad, por
+ *    valoración.
+ * Desempata el id: la misma búsqueda da siempre lo mismo.
+ */
+export function ordenarSedes<T extends SedeOrdenable>(
+  sedes: T[],
+  conUbicacion: boolean,
+): T[] {
+  const lista = conUbicacion ? [...sedes] : sedes.filter((s) => s.enCiudad);
+  return lista.sort((a, b) => {
+    if (a.enCiudad !== b.enCiudad) return a.enCiudad ? -1 : 1;
+    if (conUbicacion) {
+      if (
+        a.distanciaKm != null &&
+        b.distanciaKm != null &&
+        a.distanciaKm !== b.distanciaKm
+      ) {
+        return a.distanciaKm - b.distanciaKm;
+      }
+      if (a.distanciaKm != null && b.distanciaKm == null) return -1;
+      if (a.distanciaKm == null && b.distanciaKm != null) return 1;
+    }
+    return (b.valoracion ?? 0) - (a.valoracion ?? 0) || a.id - b.id;
+  });
+}
+
 export interface OpcionBuscada {
   sedeId: number;
   sede: string;
   empresa: string | null;
   direccion: string | null;
   ciudad: string | null;
+  /** está en la ciudad pedida (true si no se pidió ninguna) */
+  enCiudad: boolean;
   distanciaKm: number | null;
   imagen: string | null;
   valoracion: number | null;
@@ -84,81 +196,127 @@ export class CatalogoAsistenteService {
     return mapa;
   }
 
-  private filtroCiudad(ciudad?: string | null): Prisma.SedeWhereInput | undefined {
-    const c = ciudad?.trim();
-    if (!c) return undefined;
-    const contiene = { contains: c, mode: 'insensitive' as const };
+  /** Servicios que coinciden con alguno de los términos (nombre o descripción). */
+  private filtroTexto(terminos: string[]): Prisma.ServiceWhereInput {
     return {
-      OR: [{ provincia: contiene }, { municipio: contiene }, { localidad: contiene }, { direccion: contiene }, { nombre: contiene }],
+      interno: false,
+      OR: terminos.map((t) => ({
+        translations: {
+          some: {
+            OR: [
+              { name: { contains: t, mode: 'insensitive' as const } },
+              { description: { contains: t, mode: 'insensitive' as const } },
+            ],
+          },
+        },
+      })),
     };
   }
 
-  private async serviciosQueCoinciden(texto: string, idioma: Idioma, ciudad?: string | null) {
-    const filtroSede = this.filtroCiudad(ciudad);
-    const relacion: Prisma.ServiceSedeProfesionalWhereInput = filtroSede
-      ? { ...RELACION_RESERVABLE, sede: { is: { empresa: { is: { bloqueada: false } }, ...filtroSede } } }
-      : RELACION_RESERVABLE;
-
+  /**
+   * Todas las sedes (hasta MAX_SEDES_CANDIDATAS, por id) que ofrecen de
+   * forma reservable algo que coincide. Primero la frase entera; si no hay
+   * nada, palabra a palabra.
+   */
+  private async sedesCandidatas(texto: string) {
     const buscar = (terminos: string[]) =>
-      this.prisma.service.findMany({
+      this.prisma.sede.findMany({
         where: {
-          interno: false,
-          OR: terminos.map((t) => ({
-            translations: {
-              some: {
-                OR: [
-                  { name: { contains: t, mode: 'insensitive' as const } },
-                  { description: { contains: t, mode: 'insensitive' as const } },
-                ],
-              },
+          empresa: { is: { bloqueada: false } },
+          serviceSedeProfesional: {
+            some: {
+              ...RELACION_RESERVABLE,
+              service: { is: this.filtroTexto(terminos) },
             },
-          })),
-          serviceSedeProfesional: { some: relacion },
+          },
         },
-        take: 40,
+        orderBy: { id: 'asc' },
+        take: MAX_SEDES_CANDIDATAS,
         select: {
           id: true,
-          imagenes: true,
-          translations: { select: { language: true, name: true, description: true } },
-          prices: { select: { amount: true, duration: true, currency: true } },
-          category: { select: { translations: { select: { language: true, name: true } } } },
-          serviceSedeProfesional: {
-            where: relacion,
-            select: {
-              sede: {
-                select: {
-                  id: true,
-                  nombre: true,
-                  direccion: true,
-                  provincia: true,
-                  municipio: true,
-                  localidad: true,
-                  latitud: true,
-                  longitud: true,
-                  imagenes: true,
-                  empresa: { select: { nombre: true, logo: true, country: { select: { moneda: true } } } },
+          nombre: true,
+          direccion: true,
+          provincia: true,
+          municipio: true,
+          localidad: true,
+          latitud: true,
+          longitud: true,
+        },
+      });
+
+    let terminos = [texto];
+    let sedes = await buscar(terminos);
+    if (sedes.length === 0) {
+      const palabras = texto
+        .split(/\s+/)
+        .map((p) => p.trim())
+        .filter((p) => p.length >= 4);
+      if (palabras.length > 1) {
+        terminos = palabras;
+        sedes = await buscar(terminos);
+      }
+    }
+    return { sedes, terminos };
+  }
+
+  /** Los servicios que coinciden en esas sedes, con su relación reservable. */
+  private serviciosEnSedes(terminos: string[], sedeIds: number[]) {
+    const relacion: Prisma.ServiceSedeProfesionalWhereInput = {
+      ...RELACION_RESERVABLE,
+      sedeId: { in: sedeIds },
+    };
+    return this.prisma.service.findMany({
+      where: {
+        ...this.filtroTexto(terminos),
+        serviceSedeProfesional: { some: relacion },
+      },
+      orderBy: { id: 'asc' },
+      take: MAX_SERVICIOS,
+      select: {
+        id: true,
+        imagenes: true,
+        translations: {
+          select: { language: true, name: true, description: true },
+        },
+        prices: { select: { amount: true, duration: true, currency: true } },
+        category: {
+          select: { translations: { select: { language: true, name: true } } },
+        },
+        serviceSedeProfesional: {
+          where: relacion,
+          select: {
+            sede: {
+              select: {
+                id: true,
+                nombre: true,
+                direccion: true,
+                provincia: true,
+                municipio: true,
+                localidad: true,
+                latitud: true,
+                longitud: true,
+                imagenes: true,
+                empresa: {
+                  select: {
+                    nombre: true,
+                    logo: true,
+                    country: { select: { moneda: true } },
+                  },
                 },
               },
             },
           },
         },
-      });
-
-    /* Primero la frase entera; si no hay nada, palabra a palabra. */
-    let servicios = await buscar([texto]);
-    if (servicios.length === 0) {
-      const palabras = texto
-        .split(/\s+/)
-        .map((p) => p.trim())
-        .filter((p) => p.length >= 4);
-      if (palabras.length > 1) servicios = await buscar(palabras);
-    }
-    return servicios;
+      },
+    });
   }
 
   /**
-   * Opciones (servicio + sede) para lo que busca el usuario, ordenadas
-   * por cercanía si se sabe dónde está, y si no por valoración.
+   * Opciones (servicio + sede) para lo que busca el usuario. Se eligen
+   * primero las sedes, entre TODAS las que lo ofrecen: con su ubicación,
+   * las más cercanas (y antes las de la ciudad que diga, si dice una); sin
+   * ella, las de esa ciudad, por valoración. Las tildes de la ciudad no
+   * importan.
    */
   async buscarServicios(params: {
     texto: string;
@@ -167,12 +325,34 @@ export class CatalogoAsistenteService {
     lat?: number | null;
     lng?: number | null;
     maximo?: number;
-  }): Promise<{ opciones: OpcionBuscada[]; sedesPorNombre: Array<{ sedeId: number; sede: string; empresa: string | null; direccion: string | null }> }> {
+  }): Promise<{
+    opciones: OpcionBuscada[];
+    sedesPorNombre: Array<{
+      sedeId: number;
+      sede: string;
+      empresa: string | null;
+      direccion: string | null;
+    }>;
+    /** se pidió una ciudad y ninguna sede que lo ofrece está en ella */
+    ciudadSinResultados: boolean;
+  }> {
     const texto = recortar(params.texto, 80);
-    if (!texto) return { opciones: [], sedesPorNombre: [] };
+    if (!texto)
+      return { opciones: [], sedesPorNombre: [], ciudadSinResultados: false };
+    const ciudad = params.ciudad?.trim() || null;
+    const lat = params.lat ?? null;
+    const lng = params.lng ?? null;
+    const conUbicacion = lat != null && lng != null;
+    const distanciaA = (s: {
+      latitud: number | null;
+      longitud: number | null;
+    }) =>
+      lat != null && lng != null && s.latitud != null && s.longitud != null
+        ? distanciaKm(lat, lng, s.latitud, s.longitud)
+        : null;
 
-    const [servicios, sedes] = await Promise.all([
-      this.serviciosQueCoinciden(texto, params.idioma, params.ciudad),
+    const [{ sedes, terminos }, porNombre] = await Promise.all([
+      this.sedesCandidatas(texto),
       this.prisma.sede.findMany({
         where: {
           empresa: { is: { bloqueada: false } },
@@ -180,12 +360,51 @@ export class CatalogoAsistenteService {
             { nombre: { contains: texto, mode: 'insensitive' } },
             { empresa: { is: { nombre: { contains: texto, mode: 'insensitive' } } } },
           ],
-          ...(this.filtroCiudad(params.ciudad) ? { AND: [this.filtroCiudad(params.ciudad)!] } : {}),
         },
-        take: 5,
-        select: { id: true, nombre: true, direccion: true, empresa: { select: { nombre: true } } },
+        orderBy: { id: 'asc' },
+        take: 50,
+        select: {
+          id: true,
+          nombre: true,
+          direccion: true,
+          provincia: true,
+          municipio: true,
+          localidad: true,
+          latitud: true,
+          longitud: true,
+          empresa: { select: { nombre: true } },
+        },
       }),
     ]);
+
+    const candidatas = sedes.map((s) => ({
+      ...s,
+      distanciaKm: distanciaA(s),
+      enCiudad: ciudad ? sedeEnCiudad(s, ciudad) : true,
+      valoracion: null as number | null,
+    }));
+    const ciudadSinResultados =
+      !!ciudad && candidatas.length > 0 && !candidatas.some((c) => c.enCiudad);
+
+    /* Sin ubicación, el orden es por valoración: hace falta la de todas. */
+    if (!conUbicacion) {
+      const valoraciones = await this.valoraciones(
+        candidatas.filter((c) => c.enCiudad).map((c) => c.id),
+      );
+      for (const c of candidatas) c.valoracion = valoraciones.get(c.id) ?? null;
+    }
+    const elegidas = ordenarSedes(candidatas, conUbicacion).slice(
+      0,
+      MAX_SEDES_OPCIONES,
+    );
+    const enCiudadPorSede = new Map(elegidas.map((s) => [s.id, s.enCiudad]));
+
+    const servicios = elegidas.length
+      ? await this.serviciosEnSedes(
+          terminos,
+          elegidas.map((s) => s.id),
+        )
+      : [];
 
     const opciones: OpcionBuscada[] = [];
     const vistos = new Set<string>();
@@ -194,22 +413,20 @@ export class CatalogoAsistenteService {
       const categoria = s.category ? traducir(s.category.translations, params.idioma).nombre : null;
       for (const rel of s.serviceSedeProfesional) {
         const sede = rel.sede;
+        if (!enCiudadPorSede.has(sede.id)) continue;
         const clave = `${sede.id}-${s.id}`;
         if (vistos.has(clave)) continue;
         vistos.add(clave);
         const { base, todas } = tarifaBase(s.prices, sede.empresa?.country?.moneda ?? 'EUR');
         if (!base) continue;
-        const distancia =
-          params.lat != null && params.lng != null && sede.latitud != null && sede.longitud != null
-            ? distanciaKm(params.lat, params.lng, sede.latitud, sede.longitud)
-            : null;
         opciones.push({
           sedeId: sede.id,
           sede: sede.nombre,
           empresa: sede.empresa?.nombre ?? null,
           direccion: sede.direccion ?? null,
           ciudad: sede.localidad || sede.municipio || sede.provincia || null,
-          distanciaKm: distancia,
+          enCiudad: enCiudadPorSede.get(sede.id) ?? true,
+          distanciaKm: distanciaA(sede),
           imagen: s.imagenes?.[0] ?? sede.imagenes?.[0] ?? sede.empresa?.logo ?? null,
           valoracion: null,
           servicioId: s.id,
@@ -225,23 +442,43 @@ export class CatalogoAsistenteService {
     const valoraciones = await this.valoraciones([...new Set(opciones.map((o) => o.sedeId))]);
     for (const o of opciones) o.valoracion = valoraciones.get(o.sedeId) ?? null;
 
+    /* La distancia cuenta en tramos de 100 m (lo que se enseña): a la
+       misma distancia, la mejor valorada y la más barata. */
+    const tramo = (km: number | null) =>
+      km == null ? null : Math.round(km * 10);
     opciones.sort((a, b) => {
-      if (a.distanciaKm != null && b.distanciaKm != null && Math.abs(a.distanciaKm - b.distanciaKm) > 0.3) {
-        return a.distanciaKm - b.distanciaKm;
-      }
-      if (a.distanciaKm != null && b.distanciaKm == null) return -1;
-      if (a.distanciaKm == null && b.distanciaKm != null) return 1;
-      return (b.valoracion ?? 0) - (a.valoracion ?? 0) || a.tarifa.importe - b.tarifa.importe;
+      if (a.enCiudad !== b.enCiudad) return a.enCiudad ? -1 : 1;
+      const da = tramo(a.distanciaKm);
+      const db = tramo(b.distanciaKm);
+      if (da != null && db != null && da !== db) return da - db;
+      if (da != null && db == null) return -1;
+      if (da == null && db != null) return 1;
+      return (
+        (b.valoracion ?? 0) - (a.valoracion ?? 0) ||
+        a.tarifa.importe - b.tarifa.importe ||
+        a.sedeId - b.sedeId ||
+        a.servicioId - b.servicioId
+      );
     });
+
+    const negocios = ordenarSedes(
+      porNombre.map((s) => ({
+        ...s,
+        distanciaKm: distanciaA(s),
+        enCiudad: ciudad ? sedeEnCiudad(s, ciudad) : true,
+      })),
+      conUbicacion,
+    ).slice(0, 5);
 
     return {
       opciones: opciones.slice(0, params.maximo ?? 6),
-      sedesPorNombre: sedes.map((s) => ({
+      sedesPorNombre: negocios.map((s) => ({
         sedeId: s.id,
         sede: s.nombre,
         empresa: s.empresa?.nombre ?? null,
         direccion: s.direccion ?? null,
       })),
+      ciudadSinResultados,
     };
   }
 
@@ -312,7 +549,7 @@ export class CatalogoAsistenteService {
       telefono: sede.telefono ?? null,
       imagen: sede.imagenes?.[0] ?? sede.empresa?.logo ?? null,
       valoracion,
-      horario: resumenSemanal(sede.HorarioSede, sede.horario),
+      horario: resumenSemanal(sede.HorarioSede, sede.horario, idioma),
       profesionales: [...profesionales.entries()].map(([id, nombre]) => ({ id, nombre })),
       servicios: lista.map((s) => ({
         ...s,

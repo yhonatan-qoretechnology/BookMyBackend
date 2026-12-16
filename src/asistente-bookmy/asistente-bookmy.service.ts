@@ -9,17 +9,23 @@ import { AuthenticatedUser } from '../auth/types/authenticated-user.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssistantMessageDto } from '../assistant/dto/assistant-chat.dto';
 import { AnthropicProvider } from '../assistant/providers/anthropic.provider';
-import { LlmProvider, LlmToolCall } from '../assistant/providers/llm-provider.interface';
+import {
+  LlmOpcionesChat,
+  LlmProvider,
+  LlmToolCall,
+} from '../assistant/providers/llm-provider.interface';
 import { OpenAiProvider } from '../assistant/providers/openai.provider';
 import { HERRAMIENTAS_ASISTENTE } from './asistente-bookmy.herramientas';
 import {
   instruccionesAsistente,
-  TEXTO_SIN_MODELO,
-  TEXTO_TOPE_GLOBAL,
-  TEXTO_TOPE_USUARIO,
   textoConfirmarFallido,
+  textoEsPrueba,
   textoSiFaltaAlgo,
+  textoSinModelo,
+  textoTopeGlobal,
+  textoTopeUsuario,
   textoTurnoLargo,
+  textoYaHecha,
 } from './asistente-bookmy.prompt';
 import {
   ContextoConversacion,
@@ -28,11 +34,24 @@ import {
   PropuestaGuardada,
   RespuestaChat,
   Tarjeta,
+  TarjetaCancelada,
+  TarjetaConfirmada,
 } from './asistente-bookmy.tipos';
 import { ChatAsistenteDto } from './dto/chat-asistente.dto';
-import { Idioma, idiomaDe, textoPlano } from './logica/formato';
+import {
+  afirmacionSinRespaldo,
+  diceQueEsPrueba,
+  notaDeRevision,
+  Respaldo,
+  textoSinRespaldo,
+} from './logica/afirmaciones';
+import { Idioma, textoPlano } from './logica/formato';
+import { pideSusCitas } from './logica/intencion';
 import { contextoVacio, leerContexto, notaDeContexto, recortarHistorial } from './logica/memoria';
-import { AsistenteConfigService } from './servicios/config.service';
+import {
+  AsistenteConfigService,
+  idiomaDeCuenta,
+} from './servicios/config.service';
 import { HerramientasService, TurnoHerramientas } from './servicios/herramientas.service';
 import { PerfilClienteService } from './servicios/perfil.service';
 
@@ -98,6 +117,21 @@ export function textoSoloClientes(idioma: Idioma): string {
     : TEXTO_SOLO_CLIENTES;
 }
 
+/** El 403 del cliente con el asistente apagado, en el idioma de su cuenta. */
+export function textoApagado(
+  para: 'plataforma' | 'usuario',
+  idioma: Idioma,
+): string {
+  if (para === 'plataforma') {
+    return idioma === 'en'
+      ? 'The assistant is not available right now.'
+      : 'El asistente no está disponible ahora mismo.';
+  }
+  return idioma === 'en'
+    ? 'You have the assistant turned off. Turn it on in the app settings.'
+    : 'Tienes el asistente apagado. Actívalo en los ajustes de la app.';
+}
+
 /**
  * Quién usa el asistente:
  *  · CLIENT: de verdad (reserva y cancela citas).
@@ -144,7 +178,27 @@ export function textoDeRespaldo(tarjetas: Tarjeta[], idioma: 'es' | 'en'): strin
   if (tipos.has('confirmada')) return idioma === 'en' ? 'Done! Your booking is confirmed.' : '¡Hecho! Tu reserva está confirmada.';
   if (tipos.has('cancelada')) return idioma === 'en' ? 'Done, your appointment is cancelled.' : 'Hecho, tu cita está cancelada.';
   if (tipos.size > 0) return idioma === 'en' ? 'Here you go:' : 'Mira:';
-  return TEXTO_SIN_MODELO;
+  return textoSinModelo(idioma);
+}
+
+/**
+ * Lo que respalda lo que diga el texto de un turno: sus tarjetas, la
+ * propuesta que sigue pendiente y lo ejecutado en este turno o en los
+ * dos anteriores.
+ */
+export function respaldoDelTurno(
+  tarjetas: Tarjeta[],
+  ctx: ContextoConversacion,
+  turno: number,
+  ahora = Date.now(),
+): Respaldo {
+  const p = ctx.propuesta;
+  const hecha = ctx.ultimaEjecutada;
+  return {
+    tarjetas: new Set(tarjetas.map((t) => t.tipo)),
+    pendiente: p && new Date(p.expiraEn).getTime() > ahora ? p.tipo : null,
+    recienEjecutada: hecha && hecha.turno >= turno - 2 ? hecha.tipo : null,
+  };
 }
 
 /**
@@ -222,19 +276,11 @@ export class AsistenteBookmyService {
   }
 
   /**
-   * Idioma de la cuenta (user_data.idioma), para los textos de error que
-   * salen antes de tener el perfil. Si no se puede leer, español.
+   * Idioma de la cuenta (user_data.idioma), para los textos que salen
+   * antes de tener el perfil. Si no se puede leer, español.
    */
-  private async idiomaDeCuenta(userId: number): Promise<Idioma> {
-    try {
-      const usuario = await this.prisma.users.findUnique({
-        where: { id: userId },
-        select: { UserData: { select: { idioma: true } } },
-      });
-      return idiomaDe(usuario?.UserData?.idioma);
-    } catch {
-      return 'es';
-    }
+  private idiomaDeCuenta(userId: number): Promise<Idioma> {
+    return idiomaDeCuenta(this.prisma, userId);
   }
 
   /**
@@ -270,15 +316,21 @@ export class AsistenteBookmyService {
     return this.config.proveedor().nombre === 'anthropic' ? this.anthropic : this.openai;
   }
 
-  estado(sesion: AuthenticatedUser): Promise<EstadoAsistente> {
-    if (!accesoAsistente(sesion.role)) return this.config.estadoSoloClientes();
-    return this.config.estadoPara(sesion.userId);
+  /** Saludo y botones en el idioma de su cuenta (si siguen siendo los de fábrica). */
+  async estado(sesion: AuthenticatedUser): Promise<EstadoAsistente> {
+    const idioma = await this.idiomaDeCuenta(sesion.userId);
+    if (!accesoAsistente(sesion.role))
+      return this.config.estadoSoloClientes(idioma);
+    return this.config.estadoPara(sesion.userId, idioma);
   }
 
   async guardarPreferencia(sesion: AuthenticatedUser, activo: boolean): Promise<EstadoAsistente> {
     await this.modoPrueba(sesion); // 403 si su rol no puede usar el asistente
     await this.config.guardarPreferencia(sesion.userId, activo);
-    return this.config.estadoPara(sesion.userId);
+    return this.config.estadoPara(
+      sesion.userId,
+      await this.idiomaDeCuenta(sesion.userId),
+    );
   }
 
   private visible(m: { id: number; rol: string; texto: string | null; tarjetas: Prisma.JsonValue; createdAt: Date }): MensajeVisible {
@@ -352,9 +404,15 @@ export class AsistenteBookmyService {
     /* El superadmin prueba aunque esté apagado (para la plataforma o
        para él): así el panel puede probarlo antes de encenderlo. */
     if (!modoPrueba) {
-      if (!config.activo) throw new ForbiddenException('El asistente no está disponible ahora mismo.');
+      if (!config.activo) {
+        throw new ForbiddenException(
+          textoApagado('plataforma', await this.idiomaDeCuenta(sesion.userId)),
+        );
+      }
       if (!(await this.config.preferencia(sesion.userId))) {
-        throw new ForbiddenException('Tienes el asistente apagado. Actívalo en los ajustes de la app.');
+        throw new ForbiddenException(
+          textoApagado('usuario', await this.idiomaDeCuenta(sesion.userId)),
+        );
       }
     }
 
@@ -510,27 +568,75 @@ export class AsistenteBookmyService {
         : this.prisma.asistenteMensaje.count({ where: { rol: 'user', createdAt: { gte: hoy }, conversacion: { is: { canal: 'APP' } } } }),
     ]);
     const restantesHoy = Math.max(0, config.topeUsuarioDia - delUsuarioHoy);
+    /* Antes de tener el perfil, el idioma del perfil guardado o el de la cuenta. */
+    const idiomaInicial = async () =>
+      ctx.perfil?.idioma ?? (await this.idiomaDeCuenta(sesion.userId));
+
+    /* Otra vez el Confirmar de algo que ya se hizo (un doble toque o el
+       botón de una tarjeta vieja): se contesta sin el modelo y sin volver
+       a reservar ni cancelar, con la tarjeta de lo que se hizo. */
+    const ref = dto.accion?.tipo === 'confirmar' ? dto.accion.ref : undefined;
+    const repetida =
+      ref && ctx.propuesta?.ref !== ref && ctx.ultimaEjecutada?.ref === ref
+        ? ctx.ultimaEjecutada
+        : null;
+    if (repetida) {
+      return this.responder({
+        convId: conv.id,
+        turno,
+        ctx,
+        texto: textoYaHecha(repetida.tipo, await idiomaInicial()),
+        tarjetas: [repetida.tarjeta],
+        restantesHoy,
+        modoPrueba,
+        error: false,
+        herramientas: [
+          {
+            herramienta: 'confirmar (botón)',
+            resumen: `${repetida.ref}: ya estaba hecha, no se repite`,
+          },
+        ],
+      });
+    }
+
     const sobreTopeUsuario = delUsuarioHoy > config.topeUsuarioDia;
     if (sobreTopeUsuario || globalHoy > config.topeDiario) {
-      const aviso = sobreTopeUsuario ? TEXTO_TOPE_USUARIO : TEXTO_TOPE_GLOBAL;
+      const idioma = await idiomaInicial();
+      const aviso = sobreTopeUsuario
+        ? textoTopeUsuario(idioma)
+        : textoTopeGlobal(idioma);
       return this.responder({ convId: conv.id, turno, ctx, texto: aviso, tarjetas: [], restantesHoy, modoPrueba, error: false });
     }
 
     /* Perfil del cliente (nombre, visitas, habitual…), refrescado cada
-       media hora. La ubicación que mande la app se aplica siempre. */
+       media hora. La ubicación que mande la app se aplica siempre, y las
+       citas que tiene por delante se cuentan en cada turno (cambian a
+       menudo, también en este mismo chat). */
     const caducado = !ctx.perfil || Date.now() - new Date(ctx.perfil.calculadoEn).getTime() > PERFIL_VIGENTE_MS;
     if (caducado) {
       ctx.perfil = await this.perfil.calcularPerfil(sesion.userId, dto.ubicacion ?? null);
-    } else if (dto.ubicacion && ctx.perfil) {
-      ctx.perfil.lat = dto.ubicacion.lat;
-      ctx.perfil.lng = dto.ubicacion.lng;
+    } else if (ctx.perfil) {
+      if (dto.ubicacion) {
+        ctx.perfil.lat = dto.ubicacion.lat;
+        ctx.perfil.lng = dto.ubicacion.lng;
+      }
+      ctx.perfil.proximas = await this.perfil.contarProximas(sesion.userId);
     }
     const perfil = ctx.perfil!;
 
     const proveedor = this.config.proveedor();
     if (!proveedor.claveConfigurada) {
       this.logger.warn('Asistente Bookmy sin proveedor de IA configurado (falta ANTHROPIC_API_KEY u OPENAI_API_KEY).');
-      return this.responder({ convId: conv.id, turno, ctx, texto: TEXTO_SIN_MODELO, tarjetas: [], restantesHoy, modoPrueba, error: true });
+      return this.responder({
+        convId: conv.id,
+        turno,
+        ctx,
+        texto: textoSinModelo(perfil.idioma),
+        tarjetas: [],
+        restantesHoy,
+        modoPrueba,
+        error: true,
+      });
     }
 
     /* Historial: el texto de los turnos anteriores (sin el mensaje de ahora). */
@@ -573,6 +679,8 @@ export class AsistenteBookmyService {
       idioma: perfil.idioma,
       zona: perfil.zona,
       confirmadaConBoton: null,
+      huecoElegido:
+        dto.accion?.tipo === 'elegir_hueco' ? (dto.accion.ref ?? null) : null,
       guardarContexto: () => this.guardarContexto(conv.id, turno, ctx),
     };
 
@@ -608,7 +716,21 @@ export class AsistenteBookmyService {
     let fallo = false;
     let cortadoPorTiempo = false;
     const tokens = { entrada: 0, salida: 0 };
-    const opciones = { modelo: this.config.modeloElegido(config), maxTokens: 700, cachearPrompt: true };
+    const opciones: LlmOpcionesChat = {
+      modelo: this.config.modeloElegido(config),
+      maxTokens: 700,
+      cachearPrompt: true,
+    };
+    /* Pregunta por sus citas («¿cuándo es mi próxima cita?»): la primera
+       llamada usa mis_citas sí o sí, para no contestar de memoria. No si
+       tocó una tarjeta o hay una propuesta esperando su respuesta. */
+    const propuestaViva =
+      !!ctx.propuesta &&
+      new Date(ctx.propuesta.expiraEn).getTime() > Date.now();
+    let obligada: string | null =
+      !dto.accion && !propuestaViva && pideSusCitas(texto) ? 'mis_citas' : null;
+    /* Ya se pidió al modelo que corrigiera un texto sin respaldo. */
+    let revisado = false;
 
     try {
       for (let vuelta = 1; vuelta <= MAX_VUELTAS; vuelta++) {
@@ -622,7 +744,15 @@ export class AsistenteBookmyService {
         }
         /* Las herramientas van siempre: Anthropic rechaza una conversación
            con tool_use si la petición no las declara. */
-        const r = await this.proveedor().chat(mensajes, HERRAMIENTAS_ASISTENTE, true, opciones);
+        const r = await this.proveedor().chat(
+          mensajes,
+          HERRAMIENTAS_ASISTENTE,
+          true,
+          obligada
+            ? { ...opciones, herramientaObligatoria: obligada }
+            : opciones,
+        );
+        obligada = null;
         modelo = r.model;
         tokens.entrada += r.usage?.entrada ?? 0;
         tokens.salida += r.usage?.salida ?? 0;
@@ -630,6 +760,33 @@ export class AsistenteBookmyService {
 
         const llamadas: LlmToolCall[] = r.toolCalls ?? [];
         if (llamadas.length === 0) {
+          /* ¿Dice que algo está preparado, hecho o por confirmar sin que
+             ninguna tarjeta lo respalde? Una sola llamada más para que lo
+             arregle, si queda tiempo. Si no, se sustituye más abajo. */
+          const propio = textoPlano(r.content ?? '');
+          const sinRespaldo = propio
+            ? afirmacionSinRespaldo(
+                propio,
+                respaldoDelTurno(tarjetas, ctx, turno),
+              )
+            : null;
+          if (
+            sinRespaldo &&
+            !revisado &&
+            vuelta < MAX_VUELTAS &&
+            Date.now() - t.inicio <= PRESUPUESTO_TURNO_MS
+          ) {
+            revisado = true;
+            usadas.push({
+              herramienta: 'revisión',
+              resumen: `decía «${sinRespaldo.tipo}» sin tarjeta: se le pide corregirlo`,
+            });
+            mensajes.push({
+              role: 'system',
+              content: notaDeRevision(sinRespaldo, propio),
+            });
+            continue;
+          }
           textoFinal = r.content;
           break;
         }
@@ -674,6 +831,33 @@ export class AsistenteBookmyService {
     if (!textoLimpio) {
       textoLimpio = textoDeRespaldo(tarjetas, perfil.idioma);
       if (tarjetas.length === 0) fallo = true;
+    }
+
+    /* Nunca se dice que algo está preparado o hecho si ninguna tarjeta lo
+       respalda: si aun así lo dice, va un texto fijo que pide elegir de
+       nuevo. */
+    if (!cortadoPorTiempo) {
+      const respaldo = respaldoDelTurno(tarjetas, ctx, turno);
+      const sinRespaldo = afirmacionSinRespaldo(textoLimpio, respaldo);
+      if (sinRespaldo) {
+        this.logger.warn(
+          `Asistente Bookmy: texto sin respaldo («${sinRespaldo.tipo}») sustituido (conversación ${conv.id}).`,
+        );
+        usadas.push({
+          herramienta: 'revisión',
+          resumen: `texto sustituido: decía «${sinRespaldo.tipo}» sin tarjeta`,
+        });
+        textoLimpio = textoSinRespaldo(sinRespaldo, respaldo, perfil.idioma);
+      }
+    }
+
+    /* En modo prueba, que quede dicho que la reserva o la cancelación es simulada. */
+    const simulada = tarjetas.find(
+      (x): x is TarjetaConfirmada | TarjetaCancelada =>
+        (x.tipo === 'confirmada' || x.tipo === 'cancelada') && x.prueba,
+    );
+    if (simulada && !diceQueEsPrueba(textoLimpio)) {
+      textoLimpio = `${textoLimpio} ${textoEsPrueba(simulada.tipo === 'cancelada' ? 'CANCELACION' : 'RESERVA', perfil.idioma)}`;
     }
 
     /* «Cliente habitual · 14 visitas», una vez por conversación. */
@@ -755,7 +939,7 @@ export class AsistenteBookmyService {
       conversacionId: p.convId,
       mensaje: this.visible(mensaje),
       modoPrueba: p.modoPrueba,
-      restantesHoy: p.modoPrueba ? null : Math.max(0, p.restantesHoy),
+      restantesHoy: Math.max(0, p.restantesHoy),
     };
   }
 

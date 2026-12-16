@@ -68,7 +68,12 @@ export class OpenAiProvider implements LlmProvider {
           parameters: tool.parameters,
         },
       }));
-      body.tool_choice = 'auto';
+      body.tool_choice = opciones?.herramientaObligatoria
+        ? {
+            type: 'function',
+            function: { name: opciones.herramientaObligatoria },
+          }
+        : 'auto';
     }
 
     try {

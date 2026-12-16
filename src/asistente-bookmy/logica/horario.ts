@@ -100,17 +100,30 @@ export function cierresDelDia(dia: string, filas: FilaCierre[], json: unknown, t
   return cierres;
 }
 
-/** "lun 09:00–20:00 · mar 09:00–20:00 · dom cerrado" para el modelo. */
-export function resumenSemanal(filas: FilaHorario[], json: unknown): string {
-  const corto = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const CORTO = {
+  es: ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'],
+  en: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+};
+
+/**
+ * "lun 09:00–20:00 · mar 09:00–20:00 · dom cerrado" (en inglés,
+ * "Mon 09:00–20:00 · … · Sun closed"). Va en la tarjeta de la sede.
+ */
+export function resumenSemanal(
+  filas: FilaHorario[],
+  json: unknown,
+  idioma: 'es' | 'en' = 'es',
+): string {
+  const corto = CORTO[idioma];
   const orden = [1, 2, 3, 4, 5, 6, 0];
   return orden
     .map((d) => {
       const tramos = tramosDelDia(d, filas, json);
-      if (tramos.length === 0) return `${corto[d]} cerrado`;
+      if (tramos.length === 0)
+        return `${corto[d]} ${idioma === 'en' ? 'closed' : 'cerrado'}`;
       const texto = tramos
         .map((t) => `${String(Math.floor(t.inicio / 60)).padStart(2, '0')}:${String(t.inicio % 60).padStart(2, '0')}–${String(Math.floor(t.fin / 60)).padStart(2, '0')}:${String(t.fin % 60).padStart(2, '0')}`)
-        .join(' y ');
+        .join(idioma === 'en' ? ' and ' : ' y ');
       return `${corto[d]} ${texto}`;
     })
     .join(' · ');

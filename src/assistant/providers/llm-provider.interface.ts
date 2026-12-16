@@ -33,6 +33,11 @@ export interface LlmOpcionesChat {
    * catálogo de herramientas, que se repiten idénticos en cada turno.
    */
   cachearPrompt?: boolean;
+  /**
+   * Obliga a llamar a esta herramienta (tool_choice). Solo si las
+   * herramientas van en la petición; sin ella, el modelo elige.
+   */
+  herramientaObligatoria?: string;
 }
 
 export const LLM_PROVIDER = 'LLM_PROVIDER';

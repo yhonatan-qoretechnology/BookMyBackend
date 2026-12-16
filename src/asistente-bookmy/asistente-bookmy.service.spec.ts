@@ -18,6 +18,7 @@ import {
   PRESUPUESTO_TURNO_MS,
   TEXTO_SOLO_CLIENTES,
   TEXTO_TURNO_OCUPADO,
+  textoApagado,
   textoDeCorte,
   textoSoloClientes,
   textoTurnoOcupado,
@@ -26,6 +27,9 @@ import {
   TEXTO_SIN_MODELO,
   TEXTO_TOPE_USUARIO,
   textoConfirmarFallido,
+  textoEsPrueba,
+  textoSinModelo,
+  textoTopeUsuario,
   textoTurnoLargo,
 } from './asistente-bookmy.prompt';
 import { contextoVacio, leerContexto } from './logica/memoria';
@@ -38,7 +42,10 @@ import {
 } from './asistente-bookmy.tipos';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.interface';
 import { ChatAsistenteDto } from './dto/chat-asistente.dto';
-import { LlmChatResult } from '../assistant/providers/llm-provider.interface';
+import {
+  LlmChatResult,
+  LlmOpcionesChat,
+} from '../assistant/providers/llm-provider.interface';
 import { AgendaAsistenteService } from './servicios/agenda.service';
 import {
   HerramientasService,
@@ -235,7 +242,10 @@ function montar(
     proveedor: jest.fn().mockReturnValue({ nombre: 'anthropic', modelo: 'claude', claveConfigurada: true }),
     modeloElegido: jest.fn().mockReturnValue(undefined),
   };
-  const perfilService = { calcularPerfil: jest.fn().mockResolvedValue({ ...perfil }) };
+  const perfilService = {
+    calcularPerfil: jest.fn().mockResolvedValue({ ...perfil }),
+    contarProximas: jest.fn().mockResolvedValue(0),
+  };
   const herramientas = { ejecutar: jest.fn() };
   const anthropic = { chat: jest.fn() };
   const openai = { chat: jest.fn() };
@@ -353,7 +363,8 @@ describe('AsistenteBookmyService.chat', () => {
     prueba.anthropic.chat.mockResolvedValue({ content: 'Hola, ¿qué te apetece?', finishReason: 'stop', model: 'claude' });
     const r = await prueba.servicio.chat(SUPERADMIN as any, { texto: 'Hola' } as any);
     expect(r.modoPrueba).toBe(true);
-    expect(r.restantesHoy).toBeNull();
+    /* También el superadmin ve cuántos mensajes le quedan hoy (80 − 1). */
+    expect(r.restantesHoy).toBe(79);
   });
 
   it('pasado el tope diario del usuario no llama al modelo', async () => {
@@ -382,7 +393,10 @@ describe('AsistenteBookmyService · quién puede usarlo', () => {
     expect(sinActivar.anthropic.chat).not.toHaveBeenCalled();
 
     await apagado.servicio.estado(CLIENTE);
-    expect(apagado.config.estadoPara).toHaveBeenCalledWith(CLIENTE.userId);
+    expect(apagado.config.estadoPara).toHaveBeenCalledWith(
+      CLIENTE.userId,
+      'es',
+    );
   });
 
   it('el superadmin prueba aunque esté apagado para todos y para él', async () => {
@@ -407,7 +421,7 @@ describe('AsistenteBookmyService · quién puede usarlo', () => {
     expect(anthropic.chat).not.toHaveBeenCalled();
     expect(r.mensaje.texto).toBe(TEXTO_TOPE_USUARIO);
     expect(r.modoPrueba).toBe(true);
-    expect(r.restantesHoy).toBeNull();
+    expect(r.restantesHoy).toBe(0);
     /* Solo se cuentan sus mensajes: el tope global es del canal APP. */
     expect(prisma.asistenteMensaje.count).toHaveBeenCalledTimes(1);
   });
@@ -700,30 +714,84 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     expect(fila.turnos).toBe(5);
   });
 
-  it('confirmar otra vez después de reservar no reserva de nuevo', async () => {
-    const { servicio, reservas, anthropic } = conPropuesta();
-    await servicio.chat(CLIENTE, confirmar);
+  it('confirmar otra vez después de reservar no reserva de nuevo: lo dice sin el modelo', async () => {
+    const { servicio, reservas, anthropic, creados } = conPropuesta();
+    const primera = await servicio.chat(CLIENTE, confirmar);
+    expect(primera.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
+    const llamadas = anthropic.chat.mock.calls.length;
 
-    /* El segundo toque ya no encuentra la propuesta: el modelo lo intenta
-       con la herramienta y la herramienta lo rechaza. */
-    anthropic.chat
-      .mockResolvedValueOnce({
-        content: null,
-        toolCalls: [
-          {
-            id: 't1',
-            type: 'function',
-            function: { name: 'confirmar', arguments: '{"propuesta":"p4"}' },
-          },
-        ],
-        finishReason: 'tool_calls',
-        model: 'claude',
-      })
-      .mockResolvedValueOnce(final('Esa reserva ya está hecha.'));
+    /* El segundo toque (doble toque o tarjeta vieja): la misma tarjeta y
+       una frase fija; ni modelo ni otra reserva. */
     const r = await servicio.chat(CLIENTE, confirmar);
 
     expect(reservas.reservar).toHaveBeenCalledTimes(1);
-    expect(r.mensaje.tarjetas.map((t) => t.tipo)).not.toContain('confirmada');
+    expect(anthropic.chat).toHaveBeenCalledTimes(llamadas);
+    expect(r.mensaje.texto).toBe('Esa reserva ya está hecha.');
+    expect(r.mensaje.tarjetas).toEqual(primera.mensaje.tarjetas);
+    const guardado = (
+      creados as Array<MensajeGuardado & { herramientas?: unknown }>
+    ).at(-1);
+    expect(guardado?.herramientas).toEqual([
+      {
+        herramienta: 'confirmar (botón)',
+        resumen: 'p4: ya estaba hecha, no se repite',
+      },
+    ]);
+  });
+
+  it('en inglés, también sin el modelo', async () => {
+    const { servicio, reservas, anthropic, fila } = conPropuesta();
+    await servicio.chat(CLIENTE, confirmar);
+    const ctx = leerContexto(fila.contexto);
+    fila.contexto = copia({ ...ctx, perfil: { ...ctx.perfil!, idioma: 'en' } });
+    const llamadas = anthropic.chat.mock.calls.length;
+
+    const r = await servicio.chat(CLIENTE, confirmar);
+
+    expect(r.mensaje.texto).toBe('That booking is already done.');
+    expect(anthropic.chat).toHaveBeenCalledTimes(llamadas);
+    expect(reservas.reservar).toHaveBeenCalledTimes(1);
+  });
+
+  it('con la tarjeta delante, decir que está hecha no se toca', async () => {
+    const { servicio, anthropic } = conPropuesta();
+    anthropic.chat.mockResolvedValueOnce(
+      final('Tu reserva está confirmada: el viernes a las 16:30 con Andrea.'),
+    );
+
+    const r = await servicio.chat(CLIENTE, confirmar);
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(1);
+    expect(r.mensaje.texto).toBe(
+      'Tu reserva está confirmada: el viernes a las 16:30 con Andrea.',
+    );
+  });
+
+  it('en modo prueba, la respuesta dice que la reserva es simulada', async () => {
+    const { servicio, reservas } = conPropuesta();
+
+    const r = await servicio.chat(SUPERADMIN, confirmar);
+
+    expect(reservas.reservar).toHaveBeenCalledWith(
+      expect.objectContaining({ modoPrueba: true }),
+    );
+    expect(r.modoPrueba).toBe(true);
+    expect(r.mensaje.texto).toBe(
+      `¡Hecho! Te esperamos. ${textoEsPrueba('RESERVA', 'es')}`,
+    );
+  });
+
+  it('en modo prueba, si el modelo ya lo dice, no se repite', async () => {
+    const { servicio, anthropic } = conPropuesta();
+    anthropic.chat.mockResolvedValueOnce(
+      final('Listo (es una prueba, no se ha creado de verdad).'),
+    );
+
+    const r = await servicio.chat(SUPERADMIN, confirmar);
+
+    expect(r.mensaje.texto).toBe(
+      'Listo (es una prueba, no se ha creado de verdad).',
+    );
   });
 
   it('si la base de datos cae justo después de reservar, la propuesta ya está gastada', async () => {
@@ -1144,5 +1212,299 @@ describe('ordenarTarjetas', () => {
     ]);
     expect(t.map((x: any) => x.tipo)).toEqual(['cliente', 'huecos', 'confirmada', 'accion', 'accion']);
     expect((t[1] as any).titulo).toBe('nuevo');
+  });
+});
+
+/** Lo que recibió el modelo en su llamada n: los mensajes y las opciones. */
+function llamadaAlModelo(chat: jest.Mock, n: number) {
+  const [mensajes, , , opciones] = (chat.mock.calls as unknown[][])[n];
+  return {
+    mensajes: mensajes as Array<{ role: string; content: string }>,
+    opciones: opciones as LlmOpcionesChat,
+  };
+}
+
+describe('AsistenteBookmyService · preguntas por sus citas', () => {
+  const misCitas: LlmChatResult = {
+    content: null,
+    toolCalls: [
+      {
+        id: 't1',
+        type: 'function',
+        function: { name: 'mis_citas', arguments: '{}' },
+      },
+    ],
+    finishReason: 'tool_calls',
+    model: 'claude',
+  };
+
+  it('«¿Cuándo es mi próxima cita?» obliga a usar mis_citas en la primera llamada', async () => {
+    const { servicio, herramientas, anthropic } = montar();
+    anthropic.chat.mockResolvedValueOnce(misCitas).mockResolvedValueOnce({
+      content: 'Tu próxima cita es el viernes a las 16:30 en Estudio Aura.',
+      finishReason: 'stop',
+      model: 'claude',
+    });
+    herramientas.ejecutar.mockResolvedValue({
+      datos: { citas: [] },
+      tarjetas: [{ tipo: 'citas', citas: [] }],
+      resumen: '1 cita',
+    });
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Cuándo es mi próxima cita?',
+    });
+
+    expect(llamadaAlModelo(anthropic.chat, 0).opciones).toEqual(
+      expect.objectContaining({ herramientaObligatoria: 'mis_citas' }),
+    );
+    expect(
+      llamadaAlModelo(anthropic.chat, 1).opciones.herramientaObligatoria,
+    ).toBeUndefined();
+    expect(herramientas.ejecutar).toHaveBeenCalledWith(
+      'mis_citas',
+      {},
+      expect.anything(),
+    );
+    expect(r.mensaje.texto).toBe(
+      'Tu próxima cita es el viernes a las 16:30 en Estudio Aura.',
+    );
+  });
+
+  it('en inglés también', async () => {
+    const { servicio, anthropic } = montar();
+    anthropic.chat.mockResolvedValue({
+      content: 'Let me check.',
+      finishReason: 'stop',
+      model: 'claude',
+    });
+
+    await servicio.chat(CLIENTE, { texto: 'When is my next appointment?' });
+
+    expect(llamadaAlModelo(anthropic.chat, 0).opciones).toEqual(
+      expect.objectContaining({ herramientaObligatoria: 'mis_citas' }),
+    );
+  });
+
+  it('buscar o reservar algo, tocar una tarjeta o tener una propuesta delante no obligan a nada', async () => {
+    const buscar = montar();
+    buscar.anthropic.chat.mockResolvedValue({
+      content: '¿En qué ciudad?',
+      finishReason: 'stop',
+      model: 'claude',
+    });
+    await buscar.servicio.chat(CLIENTE, {
+      texto: 'Quiero reservar cita en una barbería',
+    });
+    expect(
+      llamadaAlModelo(buscar.anthropic.chat, 0).opciones.herramientaObligatoria,
+    ).toBeUndefined();
+
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.propuesta = {
+      ref: 'c1',
+      tipo: 'CANCELACION',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00Z',
+    };
+    const conPropuesta = montar({ contexto: ctx, turnos: 3 });
+    conPropuesta.anthropic.chat.mockResolvedValue({
+      content: '¿Seguro?',
+      finishReason: 'stop',
+      model: 'claude',
+    });
+    await conPropuesta.servicio.chat(CLIENTE, {
+      texto: '¿Qué citas tengo?',
+      conversacionId: 'conv-1',
+    });
+    expect(
+      llamadaAlModelo(conPropuesta.anthropic.chat, 0).opciones
+        .herramientaObligatoria,
+    ).toBeUndefined();
+  });
+
+  it('cuenta las citas que tiene por delante en cada turno y se lo dice al modelo', async () => {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil, visitas: 0, ultimaVisita: null };
+    ctx.etiquetaClienteMostrada = true;
+    const { servicio, perfilService, anthropic } = montar({
+      contexto: ctx,
+      turnos: 3,
+    });
+    perfilService.contarProximas.mockResolvedValue(2);
+    anthropic.chat.mockResolvedValue({
+      content: 'Hola',
+      finishReason: 'stop',
+      model: 'claude',
+    });
+
+    await servicio.chat(CLIENTE, { texto: 'Hola', conversacionId: 'conv-1' });
+
+    expect(perfilService.calcularPerfil).not.toHaveBeenCalled();
+    expect(perfilService.contarProximas).toHaveBeenCalledWith(CLIENTE.userId);
+    const nota = llamadaAlModelo(anthropic.chat, 0).mensajes[1].content;
+    expect(nota).toContain('- Visitas pasadas: ninguna todavía');
+    expect(nota).toContain('- Próximas citas: tiene 2 reservadas.');
+  });
+});
+
+describe('AsistenteBookmyService · nada se da por hecho sin tarjeta', () => {
+  const texto = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+
+  it('si dice que preparó una cancelación sin hacerlo, se le pide corregirlo una vez', async () => {
+    const { servicio, anthropic, creados } = montar();
+    anthropic.chat
+      .mockResolvedValueOnce(
+        texto(
+          'He preparado la cancelación de tu cita del viernes. ¿Confirmas?',
+        ),
+      )
+      .mockResolvedValueOnce(
+        texto('¿Qué cita quieres cancelar? Te enseño las que tienes.'),
+      );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Hola, lo del viernes no puedo ir',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    const segunda = llamadaAlModelo(anthropic.chat, 1).mensajes;
+    expect(segunda.at(-1)?.role).toBe('system');
+    expect(segunda.at(-1)?.content).toMatch(
+      /^REVISIÓN DEL SISTEMA: .*la cancelación está preparada/,
+    );
+    expect(r.mensaje.texto).toBe(
+      '¿Qué cita quieres cancelar? Te enseño las que tienes.',
+    );
+    const guardado = (
+      creados as Array<{ rol: string; herramientas?: unknown }>
+    ).find((m) => m.rol === 'assistant');
+    expect(guardado?.herramientas).toEqual([
+      expect.objectContaining({ herramienta: 'revisión' }),
+    ]);
+  });
+
+  it('si después de la revisión lo sigue diciendo, sale un texto fijo y no hay más llamadas', async () => {
+    const { servicio, anthropic } = montar();
+    anthropic.chat
+      .mockResolvedValueOnce(texto('Tu cita del viernes está cancelada.'))
+      .mockResolvedValueOnce(texto('Listo, tu cita ya ha quedado cancelada.'))
+      .mockResolvedValue(texto('No debería llamarse.'));
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Hola, lo del viernes no puedo ir',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    expect(r.mensaje.texto).toBe(
+      'Todavía no he cancelado ninguna cita. Dime otra vez cuál quieres cancelar y te la enseño para que lo confirmes.',
+    );
+  });
+
+  it('pedir que confirme una reserva sin resumen delante también se corrige', async () => {
+    const { servicio, anthropic } = montar();
+    anthropic.chat
+      .mockResolvedValueOnce(
+        texto(
+          'Te reservo la manicura el viernes a las 16:30 con Andrea. ¿Lo confirmas?',
+        ),
+      )
+      .mockResolvedValueOnce(
+        texto(
+          'Te reservo la manicura el viernes a las 16:30 con Andrea. ¿Lo confirmas?',
+        ),
+      );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Manicura el viernes por la tarde',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    expect(r.mensaje.texto).toBe(
+      'Todavía no he preparado nada para confirmar. Elige de nuevo el servicio y la hora y te enseño el resumen.',
+    );
+  });
+
+  it('en inglés, el texto fijo en inglés', async () => {
+    const { servicio, perfilService, anthropic } = montar();
+    perfilService.calcularPerfil.mockResolvedValue({ ...perfil, idioma: 'en' });
+    anthropic.chat.mockResolvedValue(
+      texto('Your appointment has been cancelled.'),
+    );
+
+    const r = await servicio.chat(CLIENTE, { texto: 'Hi' });
+
+    expect(r.mensaje.texto).toBe(
+      "I haven't cancelled any appointment yet. Tell me again which one you want to cancel and I'll show it to you to confirm.",
+    );
+  });
+
+  describe('sin tiempo para otra llamada', () => {
+    let reloj = 0;
+    beforeEach(() => {
+      reloj = Date.now();
+      jest.spyOn(Date, 'now').mockImplementation(() => reloj);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('pasados 45 s no se pide la revisión: va directo el texto fijo', async () => {
+      const { servicio, anthropic } = montar();
+      anthropic.chat.mockImplementation(() => {
+        reloj += PRESUPUESTO_TURNO_MS + 1_000;
+        return Promise.resolve(texto('Tu cita del viernes está cancelada.'));
+      });
+
+      const r = await servicio.chat(CLIENTE, { texto: 'Hola' });
+
+      expect(anthropic.chat).toHaveBeenCalledTimes(1);
+      expect(r.mensaje.texto).toMatch(/^Todavía no he cancelado ninguna cita/);
+    });
+  });
+});
+
+describe('AsistenteBookmyService · textos fijos en el idioma de la app', () => {
+  it('el tope del día, en inglés para una cuenta en inglés', async () => {
+    const { servicio, anthropic } = montar({
+      mensajesHoy: 81,
+      idiomaCuenta: 'en',
+    });
+    const r = await servicio.chat(CLIENTE, { texto: 'Hi' });
+    expect(anthropic.chat).not.toHaveBeenCalled();
+    expect(r.mensaje.texto).toBe(textoTopeUsuario('en'));
+  });
+
+  it('sin proveedor de IA, el aviso en el idioma del perfil', async () => {
+    const { servicio, config, perfilService } = montar();
+    config.proveedor.mockReturnValue({
+      nombre: null,
+      modelo: null,
+      claveConfigurada: false,
+    });
+    perfilService.calcularPerfil.mockResolvedValue({ ...perfil, idioma: 'en' });
+    const r = await servicio.chat(CLIENTE, { texto: 'Hi' });
+    expect(r.mensaje.texto).toBe(textoSinModelo('en'));
+  });
+
+  it('el 403 del asistente apagado, en inglés para una cuenta en inglés', async () => {
+    const plataforma = montar({ configActiva: false, idiomaCuenta: 'en' });
+    await expect(
+      plataforma.servicio.chat(CLIENTE, { texto: 'Hi' }),
+    ).rejects.toThrow(textoApagado('plataforma', 'en'));
+    const suyo = montar({ preferencia: false, idiomaCuenta: 'en' });
+    await expect(suyo.servicio.chat(CLIENTE, { texto: 'Hi' })).rejects.toThrow(
+      textoApagado('usuario', 'en'),
+    );
+  });
+
+  it('el estado se pide en el idioma de la cuenta', async () => {
+    const { servicio, config } = montar({ idiomaCuenta: 'en' });
+    await servicio.estado(CLIENTE);
+    expect(config.estadoPara).toHaveBeenCalledWith(CLIENTE.userId, 'en');
   });
 });

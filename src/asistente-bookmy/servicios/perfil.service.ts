@@ -11,6 +11,12 @@ const ZONA_POR_DEFECTO = process.env.APP_TIMEZONE || 'Europe/Madrid';
 /** Estados que no cuentan como visita ni ocupan agenda. */
 export const ESTADOS_ANULADOS: AppointmentStatus[] = [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW];
 
+/** Una cita por delante: pendiente o confirmada, desde ahora. */
+const ESTADOS_PROXIMAS: AppointmentStatus[] = [
+  AppointmentStatus.PENDING,
+  AppointmentStatus.CONFIRMED,
+];
+
 const primerNombre = (nombre: string | null | undefined) => {
   const limpio = (nombre ?? '').trim();
   return limpio ? limpio.split(/\s+/)[0] : null;
@@ -49,9 +55,28 @@ export class PerfilClienteService {
     });
   }
 
+  /**
+   * Cuántas citas tiene por delante (las mismas que enseña mis_citas). Si
+   * no se pueden contar, null: la nota de contexto no dirá ni que sí ni
+   * que no.
+   */
+  async contarProximas(userId: number): Promise<number | null> {
+    try {
+      return await this.prisma.appointment.count({
+        where: {
+          userId,
+          estado: { in: ESTADOS_PROXIMAS },
+          horaInicio: { gte: new Date() },
+        },
+      });
+    } catch {
+      return null;
+    }
+  }
+
   async calcularPerfil(userId: number, ubicacion?: { lat: number; lng: number } | null): Promise<PerfilCliente> {
     const ahora = new Date();
-    const [usuario, pasadas, valoradas] = await Promise.all([
+    const [usuario, pasadas, valoradas, proximas] = await Promise.all([
       this.prisma.users.findUnique({
         where: { id: userId },
         select: {
@@ -65,6 +90,7 @@ export class PerfilClienteService {
         select: { serviceId: true },
         take: 50,
       }),
+      this.contarProximas(userId),
     ]);
 
     const idioma: Idioma = idiomaDe(usuario?.UserData?.idioma);
@@ -119,6 +145,7 @@ export class PerfilClienteService {
       servicioHabitual,
       profesionalHabitual,
       serviciosQueLeEncantaron: [...new Set(valoradas.map((v) => v.serviceId).filter((v): v is number => v != null))],
+      proximas,
       ciudad: usuario?.UserLocation?.city ?? null,
       lat,
       lng,
@@ -152,7 +179,7 @@ export class PerfilClienteService {
           sede: c.sede.nombre,
           profesional_id: c.profesionalId,
           profesional: c.profesional.nombre,
-          cuando: `${fechaRelativa(dia, hoy, idioma)} (${dia}) a las ${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`,
+          cuando: `${fechaRelativa(dia, hoy, idioma)} (${dia}) ${idioma === 'en' ? 'at' : 'a las'} ${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`,
         };
       }),
       proximas_citas: proximas.map((c) => ({ servicio: c.servicio, sede: c.sede, fecha: c.fecha, hora: c.hora, profesional: c.profesional })),
@@ -164,7 +191,11 @@ export class PerfilClienteService {
     const ahora = new Date();
     const hoy = diaEnZona(ahora, zona);
     const citas = await this.prisma.appointment.findMany({
-      where: { userId, estado: { in: [AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED] }, horaInicio: { gte: ahora } },
+      where: {
+        userId,
+        estado: { in: ESTADOS_PROXIMAS },
+        horaInicio: { gte: ahora },
+      },
       orderBy: { horaInicio: 'asc' },
       take: 8,
       select: {
