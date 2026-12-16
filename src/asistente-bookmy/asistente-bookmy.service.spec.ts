@@ -16,6 +16,7 @@ import {
   AsistenteBookmyService,
   ordenarTarjetas,
   PRESUPUESTO_TURNO_MS,
+  respaldoDelTurno,
   TEXTO_SOLO_CLIENTES,
   TEXTO_TURNO_OCUPADO,
   textoApagado,
@@ -794,6 +795,107 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     );
   });
 
+  it('en modo prueba, el aviso va en el idioma en que contesta', async () => {
+    const { servicio, anthropic } = conPropuesta();
+    anthropic.chat.mockResolvedValueOnce(
+      final("Done! We'll see you on Friday at 16:30."),
+    );
+
+    const r = await servicio.chat(SUPERADMIN, {
+      ...confirmar,
+      texto: 'Confirm',
+    });
+
+    expect(r.mensaje.texto).toBe(
+      `Done! We'll see you on Friday at 16:30. ${textoEsPrueba('RESERVA', 'en')}`,
+    );
+  });
+
+  it('si el Confirmar no sale, una reserva de antes no respalda «está confirmada»', async () => {
+    const { servicio, reservas, anthropic, fila } = conPropuesta({
+      turnos: 6,
+    });
+    const ctx = leerContexto(fila.contexto);
+    ctx.ultimaEjecutada = {
+      ref: 'p1',
+      tipo: 'RESERVA',
+      turno: 2,
+      tarjeta: {
+        tipo: 'confirmada',
+        citas: [
+          { id: 400, servicio: 'Corte', profesional: 'Paco', hora: '10:00' },
+        ],
+        sede: 'Barbería Paco',
+        direccion: null,
+        fecha: 'lunes 23 de noviembre',
+        total: '15 €',
+        pago: 'En el local',
+        recordatorio: null,
+        prueba: false,
+        avisos: [],
+      },
+    };
+    fila.contexto = copia(ctx);
+    reservas.reservar.mockResolvedValue({
+      creadas: [],
+      fallidas: [
+        { tramo, motivo: 'El profesional ya tiene una cita en ese horario' },
+      ],
+      recordatorio: null,
+    });
+    anthropic.chat.mockResolvedValue(
+      final('¡Listo! Tu cita está confirmada para el viernes.'),
+    );
+
+    const r = await servicio.chat(CLIENTE, confirmar);
+
+    expect(r.mensaje.texto).not.toMatch(/está confirmada/);
+    expect(r.mensaje.texto).toBe(
+      'Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?',
+    );
+  });
+
+  it('si inventa que ya reservó, la revisión no puede confirmar: nada se reserva sin su «sí»', async () => {
+    const { servicio, reservas, anthropic, creados } = conPropuesta();
+    anthropic.chat
+      .mockResolvedValueOnce(
+        final('¡Listo! Te he reservado la manicura del viernes.'),
+      )
+      .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+      .mockResolvedValueOnce(
+        final(
+          'Aún no está reservada. ¿Confirmo la reserva del viernes a las 16:30?',
+        ),
+      );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Cuánto dura?',
+      conversacionId: 'conv-1',
+    });
+
+    expect(reservas.reservar).not.toHaveBeenCalled();
+    expect(anthropic.chat).toHaveBeenCalledTimes(3);
+    const revision = llamadaAlModelo(anthropic.chat, 1).mensajes.find(
+      (m) =>
+        m.role === 'system' && m.content.startsWith('REVISIÓN DEL SISTEMA'),
+    );
+    expect(revision?.content).toMatch(/No llames a confirmar/);
+    expect(r.mensaje.texto).toBe(
+      'Aún no está reservada. ¿Confirmo la reserva del viernes a las 16:30?',
+    );
+    const guardado = (
+      creados as Array<
+        MensajeGuardado & {
+          herramientas?: Array<{ herramienta: string; resumen: string }>;
+        }
+      >
+    ).at(-1);
+    expect(guardado?.herramientas).toContainEqual({
+      herramienta: 'confirmar',
+      resumen: 'confirmar p4: bloqueado (revisión)',
+    });
+  });
+
   it('si la base de datos cae justo después de reservar, la propuesta ya está gastada', async () => {
     const { servicio, reservas, prisma, fila } = conPropuesta();
     const actualizar =
@@ -1393,8 +1495,8 @@ describe('AsistenteBookmyService · nada se da por hecho sin tarjeta', () => {
   it('si después de la revisión lo sigue diciendo, sale un texto fijo y no hay más llamadas', async () => {
     const { servicio, anthropic } = montar();
     anthropic.chat
-      .mockResolvedValueOnce(texto('Tu cita del viernes está cancelada.'))
-      .mockResolvedValueOnce(texto('Listo, tu cita ya ha quedado cancelada.'))
+      .mockResolvedValueOnce(texto('He cancelado tu cita del viernes.'))
+      .mockResolvedValueOnce(texto('Listo, he cancelado tu cita del viernes.'))
       .mockResolvedValue(texto('No debería llamarse.'));
 
     const r = await servicio.chat(CLIENTE, {
@@ -1403,7 +1505,67 @@ describe('AsistenteBookmyService · nada se da por hecho sin tarjeta', () => {
 
     expect(anthropic.chat).toHaveBeenCalledTimes(2);
     expect(r.mensaje.texto).toBe(
-      'Todavía no he cancelado ninguna cita. Dime otra vez cuál quieres cancelar y te la enseño para que lo confirmes.',
+      'Todavía no he cancelado ninguna cita. Dime cuál quieres cancelar y te la enseño para que lo confirmes.',
+    );
+  });
+
+  it('si dice cómo está una cita sin respaldo, ofrece comprobarlo sin negar nada', async () => {
+    const { servicio, anthropic } = montar();
+    anthropic.chat
+      .mockResolvedValueOnce(texto('Tu cita del viernes está cancelada.'))
+      .mockResolvedValueOnce(texto('Listo, tu cita ya ha quedado cancelada.'));
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Hola, lo del viernes no puedo ir',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    expect(r.mensaje.texto).toBe(
+      'Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?',
+    );
+  });
+
+  it('una reserva hecha hace varios turnos respalda «tu cita está confirmada»', async () => {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.ultimaEjecutada = {
+      ref: 'p4',
+      tipo: 'RESERVA',
+      turno: 5,
+      tarjeta: {
+        tipo: 'confirmada',
+        citas: [
+          {
+            id: 501,
+            servicio: 'Manicura semipermanente',
+            profesional: 'Andrea',
+            hora: '16:30',
+          },
+        ],
+        sede: 'Estudio Aura',
+        direccion: null,
+        fecha: 'viernes 27 de noviembre',
+        total: '25 €',
+        pago: 'En el local',
+        recordatorio: null,
+        prueba: false,
+        avisos: [],
+      },
+    };
+    const { servicio, anthropic } = montar({ contexto: ctx, turnos: 7 });
+    anthropic.chat.mockResolvedValue(
+      texto('¡Perfecto! Tu cita está confirmada para el viernes a las 16:30.'),
+    );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Entonces quedo así?',
+      conversacionId: 'conv-1',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(1);
+    expect(r.mensaje.texto).toBe(
+      '¡Perfecto! Tu cita está confirmada para el viernes a las 16:30.',
     );
   });
 
@@ -1427,21 +1589,46 @@ describe('AsistenteBookmyService · nada se da por hecho sin tarjeta', () => {
 
     expect(anthropic.chat).toHaveBeenCalledTimes(2);
     expect(r.mensaje.texto).toBe(
-      'Todavía no he preparado nada para confirmar. Elige de nuevo el servicio y la hora y te enseño el resumen.',
+      'Aún no he preparado esa reserva. Elige el servicio y la hora y te enseño el resumen para que lo confirmes.',
     );
+  });
+
+  it('una pregunta para aclarar algo no se corrige', async () => {
+    const { servicio, anthropic } = montar();
+    anthropic.chat.mockResolvedValue(
+      texto('¿Me confirmas la ciudad en la que estás?'),
+    );
+
+    const r = await servicio.chat(CLIENTE, { texto: 'Busca una barbería' });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(1);
+    expect(r.mensaje.texto).toBe('¿Me confirmas la ciudad en la que estás?');
   });
 
   it('en inglés, el texto fijo en inglés', async () => {
     const { servicio, perfilService, anthropic } = montar();
     perfilService.calcularPerfil.mockResolvedValue({ ...perfil, idioma: 'en' });
-    anthropic.chat.mockResolvedValue(
-      texto('Your appointment has been cancelled.'),
-    );
+    anthropic.chat.mockResolvedValue(texto("I've cancelled your appointment."));
 
     const r = await servicio.chat(CLIENTE, { texto: 'Hi' });
 
     expect(r.mensaje.texto).toBe(
-      "I haven't cancelled any appointment yet. Tell me again which one you want to cancel and I'll show it to you to confirm.",
+      "I haven't cancelled any appointment yet. Tell me which one you want to cancel and I'll show it to you to confirm.",
+    );
+  });
+
+  it('si escribe en inglés con la app en español, el texto fijo va en inglés', async () => {
+    const { servicio, anthropic } = montar();
+    anthropic.chat.mockResolvedValue(
+      texto('Your appointment has been cancelled.'),
+    );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Can you cancel my appointment on Friday?',
+    });
+
+    expect(r.mensaje.texto).toBe(
+      "So I don't tell you anything wrong, I'd rather check first. Shall I show you your appointments?",
     );
   });
 
@@ -1463,8 +1650,62 @@ describe('AsistenteBookmyService · nada se da por hecho sin tarjeta', () => {
       const r = await servicio.chat(CLIENTE, { texto: 'Hola' });
 
       expect(anthropic.chat).toHaveBeenCalledTimes(1);
-      expect(r.mensaje.texto).toMatch(/^Todavía no he cancelado ninguna cita/);
+      expect(r.mensaje.texto).toMatch(/^Para no decirte nada equivocado/);
     });
+  });
+});
+
+describe('respaldoDelTurno', () => {
+  const conPropuesta = (): ContextoConversacion => {
+    const ctx = contextoVacio();
+    ctx.propuesta = {
+      ref: 'p4',
+      tipo: 'RESERVA',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+    };
+    return ctx;
+  };
+
+  it('la propuesta pendiente respalda «te la he preparado» si no se eligió otra cosa', () => {
+    expect(respaldoDelTurno([], conPropuesta()).pendiente).toBe('RESERVA');
+  });
+
+  it('si tocó otro hueco u otra opción, o se enseñan huecos nuevos, la propuesta vieja no respalda nada', () => {
+    expect(
+      respaldoDelTurno([], conPropuesta(), { eligioAlgoNuevo: true }).pendiente,
+    ).toBeNull();
+    expect(
+      respaldoDelTurno([tarjetaHuecos], conPropuesta()).pendiente,
+    ).toBeNull();
+  });
+
+  it('una propuesta caducada no respalda nada; lo ejecutado vale en cualquier turno', () => {
+    const ctx = conPropuesta();
+    ctx.propuesta!.expiraEn = '2000-01-01T00:00:00.000Z';
+    ctx.ultimaEjecutada = {
+      ref: 'p1',
+      tipo: 'CANCELACION',
+      turno: 1,
+      tarjeta: {
+        tipo: 'cancelada',
+        cita: {
+          servicio: 'Manicura',
+          sede: 'Estudio Aura',
+          fecha: 'jueves 26',
+          hora: '10:00',
+        },
+        prueba: false,
+      },
+    };
+    expect(respaldoDelTurno([], ctx)).toMatchObject({
+      pendiente: null,
+      ejecutada: 'CANCELACION',
+    });
+    /* Un confirmar que no salió en este turno: lo de antes no respalda. */
+    expect(
+      respaldoDelTurno([], ctx, { confirmarSinExito: true }).ejecutada,
+    ).toBeNull();
   });
 });
 

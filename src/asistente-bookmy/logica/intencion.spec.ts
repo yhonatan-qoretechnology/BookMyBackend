@@ -17,6 +17,8 @@ describe('pideSusCitas', () => {
     'What bookings do I have?',
     'Cancel my booking on Friday',
     'I need to reschedule my appointment',
+    '¿Cuál es mi próxima cita?',
+    "What's my next appointment?",
   ])('«%s» → sí', (texto) => {
     expect(pideSusCitas(texto)).toBe(true);
   });
@@ -29,6 +31,12 @@ describe('pideSusCitas', () => {
     'Quiero reservar mi cita de siempre',
     'Book an appointment for tomorrow',
     'I want to book my appointment',
+    /* Pedir la próxima o la de siempre es reservar, no mirar sus citas. */
+    'Quiero reservar mi próxima cita con Andrea',
+    'Book my next appointment with Andrea',
+    'Resérvame la próxima cita para el viernes',
+    'Mi cita de siempre, por favor',
+    'Pídeme la siguiente cita con Andrea',
     'Sí, confírmalo',
     'A las 16:30 con Andrea',
     '',

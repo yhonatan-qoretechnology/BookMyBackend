@@ -7,6 +7,8 @@
    «no tienes citas» de memoria. Patrones en español y en inglés,
    sobre el texto en minúsculas y sin tildes. Ante la duda, no
    obliga a nada (el modelo sigue teniendo la regla en el prompt).
+   «Reserva mi próxima cita» o «mi cita de siempre» piden reservar,
+   no mirar sus citas: ahí no se obliga.
 ============================================================ */
 import { normalizarClave } from './horario';
 
@@ -17,7 +19,6 @@ const APPOINTMENT = '(appointments?|bookings?|reservations?)';
 const SUS_CITAS: RegExp[] = [
   /* español */
   new RegExp(`\\bmis\\s+(citas|reservas)\\b`),
-  new RegExp(`\\b(proxima|proximas|siguiente|siguientes)\\s+${CITA}\\b`),
   new RegExp(`\\btengo\\s+(\\w+\\s+)?${CITA}\\b`),
   new RegExp(`\\b(que|cuales|cuantas)\\s+${CITA}\\s+(tengo|me quedan)\\b`),
   new RegExp(`\\bcuando\\s+(es|son|era|tengo)\\b.{0,20}\\b${CITA}\\b`),
@@ -30,7 +31,6 @@ const SUS_CITAS: RegExp[] = [
   /\bcancel\w*\s+(tambien\s+)?(la|las|esa|esta)\s+(de|del)\b/,
   /* inglés */
   new RegExp(`\\bmy\\s+(appointments|bookings|reservations)\\b`),
-  new RegExp(`\\b(next|upcoming)\\s+${APPOINTMENT}\\b`),
   new RegExp(`\\bdo\\s+i\\s+have\\s+(\\w+\\s+)?${APPOINTMENT}\\b`),
   new RegExp(`\\b${APPOINTMENT}\\s+do\\s+i\\s+have\\b`),
   new RegExp(`\\bwhen\\s+(is|are|was)\\b.{0,20}\\b${APPOINTMENT}\\b`),
@@ -40,14 +40,25 @@ const SUS_CITAS: RegExp[] = [
   new RegExp(`\\b${APPOINTMENT}\\b.{0,40}\\b(cancel\\w*|reschedul\\w*)\\b`),
 ];
 
-/** «mi cita», «my booking»: solo si no está pidiendo reservar. */
-const MI_CITA = /\b(mi|my)\s+(cita|reserva|appointment|booking|reservation)\b/;
+/**
+ * «la próxima cita», «my next appointment», «mi cita»: solo si no está
+ * pidiendo reservar («reserva mi próxima cita con Andrea»).
+ */
+const SU_PROXIMA_CITA: RegExp[] = [
+  new RegExp(`\\b(proxima|proximas|siguiente|siguientes)\\s+${CITA}\\b`),
+  new RegExp(`\\b(next|upcoming)\\s+${APPOINTMENT}\\b`),
+  /\b(mi|my)\s+(cita|reserva|appointment|booking|reservation)\b/,
+];
 const QUIERE_RESERVAR =
-  /\b(reservar\w*|reservame\w*|pedir|pideme|agendar\w*|agendame|sacar|book|make)\b/;
+  /\b(reservar\w*|reservam\w*|reserval[ao]s?|reservo|pedir|pideme|agendar\w*|agendam\w*|sacar|book|make|schedule)\b/;
+/** «Mi cita de siempre», «the usual»: repetir lo de siempre es reservar. */
+const LO_DE_SIEMPRE =
+  /\b(de siempre|como siempre|the usual|my usual|as usual)\b/;
 
 export function pideSusCitas(texto: string): boolean {
   const t = normalizarClave(texto).replace(/\s+/g, ' ');
   if (!t) return false;
   if (SUS_CITAS.some((r) => r.test(t))) return true;
-  return MI_CITA.test(t) && !QUIERE_RESERVAR.test(t);
+  if (QUIERE_RESERVAR.test(t) || LO_DE_SIEMPRE.test(t)) return false;
+  return SU_PROXIMA_CITA.some((r) => r.test(t));
 }

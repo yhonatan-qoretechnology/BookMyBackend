@@ -45,7 +45,7 @@ import {
   Respaldo,
   textoSinRespaldo,
 } from './logica/afirmaciones';
-import { Idioma, textoPlano } from './logica/formato';
+import { Idioma, idiomaDelTexto, textoPlano } from './logica/formato';
 import { pideSusCitas } from './logica/intencion';
 import { contextoVacio, leerContexto, notaDeContexto, recortarHistorial } from './logica/memoria';
 import {
@@ -181,25 +181,51 @@ export function textoDeRespaldo(tarjetas: Tarjeta[], idioma: 'es' | 'en'): strin
   return textoSinModelo(idioma);
 }
 
+/** Tocar uno de estos en una tarjeta es elegir algo nuevo. */
+const ELECCIONES_NUEVAS = new Set([
+  'elegir_hueco',
+  'elegir_opcion',
+  'aceptar_extra',
+]);
+
 /**
  * Lo que respalda lo que diga el texto de un turno: sus tarjetas, la
- * propuesta que sigue pendiente y lo ejecutado en este turno o en los
- * dos anteriores.
+ * propuesta que sigue pendiente y lo último que se ejecutó en este chat
+ * (en cualquier turno).
+ *  · Si en esta respuesta se eligió algo nuevo (tocó un hueco, una opción
+ *    o el extra) o se enseñaron opciones, huecos o un extra, la propuesta
+ *    de antes no respalda «te la he preparado»: la frase habla de lo nuevo.
+ *  · Si en esta respuesta un confirmar no salió, lo ejecutado antes no
+ *    respalda «tu cita está confirmada»: puede hablar de la que falló.
  */
 export function respaldoDelTurno(
   tarjetas: Tarjeta[],
   ctx: ContextoConversacion,
-  turno: number,
+  turno: { eligioAlgoNuevo?: boolean; confirmarSinExito?: boolean } = {},
   ahora = Date.now(),
 ): Respaldo {
+  const tipos = new Set<string>(tarjetas.map((t) => t.tipo));
+  const otraEleccion =
+    !!turno.eligioAlgoNuevo ||
+    tipos.has('opciones') ||
+    tipos.has('huecos') ||
+    tipos.has('extra');
   const p = ctx.propuesta;
-  const hecha = ctx.ultimaEjecutada;
   return {
-    tarjetas: new Set(tarjetas.map((t) => t.tipo)),
-    pendiente: p && new Date(p.expiraEn).getTime() > ahora ? p.tipo : null,
-    recienEjecutada: hecha && hecha.turno >= turno - 2 ? hecha.tipo : null,
+    tarjetas: tipos,
+    pendiente:
+      p && !otraEleccion && new Date(p.expiraEn).getTime() > ahora
+        ? p.tipo
+        : null,
+    ejecutada: turno.confirmarSinExito
+      ? null
+      : (ctx.ultimaEjecutada?.tipo ?? null),
   };
 }
+
+/** ¿Hizo algo un confirmar? (su tarjeta de reserva o de cancelación) */
+const confirmarHizoAlgo = (tarjetas: Tarjeta[]) =>
+  tarjetas.some((x) => x.tipo === 'confirmada' || x.tipo === 'cancelada');
 
 /**
  * Texto de un turno cortado por tiempo. Encima de una reserva o una
@@ -568,9 +594,14 @@ export class AsistenteBookmyService {
         : this.prisma.asistenteMensaje.count({ where: { rol: 'user', createdAt: { gte: hoy }, conversacion: { is: { canal: 'APP' } } } }),
     ]);
     const restantesHoy = Math.max(0, config.topeUsuarioDia - delUsuarioHoy);
-    /* Antes de tener el perfil, el idioma del perfil guardado o el de la cuenta. */
+    /* Los textos fijos del mensaje van en el idioma en que escribe, si se
+       ve claro (como contesta el modelo); si no, en el de su app: el del
+       perfil guardado o, antes de tenerlo, el de la cuenta. */
+    const idiomaEscrito = idiomaDelTexto(texto);
     const idiomaInicial = async () =>
-      ctx.perfil?.idioma ?? (await this.idiomaDeCuenta(sesion.userId));
+      idiomaEscrito ??
+      ctx.perfil?.idioma ??
+      (await this.idiomaDeCuenta(sesion.userId));
 
     /* Otra vez el Confirmar de algo que ya se hizo (un doble toque o el
        botón de una tarjeta vieja): se contesta sin el modelo y sin volver
@@ -623,6 +654,7 @@ export class AsistenteBookmyService {
       ctx.perfil.proximas = await this.perfil.contarProximas(sesion.userId);
     }
     const perfil = ctx.perfil!;
+    const idioma = idiomaEscrito ?? perfil.idioma;
 
     const proveedor = this.config.proveedor();
     if (!proveedor.claveConfigurada) {
@@ -631,7 +663,7 @@ export class AsistenteBookmyService {
         convId: conv.id,
         turno,
         ctx,
-        texto: textoSinModelo(perfil.idioma),
+        texto: textoSinModelo(idioma),
         tarjetas: [],
         restantesHoy,
         modoPrueba,
@@ -696,10 +728,7 @@ export class AsistenteBookmyService {
       turnoHerramientas.confirmadaConBoton = dto.accion.ref;
       const args = { propuesta: dto.accion.ref };
       const r = await this.herramientas.ejecutar('confirmar', args, turnoHerramientas);
-      const hecho = r.tarjetas.some(
-        (x) => x.tipo === 'confirmada' || x.tipo === 'cancelada',
-      );
-      if (!hecho) confirmarFallido = tipoPropuesta;
+      if (!confirmarHizoAlgo(r.tarjetas)) confirmarFallido = tipoPropuesta;
       tarjetas.push(...r.tarjetas);
       usadas.push({ herramienta: 'confirmar (botón)', resumen: r.resumen });
       citasCreadas += r.citasCreadas ?? 0;
@@ -731,6 +760,14 @@ export class AsistenteBookmyService {
       !dto.accion && !propuestaViva && pideSusCitas(texto) ? 'mis_citas' : null;
     /* Ya se pidió al modelo que corrigiera un texto sin respaldo. */
     let revisado = false;
+    /* Para la revisión: tocó un hueco, una opción o el extra (la
+       propuesta de antes no respalda lo que se diga de lo nuevo) y si un
+       confirmar no salió en este turno (lo de antes no respalda «está
+       confirmada»). */
+    const enEsteTurno = {
+      eligioAlgoNuevo: ELECCIONES_NUEVAS.has(dto.accion?.tipo ?? ''),
+      confirmarSinExito: confirmarFallido !== null,
+    };
 
     try {
       for (let vuelta = 1; vuelta <= MAX_VUELTAS; vuelta++) {
@@ -764,11 +801,9 @@ export class AsistenteBookmyService {
              ninguna tarjeta lo respalde? Una sola llamada más para que lo
              arregle, si queda tiempo. Si no, se sustituye más abajo. */
           const propio = textoPlano(r.content ?? '');
+          const respaldo = respaldoDelTurno(tarjetas, ctx, enEsteTurno);
           const sinRespaldo = propio
-            ? afirmacionSinRespaldo(
-                propio,
-                respaldoDelTurno(tarjetas, ctx, turno),
-              )
+            ? afirmacionSinRespaldo(propio, respaldo)
             : null;
           if (
             sinRespaldo &&
@@ -777,13 +812,16 @@ export class AsistenteBookmyService {
             Date.now() - t.inicio <= PRESUPUESTO_TURNO_MS
           ) {
             revisado = true;
+            /* Desde aquí confirmar no se ejecuta (salvo el botón): una
+               corrección nunca reserva ni cancela sin su «sí». */
+            turnoHerramientas.enRevision = true;
             usadas.push({
               herramienta: 'revisión',
               resumen: `decía «${sinRespaldo.tipo}» sin tarjeta: se le pide corregirlo`,
             });
             mensajes.push({
               role: 'system',
-              content: notaDeRevision(sinRespaldo, propio),
+              content: notaDeRevision(sinRespaldo, propio, respaldo),
             });
             continue;
           }
@@ -806,6 +844,12 @@ export class AsistenteBookmyService {
             /* argumentos rotos: la herramienta contestará qué falta */
           }
           const res = await this.herramientas.ejecutar(llamada.function.name, args, turnoHerramientas);
+          if (
+            llamada.function.name === 'confirmar' &&
+            !confirmarHizoAlgo(res.tarjetas)
+          ) {
+            enEsteTurno.confirmarSinExito = true;
+          }
           tarjetas.push(...res.tarjetas);
           usadas.push({ herramienta: llamada.function.name, resumen: res.resumen });
           citasCreadas += res.citasCreadas ?? 0;
@@ -825,11 +869,11 @@ export class AsistenteBookmyService {
     /* Cortado por tiempo: un texto fijo que encaje con lo que pasó y todas
        las tarjetas que ya hay (una reserva hecha nunca se pierde). */
     let textoLimpio = cortadoPorTiempo
-      ? textoDeCorte(tarjetas, perfil.idioma, confirmarFallido)
+      ? textoDeCorte(tarjetas, idioma, confirmarFallido)
       : textoPlano(textoFinal ?? ultimoTexto ?? '');
     if (cortadoPorTiempo && tarjetas.length === 0) fallo = true;
     if (!textoLimpio) {
-      textoLimpio = textoDeRespaldo(tarjetas, perfil.idioma);
+      textoLimpio = textoDeRespaldo(tarjetas, idioma);
       if (tarjetas.length === 0) fallo = true;
     }
 
@@ -837,7 +881,7 @@ export class AsistenteBookmyService {
        respalda: si aun así lo dice, va un texto fijo que pide elegir de
        nuevo. */
     if (!cortadoPorTiempo) {
-      const respaldo = respaldoDelTurno(tarjetas, ctx, turno);
+      const respaldo = respaldoDelTurno(tarjetas, ctx, enEsteTurno);
       const sinRespaldo = afirmacionSinRespaldo(textoLimpio, respaldo);
       if (sinRespaldo) {
         this.logger.warn(
@@ -847,7 +891,12 @@ export class AsistenteBookmyService {
           herramienta: 'revisión',
           resumen: `texto sustituido: decía «${sinRespaldo.tipo}» sin tarjeta`,
         });
-        textoLimpio = textoSinRespaldo(sinRespaldo, respaldo, perfil.idioma);
+        /* En el idioma en que iba el texto (el de la conversación). */
+        textoLimpio = textoSinRespaldo(
+          sinRespaldo,
+          respaldo,
+          idiomaDelTexto(textoLimpio) ?? idioma,
+        );
       }
     }
 
@@ -857,7 +906,11 @@ export class AsistenteBookmyService {
         (x.tipo === 'confirmada' || x.tipo === 'cancelada') && x.prueba,
     );
     if (simulada && !diceQueEsPrueba(textoLimpio)) {
-      textoLimpio = `${textoLimpio} ${textoEsPrueba(simulada.tipo === 'cancelada' ? 'CANCELACION' : 'RESERVA', perfil.idioma)}`;
+      /* Detrás del texto y en su mismo idioma: sin mezclar dos idiomas. */
+      textoLimpio = `${textoLimpio} ${textoEsPrueba(
+        simulada.tipo === 'cancelada' ? 'CANCELACION' : 'RESERVA',
+        idiomaDelTexto(textoLimpio) ?? idioma,
+      )}`;
     }
 
     /* «Cliente habitual · 14 visitas», una vez por conversación. */
