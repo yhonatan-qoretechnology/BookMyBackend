@@ -1,6 +1,8 @@
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CatalogoAsistenteService,
+  lugarDeSede,
+  MAX_SERVICIOS_POR_SEDE,
   nombreEncaja,
   ordenarSedes,
   sedeEnCiudad,
@@ -26,12 +28,26 @@ const sede = (id: number, municipio: string, km: number): SedeFalsa => ({
   longitud: USUARIO.lng,
 });
 
+interface ServicioFalso {
+  id: number;
+  nombre: string;
+  /** sedes que lo ofrecen */
+  sedes: number[];
+}
+
 /**
- * Base de datos de mentira: todas las sedes ofrecen «Corte de pelo»
- * (servicio 1). Devuelve las sedes por id, como la consulta de verdad, y
- * los servicios solo en las sedes que se le piden.
+ * Base de datos de mentira: si no se dice otra cosa, todas las sedes
+ * ofrecen «Corte de pelo» (servicio 1). Devuelve las sedes por id, como
+ * la consulta de verdad, y los servicios de la sede que se le pide, por
+ * id y con su tope (`take`).
  */
-function montar(sedes: SedeFalsa[], valoraciones: Record<number, number> = {}) {
+function montar(
+  sedes: SedeFalsa[],
+  valoraciones: Record<number, number> = {},
+  servicios: ServicioFalso[] = [
+    { id: 1, nombre: 'Corte de pelo', sedes: sedes.map((s) => s.id) },
+  ],
+) {
   const fila = (s: SedeFalsa) => ({
     id: s.id,
     nombre: s.nombre,
@@ -58,37 +74,38 @@ function montar(sedes: SedeFalsa[], valoraciones: Record<number, number> = {}) {
     service: {
       findMany: jest.fn(
         (q: {
-          where: {
-            serviceSedeProfesional: { some: { sedeId: { in: number[] } } };
-          };
+          where: { serviceSedeProfesional: { some: { sedeId: number } } };
+          take: number;
         }) => {
-          const pedidas = new Set(
-            q.where.serviceSedeProfesional.some.sedeId.in,
-          );
-          return Promise.resolve([
-            {
-              id: 1,
-              imagenes: [],
-              translations: [
-                { language: 'es', name: 'Corte de pelo', description: null },
-              ],
-              prices: [{ amount: 15, duration: 30, currency: 'EUR' }],
-              category: null,
-              serviceSedeProfesional: sedes
-                .filter((s) => pedidas.has(s.id))
-                .map((s) => ({
-                  sede: {
-                    ...fila(s),
-                    imagenes: [],
-                    empresa: {
-                      nombre: `Empresa ${s.id}`,
-                      logo: null,
-                      country: { moneda: 'EUR' },
+          const pedida = q.where.serviceSedeProfesional.some.sedeId;
+          return Promise.resolve(
+            servicios
+              .filter((x) => x.sedes.includes(pedida))
+              .sort((a, b) => a.id - b.id)
+              .slice(0, q.take)
+              .map((x) => ({
+                id: x.id,
+                imagenes: [],
+                translations: [
+                  { language: 'es', name: x.nombre, description: null },
+                ],
+                prices: [{ amount: 15, duration: 30, currency: 'EUR' }],
+                category: null,
+                serviceSedeProfesional: sedes
+                  .filter((s) => s.id === pedida)
+                  .map((s) => ({
+                    sede: {
+                      ...fila(s),
+                      imagenes: [],
+                      empresa: {
+                        nombre: `Empresa ${s.id}`,
+                        logo: null,
+                        country: { moneda: 'EUR' },
+                      },
                     },
-                  },
-                })),
-            },
-          ]);
+                  })),
+              })),
+          );
         },
       ),
     },
@@ -138,6 +155,42 @@ describe('nombreEncaja', () => {
     expect(nombreEncaja('barberia paco', 'Barbería Paco Málaga')).toBe(true);
     expect(nombreEncaja('Demo Centro', 'Demo Norte')).toBe(false);
     expect(nombreEncaja('la de Juan', 'Peluquería Juanito')).toBe(true);
+  });
+
+  it('no cuentan las palabras de sector ni la ciudad de la sede', () => {
+    expect(
+      nombreEncaja('la peluquería de María', 'Salón María Belleza María'),
+    ).toBe(true);
+    expect(
+      nombreEncaja('Estudio Aura Málaga', 'Estudio Aura Aura Beauty', 'Málaga'),
+    ).toBe(true);
+    /* Otra ciudad sí distingue: es otra sede. */
+    expect(
+      nombreEncaja(
+        'Estudio Aura Málaga',
+        'Estudio Aura Aura Beauty',
+        'Sevilla',
+      ),
+    ).toBe(false);
+    expect(nombreEncaja('la peluquería de Ana', 'Salón María Belleza')).toBe(
+      false,
+    );
+  });
+
+  it('si solo dice el sector y la ciudad, el sector tiene que estar en el nombre', () => {
+    expect(
+      nombreEncaja('el spa de Marbella', 'Glow Spa Glow', 'Marbella'),
+    ).toBe(true);
+    expect(
+      nombreEncaja('el spa de Marbella', 'Barbería Paco', 'Marbella'),
+    ).toBe(false);
+  });
+
+  it('la ciudad de la sede sale de sus campos y de lo último de la dirección', () => {
+    expect(
+      lugarDeSede({ municipio: 'Marbella', direccion: 'Av. del Mar 2' }),
+    ).toBe('Marbella');
+    expect(lugarDeSede({ direccion: 'C. Larios 4, Málaga' })).toBe('Málaga');
   });
 });
 
@@ -261,6 +314,70 @@ describe('CatalogoAsistenteService.buscarServicios', () => {
       false,
       false,
     ]);
+  });
+
+  it('ordena con la distancia que se enseña: «350 m» nunca va detrás de «450 m»', async () => {
+    /* 360 m (se ve «350 m») y 440 m (se ve «450 m»): antes, en tramos de
+       100 m, las dos contaban igual y ganaba la mejor valorada. */
+    const { servicio } = montar(
+      [sede(1, 'Málaga', 0.36), sede(2, 'Málaga', 0.44)],
+      { 1: 4, 2: 5 },
+    );
+
+    const r = await servicio.buscarServicios({
+      texto: 'corte',
+      idioma: 'es',
+      ...USUARIO,
+    });
+
+    expect(r.opciones.map((o) => o.sedeId)).toEqual([1, 2]);
+  });
+
+  it('a la misma distancia que se enseña, la mejor valorada', async () => {
+    /* 340 m y 360 m se ven igual («350 m»). */
+    const { servicio } = montar(
+      [sede(1, 'Málaga', 0.34), sede(2, 'Málaga', 0.36)],
+      { 1: 4, 2: 5 },
+    );
+
+    const r = await servicio.buscarServicios({
+      texto: 'corte',
+      idioma: 'es',
+      ...USUARIO,
+    });
+
+    expect(r.opciones.map((o) => o.sedeId)).toEqual([2, 1]);
+  });
+
+  it('lee los servicios sede a sede: los de otras sedes no dejan fuera a la más cercana', async () => {
+    /* 11 sedes con 25 servicios cada una (ids bajos) y la más cercana
+       con el suyo de id alto: leyendo todo junto, por id, se perdía. */
+    const sedes = Array.from({ length: 11 }, (_, i) =>
+      sede(i + 1, 'Málaga', 5 + i),
+    );
+    sedes.push(sede(50, 'Málaga', 0.2));
+    const servicios: ServicioFalso[] = [
+      ...Array.from({ length: 25 * 11 }, (_, i) => ({
+        id: i + 1,
+        nombre: `Corte ${i + 1}`,
+        sedes: [Math.floor(i / 25) + 1],
+      })),
+      { id: 500, nombre: 'Corte de pelo', sedes: [50] },
+    ];
+    const { servicio, prisma } = montar(sedes, {}, servicios);
+
+    const r = await servicio.buscarServicios({
+      texto: 'corte',
+      idioma: 'es',
+      ...USUARIO,
+    });
+
+    expect(r.opciones[0]).toMatchObject({ sedeId: 50, servicioId: 500 });
+    /* Una consulta por sede, cada una con su tope. */
+    expect(prisma.service.findMany).toHaveBeenCalledTimes(12);
+    for (const [q] of prisma.service.findMany.mock.calls) {
+      expect(q.take).toBe(MAX_SERVICIOS_POR_SEDE);
+    }
   });
 
   it('si en esa ciudad no hay ninguna, lo dice', async () => {

@@ -21,6 +21,7 @@ import {
   fechaRelativa,
   formatearPrecio,
   Idioma,
+  idiomaDelTexto,
   recortar,
 } from '../logica/formato';
 import { siguienteRef } from '../logica/memoria';
@@ -59,6 +60,12 @@ export interface TurnoHerramientas {
   confirmadaConBoton: string | null;
   /** hueco que tocó en la tarjeta en este turno (h1, h2…), si tocó uno */
   huecoElegido?: string | null;
+  /**
+   * El servidor le ha pedido al modelo que corrija un texto sin respaldo.
+   * Desde ahí, confirmar no se ejecuta (salvo el botón Confirmar): una
+   * corrección nunca reserva ni cancela sin el «sí» de la persona.
+   */
+  enRevision?: boolean;
   /** guarda ya la memoria del chat, sin esperar al final del turno */
   guardarContexto: () => Promise<void>;
 }
@@ -126,11 +133,68 @@ function coletillaReserva(
 
 /** Lo que se abre en la pantalla de reserva cuando sale del chat (un hueco o la propuesta). */
 interface OrigenReserva {
+  /** de dónde sale, para explicarle al modelo lo que no se usó */
+  de: 'hueco' | 'propuesta';
   sedeId: number;
+  sede: string;
   profesionalId: number;
+  profesional: string;
   dia: string;
   hora: string;
   tramos: TramoGuardado[];
+}
+
+/** El hueco o la propuesta de la reserva; un error para el modelo; o nada (se comprueban sus datos). */
+type EleccionReserva =
+  | { origen: OrigenReserva; descartado: string[] }
+  | { error: string; resumen: string }
+  | null;
+
+/** «9:05» → «09:05»; si no es una hora, tal cual (la validación lo dirá). */
+function horaNormal(hora: string | null): string | null {
+  if (!hora || !/^\d{1,2}:\d{2}$/.test(hora)) return hora;
+  return hhmm(minutosDeHHmm(hora));
+}
+
+/** ¿Empieza todavía en el futuro? Un hueco o una propuesta vieja no abren la reserva. */
+function porVenir(inicio: string | undefined, ahora: number): boolean {
+  return !!inicio && new Date(inicio).getTime() > ahora;
+}
+
+const DE_ORIGEN: Record<OrigenReserva['de'], string> = {
+  hueco: 'del hueco elegido',
+  propuesta: 'de la propuesta pendiente',
+};
+
+/** Lo que el modelo mandó distinto del hueco o la propuesta que se usa. */
+function descartadoFrente(
+  o: OrigenReserva,
+  pedido: {
+    sedeId: number | null;
+    servicioId: number | null;
+    profesionalId: number | null;
+    fecha: string | null;
+    hora: string | null;
+  },
+): string[] {
+  const de = DE_ORIGEN[o.de];
+  const principal = o.tramos[0];
+  const fuera: string[] = [];
+  if (pedido.sedeId && pedido.sedeId !== o.sedeId)
+    fuera.push(`sede_id ${pedido.sedeId}: se usa la ${de} (${o.sede})`);
+  if (pedido.servicioId && pedido.servicioId !== principal.servicioId)
+    fuera.push(
+      `servicio_id ${pedido.servicioId}: se usa el ${de} (${principal.servicio})`,
+    );
+  if (pedido.profesionalId && pedido.profesionalId !== o.profesionalId)
+    fuera.push(
+      `profesional_id ${pedido.profesionalId}: se usa el ${de} (${o.profesional})`,
+    );
+  if (pedido.fecha && pedido.fecha !== o.dia)
+    fuera.push(`fecha ${pedido.fecha}: se usa la ${de} (${o.dia})`);
+  if (pedido.hora && pedido.hora !== o.hora)
+    fuera.push(`hora ${pedido.hora}: se usa la ${de} (${o.hora})`);
+  return fuera;
 }
 
 /**
@@ -274,7 +338,10 @@ export class HerramientasService {
     if (!s) return error('Esa sede no existe o no acepta reservas ahora mismo.');
     /* Pidió otro negocio: el sede_id de la memoria no vale. */
     const pedido = str(args.nombre, 80);
-    if (pedido && !nombreEncaja(pedido, `${s.nombre} ${s.empresa ?? ''}`)) {
+    if (
+      pedido &&
+      !nombreEncaja(pedido, `${s.nombre} ${s.empresa ?? ''}`, s.lugar)
+    ) {
       return error(
         `Esa sede es «${s.nombre}», no «${pedido}». Busca «${pedido}» por su nombre con buscar_servicios.`,
         `ver sede ${sedeId}: no es «${pedido}»`,
@@ -703,6 +770,12 @@ export class HerramientasService {
     if (p.turno >= t.turno && t.confirmadaConBoton !== p.ref) {
       return error('Antes de confirmar, enséñale la propuesta y espera a que diga que sí en su siguiente mensaje.', `confirmar ${p.ref}: bloqueado (mismo turno)`);
     }
+    if (t.enRevision && t.confirmadaConBoton !== p.ref) {
+      return error(
+        'Ahora no se puede confirmar: pregúntale si confirma la propuesta y espera su respuesta en un mensaje nuevo.',
+        `confirmar ${p.ref}: bloqueado (revisión)`,
+      );
+    }
 
     /* La propuesta se gasta y se guarda ANTES de ejecutarla: aunque el
        turno se corte después, la misma referencia no vuelve a reservar
@@ -934,9 +1007,10 @@ export class HerramientasService {
 
   /**
    * La pantalla de reserva de la app. Si el chat ya tiene el hueco elegido
-   * o la propuesta, van SUS datos (ya comprobados con la agenda). Si no, se
-   * comprueban los del modelo: la sede existe, ofrece el servicio, el
-   * profesional lo hace allí (si no, se quita) y la fecha y la hora son
+   * o la propuesta, van SUS datos (ya comprobados con la agenda), aunque el
+   * modelo mande otro servicio: lo que no se usa vuelve en `descartado`. Si
+   * no, se comprueban los del modelo: la sede existe, ofrece el servicio,
+   * el profesional lo hace allí (si no, se quita) y la fecha y la hora son
    * válidas y no han pasado. Si algo no cuadra, no hay botón.
    */
   private async abrirReserva(
@@ -949,13 +1023,18 @@ export class HerramientasService {
     const fecha = str(args.fecha, 10);
     const hora = str(args.hora, 5);
 
-    const origen = this.origenDeReserva(args, t, {
+    const eleccion = this.origenDeReserva(args, t, {
       sedeId,
       servicioId,
+      profesionalId: num(args.profesional_id),
       fecha,
-      hora,
+      hora: horaNormal(hora),
     });
-    if (origen) {
+    if (eleccion && 'error' in eleccion) {
+      return error(eleccion.error, eleccion.resumen);
+    }
+    if (eleccion) {
+      const { origen } = eleccion;
       const principal = origen.tramos[0];
       return this.boton({
         pantalla: 'reserva',
@@ -972,6 +1051,7 @@ export class HerramientasService {
           extra: origen.tramos.length > 1,
           tarifa: await this.tarifaDistintaEnLaApp(principal),
         },
+        descartado: eleccion.descartado,
       });
     }
 
@@ -1032,9 +1112,20 @@ export class HerramientasService {
   }
 
   /**
-   * El hueco o la propuesta del chat de los que sale la reserva, si el
-   * modelo no pide otra sede u otro servicio: el hueco que pasa (o el que
-   * se tocó en este turno), el de esa fecha y hora, o la propuesta pendiente.
+   * El hueco o la propuesta del chat de los que sale la reserva. En este
+   * orden: el hueco que tocó el usuario en este turno, el que pasa el
+   * modelo en `hueco`, el de la fecha y la hora que dice (en su sede) y la
+   * propuesta pendiente (si encaja con la sede, la fecha y la hora que
+   * diga; con otro servicio, solo si dice su fecha y su hora). Lo que el
+   * modelo mande distinto (otro servicio, otro profesional…) no se usa y
+   * se le dice en `descartado`: el servicio equivocado del modelo nunca
+   * gana al hueco que eligió la persona. Los huecos y las propuestas que
+   * ya han empezado no valen.
+   *
+   * Si nada de eso encaja pero el chat tiene huecos o una propuesta de OTRO
+   * servicio en esa sede (y su última búsqueda de huecos no fue del que
+   * pide), es un error: no se pone en silencio el servicio del modelo. Si
+   * no, null (se comprueban los datos del modelo).
    */
   private origenDeReserva(
     args: Record<string, unknown>,
@@ -1042,53 +1133,131 @@ export class HerramientasService {
     pedido: {
       sedeId: number | null;
       servicioId: number | null;
+      profesionalId: number | null;
       fecha: string | null;
       hora: string | null;
     },
-  ): OrigenReserva | null {
-    const encaja = (sedeId: number, servicioId: number | undefined) =>
-      (!pedido.sedeId || pedido.sedeId === sedeId) &&
-      (!pedido.servicioId || pedido.servicioId === servicioId);
+  ): EleccionReserva {
+    const ahora = Date.now();
+    const vale = (h: HuecoGuardado | undefined): h is HuecoGuardado =>
+      !!h && h.tramos.length > 0 && porVenir(h.tramos[0].inicio, ahora);
     const desdeHueco = (h: HuecoGuardado): OrigenReserva => ({
+      de: 'hueco',
       sedeId: h.sedeId,
+      sede: h.sede,
       profesionalId: h.profesionalId,
+      profesional: h.profesional,
       dia: h.dia,
       hora: h.hora,
       tramos: h.tramos,
     });
+    const elegido = (origen: OrigenReserva, extra: string[] = []) => ({
+      origen,
+      descartado: [...extra, ...descartadoFrente(origen, pedido)],
+    });
 
-    for (const ref of [str(args.hueco, 8), t.huecoElegido ?? null]) {
-      const h = ref ? t.ctx.huecos.find((x) => x.ref === ref) : undefined;
-      if (h?.tramos.length && encaja(h.sedeId, h.tramos[0].servicioId))
-        return desdeHueco(h);
+    /* 1. El hueco que tocó en este turno manda sobre todo lo demás. */
+    const ref = str(args.hueco, 8);
+    const tocado = t.huecoElegido
+      ? t.ctx.huecos.find((x) => x.ref === t.huecoElegido)
+      : undefined;
+    if (vale(tocado)) {
+      return elegido(
+        desdeHueco(tocado),
+        ref && ref !== tocado.ref
+          ? [`hueco ${ref}: se usa ${tocado.ref}, el que tocó la persona`]
+          : [],
+      );
     }
+
+    /* 2. El hueco que pasa el modelo: si no está o ya pasó, no hay botón. */
+    if (ref) {
+      const h = t.ctx.huecos.find((x) => x.ref === ref);
+      if (!vale(h)) {
+        return {
+          error:
+            'Ese hueco ya no está en la lista o ya ha pasado. Vuelve a buscar huecos antes de poner el botón.',
+          resumen: `abrir reserva: hueco ${ref} no vale`,
+        };
+      }
+      return elegido(desdeHueco(h));
+    }
+
+    /* 3. El hueco de esa fecha y esa hora (en su sede, si la dice). */
+    const huecos = t.ctx.huecos.filter(vale);
     if (pedido.fecha && pedido.hora) {
-      const h = t.ctx.huecos.find(
+      const mismos = huecos.filter(
         (x) =>
           x.dia === pedido.fecha &&
           x.hora === pedido.hora &&
-          x.tramos.length > 0 &&
-          encaja(x.sedeId, x.tramos[0].servicioId),
+          (!pedido.sedeId || x.sedeId === pedido.sedeId),
       );
-      if (h) return desdeHueco(h);
+      const h =
+        mismos.find((x) => x.profesionalId === pedido.profesionalId) ??
+        mismos[0];
+      if (h) return elegido(desdeHueco(h));
     }
+
+    /* 4. La propuesta pendiente, si no pide otra sede, otro día u otra hora. */
     const p = t.ctx.propuesta;
-    if (
+    const propuesta: OrigenReserva | null =
       p?.tipo === 'RESERVA' &&
       p.sedeId &&
       p.dia &&
       p.hora &&
       p.tramos?.length &&
-      new Date(p.expiraEn).getTime() > Date.now() &&
-      encaja(p.sedeId, p.tramos[0].servicioId)
+      new Date(p.expiraEn).getTime() > ahora &&
+      porVenir(p.tramos[0].inicio, ahora)
+        ? {
+            de: 'propuesta',
+            sedeId: p.sedeId,
+            sede: p.sede ?? '',
+            profesionalId: p.tramos[0].profesionalId,
+            profesional: p.tramos[0].profesional,
+            dia: p.dia,
+            hora: p.hora,
+            tramos: p.tramos,
+          }
+        : null;
+    /* Con otro servicio, solo si dice su día y su hora: entonces habla de
+       ella y el servicio es un error del modelo. */
+    if (
+      propuesta &&
+      (!pedido.sedeId || pedido.sedeId === propuesta.sedeId) &&
+      (!pedido.fecha || pedido.fecha === propuesta.dia) &&
+      (!pedido.hora || pedido.hora === propuesta.hora) &&
+      (!pedido.servicioId ||
+        pedido.servicioId === propuesta.tramos[0].servicioId ||
+        (!!pedido.fecha && !!pedido.hora))
     ) {
-      return {
-        sedeId: p.sedeId,
-        profesionalId: p.tramos[0].profesionalId,
-        dia: p.dia,
-        hora: p.hora,
-        tramos: p.tramos,
-      };
+      return elegido(propuesta);
+    }
+
+    /* 5. Hay huecos o una propuesta de otro servicio en esa sede y su
+          última búsqueda de huecos no fue de ese servicio: el modelo se ha
+          equivocado de servicio. Que lo aclare. (Si buscó huecos de ese
+          servicio, aunque no saliera ninguno, se comprueban sus datos.) */
+    if (
+      pedido.sedeId &&
+      pedido.servicioId &&
+      t.ctx.ultimoServicio?.id !== pedido.servicioId
+    ) {
+      const enLaSede = [
+        ...huecos.map(desdeHueco),
+        ...(propuesta ? [propuesta] : []),
+      ].filter((o) => o.sedeId === pedido.sedeId);
+      if (
+        enLaSede.length > 0 &&
+        !enLaSede.some((o) => o.tramos[0].servicioId === pedido.servicioId)
+      ) {
+        const servicios = [
+          ...new Set(enLaSede.map((o) => o.tramos[0].servicio)),
+        ];
+        return {
+          error: `servicio_id ${pedido.servicioId} no coincide con el hueco elegido ni con la propuesta (${servicios.join(', ')}). Si es para ese hueco, pasa hueco (h1, h2…) o su fecha y su hora. Si de verdad quiere otro servicio, busca antes sus huecos con buscar_huecos.`,
+          resumen: `abrir reserva: servicio ${pedido.servicioId} no es el del hueco`,
+        };
+      }
     }
     return null;
   }
@@ -1150,7 +1319,7 @@ export class HerramientasService {
         params: b.params,
         ...(aviso ? { aviso } : {}),
         ...(b.descartado?.length ? { descartado: b.descartado } : {}),
-        nota: `La app enseña el botón. Dile que lo pulse para seguir allí.${aviso ? ' Dile en pocas palabras lo que tendrá que elegir allí.' : ''}`,
+        nota: `La app enseña el botón. Dile que lo pulse para seguir allí.${aviso ? ' Dile en pocas palabras lo que tendrá que elegir allí.' : ''}${b.descartado?.length ? ' Lo de descartado no se ha usado: el botón lleva los datos de params.' : ''}`,
       },
       tarjetas: [tarjeta],
       resumen: `abrir ${b.pantalla}${aviso ? ' (con aviso)' : ''}`,
@@ -1171,9 +1340,14 @@ function notaDeBusqueda(b: {
     if (b.ciudadSinResultados) {
       return `No hay «${b.texto}» en ${b.ciudad}. Díselo y ofrécele buscar en otra ciudad o con otra palabra.`;
     }
-    return b.conUbicacion
+    const base = b.conUbicacion
       ? 'Sin resultados para ese servicio. Prueba con otra palabra (más general o un sinónimo).'
       : 'Sin resultados para ese servicio. Prueba con otra palabra (más general o un sinónimo) o pregunta en qué ciudad.';
+    /* Casi todos los servicios están escritos en español: una búsqueda
+       en inglés («haircut») puede no encontrar nada aunque lo haya. */
+    return idiomaDelTexto(b.texto) === 'es'
+      ? base
+      : `${base} Si la palabra está en otro idioma, busca antes con la palabra en español (haircut → corte de pelo, barber → barbería, nails → uñas, massage → masaje, vet → veterinario), aunque le sigas hablando en su idioma.`;
   }
   if (b.ciudadSinResultados) {
     return `Ninguna está en ${b.ciudad}: son las más cercanas a su ubicación. Díselo. Enseñadas en una tarjeta.`;

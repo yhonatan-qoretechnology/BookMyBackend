@@ -4,6 +4,8 @@ import {
   fechaLarga,
   fechaRelativa,
   formatearPrecio,
+  idiomaDelTexto,
+  metrosMostrados,
   textoPlano,
 } from './formato';
 import { resumenSemanal } from './horario';
@@ -109,6 +111,16 @@ describe('textos de las tarjetas en el idioma de la app', () => {
     expect(distanciaLegible(2.43)).toBe('2,4 km');
     expect(distanciaLegible(2.43, 'en')).toBe('2.4 km');
     expect(distanciaLegible(0.34, 'en')).toBe('350 m');
+    expect(distanciaLegible(14.6)).toBe('15 km');
+  });
+
+  it('se ordena con la misma distancia redondeada que se enseña', () => {
+    /* 340 m y 360 m se ven igual («350 m»); 380 m ya es «400 m». */
+    expect(metrosMostrados(0.34)).toBe(metrosMostrados(0.36));
+    expect(metrosMostrados(0.34)).toBeLessThan(metrosMostrados(0.38));
+    expect(metrosMostrados(0.01)).toBe(50);
+    expect(metrosMostrados(2.43)).toBe(2400);
+    expect(metrosMostrados(14.6)).toBe(15000);
   });
 
   it('el horario de la semana, en inglés para una cuenta en inglés', () => {
@@ -124,5 +136,21 @@ describe('textos de las tarjetas en el idioma de la app', () => {
     expect(resumenSemanal(filas, null, 'en')).toBe(
       'Mon 09:00–20:00 · Tue 09:00–20:00 · Wed 09:00–20:00 · Thu 09:00–20:00 · Fri 09:00–20:00 · Sat closed · Sun closed',
     );
+  });
+});
+
+describe('idiomaDelTexto', () => {
+  it('reconoce el idioma en que escribe, si se ve claro', () => {
+    expect(idiomaDelTexto('¿Cuándo es mi próxima cita?')).toBe('es');
+    expect(idiomaDelTexto('Hola')).toBe('es');
+    expect(idiomaDelTexto('When is my next appointment?')).toBe('en');
+    expect(idiomaDelTexto("I'd like a haircut tomorrow")).toBe('en');
+  });
+
+  it('si no se ve claro, null (se usa el de su app)', () => {
+    expect(idiomaDelTexto('Confirmar')).toBeNull();
+    expect(idiomaDelTexto('ok')).toBeNull();
+    expect(idiomaDelTexto('Andrea')).toBeNull();
+    expect(idiomaDelTexto('')).toBeNull();
   });
 });

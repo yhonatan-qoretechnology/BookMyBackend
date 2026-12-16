@@ -14,6 +14,43 @@ export function idiomaDe(valor: string | null | undefined): Idioma {
   return (valor ?? '').toLowerCase().startsWith('en') ? 'en' : 'es';
 }
 
+/* Palabras muy corrientes que solo son de un idioma (sin tildes). */
+const PALABRAS_ES = new Set(
+  'el la los las del de que y en un una unos unas por para con mi mis tu tus su sus es son esta estoy hay tengo quiero queria necesito puedes hola gracias si vale donde cuando cuanto como cual cerca hoy manana tarde noche pelo corte cita citas reserva reservar busca buscame al lo le se nos ya pero muy mas sin desde hasta otra otro'.split(
+    ' ',
+  ),
+);
+const PALABRAS_EN = new Set(
+  'the an and of to in is are am my your i im ive you it its for with hi hello hey want would need please thanks thank book booking appointment appointments what when where which how can could near find yes today tomorrow evening at on this that next have get there some any time'.split(
+    ' ',
+  ),
+);
+
+/**
+ * El idioma en que está escrito un texto, si se ve claro (español o
+ * inglés); si no (un «ok», «Confirmar», un nombre), null.
+ */
+export function idiomaDelTexto(
+  texto: string | null | undefined,
+): Idioma | null {
+  const palabras = (texto ?? '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[’'`´]/g, '')
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+  let es = 0;
+  let en = 0;
+  for (const p of palabras) {
+    if (PALABRAS_ES.has(p)) es += 1;
+    if (PALABRAS_EN.has(p)) en += 1;
+  }
+  if (es > en) return 'es';
+  if (en > es) return 'en';
+  return null;
+}
+
 /**
  * 25 € · 33,50 € · 45.000 COP. Sin decimales cuando el importe es
  * redondo o la moneda no los usa (peso colombiano).
@@ -81,11 +118,23 @@ export function distanciaKm(lat1: number, lon1: number, lat2: number, lon2: numb
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+/**
+ * La distancia redondeada como se enseña, en metros: de 50 en 50 por
+ * debajo de 1 km, de 100 en 100 hasta 10 km y luego de km en km. Con
+ * ella se escribe y se ordena: así «350 m» nunca va detrás de «400 m».
+ */
+export function metrosMostrados(km: number): number {
+  if (km < 1) return Math.max(50, Math.round((km * 1000) / 50) * 50);
+  if (km >= 10) return Math.round(km) * 1000;
+  return Math.round(km * 10) * 100;
+}
+
 /** "350 m", "2,4 km" ("2.4 km" en inglés), "15 km". */
 export function distanciaLegible(km: number, idioma: Idioma = 'es'): string {
-  if (km < 1) return `${Math.max(50, Math.round((km * 1000) / 50) * 50)} m`;
-  if (km >= 10) return `${Math.round(km)} km`;
-  const texto = km.toFixed(1);
+  const metros = metrosMostrados(km);
+  if (km < 1) return `${metros} m`;
+  if (km >= 10) return `${metros / 1000} km`;
+  const texto = (metros / 1000).toFixed(1);
   return `${idioma === 'en' ? texto : texto.replace('.', ',')} km`;
 }
 

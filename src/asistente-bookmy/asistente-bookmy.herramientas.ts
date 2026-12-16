@@ -130,7 +130,7 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
   {
     name: 'abrir_en_app',
     description:
-      'Pone un botón para abrir una pantalla de la app: "reserva" (para pagar con tarjeta o terminar allí: si ya hay un hueco elegido o una propuesta, pasa el hueco y se usan sus datos; si no, sede_id y servicio_id y, si los hay, profesional_id, fecha y hora, que se comprueban), "sede" (ficha del negocio, con sede_id), "mis_reservas", "perfil", "notificaciones" o "metodos_pago".',
+      'Pone un botón para abrir una pantalla de la app: "reserva" (para pagar con tarjeta o terminar allí: si ya hay un hueco elegido o una propuesta, pasa el hueco: el botón lleva sus datos y no otros ids; si no, sede_id y servicio_id y, si los hay, profesional_id, fecha y hora, que se comprueban), "sede" (ficha del negocio, con sede_id), "mis_reservas", "perfil", "notificaciones" o "metodos_pago".',
     parameters: {
       type: 'object',
       properties: {

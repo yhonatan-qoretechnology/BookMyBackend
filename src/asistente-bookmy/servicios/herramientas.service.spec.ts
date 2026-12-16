@@ -61,7 +61,7 @@ function montar() {
     zonaDeSede: jest.fn().mockResolvedValue('Europe/Madrid'),
   };
   const reservas = { reservar: jest.fn(), cancelar: jest.fn() };
-  const catalogo = { verSede: jest.fn() };
+  const catalogo = { verSede: jest.fn(), buscarServicios: jest.fn() };
   /* Lo que abrir_en_app comprueba en la base de datos. */
   const prisma = {
     sede: { findFirst: jest.fn().mockResolvedValue({ id: 3 }) },
@@ -177,6 +177,41 @@ describe('HerramientasService · reservar en dos pasos', () => {
 
     const r = await servicio.ejecutar('confirmar', { propuesta: ref }, turno(2, { confirmadaConBoton: ref }));
     expect(r.tarjetas[0].tipo).toBe('confirmada');
+  });
+
+  it('en una revisión del servidor, confirmar no se ejecuta (el botón sí)', async () => {
+    const { servicio, reservas, ctx, turno } = montar();
+    ctx.propuesta = {
+      ref: 'p4',
+      tipo: 'RESERVA',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      tramos: hueco.tramos,
+      sedeId: 3,
+      hora: '16:30',
+      dia: '2099-11-27',
+    };
+
+    const r = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p4' },
+      turno(4, { enRevision: true }),
+    );
+    expect(r.datos.error).toMatch(/Ahora no se puede confirmar/);
+    expect(reservas.reservar).not.toHaveBeenCalled();
+    expect(ctx.propuesta?.ref).toBe('p4');
+
+    reservas.reservar.mockResolvedValue({
+      creadas: [{ id: 5, tramo: hueco.tramos[0] }],
+      fallidas: [],
+      recordatorio: null,
+    });
+    const boton = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p4' },
+      turno(4, { enRevision: true, confirmadaConBoton: 'p4' }),
+    );
+    expect(boton.tarjetas[0].tipo).toBe('confirmada');
   });
 
   it('una propuesta caducada no se ejecuta', async () => {
@@ -558,6 +593,243 @@ describe('HerramientasService · abrir_en_app', () => {
   });
 });
 
+describe('HerramientasService · abrir_en_app nunca cambia el hueco elegido', () => {
+  /* B-06: eligió «Masaje relajante» (196) en la sede 5, a las 17:00, con
+     el profesional 7. El modelo mandó el servicio 192 y el profesional 1. */
+  const masaje = (ref = 'h1', hora = '17:00'): HuecoGuardado => ({
+    ref,
+    sedeId: 5,
+    sede: 'Glow Spa',
+    dia: '2099-12-18',
+    hora,
+    profesionalId: 7,
+    profesional: 'Marta',
+    tramos: [
+      {
+        servicioId: 196,
+        servicio: 'Masaje relajante',
+        profesionalId: 7,
+        profesional: 'Marta',
+        inicio: `2099-12-18T${hora === '17:00' ? '16' : '17'}:00:00.000Z`,
+        fin: `2099-12-18T${hora === '17:00' ? '17' : '18'}:00:00.000Z`,
+        duracion: 60,
+        importe: 45,
+        moneda: 'EUR',
+      },
+    ],
+  });
+  const enGlowSpa = () => {
+    const m = montar();
+    m.ctx.huecos = [masaje('h1', '17:00'), masaje('h2', '18:00')];
+    m.ctx.ultimaSede = { id: 5, nombre: 'Glow Spa' };
+    m.ctx.ultimoServicio = { id: 196, nombre: 'Masaje relajante' };
+    /* La base de datos daría por bueno el 192 con el profesional 1: sin
+       la regla, el botón saldría con ellos. */
+    m.prisma.sede.findFirst.mockResolvedValue({ id: 5 });
+    m.prisma.serviceSedeProfesional.findMany.mockResolvedValue([
+      { profesionalId: 1 },
+    ]);
+    m.prisma.price.findFirst.mockResolvedValue({ amount: 45, duration: 60 });
+    return m;
+  };
+  const params = (r: { tarjetas: unknown[] }) =>
+    (r.tarjetas[0] as { params: Record<string, unknown> }).params;
+
+  it('con la fecha y la hora del hueco, el botón lleva el 196 con el profesional 7 y dice lo descartado', async () => {
+    const { servicio, turno } = enGlowSpa();
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      {
+        pantalla: 'reserva',
+        sede_id: 5,
+        servicio_id: 192,
+        profesional_id: 1,
+        fecha: '2099-12-18',
+        hora: '17:00',
+      },
+      turno(4),
+    );
+    expect(params(r)).toEqual({
+      sedeId: 5,
+      servicioId: 196,
+      profesionalId: 7,
+      fecha: '2099-12-18',
+      hora: '17:00',
+    });
+    expect(r.datos.descartado).toEqual([
+      expect.stringContaining('servicio_id 192'),
+      expect.stringContaining('profesional_id 1'),
+    ]);
+  });
+
+  it('con el hueco que tocó en este turno o con el que pasa el modelo, igual', async () => {
+    const { servicio, turno } = enGlowSpa();
+    const equivocado = {
+      pantalla: 'reserva',
+      sede_id: 5,
+      servicio_id: 192,
+      profesional_id: 1,
+    };
+    const tocado = await servicio.ejecutar(
+      'abrir_en_app',
+      equivocado,
+      turno(4, { huecoElegido: 'h1' }),
+    );
+    expect(params(tocado)).toMatchObject({
+      servicioId: 196,
+      profesionalId: 7,
+      hora: '17:00',
+    });
+    const pasado = await servicio.ejecutar(
+      'abrir_en_app',
+      { ...equivocado, hueco: 'h1' },
+      turno(4),
+    );
+    expect(params(pasado)).toMatchObject({
+      servicioId: 196,
+      profesionalId: 7,
+      hora: '17:00',
+    });
+  });
+
+  it('sin hueco, fecha ni hora, el 192 no se pone en silencio: error para el modelo y sin botón', async () => {
+    const { servicio, turno } = enGlowSpa();
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', sede_id: 5, servicio_id: 192, profesional_id: 1 },
+      turno(4),
+    );
+    expect(r.datos.error).toMatch(
+      /servicio_id 192 no coincide con el hueco elegido/,
+    );
+    expect(r.tarjetas).toEqual([]);
+  });
+
+  it('la propuesta pendiente también gana al servicio equivocado si dice su fecha y su hora', async () => {
+    const { servicio, ctx, turno } = enGlowSpa();
+    ctx.huecos = [];
+    ctx.propuesta = {
+      ref: 'p2',
+      tipo: 'RESERVA',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      sedeId: 5,
+      sede: 'Glow Spa',
+      dia: '2099-12-18',
+      hora: '17:00',
+      tramos: masaje().tramos,
+    };
+    const conHora = await servicio.ejecutar(
+      'abrir_en_app',
+      {
+        pantalla: 'reserva',
+        sede_id: 5,
+        servicio_id: 192,
+        fecha: '2099-12-18',
+        hora: '17:00',
+      },
+      turno(4),
+    );
+    expect(params(conHora)).toMatchObject({
+      servicioId: 196,
+      profesionalId: 7,
+    });
+    const sinHora = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', sede_id: 5, servicio_id: 192 },
+      turno(4),
+    );
+    expect(sinHora.datos.error).toMatch(/no coincide/);
+    expect(sinHora.tarjetas).toEqual([]);
+  });
+
+  it('si su última búsqueda de huecos fue de otro servicio, se comprueba ese servicio', async () => {
+    const { servicio, ctx, turno } = enGlowSpa();
+    /* Buscó huecos del 192 y no salió ninguno. */
+    ctx.huecos = [];
+    ctx.ultimoServicio = { id: 192, nombre: 'Masaje de piedras' };
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', sede_id: 5, servicio_id: 192, profesional_id: 1 },
+      turno(4),
+    );
+    expect(params(r)).toEqual({ sedeId: 5, servicioId: 192, profesionalId: 1 });
+  });
+
+  it('el hueco que tocó manda sobre el que pasa el modelo', async () => {
+    const { servicio, turno } = enGlowSpa();
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', hueco: 'h2' },
+      turno(4, { huecoElegido: 'h1' }),
+    );
+    expect(params(r)).toMatchObject({ hora: '17:00' });
+    expect(r.datos.descartado).toEqual([expect.stringContaining('hueco h2')]);
+  });
+
+  it('un hueco o una propuesta que ya han empezado no dan un botón con una fecha pasada', async () => {
+    const { servicio, ctx, turno } = enGlowSpa();
+    const viejo: HuecoGuardado = {
+      ...masaje(),
+      dia: '2000-01-07',
+      tramos: masaje().tramos.map((x) => ({
+        ...x,
+        inicio: '2000-01-07T16:00:00.000Z',
+        fin: '2000-01-07T17:00:00.000Z',
+      })),
+    };
+    ctx.huecos = [viejo];
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', hueco: 'h1' },
+      turno(4),
+    );
+    expect(r.datos.error).toMatch(/ya ha pasado/);
+    expect(r.tarjetas).toEqual([]);
+
+    ctx.huecos = [];
+    ctx.propuesta = {
+      ref: 'p2',
+      tipo: 'RESERVA',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      sedeId: 5,
+      dia: '2000-01-07',
+      hora: '17:00',
+      tramos: viejo.tramos,
+    };
+    const propuesta = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva' },
+      turno(4),
+    );
+    expect(propuesta.tarjetas).toEqual([]);
+  });
+});
+
+describe('HerramientasService · buscar_servicios', () => {
+  it('una búsqueda en otro idioma sin resultados pide probar con la palabra en español', async () => {
+    const { servicio, catalogo, turno } = montar();
+    catalogo.buscarServicios.mockResolvedValue({
+      opciones: [],
+      sedesPorNombre: [],
+      ciudadSinResultados: false,
+    });
+    const ingles = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'haircut' },
+      turno(1, { idioma: 'en' }),
+    );
+    expect(ingles.datos.nota).toMatch(/con la palabra en español/);
+    const espanol = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'corte de pelo' },
+      turno(1),
+    );
+    expect(espanol.datos.nota).not.toMatch(/con la palabra en español/);
+  });
+});
+
 describe('HerramientasService · ver_sede', () => {
   const sede = {
     sedeId: 3,
@@ -583,6 +855,22 @@ describe('HerramientasService · ver_sede', () => {
     expect(r.datos.error).toMatch(/no «Barbería Paco»/);
     expect(r.tarjetas).toEqual([]);
     expect(ctx.ultimaSede).toBeNull();
+  });
+
+  it('la ciudad de la sede o el sector que añada el usuario no la descartan', async () => {
+    const { servicio, catalogo, turno } = montar();
+    catalogo.verSede.mockResolvedValue({ ...sede, lugar: 'Málaga' });
+    for (const nombre of [
+      'Estudio Aura Málaga',
+      'la peluquería Estudio Aura',
+    ]) {
+      const r = await servicio.ejecutar(
+        'ver_sede',
+        { sede_id: 3, nombre },
+        turno(1),
+      );
+      expect(r.tarjetas[0]?.tipo).toBe('sede');
+    }
   });
 
   it('si el nombre cuadra (aunque sea sin tildes o solo una parte), la enseña', async () => {

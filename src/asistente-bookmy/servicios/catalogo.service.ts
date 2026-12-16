@@ -6,6 +6,7 @@ import {
   duracionLegible,
   formatearPrecio,
   Idioma,
+  metrosMostrados,
   recortar,
 } from '../logica/formato';
 import { normalizarClave, resumenSemanal } from '../logica/horario';
@@ -54,8 +55,11 @@ export const RELACION_RESERVABLE: Prisma.ServiceSedeProfesionalWhereInput = {
 export const MAX_SEDES_CANDIDATAS = 2000;
 /** Sedes con las que se arman las opciones de una búsqueda. */
 export const MAX_SEDES_OPCIONES = 12;
-/** Servicios que se leen de esas sedes. */
-const MAX_SERVICIOS = 200;
+/**
+ * Servicios que se leen de CADA una de esas sedes. Se leen sede a sede:
+ * una sede con muchos servicios no deja fuera a la más cercana.
+ */
+export const MAX_SERVICIOS_POR_SEDE = 20;
 
 interface LugarDeSede {
   nombre: string;
@@ -101,22 +105,103 @@ const PALABRAS_VACIAS = new Set([
   'sede',
   'negocio',
   'local',
+  'sitio',
+  'tienda',
+  'shop',
 ]);
+
+/**
+ * Palabras de sector que la gente añade al nombre de un negocio («la
+ * peluquería de María», «el spa de Marbella»): no lo distinguen. «Centro»
+ * o «estudio» no están: forman parte de nombres («Demo Centro»).
+ */
+const PALABRAS_DE_SECTOR = new Set([
+  'peluqueria',
+  'peluquero',
+  'peluquera',
+  'barberia',
+  'barbero',
+  'barber',
+  'barbershop',
+  'salon',
+  'spa',
+  'clinica',
+  'consulta',
+  'veterinaria',
+  'veterinario',
+  'dentista',
+  'gimnasio',
+  'gym',
+  'estetica',
+  'unas',
+  'manicura',
+  'masajes',
+  'fisioterapia',
+  'hairdresser',
+  'hairdressers',
+  'salons',
+  'clinic',
+  'vet',
+  'dentist',
+  'nails',
+]);
+
+const palabrasDe = (texto: string) =>
+  normalizarClave(texto)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((p) => p.length >= 3 && !PALABRAS_VACIAS.has(p));
+
+/**
+ * Las palabras que distinguen un negocio en lo que dijo el usuario: sin
+ * las de relleno, las de sector ni las de su ciudad (`lugar`: municipio,
+ * localidad, provincia… de la sede).
+ */
+export function palabrasDistintivas(pedido: string, lugar = ''): string[] {
+  const deLaCiudad = new Set(palabrasDe(lugar));
+  return palabrasDe(pedido).filter(
+    (p) => !PALABRAS_DE_SECTOR.has(p) && !deLaCiudad.has(p),
+  );
+}
 
 /**
  * ¿El nombre que dijo el usuario es el de esta sede (o su empresa)? Cada
  * palabra que distingue («centro» en «Demo Centro») tiene que estar, sin
- * tildes ni mayúsculas («juan» vale por «Juanito»).
+ * tildes ni mayúsculas («juan» vale por «Juanito»). No cuentan las
+ * palabras de sector («peluquería», «spa»…) ni las de la ciudad de la
+ * sede (`lugar`): «Estudio Aura Málaga» es Estudio Aura si está en Málaga.
+ * Si solo dijo el sector y la ciudad («el spa de Marbella»), el sector
+ * tiene que estar en el nombre: «Glow Spa» sí, «Barbería Paco» no.
  */
-export function nombreEncaja(pedido: string, real: string): boolean {
-  const palabras = (texto: string) =>
-    normalizarClave(texto)
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((p) => p.length >= 3 && !PALABRAS_VACIAS.has(p));
-  const delReal = palabras(real);
-  return palabras(pedido).every((p) =>
-    delReal.some((r) => r.startsWith(p) || p.startsWith(r)),
-  );
+export function nombreEncaja(
+  pedido: string,
+  real: string,
+  lugar = '',
+): boolean {
+  const delReal = palabrasDe(real);
+  const esta = (p: string) =>
+    delReal.some((r) => r.startsWith(p) || p.startsWith(r));
+  const distintivas = palabrasDistintivas(pedido, lugar);
+  if (distintivas.length > 0) return distintivas.every(esta);
+  const sector = palabrasDe(pedido).filter((p) => PALABRAS_DE_SECTOR.has(p));
+  return sector.length === 0 || sector.some(esta);
+}
+
+/**
+ * Dónde está la sede, para no confundir su ciudad con su nombre:
+ * municipio, localidad, provincia y lo último de la dirección (que suele
+ * ser la ciudad: «C. Larios 4, Málaga»).
+ */
+export function lugarDeSede(sede: {
+  municipio?: string | null;
+  localidad?: string | null;
+  provincia?: string | null;
+  direccion?: string | null;
+}): string {
+  const partes = (sede.direccion ?? '').split(',');
+  const ultimo = partes.length > 1 ? (partes.pop()?.trim() ?? '') : '';
+  return [sede.municipio, sede.localidad, sede.provincia, ultimo]
+    .filter(Boolean)
+    .join(' ');
 }
 
 export interface SedeOrdenable {
@@ -259,11 +344,14 @@ export class CatalogoAsistenteService {
     return { sedes, terminos };
   }
 
-  /** Los servicios que coinciden en esas sedes, con su relación reservable. */
-  private serviciosEnSedes(terminos: string[], sedeIds: number[]) {
+  /**
+   * Los servicios que coinciden en UNA sede (como mucho
+   * MAX_SERVICIOS_POR_SEDE, por id), con su relación reservable en ella.
+   */
+  private serviciosEnSede(terminos: string[], sedeId: number) {
     const relacion: Prisma.ServiceSedeProfesionalWhereInput = {
       ...RELACION_RESERVABLE,
-      sedeId: { in: sedeIds },
+      sedeId,
     };
     return this.prisma.service.findMany({
       where: {
@@ -271,7 +359,7 @@ export class CatalogoAsistenteService {
         serviceSedeProfesional: { some: relacion },
       },
       orderBy: { id: 'asc' },
-      take: MAX_SERVICIOS,
+      take: MAX_SERVICIOS_POR_SEDE,
       select: {
         id: true,
         imagenes: true,
@@ -399,12 +487,12 @@ export class CatalogoAsistenteService {
     );
     const enCiudadPorSede = new Map(elegidas.map((s) => [s.id, s.enCiudad]));
 
-    const servicios = elegidas.length
-      ? await this.serviciosEnSedes(
-          terminos,
-          elegidas.map((s) => s.id),
-        )
-      : [];
+    /* Sede a sede: los servicios de una no dejan sin sitio a los de otra. */
+    const servicios = (
+      await Promise.all(
+        elegidas.map((s) => this.serviciosEnSede(terminos, s.id)),
+      )
+    ).flat();
 
     const opciones: OpcionBuscada[] = [];
     const vistos = new Set<string>();
@@ -442,10 +530,11 @@ export class CatalogoAsistenteService {
     const valoraciones = await this.valoraciones([...new Set(opciones.map((o) => o.sedeId))]);
     for (const o of opciones) o.valoracion = valoraciones.get(o.sedeId) ?? null;
 
-    /* La distancia cuenta en tramos de 100 m (lo que se enseña): a la
-       misma distancia, la mejor valorada y la más barata. */
+    /* La distancia cuenta como se enseña en la tarjeta (de 50 en 50 m
+       por debajo de 1 km; luego de 100 en 100 m y, desde 10 km, por km):
+       a la misma distancia, la mejor valorada y la más barata. */
     const tramo = (km: number | null) =>
-      km == null ? null : Math.round(km * 10);
+      km == null ? null : metrosMostrados(km);
     opciones.sort((a, b) => {
       if (a.enCiudad !== b.enCiudad) return a.enCiudad ? -1 : 1;
       const da = tramo(a.distanciaKm);
@@ -490,6 +579,9 @@ export class CatalogoAsistenteService {
         id: true,
         nombre: true,
         direccion: true,
+        provincia: true,
+        municipio: true,
+        localidad: true,
         telefono: true,
         imagenes: true,
         horario: true,
@@ -546,6 +638,8 @@ export class CatalogoAsistenteService {
       empresa: sede.empresa?.nombre ?? null,
       descripcion: sede.empresa?.descripcion ? recortar(sede.empresa.descripcion, 200) : null,
       direccion: sede.direccion ?? null,
+      /** municipio, localidad, provincia… (para comprobar el nombre) */
+      lugar: lugarDeSede(sede),
       telefono: sede.telefono ?? null,
       imagen: sede.imagenes?.[0] ?? sede.empresa?.logo ?? null,
       valoracion,
