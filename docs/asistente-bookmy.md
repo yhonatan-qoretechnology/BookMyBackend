@@ -55,37 +55,65 @@ Si pregunta por sus propias citas («¿cuándo es mi próxima cita?», «¿qué 
 tengo?», «cancela la del viernes», «when is my next appointment?»…), la
 **primera** llamada al modelo lleva `tool_choice` con `mis_citas`: tiene que
 mirarlas antes de contestar, nunca de memoria. No se fuerza si tocó una
-tarjeta o si hay una propuesta esperando su respuesta. La detección está en
-`logica/intencion.ts` (español e inglés). Las instrucciones dicen además que
-use **siempre** `mis_citas` primero para cualquier pregunta sobre sus citas.
+tarjeta o si hay una propuesta esperando su respuesta. Tampoco si lo que pide
+es **reservar**: «Quiero reservar mi próxima cita con Andrea», «Resérvame la
+próxima cita para el viernes», «Book my next appointment with Andrea» o «Mi
+cita de siempre, por favor». La detección está en `logica/intencion.ts`
+(español e inglés). Las instrucciones dicen además que use **siempre**
+`mis_citas` primero para cualquier pregunta sobre sus citas.
 
 ### Nada se da por hecho sin tarjeta
 
 Las tarjetas mandan: el texto nunca puede decir que algo está preparado,
-reservado, confirmado o cancelado (ni pedir que lo confirme) si ninguna
-herramienta lo ha hecho en esa respuesta. Las instrucciones lo dicen, y además
-el servidor lo comprueba (`logica/afirmaciones.ts`, español e inglés, sin
-tildes ni mayúsculas; una frase negada no cuenta):
+reservado, confirmado o cancelado (ni pedir que lo confirme) si nada lo
+respalda. Las instrucciones lo dicen, y además el servidor lo comprueba
+(`logica/afirmaciones.ts`, español e inglés, sin tildes ni mayúsculas; una
+frase negada no cuenta). Qué respalda cada frase:
 
-1. Si el texto final afirma algo así sin una tarjeta que lo respalde (o una
-   propuesta pendiente, o algo ejecutado en ese turno o en los dos
-   anteriores), se hace **una** llamada más al modelo con una nota de sistema
-   corta («REVISIÓN DEL SISTEMA: …») para que lo arregle. Solo si queda tiempo
-   dentro de los 45 s del turno.
-2. Si aun así lo sigue afirmando, el texto se **sustituye** por uno fijo (en el
-   idioma de la app) que pide elegir otra vez, por ejemplo «Todavía no he
-   preparado nada para confirmar. Elige de nuevo el servicio y la hora y te
-   enseño el resumen.».
+| Frase | Ejemplo | La respalda |
+|---|---|---|
+| Acción hecha | «Te he reservado…», «I've cancelled…» | Solo la tarjeta `confirmada` (o `cancelada`) de **esta** respuesta. |
+| Estado de una cita | «Tu cita está confirmada», «it's cancelled» | Esa tarjeta, o lo último que se ejecutó en este chat, en **cualquier** turno (`ultimaEjecutada`: una reserva respalda «confirmada»; una cancelación, «cancelada»), salvo que en esta respuesta un `confirmar` no haya salido. «Confirmada» también con la tarjeta `citas` (`mis_citas` solo trae las que siguen en pie). |
+| Preparada o «¿la confirmo?» | «Te he preparado la reserva», «¿Confirmo la reserva?» | La tarjeta `resumen` (o `cancelacion`) o la propuesta pendiente sin caducar. La propuesta **no** vale si en esta respuesta tocó otro hueco, otra opción o el extra, o se enseñan opciones, huecos o un extra: la frase habla de lo nuevo. |
 
-Las dos cosas quedan en las herramientas del mensaje (`revisión`), que el
-panel enseña.
+Una pregunta solo cuenta como «pide confirmar» si pide confirmar una reserva,
+una cita, una cancelación o la propuesta («¿Confirmo la reserva?», «¿Me
+confirmas que quieres reservar…?», «¿Lo confirmas?» con la reserva en el
+texto) o nombra el botón **Confirmar**. Las preguntas para aclarar algo no
+cuentan: «¿Me confirmas la ciudad?», «¿Me confirmas que es para mañana?»,
+«Can you confirm the date?».
+
+1. Si el texto final afirma algo así sin respaldo, se hace **una** llamada más
+   al modelo con una nota de sistema corta («REVISIÓN DEL SISTEMA: …») para
+   que lo arregle. Solo si queda tiempo dentro de los 45 s del turno. La nota
+   nunca le pide confirmar, y desde ese momento `confirmar` **no se ejecuta**
+   en ese turno (salvo el botón **Confirmar**): una corrección nunca reserva
+   ni cancela sin el «sí» de la persona. Si el modelo inventa «te he
+   reservado» después de un «sí» de verdad, la persona tendrá que decir que sí
+   otra vez; nunca se reserva sin él.
+2. Si aun así lo sigue afirmando, el texto se **sustituye** por uno fijo que
+   nunca niega lo que ya se hizo en el chat: «Aún no he preparado esa reserva.
+   Elige el servicio y la hora y te enseño el resumen para que lo
+   confirmes.», «En este mensaje no he hecho ninguna reserva nueva; lo que ya
+   reservaste sigue igual…» o, para el estado de una cita, «Para no decirte
+   nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?».
+   Va en el idioma del texto del modelo (el de la conversación) o, si no se ve
+   claro, en el de la app.
+
+Las dos cosas quedan en las herramientas del mensaje (`revisión`, y
+`confirmar … bloqueado (revisión)` si lo intentó), que el panel enseña.
+
+En modo prueba, si hay una reserva o una cancelación simulada y el texto no
+dice ya que es de prueba («de prueba», «es una prueba», «simulada», «not
+real», «test booking»…), se le añade el aviso en el idioma del texto. «Prueba
+a elegir otra hora» no cuenta como decirlo.
 
 ### Herramientas
 
 | Herramienta | Qué hace |
 |---|---|
 | `buscar_servicios` | Servicio + negocio, con precio, duración y distancia. Ver [Búsqueda](#búsqueda). |
-| `ver_sede` | Ficha y carta de servicios de un negocio. Con `nombre` (el negocio que nombró el usuario), comprueba que el `sede_id` es ese: si no, error y sin tarjeta, para que lo busque por su nombre. |
+| `ver_sede` | Ficha y carta de servicios de un negocio. Con `nombre` (el negocio que nombró el usuario), comprueba que el `sede_id` es ese: si no, error y sin tarjeta, para que lo busque por su nombre. No cuentan las palabras de sector («peluquería», «spa», «barbería»…) ni la ciudad de la sede: «la peluquería de María» es «Salón María Belleza» y «Estudio Aura Málaga» es Estudio Aura si está en Málaga. Si solo dice sector y ciudad («el spa de Marbella»), el sector tiene que estar en el nombre. |
 | `mi_historial` | Visitas, últimos servicios y profesionales, próximas citas. |
 | `buscar_huecos` | Huecos libres reales (opcionalmente con el extra seguido). |
 | `sugerir_extra` | Un extra con sentido: historial, «se suele reservar junto» o misma categoría. Las señales se suman: una más nunca le baja la nota ni lo deja fuera. |
@@ -109,21 +137,44 @@ id:
   («malaga» encuentra «Málaga»), en municipio, localidad, provincia, dirección
   o nombre de la sede.
 
-Con las 12 primeras sedes se arman las opciones (cercanía en tramos de 100 m,
-luego valoración y precio).
+Con las 12 primeras sedes se arman las opciones. Sus servicios se leen **sede
+a sede** (hasta 20 por sede, por id): una sede con muchos servicios no deja
+fuera los de la más cercana. Orden: cercanía con la **misma distancia
+redondeada que se enseña** (de 50 en 50 m por debajo de 1 km, de 100 en 100 m
+hasta 10 km y luego por km; así «350 m» nunca va detrás de «450 m»), luego
+valoración y precio.
+
+Casi todos los servicios están escritos en español. Si una búsqueda en otro
+idioma («haircut») no encuentra nada, la nota de la herramienta (y las
+instrucciones) le piden al modelo repetirla con la palabra en español («corte
+de pelo»), aunque siga hablando en el idioma del usuario.
 
 ### Botón a la app
 
 `abrir_en_app` con la pantalla `reserva`:
 
-- Si el chat ya tiene el **hueco** elegido (el que tocó el usuario, el que pasa
-  el modelo en `hueco`, o el de esa fecha y hora) o la **propuesta**
-  pendiente, el botón lleva **sus** datos (sede, servicio, profesional, fecha y
-  hora), ya comprobados con la agenda.
-- Si no, se comprueba lo que manda el modelo: la sede existe y acepta
-  reservas, ofrece ese servicio, el profesional lo hace allí (si no, se quita
-  y se le dice), y la fecha y la hora son válidas y no han pasado. Si algo no
-  cuadra, **no hay botón**: la herramienta devuelve un error.
+- Si el chat ya tiene el **hueco** elegido o la **propuesta** pendiente, el
+  botón lleva **sus** datos (sede, servicio, profesional, fecha y hora), ya
+  comprobados con la agenda. En este orden: el hueco que tocó el usuario en
+  este turno (gana también al `hueco` que pase el modelo), el `hueco` que pasa
+  el modelo (si ya no está en la lista o ya ha empezado: error y sin botón),
+  el hueco de esa fecha y hora (en su sede) y la propuesta pendiente (sin
+  caducar; con otro servicio, solo si el modelo dice su fecha y su hora).
+- Lo que el modelo mande distinto (otro servicio, otro profesional, otra
+  hora…) **no se usa**: vuelve en `descartado` para que lo sepa. El servicio
+  equivocado del modelo nunca gana al hueco que eligió la persona.
+- Si nada de eso encaja pero el chat tiene huecos o una propuesta de **otro**
+  servicio en esa sede (y su última búsqueda de huecos no fue del que pide),
+  es un error para el modelo («servicio_id … no coincide con el hueco
+  elegido…»): nunca se pone en silencio su servicio. Si de verdad quiere otro
+  servicio, busca antes sus huecos.
+- Los huecos y las propuestas que ya han empezado no cuentan: nunca un botón
+  con una fecha pasada.
+- Si no hay hueco ni propuesta, se comprueba lo que manda el modelo: la sede
+  existe y acepta reservas, ofrece ese servicio, el profesional lo hace allí
+  (si no, se quita y se le dice), y la fecha y la hora son válidas y no han
+  pasado. Si algo no cuadra, **no hay botón**: la herramienta devuelve un
+  error.
 - La app no recibe el extra ni la tarifa elegida (abre con la primera tarifa
   del servicio). Si la propuesta tiene extra o una tarifa distinta, el texto
   del botón lo dice («Pagar con tarjeta (añade el extra en la app)», «… (elige
@@ -342,11 +393,17 @@ que falta por elegir en la app («(añade el extra en la app)»).
 
 Los textos fijos del backend salen en español o en inglés: el idioma del
 perfil del chat o, antes de tenerlo, el de la cuenta (`user_data.idioma`; si no
-se puede leer, español). Son: el tope del día, «sin modelo», el `403`, el
-`409`, el `429`, el texto que sustituye una afirmación sin respaldo, el aviso
-de modo prueba, la respuesta a un **Confirmar** repetido, los textos de las
+se puede leer, español). Son: el `403`, el `409`, el `429`, los textos de las
 tarjetas (botones de `accion`, `estado` de `citas`, «Pagas en el local»,
 horario de la sede, distancias) y el recordatorio.
+
+Los textos fijos **de un mensaje** del chat (el tope del día, «sin modelo», el
+corte por tiempo, la respuesta a un **Confirmar** repetido) van en el idioma
+en que escribe el usuario si se ve claro (`idiomaDelTexto`: «When is my next
+appointment?» es inglés; «ok» o «Confirmar» no dicen nada) y, si no, en el de
+la app. El texto que sustituye una afirmación sin respaldo y el aviso de modo
+prueba van en el idioma del texto del modelo, que contesta en el del usuario:
+nunca dos idiomas en el mismo mensaje.
 
 `GET /estado` (y la respuesta de `PUT /preferencia`) trae `saludo` y
 `sugerencias` en el idioma de la cuenta **solo si siguen siendo los de
@@ -400,6 +457,13 @@ el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
    En una base local o de desarrollo, lo mismo con `psql`. Usa `migrate deploy`
    solo si esa base tiene su historial completo, y siempre con
    `DATABASE_URL=…` en la misma línea.
+
+   Si una base ya la tenía apuntada con una versión anterior de
+   `migration.sql` (los textos de fábrica cambiaron después), no se vuelve a
+   ejecutar: basta con poner en su fila el SHA-256 del archivo de ahora
+   (`UPDATE _prisma_migrations SET checksum = '<sha256>' WHERE migration_name
+   = '20261123200000_asistente_bookmy';`) y cambiar los textos desde el panel
+   si se quieren los nuevos.
 3. Para la plataforma, el asistente nace **encendido**. Se apaga desde el
    panel (Asistente Bookmy → Configuración) o desde la base de datos
    (`asistente_bookmy_config.activo`). Para cada usuario nace **apagado** hasta
@@ -421,7 +485,7 @@ el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
 
 - Topes: 12 mensajes/minuto por usuario, `topeUsuarioDia` (80) y `topeDiario`
   (5000) para toda la plataforma. Pasado el tope, contesta sin llamar al modelo
-  (en el idioma de la app).
+  (en el idioma en que escribe o, si no se ve claro, en el de la app).
   El tope por usuario cuenta también al superadmin en modo prueba; el de la
   plataforma solo cuenta el canal `APP`.
 - Los topes diarios vuelven a cero a **medianoche UTC**: en España, a la 1:00
@@ -442,9 +506,11 @@ extra, formato, la confirmación en dos pasos, el ciclo modelo ↔ herramientas,
 quién puede usarlo, un turno a la vez (`409`, una sola cita con dos
 **Confirmar**, un **Confirmar** repetido que no reserva otra vez, nada que
 confirmar que el usuario no viera si el turno falla), el tiempo del turno, las
-preguntas por sus citas (`mis_citas` obligada), las afirmaciones sin respaldo
-(revisión y texto fijo), la búsqueda (ciudad sin tildes, cercanía con más de 40
-sedes), el botón a la app, los textos en inglés, el `429`, los recordatorios
-que siguen a la cita (con el servicio de notificaciones de verdad), las
-instrucciones y los límites de la configuración. Todo con dobles en memoria:
-no tocan la base de datos.
+preguntas por sus citas (`mis_citas` obligada, y no cuando pide reservar),
+las afirmaciones sin respaldo (acción y estado, revisión sin confirmar y texto
+fijo), la búsqueda (ciudad sin tildes, cercanía con más de 40 sedes, orden con
+la distancia que se ve, servicios sede a sede), el botón a la app (el hueco
+elegido gana al servicio equivocado del modelo, nada con fecha pasada), los
+textos en inglés, el `429`, los recordatorios que siguen a la cita (con el
+servicio de notificaciones de verdad), las instrucciones y los límites de la
+configuración. Todo con dobles en memoria: no tocan la base de datos.
