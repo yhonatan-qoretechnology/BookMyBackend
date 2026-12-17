@@ -10,6 +10,11 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 export type Idioma = 'es' | 'en';
 
+/** «miércoles» o «Wednesday» de una fecha YYYY-MM-DD. */
+export function diaDeLaSemana(dia: string, idioma: Idioma = 'es'): string {
+  return (idioma === 'en' ? DAYS : DIAS)[diaSemanaDeDia(dia)];
+}
+
 export function idiomaDe(valor: string | null | undefined): Idioma {
   return (valor ?? '').toLowerCase().startsWith('en') ? 'en' : 'es';
 }

@@ -11,9 +11,12 @@ jest.mock('@nestjs/event-emitter', () => ({
 
 import { isDeepStrictEqual } from 'util';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import {
   AsistenteBookmyService,
+  CONFIRMAR_REPETIDO,
+  extrasPendientes,
+  notaDeIdioma,
   ordenarTarjetas,
   PRESUPUESTO_TURNO_MS,
   respaldoDelTurno,
@@ -316,9 +319,16 @@ describe('AsistenteBookmyService.chat', () => {
     expect(guardado.tokensEntrada).toBe(2600);
     expect(guardado.error).toBe(false);
 
-    /* El segundo viaje al modelo lleva la llamada y su resultado. */
+    /* El segundo viaje al modelo lleva la llamada y su resultado (y,
+       justo antes del mensaje, el idioma en que está escrito). */
     const segundo = anthropic.chat.mock.calls[1][0];
-    expect(segundo.map((m: any) => m.role)).toEqual(['system', 'system', 'user', 'assistant', 'tool']);
+    expect(segundo.map((m: any) => m.role)).toEqual(['system', 'system', 'system', 'user', 'assistant', 'tool']);
+    const enviados = anthropic.chat.mock.calls as unknown as Array<
+      [Array<{ role: string; content: unknown }>]
+    >;
+    expect(enviados[1][0][2].content).toMatch(
+      /^IDIOMA DE ESTE MENSAJE: español/,
+    );
     expect(anthropic.chat.mock.calls[0][3]).toEqual({ modelo: undefined, maxTokens: 700, cachearPrompt: true });
   });
 
@@ -1747,5 +1757,374 @@ describe('AsistenteBookmyService · textos fijos en el idioma de la app', () => 
     const { servicio, config } = montar({ idiomaCuenta: 'en' });
     await servicio.estado(CLIENTE);
     expect(config.estadoPara).toHaveBeenCalledWith(CLIENTE.userId, 'en');
+  });
+});
+
+describe('AsistenteBookmyService · el idioma de este mensaje', () => {
+  const dice = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+
+  it('si escribe en inglés después de hablar en español, la nota del turno pide contestar en inglés', async () => {
+    const { servicio, prisma, anthropic } = montar();
+    /* El historial, del más reciente al más antiguo (como lo pide el servicio). */
+    prisma.asistenteMensaje.findMany.mockResolvedValue([
+      {
+        rol: 'assistant',
+        texto: '¡Hola! ¿Qué te apetece reservar?',
+        tarjetas: null,
+      },
+      { rol: 'user', texto: 'Hola, busco una peluquería', tarjetas: null },
+    ]);
+    anthropic.chat.mockResolvedValue(dice('Sure! Which city are you in?'));
+
+    await servicio.chat(CLIENTE, {
+      texto: 'Can you find me a haircut for tomorrow?',
+    });
+
+    const { mensajes } = llamadaAlModelo(anthropic.chat, 0);
+    expect(mensajes.map((m) => m.role)).toEqual([
+      'system',
+      'system',
+      'user',
+      'assistant',
+      'system',
+      'user',
+    ]);
+    expect(mensajes[4].content).toBe(notaDeIdioma('en'));
+    expect(notaDeIdioma('en')).toMatch(
+      /This message is in English: answer in English/,
+    );
+  });
+
+  it('en español pide español; sin un idioma claro («ok») no hay nota', async () => {
+    const es = montar();
+    es.anthropic.chat.mockResolvedValue(dice('Claro, ¿en qué ciudad?'));
+    await es.servicio.chat(CLIENTE, {
+      texto: 'Quiero cortarme el pelo mañana',
+    });
+    expect(llamadaAlModelo(es.anthropic.chat, 0).mensajes.at(-2)?.content).toBe(
+      notaDeIdioma('es'),
+    );
+
+    const ok = montar();
+    ok.anthropic.chat.mockResolvedValue(dice('¿Qué te apetece?'));
+    await ok.servicio.chat(CLIENTE, { texto: 'ok' });
+    expect(
+      llamadaAlModelo(ok.anthropic.chat, 0).mensajes.map((m) => m.role),
+    ).toEqual(['system', 'system', 'user']);
+  });
+});
+
+describe('AsistenteBookmyService · los huecos, en el día de su tarjeta', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({
+      doNotFake: [
+        'nextTick',
+        'setImmediate',
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'queueMicrotask',
+      ],
+    });
+    /* Miércoles 16 de diciembre de 2026, 10:00 en Madrid. */
+    jest.setSystemTime(new Date('2026-12-16T09:00:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const busca: LlmChatResult = {
+    content: null,
+    toolCalls: [
+      {
+        id: 't1',
+        type: 'function',
+        function: {
+          name: 'buscar_huecos',
+          arguments: '{"sede_id":3,"servicio_id":1,"fecha":"viernes"}',
+        },
+      },
+    ],
+    finishReason: 'tool_calls',
+    model: 'claude',
+  };
+  const dice = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+  /* buscar_huecos encuentra huecos el viernes 18. */
+  const delViernes = () => {
+    const m = montar();
+    m.herramientas.ejecutar.mockResolvedValue({
+      datos: { dia: '2026-12-18', huecos: [] },
+      tarjetas: [tarjetaHuecos],
+      resumen: 'huecos',
+    });
+    return m;
+  };
+
+  it('si pone los huecos del viernes en otro día, se le pide corregirlo una vez', async () => {
+    const { servicio, anthropic } = delViernes();
+    anthropic.chat
+      .mockResolvedValueOnce(busca)
+      .mockResolvedValueOnce(
+        dice('Hay disponibilidad el jueves a las 16:30 con Andrea.'),
+      )
+      .mockResolvedValueOnce(
+        dice('El viernes tengo libre a las 16:30 con Andrea. ¿Te va bien?'),
+      );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Tenéis hueco el viernes?',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(3);
+    expect(llamadaAlModelo(anthropic.chat, 2).mensajes.at(-1)?.content).toMatch(
+      /^REVISIÓN DEL SISTEMA: .*huecos del viernes 18 de diciembre \(2026-12-18\)/,
+    );
+    expect(r.mensaje.texto).toBe(
+      'El viernes tengo libre a las 16:30 con Andrea. ¿Te va bien?',
+    );
+  });
+
+  it('si lo sigue diciendo, sale un texto fijo con el día de la tarjeta', async () => {
+    const { servicio, anthropic } = delViernes();
+    anthropic.chat
+      .mockResolvedValueOnce(busca)
+      .mockResolvedValueOnce(dice('I have 16:30 free on Thursday with Andrea.'))
+      .mockResolvedValueOnce(dice('Thursday at 16:30 with Andrea is free.'));
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Do you have anything on Friday?',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(3);
+    expect(r.mensaje.texto).toBe(
+      "These are the free slots for Friday 18 December. Pick the time you prefer or tell me another day and I'll check it.",
+    );
+  });
+
+  it('el día bien dicho no se toca (es y en)', async () => {
+    for (const bien of [
+      'El viernes 18 tengo libre a las 16:30 con Andrea.',
+      'I have 16:30 free on Friday with Andrea.',
+    ]) {
+      const { servicio, anthropic } = delViernes();
+      anthropic.chat
+        .mockResolvedValueOnce(busca)
+        .mockResolvedValueOnce(dice(bien));
+      const r = await servicio.chat(CLIENTE, { texto: '¿Y el viernes?' });
+      expect(anthropic.chat).toHaveBeenCalledTimes(2);
+      expect(r.mensaje.texto).toBe(bien);
+    }
+  });
+});
+
+describe('AsistenteBookmyService · solo se ofrecen los extras de una herramienta', () => {
+  const dice = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+  const parafina: Tarjeta = {
+    tipo: 'extra',
+    servicioId: 2,
+    servicio: 'Tratamiento de parafina',
+    precio: '+8 €',
+    duracion: '20 min',
+    motivo: 'similar',
+    etiqueta: 'Te puede interesar',
+  };
+
+  it('BUG-APP2-01: un extra con precio que nadie ofreció se corrige y, si sigue, sale sin él', async () => {
+    const { servicio, anthropic } = montar();
+    const inventado =
+      'Before finalizing your reservation, would you like to add a hair treatment for just €10?';
+    anthropic.chat
+      .mockResolvedValueOnce(dice(inventado))
+      .mockResolvedValueOnce(dice(inventado));
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'I want a haircut tomorrow at 10',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    expect(llamadaAlModelo(anthropic.chat, 1).mensajes.at(-1)?.content).toMatch(
+      /^REVISIÓN DEL SISTEMA: .*llama a sugerir_extra/,
+    );
+    expect(r.mensaje.texto).toBe(
+      "I'll carry on with what you chose, without adding anything else. If you want another service, tell me which one and I'll check if it fits right after.",
+    );
+  });
+
+  it('el extra de una tarjeta anterior, aún sin contestar, sí se puede ofrecer', async () => {
+    const { servicio, prisma, anthropic } = montar();
+    prisma.asistenteMensaje.findMany.mockResolvedValue([
+      { rol: 'assistant', texto: 'Te puede interesar:', tarjetas: [parafina] },
+      { rol: 'user', texto: 'A las 16:30 con Andrea', tarjetas: null },
+    ]);
+    anthropic.chat.mockResolvedValue(dice('¿Te añado la parafina por 8 €?'));
+
+    const r = await servicio.chat(CLIENTE, { texto: '¿Cuánto dura?' });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(1);
+    expect(r.mensaje.texto).toBe('¿Te añado la parafina por 8 €?');
+  });
+
+  it('después de una reserva hecha, el extra de antes ya no respalda nada', () => {
+    const confirmada: Tarjeta = {
+      tipo: 'confirmada',
+      citas: [],
+      sede: 'Estudio Aura',
+      direccion: null,
+      fecha: 'viernes 27 de noviembre',
+      total: '25 €',
+      pago: 'Pagas en el local',
+      recordatorio: null,
+      prueba: false,
+      avisos: [],
+    };
+    expect(
+      extrasPendientes([
+        { rol: 'user', tarjetas: null },
+        { rol: 'assistant', tarjetas: [parafina] },
+      ]),
+    ).toEqual([8]);
+    expect(
+      extrasPendientes([
+        { rol: 'assistant', tarjetas: [parafina] },
+        { rol: 'assistant', tarjetas: [confirmada] },
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe('AsistenteBookmyService · un Confirmar repetido no gasta el tope', () => {
+  it('se guarda marcado y los topes del día no lo cuentan', async () => {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.ultimaEjecutada = {
+      ref: 'p4',
+      tipo: 'RESERVA',
+      turno: 3,
+      tarjeta: {
+        tipo: 'confirmada',
+        citas: [],
+        sede: 'Estudio Aura',
+        direccion: null,
+        fecha: 'viernes 27 de noviembre',
+        total: '25 €',
+        pago: 'Pagas en el local',
+        recordatorio: null,
+        prueba: false,
+        avisos: [],
+      },
+    };
+    const { servicio, prisma, anthropic, creados } = montar({
+      contexto: ctx,
+      turnos: 3,
+    });
+    const guardados = creados as Array<
+      MensajeGuardado & { herramientas?: unknown }
+    >;
+    /* Como en la base de datos: 5 de antes y los de este chat que cuenten. */
+    const filtros: Array<{ rol?: string; herramientas?: unknown }> = [];
+    prisma.asistenteMensaje.count.mockImplementation(
+      (q: { where: { rol?: string; herramientas?: unknown } }) => {
+        filtros.push(q.where);
+        return Promise.resolve(
+          5 +
+            guardados.filter(
+              (m) =>
+                m.rol === 'user' &&
+                (q.where.herramientas === undefined ||
+                  m.herramientas === undefined),
+            ).length,
+        );
+      },
+    );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Confirmar',
+      conversacionId: 'conv-1',
+      accion: { tipo: 'confirmar', ref: 'p4' },
+    });
+
+    expect(anthropic.chat).not.toHaveBeenCalled();
+    expect(r.mensaje.texto).toBe('Esa reserva ya está hecha.');
+    /* 80 − 5: el toque repetido no resta. */
+    expect(r.restantesHoy).toBe(75);
+    expect(guardados[0]).toMatchObject({
+      rol: 'user',
+      herramientas: [
+        { herramienta: 'confirmar (botón)', resumen: CONFIRMAR_REPETIDO },
+      ],
+    });
+    /* El del usuario y el de toda la plataforma. */
+    expect(filtros.map((f) => [f.rol, f.herramientas])).toEqual([
+      ['user', { equals: Prisma.DbNull }],
+      ['user', { equals: Prisma.DbNull }],
+    ]);
+  });
+
+  it('un mensaje normal sí cuenta', async () => {
+    const { servicio, prisma, anthropic, creados } = montar();
+    const guardados = creados as Array<
+      MensajeGuardado & { herramientas?: unknown }
+    >;
+    prisma.asistenteMensaje.count.mockImplementation(() =>
+      Promise.resolve(
+        5 +
+          guardados.filter(
+            (m) => m.rol === 'user' && m.herramientas === undefined,
+          ).length,
+      ),
+    );
+    anthropic.chat.mockResolvedValue({
+      content: 'Hola, ¿qué te apetece?',
+      finishReason: 'stop',
+      model: 'claude',
+    });
+    const r = await servicio.chat(CLIENTE, { texto: 'Hola' });
+    expect(r.restantesHoy).toBe(74);
+  });
+});
+
+describe('respaldoDelTurno · huecos y extras', () => {
+  it('los huecos de la respuesta: sus días, sus horas y hoy en el huso del usuario', () => {
+    /* 00:30 del 26 de noviembre en Madrid. */
+    const r = respaldoDelTurno(
+      [tarjetaHuecos],
+      contextoVacio(),
+      { diasDeHuecos: ['2026-11-27', '2026-11-27'], zona: 'Europe/Madrid' },
+      Date.parse('2026-11-25T23:30:00Z'),
+    );
+    expect(r.huecos).toEqual({
+      dias: ['2026-11-27'],
+      horas: ['16:30'],
+      hoy: '2026-11-26',
+    });
+    expect(respaldoDelTurno([], contextoVacio()).huecos).toBeNull();
+  });
+
+  it('los extras: el de la tarjeta de esta respuesta y los pendientes', () => {
+    const extra: Tarjeta = {
+      tipo: 'extra',
+      servicioId: 2,
+      servicio: 'Tratamiento de parafina',
+      precio: '+8 €',
+      duracion: '20 min',
+      motivo: 'similar',
+      etiqueta: 'Te puede interesar',
+    };
+    expect(
+      respaldoDelTurno([extra], contextoVacio(), { extrasPendientes: [18] })
+        .extras,
+    ).toEqual([8, 18]);
   });
 });

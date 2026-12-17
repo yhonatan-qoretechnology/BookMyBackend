@@ -13,8 +13,8 @@ import {
   PerfilCliente,
   TurnoEnCurso,
 } from '../asistente-bookmy.tipos';
-import { ahoraLegible, fechaRelativa } from './formato';
-import { diaEnZona, minutosEnZona } from './tiempo';
+import { ahoraLegible, diaDeLaSemana, fechaRelativa } from './formato';
+import { diaEnZona, minutosEnZona, sumarDias } from './tiempo';
 
 export function contextoVacio(): ContextoConversacion {
   return {
@@ -91,6 +91,19 @@ export interface DatosTurno {
   indicaciones: string | null;
 }
 
+/**
+ * Hoy y los 6 días siguientes, con su nombre y su fecha: «el viernes» o
+ * «tomorrow» se resuelven con esta lista y no de memoria.
+ */
+function proximosDias(hoy: string): string {
+  return Array.from({ length: 7 }, (_, i) => {
+    const dia = sumarDias(hoy, i);
+    const nombre = `${diaDeLaSemana(dia)} (${diaDeLaSemana(dia, 'en')}) ${dia}`;
+    if (i === 0) return `hoy ${nombre}`;
+    return i === 1 ? `mañana ${nombre}` : nombre;
+  }).join('; ');
+}
+
 function lineaPerfil(p: PerfilCliente, hoy: string): string[] {
   const lineas: string[] = [];
   lineas.push(
@@ -158,6 +171,7 @@ export function notaDeContexto(ctx: ContextoConversacion, t: DatosTurno): string
      como la ciudad del usuario. */
   lineas.push(
     `- Ahora: ${ahoraLegible(hoy, minutosEnZona(t.ahora, t.zona))}, hora del usuario (huso horario ${t.zona}: es una zona horaria, no su ciudad). Hoy es ${hoy}.`,
+    `- Próximos días: ${proximosDias(hoy)}. Para «el viernes», «mañana» o «tomorrow» usa estas fechas.`,
   );
   if (ctx.perfil) lineas.push(...lineaPerfil(ctx.perfil, hoy));
   lineas.push(
@@ -179,7 +193,10 @@ export function notaDeContexto(ctx: ContextoConversacion, t: DatosTurno): string
   if (ctx.huecos.length) {
     memoria.push(
       `- Huecos enseñados: ${ctx.huecos
-        .map((h) => `${h.ref} = ${fechaRelativa(h.dia, hoy)} a las ${h.hora} con ${h.profesional} (${h.tramos.map((tr) => tr.servicio).join(' + ')} en ${h.sede})`)
+        .map(
+          (h) =>
+            `${h.ref} = ${fechaRelativa(h.dia, hoy)} a las ${h.hora} con ${h.profesional} (${h.dia}, profesional_id ${h.profesionalId}; ${h.tramos.map((tr) => tr.servicio).join(' + ')} en ${h.sede})`,
+        )
         .join('; ')}.`,
     );
   }
@@ -196,7 +213,7 @@ export function notaDeContexto(ctx: ContextoConversacion, t: DatosTurno): string
   if (p && new Date(p.expiraEn).getTime() > t.ahora.getTime()) {
     if (p.tipo === 'RESERVA') {
       memoria.push(
-        `- Propuesta pendiente ${p.ref}: ${p.tramos?.map((tr) => tr.servicio).join(' + ')} en ${p.sede}, ${p.dia ? fechaRelativa(p.dia, hoy) : ''} a las ${p.hora}. Espera la confirmación del usuario.`,
+        `- Propuesta pendiente ${p.ref}: ${p.tramos?.map((tr) => tr.servicio).join(' + ')} en ${p.sede}, ${p.dia ? `${fechaRelativa(p.dia, hoy)} (${p.dia})` : ''} a las ${p.hora}${p.tramos?.length ? ` con ${p.tramos[0].profesional}` : ''}. Espera la confirmación del usuario.`,
       );
     } else if (p.cita) {
       memoria.push(

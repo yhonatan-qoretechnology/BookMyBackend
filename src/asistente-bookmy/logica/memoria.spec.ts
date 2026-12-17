@@ -62,6 +62,63 @@ describe('notaDeContexto', () => {
     );
   });
 
+  it('nombra hoy y los 6 días siguientes con su fecha (es y en)', () => {
+    /* El 26/11/2099 es jueves. */
+    expect(nota()).toContain(
+      '- Próximos días: hoy jueves (Thursday) 2099-11-26; mañana viernes (Friday) 2099-11-27; sábado (Saturday) 2099-11-28; domingo (Sunday) 2099-11-29; lunes (Monday) 2099-11-30; martes (Tuesday) 2099-12-01; miércoles (Wednesday) 2099-12-02. Para «el viernes», «mañana» o «tomorrow» usa estas fechas.',
+    );
+  });
+
+  it('los huecos y la propuesta llevan su fecha y su profesional', () => {
+    const ctx = contextoVacio();
+    const tramo = {
+      servicioId: 192,
+      servicio: 'Color y mechas',
+      profesionalId: 25,
+      profesional: 'Lucia Fernandez',
+      inicio: '2099-11-27T09:00:00.000Z',
+      fin: '2099-11-27T10:30:00.000Z',
+      duracion: 90,
+      importe: 55,
+      moneda: 'EUR',
+    };
+    ctx.huecos = [
+      {
+        ref: 'h1',
+        sedeId: 5,
+        sede: 'Demo Centro',
+        dia: '2099-11-27',
+        hora: '10:00',
+        profesionalId: 25,
+        profesional: 'Lucia Fernandez',
+        tramos: [tramo],
+      },
+    ];
+    ctx.propuesta = {
+      ref: 'p2',
+      tipo: 'RESERVA',
+      turno: 3,
+      expiraEn: '2099-12-01T00:00:00.000Z',
+      sedeId: 5,
+      sede: 'Demo Centro',
+      dia: '2099-11-27',
+      hora: '10:00',
+      tramos: [tramo],
+    };
+    const texto = notaDeContexto(ctx, {
+      ahora: new Date('2099-11-26T10:00:00.000Z'),
+      zona: 'Europe/Madrid',
+      modoPrueba: false,
+      indicaciones: null,
+    });
+    expect(texto).toContain(
+      'h1 = mañana a las 10:00 con Lucia Fernandez (2099-11-27, profesional_id 25; Color y mechas en Demo Centro)',
+    );
+    expect(texto).toContain(
+      '- Propuesta pendiente p2: Color y mechas en Demo Centro, mañana (2099-11-27) a las 10:00 con Lucia Fernandez.',
+    );
+  });
+
   it('dice el idioma de la app', () => {
     expect(nota()).toContain('Idioma de la app: español (es).');
     expect(nota({ idioma: 'en' })).toContain(

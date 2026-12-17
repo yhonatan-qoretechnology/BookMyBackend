@@ -36,11 +36,14 @@ import {
   Tarjeta,
   TarjetaCancelada,
   TarjetaConfirmada,
+  TarjetaExtra,
+  TarjetaHuecos,
 } from './asistente-bookmy.tipos';
 import { ChatAsistenteDto } from './dto/chat-asistente.dto';
 import {
   afirmacionSinRespaldo,
   diceQueEsPrueba,
+  importesEn,
   notaDeRevision,
   Respaldo,
   textoSinRespaldo,
@@ -48,6 +51,7 @@ import {
 import { Idioma, idiomaDelTexto, textoPlano } from './logica/formato';
 import { pideSusCitas } from './logica/intencion';
 import { contextoVacio, leerContexto, notaDeContexto, recortarHistorial } from './logica/memoria';
+import { diaEnZona } from './logica/tiempo';
 import {
   AsistenteConfigService,
   idiomaDeCuenta,
@@ -197,11 +201,24 @@ const ELECCIONES_NUEVAS = new Set([
  *    de antes no respalda «te la he preparado»: la frase habla de lo nuevo.
  *  · Si en esta respuesta un confirmar no salió, lo ejecutado antes no
  *    respalda «tu cita está confirmada»: puede hablar de la que falló.
+ *  · Los huecos enseñados en esta respuesta (sus días y sus horas): el
+ *    texto no puede ponerlos en otro día.
+ *  · Los extras ofrecidos de verdad (su tarjeta en esta respuesta o una
+ *    anterior todavía sin contestar): solo esos se pueden ofrecer.
  */
 export function respaldoDelTurno(
   tarjetas: Tarjeta[],
   ctx: ContextoConversacion,
-  turno: { eligioAlgoNuevo?: boolean; confirmarSinExito?: boolean } = {},
+  turno: {
+    eligioAlgoNuevo?: boolean;
+    confirmarSinExito?: boolean;
+    /** días (YYYY-MM-DD) de los huecos que buscó en esta respuesta */
+    diasDeHuecos?: string[];
+    /** huso del usuario, para «hoy» y «mañana» */
+    zona?: string;
+    /** importes de los extras ofrecidos antes y aún sin contestar */
+    extrasPendientes?: number[];
+  } = {},
   ahora = Date.now(),
 ): Respaldo {
   const tipos = new Set<string>(tarjetas.map((t) => t.tipo));
@@ -211,6 +228,8 @@ export function respaldoDelTurno(
     tipos.has('huecos') ||
     tipos.has('extra');
   const p = ctx.propuesta;
+  const huecos = tarjetas.filter((t): t is TarjetaHuecos => t.tipo === 'huecos');
+  const extras = tarjetas.filter((t): t is TarjetaExtra => t.tipo === 'extra');
   return {
     tarjetas: tipos,
     pendiente:
@@ -220,8 +239,53 @@ export function respaldoDelTurno(
     ejecutada: turno.confirmarSinExito
       ? null
       : (ctx.ultimaEjecutada?.tipo ?? null),
+    huecos: huecos.length
+      ? {
+          dias: [...new Set(turno.diasDeHuecos ?? [])],
+          horas: huecos.flatMap((t) => t.huecos.map((h) => h.hora)),
+          hoy: diaEnZona(new Date(ahora), turno.zona ?? 'Europe/Madrid'),
+        }
+      : null,
+    extras: [
+      ...extras.flatMap((t) => importesEn(t.precio)),
+      ...(turno.extrasPendientes ?? []),
+    ],
   };
 }
+
+/**
+ * Los importes de los extras que el chat ofreció (su tarjeta) desde la
+ * última reserva o cancelación hecha: respaldan que se vuelvan a ofrecer.
+ * Los mensajes, del más antiguo al más reciente.
+ */
+export function extrasPendientes(
+  mensajes: Array<{ rol: string; tarjetas?: unknown }>,
+): number[] {
+  let importes: number[] = [];
+  for (const m of mensajes) {
+    if (m.rol !== 'assistant' || !Array.isArray(m.tarjetas)) continue;
+    for (const t of m.tarjetas as Array<{ tipo?: unknown; precio?: unknown }>) {
+      if (t?.tipo === 'confirmada' || t?.tipo === 'cancelada') importes = [];
+      else if (t?.tipo === 'extra' && typeof t.precio === 'string') {
+        importes.push(...importesEn(t.precio));
+      }
+    }
+  }
+  return importes;
+}
+
+/**
+ * Nota del idioma de ESTE mensaje, más fuerte que el historial y que el
+ * idioma de la app: si escribe en inglés, se contesta en inglés.
+ */
+export function notaDeIdioma(idioma: Idioma): string {
+  return idioma === 'en'
+    ? 'IDIOMA DE ESTE MENSAJE: inglés. This message is in English: answer in English, even if earlier messages or the app are in Spanish.'
+    : 'IDIOMA DE ESTE MENSAJE: español. Este mensaje está en español: contesta en español, aunque los mensajes anteriores o la app estén en inglés.';
+}
+
+/** Lo que se apunta en el mensaje de un Confirmar repetido (no gasta el tope). */
+export const CONFIRMAR_REPETIDO = 'repetido: no cuenta para el tope del día';
 
 /** ¿Hizo algo un confirmar? (su tarjeta de reserva o de cancelación) */
 const confirmarHizoAlgo = (tarjetas: Tarjeta[]) =>
@@ -576,22 +640,52 @@ export class AsistenteBookmyService {
     const { sesion, dto, config, conv, ctx, turno, modoPrueba } = t;
     const texto = dto.texto.trim();
 
-    /* El mensaje del usuario se guarda siempre, conteste o no el modelo. */
+    /* Otra vez el Confirmar de algo que ya se hizo (un doble toque o el
+       botón de una tarjeta vieja): se contesta más abajo sin el modelo y
+       sin volver a reservar ni cancelar, y no gasta el tope del día. */
+    const ref = dto.accion?.tipo === 'confirmar' ? dto.accion.ref : undefined;
+    const repetida =
+      ref && ctx.propuesta?.ref !== ref && ctx.ultimaEjecutada?.ref === ref
+        ? ctx.ultimaEjecutada
+        : null;
+
+    /* El mensaje del usuario se guarda siempre, conteste o no el modelo.
+       El Confirmar repetido va marcado: los topes no lo cuentan. */
     const mensajeUsuario = await this.prisma.asistenteMensaje.create({
-      data: { conversacionId: conv.id, rol: 'user', texto },
+      data: {
+        conversacionId: conv.id,
+        rol: 'user',
+        texto,
+        ...(repetida
+          ? {
+              herramientas: [
+                { herramienta: 'confirmar (botón)', resumen: CONFIRMAR_REPETIDO },
+              ] as unknown as Prisma.InputJsonValue,
+            }
+          : {}),
+      },
       select: { id: true },
     });
 
     /* Topes del día (UTC). El del usuario vale también para el superadmin
-       en modo prueba; el de toda la plataforma solo cuenta el canal APP. */
+       en modo prueba; el de toda la plataforma solo cuenta el canal APP.
+       No cuentan los Confirmar repetidos (los únicos mensajes del usuario
+       que llevan herramientas). */
     const hoy = inicioDelDiaUtc();
+    const cuentan = {
+      rol: 'user',
+      createdAt: { gte: hoy },
+      herramientas: { equals: Prisma.DbNull },
+    };
     const [delUsuarioHoy, globalHoy] = await Promise.all([
       this.prisma.asistenteMensaje.count({
-        where: { rol: 'user', createdAt: { gte: hoy }, conversacion: { is: { userId: sesion.userId } } },
+        where: { ...cuentan, conversacion: { is: { userId: sesion.userId } } },
       }),
       modoPrueba
         ? Promise.resolve(0)
-        : this.prisma.asistenteMensaje.count({ where: { rol: 'user', createdAt: { gte: hoy }, conversacion: { is: { canal: 'APP' } } } }),
+        : this.prisma.asistenteMensaje.count({
+            where: { ...cuentan, conversacion: { is: { canal: 'APP' } } },
+          }),
     ]);
     const restantesHoy = Math.max(0, config.topeUsuarioDia - delUsuarioHoy);
     /* Los textos fijos del mensaje van en el idioma en que escribe, si se
@@ -603,14 +697,7 @@ export class AsistenteBookmyService {
       ctx.perfil?.idioma ??
       (await this.idiomaDeCuenta(sesion.userId));
 
-    /* Otra vez el Confirmar de algo que ya se hizo (un doble toque o el
-       botón de una tarjeta vieja): se contesta sin el modelo y sin volver
-       a reservar ni cancelar, con la tarjeta de lo que se hizo. */
-    const ref = dto.accion?.tipo === 'confirmar' ? dto.accion.ref : undefined;
-    const repetida =
-      ref && ctx.propuesta?.ref !== ref && ctx.ultimaEjecutada?.ref === ref
-        ? ctx.ultimaEjecutada
-        : null;
+    /* El Confirmar repetido: la tarjeta de lo que se hizo, sin el modelo. */
     if (repetida) {
       return this.responder({
         convId: conv.id,
@@ -672,15 +759,16 @@ export class AsistenteBookmyService {
     }
 
     /* Historial: el texto de los turnos anteriores (sin el mensaje de ahora). */
-    const anteriores = await this.prisma.asistenteMensaje.findMany({
-      where: { conversacionId: conv.id, id: { lt: mensajeUsuario.id } },
-      orderBy: { id: 'desc' },
-      take: 24,
-      select: { rol: true, texto: true },
-    });
+    const anteriores = (
+      await this.prisma.asistenteMensaje.findMany({
+        where: { conversacionId: conv.id, id: { lt: mensajeUsuario.id } },
+        orderBy: { id: 'desc' },
+        take: 24,
+        select: { rol: true, texto: true, tarjetas: true },
+      })
+    ).reverse();
     const historial = recortarHistorial(
       anteriores
-        .reverse()
         .filter((m) => m.texto)
         .map((m) => ({ rol: m.rol === 'user' ? ('user' as const) : ('assistant' as const), texto: m.texto! })),
     );
@@ -699,6 +787,10 @@ export class AsistenteBookmyService {
         content: notaDeContexto(ctx, { ahora: new Date(), zona: perfil.zona, modoPrueba, indicaciones: config.indicaciones }),
       },
       ...historial.map<AssistantMessageDto>((m) => ({ role: m.rol, content: m.texto })),
+      /* El idioma de este mensaje manda sobre el del historial. */
+      ...(idiomaEscrito
+        ? [{ role: 'system' as const, content: notaDeIdioma(idiomaEscrito) }]
+        : []),
       { role: 'user', content: pista ? `${texto}\n\n${pista}` : texto },
     ];
 
@@ -767,6 +859,11 @@ export class AsistenteBookmyService {
     const enEsteTurno = {
       eligioAlgoNuevo: ELECCIONES_NUEVAS.has(dto.accion?.tipo ?? ''),
       confirmarSinExito: confirmarFallido !== null,
+      /* los días de los huecos que busque: el texto no los cambia de día */
+      diasDeHuecos: [] as string[],
+      zona: perfil.zona,
+      /* un extra ofrecido antes y aún sin contestar se puede repetir */
+      extrasPendientes: extrasPendientes(anteriores),
     };
 
     try {
@@ -849,6 +946,12 @@ export class AsistenteBookmyService {
             !confirmarHizoAlgo(res.tarjetas)
           ) {
             enEsteTurno.confirmarSinExito = true;
+          }
+          if (
+            llamada.function.name === 'buscar_huecos' &&
+            typeof res.datos.dia === 'string'
+          ) {
+            enEsteTurno.diasDeHuecos.push(res.datos.dia);
           }
           tarjetas.push(...res.tarjetas);
           usadas.push({ herramienta: llamada.function.name, resumen: res.resumen });
