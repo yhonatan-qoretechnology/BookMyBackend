@@ -1,10 +1,14 @@
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CatalogoAsistenteService,
+  leerNegocio,
   lugarDeSede,
   MAX_SERVICIOS_POR_SEDE,
+  nombreCorriente,
   nombreEncaja,
   ordenarSedes,
+  palabrasSueltas,
+  repartirPorSede,
   sedeEnCiudad,
   sedesNombradas,
   servicioSinNegocio,
@@ -486,6 +490,81 @@ describe('sedesNombradas y servicioSinNegocio', () => {
     expect(servicioSinNegocio('Glow en Málaga', [glow[2]])).toBe('');
   });
 
+  it('sin días, horas ni números: «el viernes», «a las 5», «el 21», «next Friday»', () => {
+    const playa = [
+      {
+        id: 6,
+        nombre: 'Demo Playa',
+        empresa: 'Bookmy Free Demo',
+        lugar: lugarDeSede({
+          municipio: 'Benalmadena',
+          localidad: 'Arroyo de la Miel',
+          provincia: 'Malaga',
+          direccion: 'Avenida Antonio Machado 20, Benalmadena',
+        }),
+      },
+    ];
+    for (const [pedido, servicio] of [
+      ['quiero una cita en Demo Playa el viernes', ''],
+      ['cita en Demo Playa para el lunes', ''],
+      ['Demo Playa el 21', ''],
+      ['Demo Playa next Friday', ''],
+      ['quiero reservar en Demo Playa pasado mañana', ''],
+      ['Demo Playa esta semana', ''],
+      ['¿A qué hora abre Demo Playa el sábado?', ''],
+      ['Demo Playa a las 10:30h', ''],
+      ['¿Tiene Demo Playa pedicura a las 5?', 'pedicura'],
+      ['manicura en Demo Playa a las 10', 'manicura'],
+      ['pedicura en Demo Playa el sábado por la mañana', 'pedicura'],
+      ['masaje en Demo Playa sobre las 6', 'masaje'],
+      ['What does a haircut cost at Demo Playa?', 'haircut'],
+      ['corte de pelo en Demo Playa a las cinco y media', 'corte de pelo'],
+      /* «uñas» no es el artículo «unas» */
+      ['uñas de gel en Demo Playa', 'uñas de gel'],
+    ]) {
+      expect({ pedido, servicio: servicioSinNegocio(pedido, playa) }).toEqual({
+        pedido,
+        servicio,
+      });
+    }
+    /* Su sector dicho de otra forma tampoco es el servicio. */
+    expect(
+      servicioSinNegocio('corte de pelo en la peluquería de Paco', [
+        { id: 30, nombre: 'Barbería Paco', empresa: null, lugar: 'Málaga' },
+      ]),
+    ).toBe('corte de pelo');
+  });
+
+  it('el tipo de negocio dicho de otra forma nombra; un servicio parecido, no', () => {
+    const paco = {
+      id: 30,
+      nombre: 'Barbería Paco',
+      empresa: null,
+      lugar: 'Málaga',
+    };
+    const relax = {
+      id: 50,
+      nombre: 'Spa Relax',
+      empresa: null,
+      lugar: 'Málaga',
+    };
+    const centro = {
+      id: 45,
+      nombre: 'Barbería Centro',
+      empresa: null,
+      lugar: 'Málaga',
+    };
+    const de = (pedido: string, sedes: Array<typeof paco>) =>
+      sedesNombradas(pedido, sedes).map((s) => s.id);
+    expect(de('la peluquería de Paco', [paco])).toEqual([30]);
+    expect(de('el salón de Paco', [paco])).toEqual([30]);
+    expect(de('Paco', [paco])).toEqual([]);
+    /* «masajes» también es un servicio: no vale por «spa». */
+    expect(de('masajes relax', [relax])).toEqual([]);
+    /* Lo que distingue a Barbería Centro es un nombre corriente de local. */
+    expect(de('la peluquería del centro', [centro])).toEqual([]);
+  });
+
   it('un nombre con una sola palabra que lo distinga no se lleva una búsqueda corriente', () => {
     const negocio = (
       id: number,
@@ -554,8 +633,17 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
     nombre: string;
     empresa: string;
     municipio: string;
+    localidad?: string;
+    provincia?: string;
+    direccion?: string;
     km: number;
-    servicios: Array<{ id: number; nombre: string; descripcion: string }>;
+    servicios: Array<{
+      id: number;
+      nombre: string;
+      descripcion: string;
+      /** su nombre en inglés, si lo tiene */
+      en?: string;
+    }>;
   }
   type Texto = { contains: string };
   type FiltroServicio = {
@@ -569,26 +657,31 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
   const tiene = (valor: string, f?: Texto) =>
     !!f && valor.toLowerCase().includes(f.contains.toLowerCase());
   const cumple = (
-    s: { nombre: string; descripcion: string },
+    s: { nombre: string; descripcion: string; en?: string },
     f: FiltroServicio,
-  ) =>
-    (!f.OR ||
-      f.OR.some((t) =>
-        t.translations.some.OR.some(
-          (c) => tiene(s.nombre, c.name) || tiene(s.descripcion, c.description),
-        ),
-      )) &&
-    (!f.translations || tiene(s.nombre, f.translations.some.name));
+  ) => {
+    /* El nombre vale en cualquiera de sus idiomas, como en la base de datos. */
+    const nombre = (c?: Texto) => tiene(s.nombre, c) || tiene(s.en ?? '', c);
+    return (
+      (!f.OR ||
+        f.OR.some((t) =>
+          t.translations.some.OR.some(
+            (c) => nombre(c.name) || tiene(s.descripcion, c.description),
+          ),
+        )) &&
+      (!f.translations || nombre(f.translations.some.name))
+    );
+  };
 
   /** Base de datos de mentira que aplica los filtros de texto de verdad. */
   function montarNegocios(negocios: Negocio[]) {
     const fila = (n: Negocio) => ({
       id: n.id,
       nombre: n.nombre,
-      direccion: `Calle ${n.id}, ${n.municipio}`,
-      provincia: null,
+      direccion: n.direccion ?? `Calle ${n.id}, ${n.municipio}`,
+      provincia: n.provincia ?? null,
       municipio: n.municipio,
-      localidad: null,
+      localidad: n.localidad ?? null,
       latitud: USUARIO.lat + n.km / 111,
       longitud: USUARIO.lng,
       empresa: { nombre: n.empresa },
@@ -606,8 +699,10 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
                 empresa?: { is: { nombre: Texto } };
               }>;
             };
+            take: number;
           }) => {
             const { serviceSedeProfesional, OR } = q.where;
+            /* Como la consulta de verdad: por id y con su tope. */
             return Promise.resolve(
               negocios
                 .filter((n) =>
@@ -621,6 +716,8 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
                           tiene(n.empresa, c.empresa?.is.nombre),
                       ),
                 )
+                .sort((a, b) => a.id - b.id)
+                .slice(0, q.take)
                 .map(fila),
             );
           },
@@ -648,6 +745,9 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
                       name: s.nombre,
                       description: s.descripcion,
                     },
+                    ...(s.en
+                      ? [{ language: 'en', name: s.en, description: null }]
+                      : []),
                   ],
                   prices: [{ amount: 18, duration: 30, currency: 'EUR' }],
                   category: null,
@@ -682,30 +782,47 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
   }
 
   /* Como en la base de datos de pruebas: las descripciones llevan el
-     nombre de la empresa («… en Bookmy Free Demo»). */
+     nombre de la empresa («… en Bookmy Free Demo») y los nombres están
+     también en inglés. */
   const carta = [
-    'Corte de pelo',
-    'Color y mechas',
-    'Manicura semipermanente',
-    'Pedicura spa',
-    'Tratamiento facial',
-    'Masaje relajante',
+    ['Corte de pelo', 'Haircut'],
+    ['Color y mechas', 'Color and highlights'],
+    ['Manicura semipermanente', 'Gel manicure'],
+    ['Pedicura spa', 'Spa pedicure'],
+    ['Tratamiento facial', 'Facial treatment'],
+    ['Masaje relajante', 'Relaxing massage'],
   ];
-  const demo = (id: number, nombre: string, municipio: string, km: number) => ({
+  const demo = (
+    id: number,
+    nombre: string,
+    municipio: string,
+    km: number,
+    lugar: Pick<Negocio, 'localidad' | 'provincia' | 'direccion'>,
+  ): Negocio => ({
     id,
     nombre,
     empresa: 'Bookmy Free Demo',
     municipio,
     km,
-    servicios: carta.map((s, i) => ({
+    ...lugar,
+    servicios: carta.map(([es, en], i) => ({
       id: 191 + i,
-      nombre: s,
-      descripcion: `${s} en Bookmy Free Demo`,
+      nombre: es,
+      descripcion: `${es} en Bookmy Free Demo`,
+      en,
     })),
   });
   const demos = [
-    demo(5, 'Demo Centro', 'Malaga', 0.05),
-    demo(6, 'Demo Playa', 'Benalmadena', 9),
+    demo(5, 'Demo Centro', 'Malaga', 0.05, {
+      localidad: 'Centro',
+      provincia: 'Malaga',
+      direccion: 'Calle Larios 5, Malaga',
+    }),
+    demo(6, 'Demo Playa', 'Benalmadena', 9, {
+      localidad: 'Arroyo de la Miel',
+      provincia: 'Malaga',
+      direccion: 'Avenida Antonio Machado 20, Benalmadena',
+    }),
   ];
   const barberia = (id: number, nombre: string, km: number) => ({
     id,
@@ -732,12 +849,86 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
     barberia(30, 'Barbería Paco', 3),
     barberia(33, 'Barbería Corte', 0.3),
   ];
-  const buscar = (negocios: Negocio[], texto: string) =>
+  /* Los de la revisión: nombres que también son un tipo de negocio. */
+  const negocio = (
+    id: number,
+    nombre: string,
+    empresa: string,
+    servicios: string[],
+    km: number,
+  ): Negocio => ({
+    id,
+    nombre,
+    empresa,
+    municipio: 'Malaga',
+    km,
+    servicios: servicios.map((s, i) => ({
+      id: id * 10 + i,
+      nombre: s,
+      descripcion: `${s} en ${nombre}`,
+    })),
+  });
+  const corteYBarba = ['Corte de pelo', 'Arreglo de barba'];
+  const otros = [
+    negocio(30, 'Barbería Paco', 'Barbería Paco SL', corteYBarba, 3),
+    negocio(31, 'Barbería Juan', 'Barbería Juan SL', corteYBarba, 0.2),
+    negocio(
+      40,
+      'Clínica Dental',
+      'Clínica Dental SL',
+      ['Limpieza dental', 'Blanqueamiento'],
+      2,
+    ),
+    negocio(
+      41,
+      'Sonrisas Málaga',
+      'Sonrisas SL',
+      ['Limpieza dental', 'Ortodoncia'],
+      1,
+    ),
+    negocio(
+      42,
+      'Centro de Estética',
+      'Estética Global SL',
+      ['Limpieza facial', 'Depilación láser'],
+      2,
+    ),
+    negocio(
+      43,
+      'Glow Beauty',
+      'Glow SL',
+      ['Limpieza facial', 'Depilación láser'],
+      1,
+    ),
+    negocio(
+      44,
+      'Salón María Belleza',
+      'María Belleza SL',
+      ['Corte de pelo', 'Peinado'],
+      4,
+    ),
+    negocio(45, 'Barbería Centro', 'Barbería Centro SL', corteYBarba, 5),
+  ];
+  const todos = [...demos, ...otros];
+
+  const buscar = (
+    negocios: Negocio[],
+    texto: string,
+    extra: { ciudad?: string; lat?: number | null; lng?: number | null } = {},
+  ) =>
     montarNegocios(negocios).buscarServicios({
       texto,
       idioma: 'es',
       ...USUARIO,
+      ...extra,
     });
+  type Resultado = Awaited<ReturnType<typeof buscar>>;
+  /** Las sedes de las opciones, en el orden en que salen. */
+  const sedesDe = (r: Resultado) => [
+    ...new Set(r.opciones.map((o) => o.sedeId)),
+  ];
+  /** [sede, servicio] de cada opción. */
+  const pares = (r: Resultado) => r.opciones.map((o) => [o.sedeId, o.servicio]);
 
   it('«¿Qué servicios tiene Demo Playa?» enseña solo los de Demo Playa (es y en)', async () => {
     for (const texto of [
@@ -819,5 +1010,486 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
       'Masaje relajante',
       'Masaje relajante',
     ]);
+  });
+
+  /* Los casos de la revisión de la ronda 3 (F-J, F-K) y de la prueba con
+     el modelo de verdad (API109-01, API109-09). */
+
+  describe('el día, la hora o el relleno no son el servicio', () => {
+    it('«Demo Playa el viernes», «el 21», «next Friday»: su carta, sin «no lo tiene»', async () => {
+      for (const texto of [
+        'Demo Playa viernes',
+        'Demo Playa sábado',
+        'Demo Playa mañana',
+        'Demo Playa hoy',
+        'Demo Playa el 21',
+        'Demo Playa 21/12',
+        'Demo Playa next Friday',
+        'Demo Playa esta semana',
+        'Demo Playa el fin de semana',
+        'quiero una cita en Demo Playa el viernes',
+        'cita en Demo Playa para el lunes',
+        'quiero reservar en Demo Playa pasado mañana',
+        '¿A qué hora abre Demo Playa el sábado?',
+        'Demo Playa horario',
+        'Demo Playa precios',
+        'Demo Playa dirección',
+        'cita para dos personas en Demo Playa',
+        'lo más barato de Demo Playa',
+      ]) {
+        const r = await buscar(demos, texto);
+        expect({ texto, nombrado: r.negocioNombrado }).toEqual({
+          texto,
+          nombrado: { servicio: null },
+        });
+        expect(r.opciones).toHaveLength(6);
+        expect(sedesDe(r)).toEqual([6]);
+      }
+    });
+
+    it('el servicio dicho con un día o una hora sí se encuentra', async () => {
+      for (const [texto, servicio, encontrado] of [
+        ['manicura Demo Playa a las 10', 'manicura', 'Manicura semipermanente'],
+        [
+          'manicura en Demo Playa a las 10',
+          'manicura',
+          'Manicura semipermanente',
+        ],
+        ['manicura Demo Playa 10:00', 'manicura', 'Manicura semipermanente'],
+        [
+          'manicura en Demo Playa a las cinco y media',
+          'manicura',
+          'Manicura semipermanente',
+        ],
+        ['¿Tiene Demo Playa pedicura a las 5?', 'pedicura', 'Pedicura spa'],
+        ['pedicura Demo Playa 17:00', 'pedicura', 'Pedicura spa'],
+        [
+          'pedicura en Demo Playa el sábado por la mañana',
+          'pedicura',
+          'Pedicura spa',
+        ],
+        ['masaje en Demo Playa sobre las 6', 'masaje', 'Masaje relajante'],
+        ['el mejor masaje de Demo Playa', 'masaje', 'Masaje relajante'],
+        /* Palabra a palabra y sin la «s»: «manicuras» encuentra «manicura». */
+        ['manicuras en Demo Playa', 'manicuras', 'Manicura semipermanente'],
+        /* El nombre en inglés también cuenta. */
+        ['What does a haircut cost at Demo Playa?', 'haircut', 'Corte de pelo'],
+      ]) {
+        const r = await buscar(demos, texto);
+        expect({
+          texto,
+          nombrado: r.negocioNombrado,
+          opciones: pares(r),
+        }).toEqual({
+          texto,
+          nombrado: { servicio },
+          opciones: [[6, encontrado]],
+        });
+      }
+    });
+
+    it('lo que de verdad no tiene sigue marcado', async () => {
+      const r = await buscar(demos, 'uñas de gel en Demo Playa');
+      expect(r.negocioNombrado).toEqual({
+        servicio: 'uñas de gel',
+        noEncontrado: true,
+      });
+      expect(r.opciones).toHaveLength(6);
+      expect(sedesDe(r)).toEqual([6]);
+    });
+  });
+
+  describe('su tipo de negocio dicho de otra forma', () => {
+    it('«la peluquería de Paco» es Barbería Paco', async () => {
+      for (const texto of [
+        'la peluquería de Paco',
+        'peluquería de Paco',
+        'la barbería de Paco',
+        'el salón de Paco',
+      ]) {
+        const r = await buscar(todos, texto);
+        expect({
+          texto,
+          nombrado: r.negocioNombrado,
+          sedes: sedesDe(r),
+        }).toEqual({ texto, nombrado: { servicio: null }, sedes: [30] });
+      }
+      for (const texto of [
+        'corte de pelo en la peluquería de Paco',
+        'corte peluquería Paco',
+      ]) {
+        const r = await buscar(todos, texto);
+        expect({ texto, opciones: pares(r) }).toEqual({
+          texto,
+          opciones: [[30, 'Corte de pelo']],
+        });
+      }
+      const maria = await buscar(todos, 'peluquería de María');
+      expect(sedesDe(maria)).toEqual([44]);
+    });
+
+    it('una palabra corriente sola sigue sin nombrar un negocio', async () => {
+      const r = await buscar(todos, 'Paco');
+      expect(r.negocioNombrado).toBeUndefined();
+    });
+  });
+
+  describe('un tipo de negocio que también es el nombre de uno', () => {
+    it('«Busco una barbería en el centro»: las barberías, con Barbería Centro entre ellas', async () => {
+      for (const [texto, ciudad] of [
+        ['Busco una barbería en el centro', undefined],
+        ['barbería en el centro', undefined],
+        ['barbería centro', undefined],
+        /* como lo pasa el modelo */
+        ['barbería', 'centro'],
+      ] as const) {
+        const r = await buscar(todos, texto, { ciudad });
+        expect({ texto, ciudad, nombrado: r.negocioNombrado }).toEqual({
+          texto,
+          ciudad,
+        });
+        expect(sedesDe(r)).toEqual(expect.arrayContaining([45, 31, 30]));
+      }
+      /* Con la zona en la ciudad, primero las de esa zona. */
+      const zona = await buscar(todos, 'barbería', { ciudad: 'centro' });
+      expect(sedesDe(zona).slice(0, 2)).toEqual([5, 45]);
+    });
+
+    it('«Busco una clínica dental en Málaga» no esconde Sonrisas Málaga, que está más cerca', async () => {
+      for (const [texto, ciudad] of [
+        ['Busco una clínica dental en Málaga', undefined],
+        ['clínica dental', 'Málaga'],
+        ['clínica dental', undefined],
+      ] as const) {
+        const r = await buscar(todos, texto, { ciudad });
+        expect({
+          texto,
+          ciudad,
+          nombrado: r.negocioNombrado,
+          sedes: sedesDe(r),
+        }).toEqual({ texto, ciudad, sedes: [41, 40] });
+      }
+    });
+
+    it('«un centro de estética en Málaga» no esconde Glow Beauty', async () => {
+      for (const [texto, ciudad] of [
+        ['un centro de estética en Málaga', undefined],
+        ['centro de estética', 'Málaga'],
+      ] as const) {
+        const r = await buscar(todos, texto, { ciudad });
+        expect({
+          texto,
+          ciudad,
+          nombrado: r.negocioNombrado,
+          sedes: sedesDe(r),
+        }).toEqual({ texto, ciudad, sedes: [43, 42] });
+      }
+    });
+
+    it('con un servicio, ese servicio en los de ese tipo', async () => {
+      const limpieza = await buscar(todos, 'limpieza en una clínica dental');
+      expect(pares(limpieza)).toEqual([
+        [41, 'Limpieza dental'],
+        [40, 'Limpieza dental'],
+      ]);
+      const orto = await buscar(todos, 'ortodoncia en clínica dental');
+      expect(pares(orto)).toEqual([[41, 'Ortodoncia']]);
+      /* El que se llama así va el primero de los negocios por su nombre. */
+      expect(orto.sedesPorNombre[0].sedeId).toBe(40);
+    });
+
+    it('escrito como su nombre, o con lo que lo distingue, es ese negocio', async () => {
+      for (const [texto, id] of [
+        ['Clínica Dental', 40],
+        ['¿Qué servicios tiene Clínica Dental?', 40],
+        ['Centro de Estética', 42],
+        ['Estética Global', 42],
+        ['Barbería Centro', 45],
+        ['Barbería Paco', 30],
+      ] as const) {
+        const r = await buscar(todos, texto);
+        expect({
+          texto,
+          nombrado: r.negocioNombrado,
+          sedes: sedesDe(r),
+        }).toEqual({ texto, nombrado: { servicio: null }, sedes: [id] });
+      }
+    });
+  });
+
+  describe('el nombre en la ciudad (el modelo a veces lo pone ahí)', () => {
+    it('«tinte» y la ciudad «Demo Playa»: su carta y que no lo tiene, como con el nombre en el texto', async () => {
+      for (const [texto, ciudad, id] of [
+        ['depilación láser', 'Demo Centro', 5],
+        ['tinte', 'Demo Playa', 6],
+      ] as const) {
+        const r = await buscar(todos, texto, { ciudad });
+        expect(r.negocioNombrado).toEqual({
+          servicio: texto,
+          noEncontrado: true,
+        });
+        expect(r.opciones).toHaveLength(6);
+        expect(sedesDe(r)).toEqual([id]);
+        expect(r.ciudadSinResultados).toBe(false);
+      }
+    });
+
+    it('lo que sí tiene, o solo el nombre, aunque venga partido', async () => {
+      const corte = await buscar(todos, 'corte de pelo', {
+        ciudad: 'Demo Playa',
+      });
+      expect(corte.negocioNombrado).toEqual({ servicio: 'corte de pelo' });
+      expect(pares(corte)).toEqual([[6, 'Corte de pelo']]);
+      for (const [texto, ciudad, sedes] of [
+        ['Demo', 'Playa', [6]],
+        ['peluquería', 'Paco', [30]],
+        ['servicio', 'Bookmy Free Demo', [5, 6]],
+      ] as const) {
+        const r = await buscar(todos, texto, { ciudad });
+        expect({
+          texto,
+          ciudad,
+          nombrado: r.negocioNombrado,
+          sedes: sedesDe(r),
+        }).toEqual({ texto, ciudad, nombrado: { servicio: null }, sedes });
+      }
+    });
+
+    it('una ciudad de verdad sigue siendo una ciudad', async () => {
+      const malaga = await buscar(todos, 'corte de pelo', { ciudad: 'Málaga' });
+      expect(malaga.negocioNombrado).toBeUndefined();
+      expect(sedesDe(malaga).length).toBeGreaterThan(1);
+      /* «Málaga» no nombra Sonrisas Málaga. */
+      const limpieza = await buscar(todos, 'limpieza dental', {
+        ciudad: 'Málaga',
+      });
+      expect(limpieza.negocioNombrado).toBeUndefined();
+      expect(sedesDe(limpieza)).toEqual([41, 40]);
+      const benalmadena = await buscar(todos, 'manicura', {
+        ciudad: 'Benalmádena',
+      });
+      expect(benalmadena.negocioNombrado).toBeUndefined();
+      expect(benalmadena.opciones[0]).toMatchObject({
+        sedeId: 6,
+        enCiudad: true,
+      });
+      expect(benalmadena.ciudadSinResultados).toBe(false);
+    });
+  });
+
+  it('una empresa con varias sedes: la tarjeta tiene sitio para todas', async () => {
+    for (const [texto, ubicacion] of [
+      ['Bookmy Free Demo', USUARIO],
+      ['Bookmy Free Demo', { lat: null, lng: null }],
+      [
+        'Me da igual el servicio, enséñame lo que tiene Bookmy Free Demo',
+        USUARIO,
+      ],
+    ] as const) {
+      const r = await buscar(todos, texto, ubicacion);
+      expect(r.negocioNombrado).toEqual({ servicio: null });
+      expect(r.opciones).toHaveLength(6);
+      expect(r.opciones.filter((o) => o.sedeId === 5)).toHaveLength(3);
+      expect(r.opciones.filter((o) => o.sedeId === 6)).toHaveLength(3);
+    }
+  });
+
+  it('las sedes con la ciudad en el nombre no dejan fuera al negocio que nombró', async () => {
+    /* Más sedes «… Málaga» que el tope, y todas con un id más bajo. */
+    const muchas = Array.from({ length: 210 }, (_, i) =>
+      negocio(
+        i + 1,
+        `Estudio ${i + 1} Málaga`,
+        `Estudio ${i + 1}`,
+        ['Peinado'],
+        1,
+      ),
+    );
+    const paco = negocio(
+      900,
+      'Barbería Paco',
+      'Barbería Paco SL',
+      corteYBarba,
+      3,
+    );
+    const r = await buscar([...muchas, paco], 'Barbería Paco', {
+      ciudad: 'Málaga',
+    });
+    expect(r.negocioNombrado).toEqual({ servicio: null });
+    expect(sedesDe(r)).toEqual([900]);
+  });
+
+  it('el nombre, sin tildes ni mayúsculas en los dos lados', async () => {
+    for (const [texto, id] of [
+      ['DEMO PLAYA', 6],
+      ['Démo Plàya', 6],
+      ['demo playa', 6],
+      /* «Malaga» sin tilde es «Sonrisas Málaga», y al revés. */
+      ['Sonrisas Malaga', 41],
+      ['SONRISAS MÁLAGA', 41],
+    ] as const) {
+      const r = await buscar(todos, texto);
+      expect({ texto, sedes: sedesDe(r) }).toEqual({ texto, sedes: [id] });
+    }
+  });
+});
+
+describe('leerNegocio', () => {
+  const sede = (
+    id: number,
+    nombre: string,
+    empresa: string | null,
+    lugar: string,
+  ) => ({ id, nombre, empresa, lugar });
+  const demos = [
+    sede(
+      5,
+      'Demo Centro',
+      'Bookmy Free Demo',
+      lugarDeSede({
+        municipio: 'Malaga',
+        localidad: 'Centro',
+        provincia: 'Malaga',
+        direccion: 'Calle Larios 5, Malaga',
+      }),
+    ),
+    sede(
+      6,
+      'Demo Playa',
+      'Bookmy Free Demo',
+      lugarDeSede({
+        municipio: 'Benalmadena',
+        localidad: 'Arroyo de la Miel',
+        provincia: 'Malaga',
+        direccion: 'Avenida Antonio Machado 20, Benalmadena',
+      }),
+    ),
+  ];
+  const centro = sede(45, 'Barbería Centro', 'Barbería Centro SL', 'Malaga');
+  const dental = sede(40, 'Clínica Dental', 'Clínica Dental SL', 'Malaga');
+  const sonrisas = sede(41, 'Sonrisas Málaga', 'Sonrisas SL', 'Malaga');
+  const leer = (texto: string, ciudad: string | null) => {
+    const r = leerNegocio(texto, ciudad, [...demos, centro, dental, sonrisas]);
+    return {
+      ids: r.sedes.map((s) => s.id),
+      comoTipo: r.comoTipo,
+      enLaCiudad: r.enLaCiudad,
+    };
+  };
+
+  it('el nombre en el texto, en la ciudad o entre los dos', () => {
+    expect(leer('corte de pelo en Demo Playa', 'Benalmádena')).toEqual({
+      ids: [6],
+      comoTipo: false,
+      enLaCiudad: false,
+    });
+    for (const [texto, ciudad, ids] of [
+      ['tinte', 'Demo Playa', [6]],
+      ['depilación láser', 'demo centro', [5]],
+      ['Demo', 'Playa', [6]],
+      ['servicios', 'Bookmy Free Demo', [5, 6]],
+    ] as const) {
+      expect({ texto, ciudad, ...leer(texto, ciudad) }).toEqual({
+        texto,
+        ciudad,
+        ids,
+        comoTipo: false,
+        enLaCiudad: true,
+      });
+    }
+  });
+
+  it('una ciudad o una zona de verdad no nombran ningún negocio', () => {
+    for (const ciudad of [
+      'Málaga',
+      'MALAGA',
+      'Benalmádena',
+      'benalmadena',
+      'Arroyo de la Miel',
+      'centro',
+    ]) {
+      expect({ ciudad, ...leer('corte de pelo', ciudad) }).toEqual({
+        ciudad,
+        ids: [],
+        comoTipo: false,
+        enLaCiudad: false,
+      });
+    }
+  });
+
+  it('un tipo de negocio que también es un nombre', () => {
+    for (const [texto, ciudad, ids] of [
+      ['clínica dental', 'Málaga', [40]],
+      ['Clínica dental', null, [40]],
+      ['Busco una clínica dental en Málaga', null, [40]],
+      ['barbería', 'centro', [45]],
+      ['barbería en el centro', null, [45]],
+      ['la mejor barbería del centro', null, [45]],
+    ] as const) {
+      expect({ texto, ciudad, ...leer(texto, ciudad) }).toEqual({
+        texto,
+        ciudad,
+        ids,
+        comoTipo: true,
+        enLaCiudad: false,
+      });
+    }
+    /* Escrito como un nombre propio, o con lo que lo distingue, es ese. */
+    for (const [texto, ciudad, ids] of [
+      ['Clínica Dental', 'Málaga', [40]],
+      ['Barbería Centro', null, [45]],
+      ['demo centro', null, [5]],
+      ['sonrisas málaga', null, [41]],
+    ] as const) {
+      expect({ texto, ciudad, ...leer(texto, ciudad) }).toEqual({
+        texto,
+        ciudad,
+        ids,
+        comoTipo: false,
+        enLaCiudad: false,
+      });
+    }
+  });
+
+  it('nombreCorriente: solo palabras corrientes y no escrito como un nombre propio', () => {
+    expect(nombreCorriente('clínica dental', [dental])).toBe(true);
+    expect(nombreCorriente('CLINICA dental', [dental])).toBe(true);
+    expect(nombreCorriente('Clínica Dental', [dental])).toBe(false);
+    expect(nombreCorriente('barbería del centro', [centro])).toBe(true);
+    expect(nombreCorriente('demo centro', [demos[0]])).toBe(false);
+    expect(nombreCorriente('clínica dental', [])).toBe(false);
+  });
+});
+
+describe('palabrasSueltas y repartirPorSede', () => {
+  it('palabra a palabra, también sin la «s» del plural', () => {
+    expect(palabrasSueltas('manicuras')).toEqual(['manicuras', 'manicura']);
+    expect(palabrasSueltas('colores')).toEqual(['colores', 'colore', 'color']);
+    expect(palabrasSueltas('pedicura')).toEqual(['pedicura']);
+    expect(palabrasSueltas('¿uñas de gel?')).toEqual(['uñas']);
+  });
+
+  it('la tarjeta se reparte entre las sedes y no cambia el orden', () => {
+    const o = (sedeId: number, n: number) => ({ sedeId, n });
+    const opciones = [
+      o(5, 1),
+      o(5, 2),
+      o(5, 3),
+      o(5, 4),
+      o(6, 1),
+      o(6, 2),
+      o(7, 1),
+    ];
+    expect(repartirPorSede(opciones, 4)).toEqual([
+      o(5, 1),
+      o(5, 2),
+      o(6, 1),
+      o(7, 1),
+    ]);
+    expect(repartirPorSede(opciones, 2)).toEqual([o(5, 1), o(6, 1)]);
+    /* Las de `primero` entran antes. */
+    expect(repartirPorSede(opciones, 2, [7])).toEqual([o(5, 1), o(7, 1)]);
+    expect(repartirPorSede(opciones, 10)).toEqual(opciones);
+    expect(repartirPorSede([], 6)).toEqual([]);
   });
 });
