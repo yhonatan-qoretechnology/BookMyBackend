@@ -8,7 +8,10 @@
    sobre el texto en minúsculas y sin tildes. Ante la duda, no
    obliga a nada (el modelo sigue teniendo la regla en el prompt).
    «Reserva mi próxima cita» o «mi cita de siempre» piden reservar,
-   no mirar sus citas: ahí no se obliga.
+   no mirar sus citas: ahí no se obliga. «Llévame a mis reservas» u
+   «open my bookings» piden ir a esa pantalla de la app (un botón),
+   no la lista en el chat: tampoco, salvo que además pregunte algo
+   de ellas o quiera cancelar o cambiar una.
 ============================================================ */
 import { normalizarClave } from './horario';
 
@@ -55,9 +58,28 @@ const QUIERE_RESERVAR =
 const LO_DE_SIEMPRE =
   /\b(de siempre|como siempre|the usual|my usual|as usual)\b/;
 
+/** «Llévame a mis reservas», «take me to my bookings»: ir a la pantalla. */
+const MIS =
+  '(mis\\s+(citas|reservas)|my\\s+(appointments|bookings|reservations))';
+const IR_A_LA_PANTALLA: RegExp[] = [
+  new RegExp(
+    `\\b(llevame|llevarme|lleva|abre|abreme|abrir|abrirme|ir|vamos|ve|vete|pasame|mandame|navega)\\b.{0,20}\\b${MIS}\\b`,
+  ),
+  new RegExp(`\\b(pantalla|seccion|pagina|apartado)\\s+(de\\s+)?${MIS}\\b`),
+  new RegExp(`\\b(take|bring|send)\\s+me\\b.{0,15}\\b${MIS}\\b`),
+  new RegExp(`\\b(open|go to|navigate to)\\s+(up\\s+)?${MIS}\\b`),
+  new RegExp(`\\b${MIS}\\s+(screen|page|section|tab)\\b`),
+];
+/** …salvo que además pregunte algo de ellas o quiera cancelar o cambiar una. */
+const PREGUNTA_O_CAMBIO =
+  /\b(cuando|cual|cuales|cuantas|cuantos|que (citas|reservas)|tengo|a que hora|proxima|siguiente|cancel\w*|anul\w*|cambi\w*|mover|mueve\w*|aplaz\w*|when|what|which|how many|do i have|next|reschedul\w*|postpon\w*|move|change)\b/;
+
 export function pideSusCitas(texto: string): boolean {
   const t = normalizarClave(texto).replace(/\s+/g, ' ');
   if (!t) return false;
+  if (IR_A_LA_PANTALLA.some((r) => r.test(t)) && !PREGUNTA_O_CAMBIO.test(t)) {
+    return false;
+  }
   if (SUS_CITAS.some((r) => r.test(t))) return true;
   if (QUIERE_RESERVAR.test(t) || LO_DE_SIEMPRE.test(t)) return false;
   return SU_PROXIMA_CITA.some((r) => r.test(t));

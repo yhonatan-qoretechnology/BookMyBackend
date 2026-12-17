@@ -43,4 +43,28 @@ describe('pideSusCitas', () => {
   ])('«%s» → no', (texto) => {
     expect(pideSusCitas(texto)).toBe(false);
   });
+
+  /* API2-B09: quiere ir a la pantalla (un botón), no la lista en el chat. */
+  it.each([
+    'Llévame a mis reservas',
+    'Abre mis reservas',
+    'Ábreme mis citas, porfa',
+    'Quiero ir a mis reservas',
+    'Llévame a la pantalla de mis reservas',
+    'Take me to my bookings',
+    'Take me to my bookings screen',
+    'Open my bookings',
+    'Go to my appointments page',
+  ])('«%s» → no (es ir a la pantalla)', (texto) => {
+    expect(pideSusCitas(texto)).toBe(false);
+  });
+
+  it.each([
+    'Abre mis reservas y dime cuándo es la próxima',
+    'Llévame a mis reservas, que quiero cancelar una',
+    'Open my bookings and cancel the one on Friday',
+    'Take me to my bookings, when is my next one?',
+  ])('«%s» → sí (además pregunta o quiere cambiar algo)', (texto) => {
+    expect(pideSusCitas(texto)).toBe(true);
+  });
 });
