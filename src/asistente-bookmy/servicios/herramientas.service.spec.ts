@@ -838,6 +838,60 @@ describe('HerramientasService · buscar_servicios', () => {
     );
     expect(espanol.datos.nota).not.toMatch(/con la palabra en español/);
   });
+
+  it('si el negocio que nombra no tiene lo que pide, la tarjeta es su carta y la nota lo dice', async () => {
+    const { servicio, catalogo, turno } = montar();
+    catalogo.buscarServicios.mockResolvedValue({
+      opciones: [
+        {
+          sedeId: 6,
+          sede: 'Demo Playa',
+          empresa: 'Bookmy Free Demo',
+          direccion: 'Avenida Antonio Machado 20, Benalmadena',
+          ciudad: 'Benalmadena',
+          enCiudad: true,
+          distanciaKm: null,
+          imagen: null,
+          valoracion: null,
+          servicioId: 191,
+          servicio: 'Corte de pelo',
+          descripcion: null,
+          categoria: null,
+          tarifa: { importe: 18, duracion: 30, moneda: 'EUR' },
+          variasTarifas: false,
+        },
+      ],
+      sedesPorNombre: [
+        {
+          sedeId: 6,
+          sede: 'Demo Playa',
+          empresa: 'Bookmy Free Demo',
+          direccion: null,
+        },
+      ],
+      ciudadSinResultados: false,
+      negocioNombrado: { servicio: 'tinte', noEncontrado: true },
+    });
+    const r = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: '¿Tiene Demo Playa tinte?' },
+      turno(1),
+    );
+    expect(r.tarjetas[0]).toMatchObject({
+      tipo: 'opciones',
+      titulo: 'Carta de Demo Playa',
+    });
+    expect(r.datos.nota).toMatch(/«tinte» no sale en la carta de Demo Playa/);
+    expect(r.datos.nota).toMatch(/sin presentarla como si fuera lo que pidió/);
+    expect(r.datos.nota).not.toMatch(/no tiene «tinte»/);
+
+    const en = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'Does Demo Playa do hair dye?' },
+      turno(1, { idioma: 'en' }),
+    );
+    expect(en.tarjetas[0]).toMatchObject({ titulo: 'Demo Playa: services' });
+  });
 });
 
 describe('HerramientasService · ver_sede', () => {
@@ -1032,6 +1086,71 @@ describe('HerramientasService · sugerir_extra', () => {
     expect(r.tarjetas).toEqual([]);
     expect(r.resumen).toBe(`extra: ninguno (ya lleva un extra) · ${ids}`);
     expect(agenda.buscarHuecos).not.toHaveBeenCalled();
+  });
+
+  it('si la hora ya lleva un extra, lo que pide se reserva aparte', async () => {
+    const { servicio, agenda, ctx, turno } = conCarta();
+    ctx.huecos = [];
+    ctx.propuesta = {
+      ref: 'p1',
+      tipo: 'RESERVA',
+      turno: 2,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      sedeId: 3,
+      sede: 'Estudio Aura',
+      dia: '2099-11-27',
+      hora: '16:30',
+      tramos: [...hueco.tramos, { ...hueco.tramos[0], servicioId: 2 }],
+    };
+    const r = await servicio.ejecutar(
+      'sugerir_extra',
+      { pedido: 'esmaltado express' },
+      turno(3),
+    );
+    expect(r.tarjetas).toEqual([]);
+    expect(r.datos.nota).toMatch(/ya lleva un extra y solo cabe uno/);
+    expect(r.datos.nota).toMatch(/Se reserva aparte/);
+    expect(r.datos.nota).toMatch(/buscar_huecos \(sede_id 3, servicio_id 6\)/);
+    expect(r.resumen).toBe(
+      `extra pedido Esmaltado express: aparte (ya lleva un extra) · ${ids}`,
+    );
+    expect(agenda.buscarHuecos).not.toHaveBeenCalled();
+
+    /* Lo que ya va en esa hora no se ofrece otra vez. */
+    const igual = await servicio.ejecutar(
+      'sugerir_extra',
+      { pedido: 'parafina' },
+      turno(3),
+    );
+    expect(igual.tarjetas).toEqual([]);
+    expect(igual.datos.nota).toMatch(/ya va justo después/);
+    expect(igual.resumen).toBe(
+      `extra pedido Tratamiento de parafina: ya va en esa hora · ${ids}`,
+    );
+  });
+
+  it('lo que pide se busca por palabras enteras: «espalda» no es «Spa»', async () => {
+    const { servicio, prisma, turno } = conCarta();
+    prisma.serviceSedeProfesional.findMany.mockResolvedValue([
+      ...carta,
+      { profesionalId: 10, service: de(9, 'Spa', 30, 30) },
+    ]);
+    const espalda = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1', pedido: 'masaje de espalda' },
+      turno(3),
+    );
+    expect(espalda.tarjetas).toEqual([]);
+    expect(espalda.resumen).toBe(
+      `extra pedido «masaje de espalda»: no está en esta sede · ${ids}`,
+    );
+
+    const spa = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1', pedido: 'un spa' },
+      turno(3),
+    );
+    expect(spa.tarjetas[0]).toMatchObject({ tipo: 'extra', servicioId: 9 });
   });
 
   it('sin hueco ni propuesta valen sede_id y servicio_id; un profesional que no hace el servicio no filtra', async () => {

@@ -220,27 +220,75 @@ const mismaPalabra = (a: string, b: string) =>
   a === b ||
   (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
 
+/** Las que solo unen las palabras de un nombre («Clínica de la Piel»). */
+const DE_UNION = new Set([
+  'de',
+  'del',
+  'la',
+  'las',
+  'el',
+  'los',
+  'y',
+  'en',
+  'the',
+  'of',
+  'and',
+]);
+
+/** Todas las palabras de un nombre, con su sector, su ciudad y «sede». */
+const palabrasDelNombre = (nombre: string) =>
+  normalizarClave(nombre)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((p) => p.length >= 3 && !DE_UNION.has(p));
+
+/**
+ * ¿Nombró el usuario este nombre? Con dos o más palabras que lo distinguen
+ * («Demo Playa»), tiene que decirlas todas. Con una sola («Sede prueba»,
+ * «Spa Relax», «Demo Centro» en el barrio Centro, «Belle»), esa palabra
+ * suele ser corriente («clase de prueba», «masaje relax», «belleza»): tiene
+ * que decirla tal cual y, si el nombre tiene más, al menos otra («Sede
+ * prueba», «spa relax»). `dichas`: las del pedido que distinguen;
+ * `todas`: todas las del pedido.
+ */
+function nombraEsteNombre(
+  nombre: string,
+  suyas: string[],
+  dichas: string[],
+  todas: ReadonlySet<string>,
+): boolean {
+  if (suyas.length === 0) return false;
+  if (suyas.length > 1) {
+    return suyas.every((p) => dichas.some((d) => mismaPalabra(d, p)));
+  }
+  if (!todas.has(suyas[0])) return false;
+  const delNombre = palabrasDelNombre(nombre);
+  const dichasDelNombre = delNombre.filter((p) => todas.has(p)).length;
+  return dichasDelNombre >= Math.min(2, delNombre.length);
+}
+
 /**
  * Las sedes que el usuario nombró: dijo todas las palabras que distinguen
- * su nombre («demo» y «playa» en Demo Playa, «paco» en Barbería Paco) o las
- * de su empresa (todas sus sedes: «Glow»). Si varias encajan, se quedan
- * las que dejan menos palabras sin explicar: «Glow Marbella» es esa sede y
- * no todas las de Glow. Lo que sobra («corte de pelo» en «corte de pelo en
- * Demo Playa») es el servicio.
+ * su nombre («demo» y «playa» en Demo Playa, «barbería paco» en Barbería
+ * Paco) o las de su empresa (todas sus sedes: «Glow»). Un nombre con una
+ * sola palabra que lo distinga pide decirla tal cual y con otra palabra
+ * suya (nombraEsteNombre). Si varias encajan, se quedan las que dejan
+ * menos palabras sin explicar: «Glow Marbella» es esa sede y no todas las
+ * de Glow. Lo que sobra («corte de pelo» en «corte de pelo en Demo
+ * Playa») es el servicio.
  */
 export function sedesNombradas<T extends SedeConNombre>(
   pedido: string,
   sedes: T[],
 ): T[] {
   const puntuadas: Array<{ sede: T; sueltas: number; dichas: number }> = [];
+  const todas = new Set(palabrasDelNombre(pedido));
   for (const s of sedes) {
     const dichas = palabrasDistintivas(pedido, s.lugar);
-    const esta = (p: string) => dichas.some((d) => mismaPalabra(d, p));
     const deSede = palabrasDistintivas(s.nombre, s.lugar);
     const deEmpresa = palabrasDistintivas(s.empresa ?? '', s.lugar);
-    const nombrada = [deSede, deEmpresa].some(
-      (suyas) => suyas.length > 0 && suyas.every(esta),
-    );
+    const nombrada =
+      nombraEsteNombre(s.nombre, deSede, dichas, todas) ||
+      nombraEsteNombre(s.empresa ?? '', deEmpresa, dichas, todas);
     if (!nombrada) continue;
     const suyas = [...deSede, ...deEmpresa];
     puntuadas.push({
@@ -254,7 +302,10 @@ export function sedesNombradas<T extends SedeConNombre>(
   return puntuadas.filter((p) => p.sueltas === minimo).map((p) => p.sede);
 }
 
-/** Palabras de la pregunta que no dicen qué servicio («¿qué servicios tiene…?»). */
+/**
+ * Palabras de la pregunta que no dicen qué servicio («¿qué servicios
+ * tiene…?», «quiero una cita en…», «horario de…», «mañana por la tarde»).
+ */
 const RELLENO_DE_PREGUNTA = new Set([
   'que',
   'cual',
@@ -276,6 +327,39 @@ const RELLENO_DE_PREGUNTA = new Set([
   'todo',
   'todos',
   'todas',
+  'cita',
+  'citas',
+  'reservar',
+  'reserva',
+  'reservas',
+  'quiero',
+  'quisiera',
+  'busco',
+  'buscar',
+  'pedir',
+  'hora',
+  'hoy',
+  'manana',
+  'tarde',
+  'noche',
+  'horario',
+  'horarios',
+  'abre',
+  'abren',
+  'direccion',
+  'telefono',
+  'sede',
+  'es',
+  'son',
+  'esta',
+  'estan',
+  'cuando',
+  'donde',
+  'como',
+  'cuanto',
+  'cuanta',
+  'cuesta',
+  'cuestan',
   'what',
   'which',
   'service',
@@ -290,6 +374,29 @@ const RELLENO_DE_PREGUNTA = new Set([
   'prices',
   'menu',
   'all',
+  'appointment',
+  'appointments',
+  'book',
+  'booking',
+  'want',
+  'today',
+  'tomorrow',
+  'morning',
+  'afternoon',
+  'evening',
+  'hours',
+  'opening',
+  'open',
+  'address',
+  'phone',
+  'is',
+  'are',
+  'when',
+  'where',
+  'how',
+  'much',
+  'cost',
+  'costs',
 ]);
 /** Lo que une el servicio y el negocio («corte de pelo en Demo Playa»). */
 const CONECTORES = new Set([
@@ -314,18 +421,29 @@ const CONECTORES = new Set([
   'and',
   'or',
   'with',
+  'por',
+  'un',
+  'una',
+  'unos',
+  'unas',
+  'a',
+  'an',
 ]);
 
 /**
- * Lo que pidió sin el nombre de los negocios nombrados ni las palabras de
- * la pregunta: el servicio («corte de pelo»), o '' si solo dijo el negocio.
+ * Lo que pidió sin el nombre de los negocios nombrados, su ciudad ni las
+ * palabras de la pregunta: el servicio («corte de pelo»), o '' si solo
+ * dijo el negocio («horario de Demo Playa», «quiero una cita en Demo
+ * Playa mañana»).
  */
 export function servicioSinNegocio(
   pedido: string,
   nombradas: SedeConNombre[],
 ): string {
   const delNegocio = new Set(
-    nombradas.flatMap((s) => palabrasDe(`${s.nombre} ${s.empresa ?? ''}`)),
+    nombradas.flatMap((s) =>
+      palabrasDe(`${s.nombre} ${s.empresa ?? ''} ${s.lugar}`),
+    ),
   );
   const limpia = (p: string) =>
     normalizarClave(p).replace(/[^\p{L}\p{N}]+/gu, '');
@@ -666,8 +784,12 @@ export class CatalogoAsistenteService {
     }>;
     /** se pidió una ciudad y ninguna sede que lo ofrece está en ella */
     ciudadSinResultados: boolean;
-    /** nombró un negocio: las opciones son solo suyas (y qué servicio pidió) */
-    negocioNombrado?: { servicio: string | null };
+    /**
+     * nombró un negocio: las opciones son solo suyas (y qué servicio pidió).
+     * `noEncontrado`: lo que pidió no sale en su carta y las opciones son
+     * su carta entera.
+     */
+    negocioNombrado?: { servicio: string | null; noEncontrado?: true };
   }> {
     const texto = recortar(params.texto, 80);
     if (!texto)
@@ -782,7 +904,9 @@ export class CatalogoAsistenteService {
   /**
    * Las opciones de los negocios que nombró: los servicios de lo que pidió
    * (la frase y, si nada, palabra a palabra) o, si solo dijo el nombre, su
-   * carta. La ciudad no los quita (los nombró él): solo ordena.
+   * carta. Si lo que pidió no sale (una palabra que no era un servicio, o
+   * algo que no tienen), también su carta, marcada con `noEncontrado`. La
+   * ciudad no los quita (los nombró él): solo ordena.
    */
   private async opcionesDelNegocio(
     texto: string,
@@ -836,6 +960,9 @@ export class CatalogoAsistenteService {
       const palabras = servicio.split(/\s+/).filter((p) => p.length >= 4);
       if (palabras.length > 1) servicios = await leer(palabras);
     }
+    /* Lo que pidió no sale: su carta, para que vea lo que sí tienen. */
+    const noEncontrado = !!servicio && servicios.length === 0;
+    if (noEncontrado) servicios = await leer(null);
     const opciones = await this.armarOpciones(
       servicios,
       enCiudadPorSede,
@@ -851,7 +978,10 @@ export class CatalogoAsistenteService {
         direccion: s.direccion ?? null,
       })),
       ciudadSinResultados: false,
-      negocioNombrado: { servicio: servicio || null },
+      negocioNombrado: {
+        servicio: servicio || null,
+        ...(noEncontrado ? { noEncontrado: true as const } : {}),
+      },
     };
   }
 

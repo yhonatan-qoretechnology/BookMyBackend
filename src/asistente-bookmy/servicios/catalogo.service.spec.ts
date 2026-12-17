@@ -452,6 +452,100 @@ describe('sedesNombradas y servicioSinNegocio', () => {
       ]),
     ).toBe('arreglo de barba');
   });
+
+  it('pedir cita, el horario o la dirección no es un servicio, ni la ciudad de la sede', () => {
+    const playa = [
+      {
+        id: 6,
+        nombre: 'Demo Playa',
+        empresa: 'Bookmy Free Demo',
+        lugar: 'Benalmadena',
+      },
+    ];
+    for (const pedido of [
+      'horario de Demo Playa',
+      'quiero una cita en Demo Playa mañana',
+      'reservar en Demo Playa por la tarde',
+      '¿Cuál es la dirección de Demo Playa?',
+      '¿Cuándo abre Demo Playa?',
+      'Demo Playa phone',
+      'What are the opening hours of Demo Playa?',
+      'Demo Playa en Benalmádena',
+    ]) {
+      expect(servicioSinNegocio(pedido, playa)).toBe('');
+    }
+    expect(
+      servicioSinNegocio('corte de pelo en Demo Playa por la tarde', playa),
+    ).toBe('corte de pelo');
+    expect(
+      servicioSinNegocio(
+        '¿Cuánto cuesta un corte de pelo en Demo Playa?',
+        playa,
+      ),
+    ).toBe('corte de pelo');
+    expect(servicioSinNegocio('Glow en Málaga', [glow[2]])).toBe('');
+  });
+
+  it('un nombre con una sola palabra que lo distinga no se lleva una búsqueda corriente', () => {
+    const negocio = (
+      id: number,
+      nombre: string,
+      empresa: string | null,
+      lugar: string,
+    ) => ({ id, nombre, empresa, lugar });
+    const de = (pedido: string, sedes: ReturnType<typeof negocio>[]) =>
+      sedesNombradas(pedido, sedes).map((s) => s.id);
+
+    /* Como en la base de datos de pruebas. */
+    const prueba = negocio(
+      19,
+      'Sede prueba',
+      'QORE Import Test bf32d9e0',
+      lugarDeSede({ direccion: 'Calle Prueba 1, Torremolinos' }),
+    );
+    expect(de('clase de prueba', [prueba])).toEqual([]);
+    expect(de('Sede prueba', [prueba])).toEqual([19]);
+    const demos = [
+      negocio(
+        5,
+        'Demo Centro',
+        'Bookmy Free Demo',
+        lugarDeSede({
+          municipio: 'Malaga',
+          localidad: 'Centro',
+          provincia: 'Malaga',
+          direccion: 'Calle Larios 5, Malaga',
+        }),
+      ),
+      negocio(
+        6,
+        'Demo Playa',
+        'Bookmy Free Demo',
+        lugarDeSede({
+          municipio: 'Benalmadena',
+          localidad: 'Arroyo de la Miel',
+          provincia: 'Malaga',
+          direccion: 'Avenida Antonio Machado 20, Benalmadena',
+        }),
+      ),
+    ];
+    expect(de('masaje demo', demos)).toEqual([]);
+    expect(de('demo', demos)).toEqual([]);
+    expect(de('Demo Centro', demos)).toEqual([5]);
+    expect(de('Demo Playa', demos)).toEqual([6]);
+    expect(de('Bookmy Free Demo', demos)).toEqual([5, 6]);
+
+    for (const [nombre, empresa, pedido] of [
+      ['Peluquería Infantil', null, 'corte de pelo infantil'],
+      ['Spa Relax', null, 'masaje relax'],
+      ['Clínica Dental', null, 'limpieza dental'],
+      ['Belle', 'Belle Beauty', 'tratamiento de belleza'],
+    ] as const) {
+      const una = [negocio(40, nombre, empresa, 'Málaga')];
+      expect(de(pedido, una)).toEqual([]);
+      expect(de(nombre, una)).toEqual([40]);
+    }
+  });
 });
 
 describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre', () => {
@@ -665,6 +759,25 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
       [6, 'Corte de pelo'],
     ]);
     expect(r.negocioNombrado).toEqual({ servicio: 'corte de pelo' });
+  });
+
+  it('el horario o una cita en Demo Playa enseñan su carta; lo que no tiene, también (marcado)', async () => {
+    for (const texto of [
+      'horario de Demo Playa',
+      'quiero una cita en Demo Playa mañana',
+    ]) {
+      const r = await buscar(demos, texto);
+      expect(r.opciones).toHaveLength(6);
+      expect(new Set(r.opciones.map((o) => o.sedeId))).toEqual(new Set([6]));
+      expect(r.negocioNombrado).toEqual({ servicio: null });
+    }
+    const tinte = await buscar(demos, '¿Tiene Demo Playa tinte?');
+    expect(tinte.opciones).toHaveLength(6);
+    expect(new Set(tinte.opciones.map((o) => o.sedeId))).toEqual(new Set([6]));
+    expect(tinte.negocioNombrado).toEqual({
+      servicio: 'tinte',
+      noEncontrado: true,
+    });
   });
 
   it('la empresa nombra todas sus sedes (y ningún otro negocio)', async () => {
