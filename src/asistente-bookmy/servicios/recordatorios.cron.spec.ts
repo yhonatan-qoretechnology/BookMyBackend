@@ -44,11 +44,12 @@ interface FilaReserva {
   idioma: string;
 }
 
-/** Los dos filtros que usa el cron, evaluados como lo haría la base de datos. */
+/** Los filtros que usa el cron, evaluados como lo haría la base de datos. */
 interface ConsultaReservas {
   where: {
+    id?: { in: number[] };
     recordatorioEstado: string;
-    recordatorioPara: { lte?: Date; gt?: Date };
+    recordatorioPara?: { lte?: Date; gt?: Date };
     appointment?: { is: { horaInicio: { lte: Date } } };
   };
 }
@@ -56,11 +57,11 @@ interface ConsultaReservas {
 function encaja(fila: FilaReserva, q: ConsultaReservas): boolean {
   const { where } = q;
   if (fila.recordatorioEstado !== where.recordatorioEstado) return false;
+  if (where.id && !where.id.in.includes(fila.id)) return false;
   const para = fila.recordatorioPara.getTime();
-  if (where.recordatorioPara.lte && para > where.recordatorioPara.lte.getTime())
-    return false;
-  if (where.recordatorioPara.gt && para <= where.recordatorioPara.gt.getTime())
-    return false;
+  const { lte, gt } = where.recordatorioPara ?? {};
+  if (lte && para > lte.getTime()) return false;
+  if (gt && para <= gt.getTime()) return false;
   const inicio = where.appointment?.is.horaInicio.lte;
   if (inicio && fila.horaInicio.getTime() > inicio.getTime()) return false;
   return true;
@@ -176,6 +177,21 @@ function montar(estadoCita: AppointmentStatus = AppointmentStatus.CONFIRMED) {
     asistenteConversacion: {
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
+    /* La consulta SQL de los que ya no encajan con la hora de su cita:
+       pendiente, sin reintento en curso, cita a más de un día y el aviso
+       ni un día ni dos horas antes. */
+    $queryRaw: jest.fn((q: { values: unknown[] }) => {
+      const [reintento, unDia] = q.values as [Date, Date];
+      const inicio = fila.horaInicio.getTime();
+      const para = fila.recordatorioPara.getTime();
+      const desfasada =
+        fila.recordatorioEstado === 'PENDIENTE' &&
+        para > reintento.getTime() &&
+        inicio > unDia.getTime() &&
+        para !== horasDespues(fila.horaInicio, -24).getTime() &&
+        para !== horasDespues(fila.horaInicio, -2).getTime();
+      return Promise.resolve(desfasada ? [{ id: fila.id }] : []);
+    }),
   };
   const gateway = { emitToUser: jest.fn().mockReturnValue(true) };
   const notificaciones = new NotificationService(
@@ -325,6 +341,39 @@ describe('RecordatoriosAsistenteCron.enviarLote', () => {
     expect(await cron.enviarLote(horasDespues(AHORA, 5))).toBe(0);
     expect(avisos).toHaveLength(0);
     expect(await cron.enviarLote(horasDespues(AHORA, 6))).toBe(1);
+    expect(avisos).toHaveLength(1);
+  });
+
+  it('si la cita se mueve a más de un día después, la siguiente pasada ya guarda la hora nueva', async () => {
+    const { fila, prisma, avisos, nuevoCron } = montar();
+    /* Era para dentro de tres días (aviso dentro de dos); se mueve cinco días más tarde. */
+    fila.recordatorioPara = horasDespues(AHORA, 48);
+    fila.horaInicio = horasDespues(AHORA, 192);
+    const cron = nuevoCron();
+
+    expect(await cron.enviarLote(AHORA)).toBe(0);
+    expect(fila.recordatorioEstado).toBe('PENDIENTE');
+    expect(fila.recordatorioPara).toEqual(horasDespues(AHORA, 168));
+    /* Ya encaja: las pasadas siguientes no la vuelven a tocar. */
+    expect(await cron.enviarLote(minutosDespues(AHORA, 5))).toBe(0);
+    expect(prisma.asistenteReserva.updateMany).toHaveBeenCalledTimes(1);
+    /* A la hora vieja no sale nada; un día antes de la nueva, sí. */
+    expect(await cron.enviarLote(horasDespues(AHORA, 48))).toBe(0);
+    expect(avisos).toHaveLength(0);
+    expect(await cron.enviarLote(horasDespues(AHORA, 168))).toBe(1);
+    expect(avisos).toHaveLength(1);
+  });
+
+  it('si la cita se mueve a antes pero a más de un día, guarda ya la hora nueva', async () => {
+    const { fila, avisos, nuevoCron } = montar();
+    /* Era para dentro de siete días; ahora es dentro de dos. */
+    fila.recordatorioPara = horasDespues(AHORA, 144);
+    fila.horaInicio = horasDespues(AHORA, 48);
+    const cron = nuevoCron();
+
+    expect(await cron.enviarLote(AHORA)).toBe(0);
+    expect(fila.recordatorioPara).toEqual(horasDespues(AHORA, 24));
+    expect(await cron.enviarLote(horasDespues(AHORA, 24))).toBe(1);
     expect(avisos).toHaveLength(1);
   });
 

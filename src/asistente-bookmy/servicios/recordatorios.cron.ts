@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { AppointmentStatus } from '@prisma/client';
+import { AppointmentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../../data/email/mail.service';
 import { NotificationService } from '../../data/notification/notification.service';
@@ -32,11 +32,13 @@ export const PIE_CORREO_RECORDATORIO = {
  * si sigue PENDIENTE (un updateMany condicional). Si hay dos servidores
  * o dos pasadas a la vez, solo uno lo envía.
  *
- * El recordatorio sigue a la cita: en cada pasada se calcula con la hora
- * que la cita tiene ahora (recordatorioDebido), por si se ha movido.
- * Si se ha movido a más tarde, se aplaza `recordatorioPara` y no sale a
- * la hora vieja; si se ha movido a antes, sale en cuanto toque (aunque
- * `recordatorioPara` dijera otra cosa).
+ * El recordatorio sigue a la cita (recordatorioDebido). Cada pasada mira
+ * los que tocan según lo guardado, los de citas que empiezan en menos de
+ * un día (por si se han movido a antes) y, por lotes, los que ya no
+ * encajan con la hora que su cita tiene ahora (se ha movido, aunque sea a
+ * más de un día). Si se ha movido a más tarde, se aplaza
+ * `recordatorioPara` y no sale a la hora vieja; si se ha movido a antes,
+ * sale en cuanto toque (aunque `recordatorioPara` dijera otra cosa).
  *
  * Lo que cuenta como enviado es el aviso en la app. Si no se puede
  * guardar, el recordatorio vuelve a PENDIENTE y se reintenta a los
@@ -133,9 +135,21 @@ export class RecordatoriosAsistenteCron {
       take: LOTE,
       select: seleccion,
     });
+    /* …y los de citas a más de un día que se han movido: así
+       `recordatorioPara` no se queda con la hora vieja hasta que llegue. */
+    const vistos = new Set([...tocan, ...quizaAntes].map((r) => r.id));
+    const movidos = (await this.idsDesfasados(ahora)).filter(
+      (id) => !vistos.has(id),
+    );
+    const desfasados = movidos.length
+      ? await this.prisma.asistenteReserva.findMany({
+          where: { id: { in: movidos }, recordatorioEstado: 'PENDIENTE' },
+          select: seleccion,
+        })
+      : [];
 
     let enviados = 0;
-    for (const r of [...tocan, ...quizaAntes]) {
+    for (const r of [...tocan, ...quizaAntes, ...desfasados]) {
       const cita = r.appointment;
       const sigueEnPie =
         (cita.estado === AppointmentStatus.PENDING || cita.estado === AppointmentStatus.CONFIRMED) &&
@@ -224,6 +238,30 @@ export class RecordatoriosAsistenteCron {
       }
     }
     return enviados;
+  }
+
+  /**
+   * Los recordatorios pendientes que ya no encajan con la hora que su cita
+   * tiene ahora (ni un día ni dos horas antes): la cita se ha movido, y
+   * empieza dentro de más de un día (las de antes las mira `quizaAntes`).
+   * Sin los que esperan un reintento. Las horas se guardan en UTC; los
+   * límites se pasan a UTC aquí para no depender de la zona de la sesión.
+   */
+  private async idsDesfasados(ahora: Date): Promise<number[]> {
+    const reintento = new Date(ahora.getTime() + REINTENTO_RECORDATORIO_MS);
+    const unDia = new Date(ahora.getTime() + 24 * HORA_MS);
+    const filas = await this.prisma.$queryRaw<Array<{ id: number }>>(Prisma.sql`
+      SELECT r.id
+      FROM asistente_reservas r
+      JOIN "Appointment" a ON a.id = r.appointment_id
+      WHERE r.recordatorio_estado = 'PENDIENTE'
+        AND r.recordatorio_para > (${reintento}::timestamptz AT TIME ZONE 'UTC')
+        AND a."horaInicio" > (${unDia}::timestamptz AT TIME ZONE 'UTC')
+        AND r.recordatorio_para <> a."horaInicio" - interval '24 hours'
+        AND r.recordatorio_para <> a."horaInicio" - interval '2 hours'
+      ORDER BY a."horaInicio"
+      LIMIT ${Prisma.raw(String(LOTE))}`);
+    return filas.map((f) => f.id);
   }
 
   /**
