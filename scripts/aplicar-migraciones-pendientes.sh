@@ -11,6 +11,11 @@
 #   Aplicar de verdad:                APLICAR=si bash scripts/aplicar-migraciones-pendientes.sh
 #
 # Se puede volver a ejecutar: lo que ya este aplicado se salta.
+#
+# Las de octubre ya estan en produccion (saldran como «ya aplicada»).
+# Las dos ultimas tienen que estar ANTES de desplegar un backend que las
+# traiga: el codigo de Platino lee empresas.platino y el del Asistente
+# Bookmy sus tablas asistente_*.
 # ============================================================================
 set -euo pipefail
 
@@ -22,6 +27,8 @@ PENDIENTES=(
   20261008130000_stock_e_insumos
   20261008140000_insumo_objetivo
   20261018173435_add_acceso_usuario
+  20261123200000_asistente_bookmy
+  20261211120000_platino_y_centro_documental
 )
 
 rojo()  { printf '\033[31m%s\033[0m\n' "$*"; }
@@ -126,21 +133,52 @@ if [ -n "$OTRAS" ]; then
 fi
 
 # ---- Aviso si los objetos ya existen sin estar apuntados -------------------
-HUERFANOS="$(psql "$DATABASE_URL" -qtA -c "
-  SELECT string_agg(t, ', ') FROM (
-    SELECT 'tabla ' || tablename AS t FROM pg_tables
-     WHERE schemaname='public' AND tablename IN ('insumos','stock_sede','solicitudes_inventario','solicitud_items')
-    UNION ALL
-    SELECT 'columna empresa_kyc.documento_numero' FROM information_schema.columns
-     WHERE table_name='empresa_kyc' AND column_name='documento_numero'
-    UNION ALL
-    SELECT 'columna insumos.max_por_defecto' FROM information_schema.columns
-     WHERE table_name='insumos' AND column_name='max_por_defecto'
-  ) s;")"
-if [ -n "$HUERFANOS" ] && [ ${#A_APLICAR[@]} -gt 0 ]; then
-  rojo "AVISO: estos objetos YA existen en la base:"
-  echo "  $HUERFANOS"
-  echo "  Si alguna de las migraciones pendientes los crea, fallara y se deshara sola."
+# Solo se miran los objetos de las migraciones que siguen pendientes: los de
+# las ya aplicadas existen, como debe ser.
+objetos_de() {
+  case "$1" in
+    20261008120000_kyc_numero_documento) echo "
+      SELECT 'columna empresa_kyc.documento_numero' FROM information_schema.columns
+       WHERE table_name='empresa_kyc' AND column_name='documento_numero'" ;;
+    20261008130000_stock_e_insumos) echo "
+      SELECT 'tabla ' || tablename FROM pg_tables
+       WHERE schemaname='public' AND tablename IN ('insumos','stock_sede','solicitudes_inventario','solicitud_items')" ;;
+    20261008140000_insumo_objetivo) echo "
+      SELECT 'columna insumos.max_por_defecto' FROM information_schema.columns
+       WHERE table_name='insumos' AND column_name='max_por_defecto'" ;;
+    20261018173435_add_acceso_usuario) echo "
+      SELECT 'tabla accesos_usuario' FROM pg_tables
+       WHERE schemaname='public' AND tablename = 'accesos_usuario'" ;;
+    20261123200000_asistente_bookmy) echo "
+      SELECT 'tabla ' || tablename FROM pg_tables
+       WHERE schemaname='public' AND tablename IN ('asistente_bookmy_config','asistente_preferencias',
+         'asistente_conversaciones','asistente_mensajes','asistente_reservas')" ;;
+    20261211120000_platino_y_centro_documental) echo "
+      SELECT 'tabla documentos_contables' FROM pg_tables
+       WHERE schemaname='public' AND tablename = 'documentos_contables'
+      UNION ALL
+      SELECT 'columna empresas.' || column_name FROM information_schema.columns
+       WHERE table_name='empresas' AND column_name IN ('platino','platino_hasta')
+      UNION ALL
+      SELECT 'tipo TipoDocumentoContable' FROM pg_type WHERE typname = 'TipoDocumentoContable'" ;;
+  esac
+}
+HUERFANOS=""
+if [ ${#A_APLICAR[@]} -gt 0 ]; then
+  for m in "${A_APLICAR[@]}"; do
+    CONSULTA_OBJ="$(objetos_de "$m")"
+    [ -n "$CONSULTA_OBJ" ] || continue
+    HALLADOS="$(psql "$DATABASE_URL" -qtA -c "SELECT string_agg(t, ', ') FROM ($CONSULTA_OBJ) AS s(t);")"
+    if [ -n "$HALLADOS" ]; then
+      HUERFANOS="${HUERFANOS:+$HUERFANOS
+}  $m: $HALLADOS"
+    fi
+  done
+fi
+if [ -n "$HUERFANOS" ]; then
+  rojo "AVISO: estos objetos de migraciones pendientes YA existen en la base:"
+  echo "$HUERFANOS"
+  echo "  Esa migracion fallara y se deshara sola. Averigua quien los creo antes de seguir."
   echo
 fi
 
@@ -199,14 +237,12 @@ done
 # ---- Comprobacion final ----------------------------------------------------
 echo
 echo "Comprobando..."
+LISTA="$(printf "'%s'," "${PENDIENTES[@]}")"; LISTA="${LISTA%,}"
 psql "$DATABASE_URL" -q -c "
   SELECT migration_name AS migracion,
          to_char(finished_at, 'YYYY-MM-DD HH24:MI') AS aplicada
     FROM \"_prisma_migrations\"
-   WHERE migration_name IN ('20261008120000_kyc_numero_documento',
-                            '20261008130000_stock_e_insumos',
-                            '20261008140000_insumo_objetivo',
-                            '20261018173435_add_acceso_usuario')
+   WHERE migration_name IN ($LISTA)
    ORDER BY migration_name;"
 
 psql "$DATABASE_URL" -q -c "
@@ -219,8 +255,21 @@ psql "$DATABASE_URL" -q -c "
   UNION ALL
   SELECT 'columnas nuevas', count(*) FROM information_schema.columns
    WHERE (table_name='empresa_kyc' AND column_name='documento_numero')
-      OR (table_name='insumos'     AND column_name='max_por_defecto');"
+      OR (table_name='insumos'     AND column_name='max_por_defecto')
+  UNION ALL
+  SELECT 'tablas del asistente', count(*) FROM pg_tables
+   WHERE schemaname='public' AND tablename IN ('asistente_bookmy_config','asistente_preferencias',
+     'asistente_conversaciones','asistente_mensajes','asistente_reservas')
+  UNION ALL
+  SELECT 'fila de configuracion del asistente', count(*) FROM \"asistente_bookmy_config\"
+  UNION ALL
+  SELECT 'centro documental y columnas de platino', count(*) FROM (
+    SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename = 'documentos_contables'
+    UNION ALL
+    SELECT 1 FROM information_schema.columns
+     WHERE table_name='empresas' AND column_name IN ('platino','platino_hasta')) p;"
 
 echo
-verde "Listo. Esperado: 4 tablas de stock, 1 de accesos y 2 columnas."
+verde "Listo. Esperado: 4 tablas de stock, 1 de accesos, 2 columnas, 5 tablas del asistente,"
+verde "1 fila de configuracion del asistente y 3 de platino (tabla y 2 columnas)."
 echo "Ahora ya se puede desplegar el backend."

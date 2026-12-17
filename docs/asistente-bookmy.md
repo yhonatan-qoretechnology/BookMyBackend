@@ -595,13 +595,24 @@ el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
    producción (`_prisma_migrations`) tiene migraciones que no están en este
    repo, así que `migrate deploy` no sirve allí. En producción:
    1. Haz una copia de seguridad de la base de datos.
-   2. Ejecuta `prisma/migrations/20261123200000_asistente_bookmy/migration.sql`
-      en una sola transacción, con la URL de esa base escrita a mano (por
-      ejemplo, `psql "<url>" -v ON_ERROR_STOP=1 --single-transaction -f migration.sql`).
-   3. Apúntala en `_prisma_migrations`: una fila con `id` = un UUID nuevo,
-      `migration_name` = `20261123200000_asistente_bookmy`, `checksum` = el
-      SHA-256 (en hexadecimal) de `migration.sql`, `applied_steps_count` = 1 y
-      `started_at` y `finished_at` = ahora.
+   2. Desde la carpeta del backend, con el `.env` de producción, ensaya:
+      `bash scripts/aplicar-migraciones-pendientes.sh`. No toca nada: dice qué
+      migraciones faltan y avisa si algún objeto de una pendiente ya existe.
+   3. Aplica: `APLICAR=si bash scripts/aplicar-migraciones-pendientes.sh`.
+      Cada migración va en una sola transacción junto con su fila en
+      `_prisma_migrations` (con el SHA-256 de su `migration.sql`): o entra
+      entera o no entra nada. Se puede repetir; lo ya aplicado se salta.
+
+   El script lleva también `20261211120000_platino_y_centro_documental`
+   (Bookmy Platino), que viaja en la misma rama: sin ella, todo lo que lea la
+   tabla `empresas` falla, porque el código de esa rama pide la columna
+   `platino`.
+
+   Sin el script, lo mismo a mano: ejecuta el `migration.sql` en una sola
+   transacción (`psql "<url>" -v ON_ERROR_STOP=1 --single-transaction -f
+   migration.sql`) y apunta la fila en `_prisma_migrations` (`id` = un UUID
+   nuevo, `migration_name`, `checksum` = el SHA-256 en hexadecimal del
+   archivo, `applied_steps_count` = 1, `started_at` y `finished_at` = ahora).
 
    En una base local o de desarrollo, lo mismo con `psql`. Usa `migrate deploy`
    solo si esa base tiene su historial completo, y siempre con
