@@ -23,8 +23,16 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
     parameters: {
       type: 'object',
       properties: {
-        texto: { type: 'string', description: 'Lo que busca: servicio o nombre del negocio. Pocas palabras.' },
-        ciudad: { type: 'string', description: 'Ciudad o zona si la ha dicho (opcional).' },
+        texto: {
+          type: 'string',
+          description:
+            'Lo que busca, en pocas palabras: el servicio («corte de pelo») o el nombre del negocio tal y como lo dijo, con sus mayúsculas («Demo Playa»). Un tipo de negocio, en minúsculas («barbería»).',
+        },
+        ciudad: {
+          type: 'string',
+          description:
+            'Solo una ciudad o zona de verdad, si la ha dicho («Málaga»). Nunca el nombre de un negocio: ese va en texto. Opcional.',
+        },
       },
       required: ['texto'],
     },
@@ -67,7 +75,7 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
         fecha: {
           type: 'string',
           description:
-            'Día a buscar (hora del negocio): YYYY-MM-DD, «hoy», «mañana», «pasado mañana» o un día de la semana («viernes», «Friday»). Por defecto, hoy.',
+            'Día a buscar (hora del negocio), el que pidió la persona: YYYY-MM-DD, «hoy», «mañana», «pasado mañana» o un día de la semana («viernes», «Friday»). «Por la mañana» o «por la tarde» no son el día (van en franja). Por defecto, hoy.',
         },
         solo_ese_dia: { type: 'boolean', description: 'true si solo le vale esa fecha. Por defecto se buscan los días siguientes si ese día no hay hueco.' },
         hora_preferida: { type: 'string', description: 'HH:mm si ha dicho una hora ("hacia las 5" → 17:00).' },
@@ -160,7 +168,11 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
         profesional_id: { type: 'number' },
         fecha: { type: 'string', description: 'YYYY-MM-DD' },
         hora: { type: 'string', description: 'HH:mm' },
-        texto_boton: { type: 'string', description: 'Texto corto del botón, por ejemplo "Pagar con tarjeta".' },
+        texto_boton: {
+          type: 'string',
+          description:
+            'Texto corto del botón, con lo que abre: por ejemplo "Pagar con tarjeta" o "Ver mis reservas". Nunca un cambio («Cambiar cita a las 12»): el botón no cambia nada.',
+        },
       },
       required: ['pantalla'],
     },

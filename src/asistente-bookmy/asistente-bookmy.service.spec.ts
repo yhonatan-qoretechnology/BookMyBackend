@@ -18,7 +18,9 @@ import {
   diasBuscados,
   extrasPendientes,
   notaDeIdioma,
+  notaDeIdiomaDelTurno,
   notaDeIdiomaDeToque,
+  notaDeIdiomaSinClaro,
   ordenarTarjetas,
   PRESUPUESTO_TURNO_MS,
   respaldoDelTurno,
@@ -28,17 +30,24 @@ import {
   textoDeCorte,
   textoSoloClientes,
   textoTurnoOcupado,
+  yaDiceQueSigue,
 } from './asistente-bookmy.service';
 import {
   TEXTO_SIN_MODELO,
   TEXTO_TOPE_USUARIO,
+  textoCancelarTambien,
   textoConfirmarFallido,
   textoEsPrueba,
+  textoSigueReservada,
   textoSinModelo,
   textoTopeUsuario,
   textoTurnoLargo,
+  textoYaHecha,
 } from './asistente-bookmy.prompt';
+import { diceQueEsPrueba } from './logica/afirmaciones';
 import { contextoVacio, leerContexto } from './logica/memoria';
+import { fechaRelativa } from './logica/formato';
+import { diaEnZona } from './logica/tiempo';
 import {
   ContextoConversacion,
   PerfilCliente,
@@ -322,16 +331,31 @@ describe('AsistenteBookmyService.chat', () => {
     expect(guardado.tokensEntrada).toBe(2600);
     expect(guardado.error).toBe(false);
 
-    /* El segundo viaje al modelo lleva la llamada y su resultado (y,
-       justo antes del mensaje, el idioma en que está escrito). */
-    const segundo = anthropic.chat.mock.calls[1][0];
-    expect(segundo.map((m: any) => m.role)).toEqual(['system', 'system', 'system', 'user', 'assistant', 'tool']);
+    /* El segundo viaje al modelo lleva la llamada y su resultado. La nota
+       del idioma en que escribe va al final de cada llamada: también
+       detrás de lo que devuelven las herramientas. */
     const enviados = anthropic.chat.mock.calls as unknown as Array<
       [Array<{ role: string; content: unknown }>]
     >;
-    expect(enviados[1][0][2].content).toMatch(
-      /^IDIOMA DE ESTE MENSAJE: español/,
-    );
+    expect(enviados[0][0].map((m) => m.role)).toEqual([
+      'system',
+      'system',
+      'user',
+      'system',
+    ]);
+    expect(enviados[1][0].map((m) => m.role)).toEqual([
+      'system',
+      'system',
+      'user',
+      'assistant',
+      'tool',
+      'system',
+    ]);
+    for (const [mensajes] of enviados) {
+      expect(mensajes.at(-1)?.content).toMatch(
+        /^IDIOMA DE ESTE MENSAJE: español/,
+      );
+    }
     expect(anthropic.chat.mock.calls[0][3]).toEqual({ modelo: undefined, maxTokens: 700, cachearPrompt: true });
   });
 
@@ -765,6 +789,26 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     expect(r.mensaje.texto).toBe('That booking is already done.');
     expect(anthropic.chat).toHaveBeenCalledTimes(llamadas);
     expect(reservas.reservar).toHaveBeenCalledTimes(1);
+  });
+
+  it('en modo prueba, el Confirmar repetido dice que fue una prueba (es y en)', async () => {
+    const { servicio, reservas, anthropic, fila } = conPropuesta();
+    await servicio.chat(SUPERADMIN, confirmar);
+    const llamadas = anthropic.chat.mock.calls.length;
+
+    const r = await servicio.chat(SUPERADMIN, confirmar);
+
+    expect(r.mensaje.texto).toBe(textoYaHecha('RESERVA', 'es', true));
+    expect(diceQueEsPrueba(r.mensaje.texto ?? '')).toBe(true);
+    expect(anthropic.chat).toHaveBeenCalledTimes(llamadas);
+    expect(reservas.reservar).toHaveBeenCalledTimes(1);
+
+    const ctx = leerContexto(fila.contexto);
+    fila.contexto = copia({ ...ctx, perfil: { ...ctx.perfil!, idioma: 'en' } });
+    const en = await servicio.chat(SUPERADMIN, confirmar);
+    expect(en.mensaje.texto).toBe(
+      'That booking was already done as a test: no real appointment was created.',
+    );
   });
 
   it('con la tarjeta delante, decir que está hecha no se toca', async () => {
@@ -1490,10 +1534,12 @@ describe('AsistenteBookmyService · nada se da por hecho sin tarjeta', () => {
 
     expect(anthropic.chat).toHaveBeenCalledTimes(2);
     const segunda = llamadaAlModelo(anthropic.chat, 1).mensajes;
-    expect(segunda.at(-1)?.role).toBe('system');
-    expect(segunda.at(-1)?.content).toMatch(
+    expect(segunda.at(-2)?.role).toBe('system');
+    expect(segunda.at(-2)?.content).toMatch(
       /^REVISIÓN DEL SISTEMA: .*la cancelación está preparada/,
     );
+    /* Lo último que lee, también en la revisión: el idioma. */
+    expect(segunda.at(-1)?.content).toBe(notaDeIdioma('es'));
     expect(r.mensaje.texto).toBe(
       '¿Qué cita quieres cancelar? Te enseño las que tienes.',
     );
@@ -1793,22 +1839,22 @@ describe('AsistenteBookmyService · el idioma de este mensaje', () => {
       'system',
       'user',
       'assistant',
-      'system',
       'user',
+      'system',
     ]);
-    expect(mensajes[4].content).toBe(notaDeIdioma('en'));
+    expect(mensajes[5].content).toBe(notaDeIdioma('en'));
     expect(notaDeIdioma('en')).toMatch(
       /This message is in English: answer in English/,
     );
   });
 
-  it('en español pide español; sin un idioma claro («ok») no hay nota', async () => {
+  it('en español pide español; sin un idioma claro («ok») y sin conversación, no hay nota', async () => {
     const es = montar();
     es.anthropic.chat.mockResolvedValue(dice('Claro, ¿en qué ciudad?'));
     await es.servicio.chat(CLIENTE, {
       texto: 'Quiero cortarme el pelo mañana',
     });
-    expect(llamadaAlModelo(es.anthropic.chat, 0).mensajes.at(-2)?.content).toBe(
+    expect(llamadaAlModelo(es.anthropic.chat, 0).mensajes.at(-1)?.content).toBe(
       notaDeIdioma('es'),
     );
 
@@ -1876,7 +1922,7 @@ describe('AsistenteBookmyService · el idioma de este mensaje', () => {
     expect(r.mensaje.texto).toBe(textoSinModelo('en'));
   });
 
-  it('si la conversación va en el idioma del toque, no hace falta nota', async () => {
+  it('un toque lleva siempre la nota del idioma de la conversación, aunque coincida con el de su texto', async () => {
     const { servicio, prisma, anthropic } = montar();
     prisma.asistenteMensaje.findMany.mockResolvedValue([
       {
@@ -1893,9 +1939,16 @@ describe('AsistenteBookmyService · el idioma de este mensaje', () => {
       accion: { tipo: 'elegir_hueco', ref: 'h1' },
     });
 
-    expect(
-      llamadaAlModelo(anthropic.chat, 0).mensajes.map((m) => m.role),
-    ).toEqual(['system', 'system', 'user', 'assistant', 'user']);
+    const { mensajes } = llamadaAlModelo(anthropic.chat, 0);
+    expect(mensajes.map((m) => m.role)).toEqual([
+      'system',
+      'system',
+      'user',
+      'assistant',
+      'user',
+      'system',
+    ]);
+    expect(mensajes.at(-1)?.content).toBe(notaDeIdiomaDeToque('es'));
   });
 });
 
@@ -1964,7 +2017,7 @@ describe('AsistenteBookmyService · los huecos, en el día de su tarjeta', () =>
     });
 
     expect(anthropic.chat).toHaveBeenCalledTimes(3);
-    expect(llamadaAlModelo(anthropic.chat, 2).mensajes.at(-1)?.content).toMatch(
+    expect(llamadaAlModelo(anthropic.chat, 2).mensajes.at(-2)?.content).toMatch(
       /^REVISIÓN DEL SISTEMA: .*huecos del viernes 18 de diciembre \(2026-12-18\)/,
     );
     expect(r.mensaje.texto).toBe(
@@ -2034,7 +2087,7 @@ describe('AsistenteBookmyService · solo se ofrecen los extras de una herramient
     });
 
     expect(anthropic.chat).toHaveBeenCalledTimes(2);
-    expect(llamadaAlModelo(anthropic.chat, 1).mensajes.at(-1)?.content).toMatch(
+    expect(llamadaAlModelo(anthropic.chat, 1).mensajes.at(-2)?.content).toMatch(
       /^REVISIÓN DEL SISTEMA: .*llama a sugerir_extra/,
     );
     expect(r.mensaje.texto).toBe(
@@ -2311,7 +2364,7 @@ describe('AsistenteBookmyService · un día sin huecos, solo si lo ha buscado', 
     });
 
     expect(anthropic.chat).toHaveBeenCalledTimes(2);
-    expect(llamadaAlModelo(anthropic.chat, 1).mensajes.at(-1)?.content).toMatch(
+    expect(llamadaAlModelo(anthropic.chat, 1).mensajes.at(-2)?.content).toMatch(
       /^REVISIÓN DEL SISTEMA: .*Llama a buscar_huecos con fecha 2026-12-18/,
     );
     expect(r.mensaje.texto).toBe('¿Para qué servicio miro el viernes?');
@@ -2384,6 +2437,24 @@ describe('diasBuscados', () => {
     expect(ventana).toHaveLength(14);
     expect([ventana[0], ventana.at(-1)]).toEqual(['2026-12-18', '2026-12-31']);
     expect(diasBuscados({}, { huecos: [] }, hoy)[0]).toBe(hoy);
+  });
+
+  it('el día que dice la herramienta manda sobre la fecha del modelo (se corrigió al de su mensaje)', () => {
+    /* Pidió «mañana» (por «por la mañana»), pero se buscó el miércoles. */
+    expect(
+      diasBuscados(
+        { fecha: 'mañana', solo_ese_dia: true },
+        { huecos: [], dia_pedido: '2026-12-23' },
+        hoy,
+      ),
+    ).toEqual(['2026-12-23']);
+    expect(
+      diasBuscados(
+        { fecha: 'mañana' },
+        { dia: '2026-12-24', dia_pedido: '2026-12-23' },
+        hoy,
+      ),
+    ).toEqual(['2026-12-23', '2026-12-24']);
   });
 
   it('con un error o una fecha que no entiende, ninguno', () => {
@@ -2552,5 +2623,511 @@ describe('respaldoDelTurno · los datos de cada reserva', () => {
       },
     ];
     expect(respaldoDelTurno([], ctx, {}, AHORA).opcionesAntes).toBe(true);
+  });
+});
+
+describe('AsistenteBookmyService · herramientas obligadas por lo que escribe', () => {
+  const dice = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+  const pide = (
+    nombre: string,
+    args: Record<string, unknown> = {},
+  ): LlmChatResult => ({
+    content: null,
+    toolCalls: [
+      {
+        id: `t-${nombre}`,
+        type: 'function',
+        function: { name: nombre, arguments: JSON.stringify(args) },
+      },
+    ],
+    finishReason: 'tool_calls',
+    model: 'claude',
+  });
+
+  /** Con la propuesta p4 (o la cancelación p5) enseñada en la última respuesta. */
+  function conPropuestaEnsenada(
+    opciones: {
+      tipo?: 'RESERVA' | 'CANCELACION';
+      texto?: string;
+      tarjetas?: unknown[];
+      expiraEn?: string;
+    } = {},
+  ) {
+    const tipo = opciones.tipo ?? 'RESERVA';
+    const ref = tipo === 'RESERVA' ? 'p4' : 'p5';
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.propuesta = {
+      ref,
+      tipo,
+      turno: 3,
+      expiraEn: opciones.expiraEn ?? '2099-01-01T00:00:00Z',
+    };
+    const m = montar({ contexto: ctx, turnos: 3 });
+    /* Del más reciente al más antiguo, como lo pide el servicio. */
+    m.prisma.asistenteMensaje.findMany.mockResolvedValue([
+      {
+        rol: 'assistant',
+        texto:
+          opciones.texto ??
+          (tipo === 'RESERVA'
+            ? 'Te lo dejo preparado: manicura el viernes a las 16:30 con Andrea. ¿Lo confirmo?'
+            : 'Esta es la cita que se cancelaría. ¿Confirmas la cancelación?'),
+        tarjetas: opciones.tarjetas ?? [
+          {
+            tipo: tipo === 'RESERVA' ? 'resumen' : 'cancelacion',
+            propuesta: ref,
+          },
+        ],
+      },
+      { rol: 'user', texto: 'El viernes a las 16:30', tarjetas: null },
+    ]);
+    m.anthropic.chat.mockResolvedValue(dice('¡Hecho!'));
+    m.herramientas.ejecutar.mockResolvedValue({
+      datos: { ok: true },
+      tarjetas: [],
+      resumen: 'ok',
+    });
+    return m;
+  }
+
+  const obligadaEn = (chat: jest.Mock) =>
+    llamadaAlModelo(chat, 0).opciones.herramientaObligatoria;
+
+  it('un «sí» a secas al resumen que acaba de ver obliga a confirmar (es y en)', async () => {
+    for (const texto of [
+      'Sí, confírmala',
+      'vale',
+      'Ok, adelante',
+      'Yes please',
+    ]) {
+      const m = conPropuestaEnsenada();
+      await m.servicio.chat(CLIENTE, { texto, conversacionId: 'conv-1' });
+      expect(obligadaEn(m.anthropic.chat)).toBe('confirmar');
+      /* Solo la primera llamada. */
+      m.anthropic.chat.mockClear();
+    }
+    const cancelar = conPropuestaEnsenada({ tipo: 'CANCELACION' });
+    await cancelar.servicio.chat(CLIENTE, {
+      texto: 'Sí, cancélala',
+      conversacionId: 'conv-1',
+    });
+    expect(obligadaEn(cancelar.anthropic.chat)).toBe('confirmar');
+  });
+
+  it('solo la primera llamada va obligada', async () => {
+    const m = conPropuestaEnsenada();
+    m.anthropic.chat
+      .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+      .mockResolvedValueOnce(dice('¡Hecho! Te esperamos el viernes.'));
+    await m.servicio.chat(CLIENTE, { texto: 'Sí', conversacionId: 'conv-1' });
+    expect(obligadaEn(m.anthropic.chat)).toBe('confirmar');
+    expect(
+      llamadaAlModelo(m.anthropic.chat, 1).opciones.herramientaObligatoria,
+    ).toBeUndefined();
+    expect(m.herramientas.ejecutar).toHaveBeenCalledWith(
+      'confirmar',
+      { propuesta: 'p4' },
+      expect.anything(),
+    );
+  });
+
+  it('lo que se parece a un «sí» pero no lo es no obliga a confirmar', async () => {
+    const casos: Array<[string, Parameters<typeof conPropuestaEnsenada>[0]]> = [
+      /* pide otra cosa a la vez */
+      ['Sí, pero a las 11', {}],
+      ['¿Sí?', {}],
+      ['Gracias', {}],
+      ['Sí, cancélala', {}], // a una reserva, no es un «sí»
+      /* la respuesta enseñaba algo más que elegir */
+      [
+        'Sí',
+        { tarjetas: [{ tipo: 'resumen', propuesta: 'p4' }, { tipo: 'extra' }] },
+      ],
+      ['Sí', { texto: '¿Quieres añadir algo más?' }],
+      ['Sí', { texto: '¿Lo confirmo o prefieres otra hora?' }],
+      /* la tarjeta era de otra propuesta, o ya caducó */
+      ['Sí', { tarjetas: [{ tipo: 'resumen', propuesta: 'p3' }] }],
+      ['Sí', { expiraEn: '2000-01-01T00:00:00Z' }],
+    ];
+    for (const [texto, opciones] of casos) {
+      const m = conPropuestaEnsenada(opciones);
+      await m.servicio.chat(CLIENTE, { texto, conversacionId: 'conv-1' });
+      expect([texto, obligadaEn(m.anthropic.chat)]).toEqual([texto, undefined]);
+    }
+    /* Un toque ya dice lo que eligió. */
+    const toque = conPropuestaEnsenada();
+    await toque.servicio.chat(CLIENTE, {
+      texto: 'Sí',
+      conversacionId: 'conv-1',
+      accion: { tipo: 'elegir_opcion', ref: 'o1' },
+    });
+    expect(obligadaEn(toque.anthropic.chat)).toBeUndefined();
+  });
+
+  it('pedir añadir un servicio con la reserva preparada obliga a sugerir_extra, con lo que pidió', async () => {
+    const m = conPropuestaEnsenada();
+    m.anthropic.chat
+      .mockResolvedValueOnce(pide('sugerir_extra'))
+      .mockResolvedValueOnce(dice('Te la añado justo después.'));
+
+    await m.servicio.chat(CLIENTE, {
+      texto: 'Añádeme también una manicura',
+      conversacionId: 'conv-1',
+    });
+
+    expect(obligadaEn(m.anthropic.chat)).toBe('sugerir_extra');
+    expect(m.herramientas.ejecutar).toHaveBeenCalledWith(
+      'sugerir_extra',
+      { pedido: 'manicura' },
+      expect.anything(),
+    );
+  });
+
+  it('lo que pase el modelo en pedido no se toca', async () => {
+    const m = conPropuestaEnsenada();
+    m.anthropic.chat
+      .mockResolvedValueOnce(
+        pide('sugerir_extra', { pedido: 'Manicura semipermanente' }),
+      )
+      .mockResolvedValueOnce(dice('Te la añado justo después.'));
+    await m.servicio.chat(CLIENTE, {
+      texto: 'Also add a manicure',
+      conversacionId: 'conv-1',
+    });
+    expect(m.herramientas.ejecutar).toHaveBeenCalledWith(
+      'sugerir_extra',
+      { pedido: 'Manicura semipermanente' },
+      expect.anything(),
+    );
+  });
+
+  it('sin hora elegida, o sin pedir un servicio, no obliga a sugerir_extra', async () => {
+    const nada = montar();
+    nada.anthropic.chat.mockResolvedValue(dice('¿Para cuándo?'));
+    await nada.servicio.chat(CLIENTE, {
+      texto: 'Añádeme también una manicura',
+    });
+    expect(obligadaEn(nada.anthropic.chat)).toBeUndefined();
+
+    for (const texto of [
+      '¿Puedo añadir a mi hija?',
+      'Añade una nota: llego tarde',
+    ]) {
+      const m = conPropuestaEnsenada();
+      await m.servicio.chat(CLIENTE, { texto, conversacionId: 'conv-1' });
+      expect([texto, obligadaEn(m.anthropic.chat)]).toEqual([texto, undefined]);
+    }
+  });
+
+  it('preguntar si le quedan citas o pedir que cancele una obliga a mis_citas', async () => {
+    for (const texto of [
+      '¿Me queda alguna cita?',
+      '¿Me quedan citas?',
+      'Cancélala también',
+      'Cancela también la manicura',
+      '¿Y la manicura del miércoles? Cancélala también',
+      'Cancel it too',
+    ]) {
+      const m = montar();
+      m.anthropic.chat.mockResolvedValue(dice('Te las miro.'));
+      await m.servicio.chat(CLIENTE, { texto });
+      expect([texto, obligadaEn(m.anthropic.chat)]).toEqual([
+        texto,
+        'mis_citas',
+      ]);
+    }
+  });
+
+  it('con una propuesta esperando su respuesta, «cancélala también» no obliga a nada', async () => {
+    const m = conPropuestaEnsenada({ tipo: 'CANCELACION' });
+    await m.servicio.chat(CLIENTE, {
+      texto: 'Cancélala también',
+      conversacionId: 'conv-1',
+    });
+    expect(obligadaEn(m.anthropic.chat)).toBeUndefined();
+
+    for (const texto of [
+      'No la canceles',
+      'Cancela la búsqueda',
+      '¿Me queda bien el pelo corto?',
+    ]) {
+      const libre = montar();
+      libre.anthropic.chat.mockResolvedValue(dice('Vale.'));
+      await libre.servicio.chat(CLIENTE, { texto });
+      expect([texto, obligadaEn(libre.anthropic.chat)]).toEqual([
+        texto,
+        undefined,
+      ]);
+    }
+  });
+});
+
+describe('AsistenteBookmyService · el idioma de la conversación', () => {
+  const dice = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+  /* Del más reciente al más antiguo. */
+  const historialEnIngles = [
+    {
+      rol: 'assistant',
+      texto: 'Tomorrow Lucía has 9:00 or 9:30. Which one suits you?',
+      tarjetas: null,
+    },
+    {
+      rol: 'user',
+      texto: 'Can you find me a haircut for tomorrow?',
+      tarjetas: null,
+    },
+  ];
+
+  it('la nota del turno: lo escrito claro, o el idioma de la conversación', () => {
+    expect(
+      notaDeIdiomaDelTurno({ escrito: 'en', toque: false, conversacion: 'es' }),
+    ).toBe(notaDeIdioma('en'));
+    expect(
+      notaDeIdiomaDelTurno({ escrito: null, toque: true, conversacion: 'en' }),
+    ).toBe(notaDeIdiomaDeToque('en'));
+    expect(
+      notaDeIdiomaDelTurno({ escrito: null, toque: false, conversacion: 'en' }),
+    ).toBe(notaDeIdiomaSinClaro('en'));
+    expect(
+      notaDeIdiomaDelTurno({ escrito: null, toque: false, conversacion: null }),
+    ).toBeNull();
+    expect(notaDeIdiomaSinClaro('en')).toMatch(
+      /^IDIOMA DE LA CONVERSACIÓN: inglés/,
+    );
+    expect(notaDeIdiomaSinClaro('es')).toMatch(/sigue contestando en español/);
+  });
+
+  it('un mensaje escrito sin idioma claro («ok») sigue el de la conversación, como un toque', async () => {
+    const { servicio, prisma, anthropic } = montar();
+    prisma.asistenteMensaje.findMany.mockResolvedValue(historialEnIngles);
+    anthropic.chat.mockResolvedValue(dice(''));
+
+    const r = await servicio.chat(CLIENTE, { texto: 'ok' });
+
+    expect(llamadaAlModelo(anthropic.chat, 0).mensajes.at(-1)?.content).toBe(
+      notaDeIdiomaSinClaro('en'),
+    );
+    /* Los textos fijos, también en ese idioma. */
+    expect(r.mensaje.texto).toBe(textoSinModelo('en'));
+  });
+
+  it('manda el último idioma en que escribió claro, aunque la última respuesta fuera en otro', async () => {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.idiomaEscrito = 'en';
+    const { servicio, prisma, anthropic } = montar({
+      contexto: ctx,
+      turnos: 3,
+    });
+    prisma.asistenteMensaje.findMany.mockResolvedValue([
+      {
+        rol: 'assistant',
+        texto: 'Mañana Lucía tiene a las 9:00 o a las 9:30. ¿Cuál te va mejor?',
+        tarjetas: null,
+      },
+      {
+        rol: 'user',
+        texto: 'Can you find me a haircut for tomorrow?',
+        tarjetas: null,
+      },
+    ]);
+    anthropic.chat.mockResolvedValue(dice('Great, 9:00 with Lucía it is.'));
+
+    await servicio.chat(CLIENTE, {
+      texto: 'Quiero el hueco de las 9:00 con Lucía',
+      conversacionId: 'conv-1',
+      accion: { tipo: 'elegir_hueco', ref: 'h1' },
+    });
+
+    expect(llamadaAlModelo(anthropic.chat, 0).mensajes.at(-1)?.content).toBe(
+      notaDeIdiomaDeToque('en'),
+    );
+  });
+
+  it('la memoria guarda el idioma de lo último que escribió claro (no el de un toque ni el de un «ok»)', async () => {
+    const { servicio, anthropic, fila } = montar();
+    anthropic.chat.mockResolvedValue(dice('Sure!'));
+    const idiomaGuardado = () => leerContexto(fila.contexto).idiomaEscrito;
+
+    await servicio.chat(CLIENTE, {
+      texto: 'Can you find me a haircut for tomorrow?',
+    });
+    expect(idiomaGuardado()).toBe('en');
+
+    await servicio.chat(CLIENTE, {
+      texto: 'Quiero el hueco de las 9:00 con Lucía',
+      conversacionId: 'conv-1',
+      accion: { tipo: 'elegir_hueco', ref: 'h1' },
+    });
+    expect(idiomaGuardado()).toBe('en');
+
+    await servicio.chat(CLIENTE, { texto: 'ok', conversacionId: 'conv-1' });
+    expect(idiomaGuardado()).toBe('en');
+
+    await servicio.chat(CLIENTE, {
+      texto: 'Mejor quiero cortarme el pelo el viernes',
+      conversacionId: 'conv-1',
+    });
+    expect(idiomaGuardado()).toBe('es');
+  });
+
+  it('la nota va la última en cada llamada: también detrás de las herramientas y de la revisión', async () => {
+    const { servicio, prisma, anthropic, herramientas } = montar();
+    prisma.asistenteMensaje.findMany.mockResolvedValue(historialEnIngles);
+    anthropic.chat
+      .mockResolvedValueOnce({
+        content: null,
+        toolCalls: [
+          {
+            id: 't1',
+            type: 'function',
+            function: { name: 'mis_citas', arguments: '{}' },
+          },
+        ],
+        finishReason: 'tool_calls',
+        model: 'claude',
+      })
+      .mockResolvedValueOnce(dice('You have no upcoming appointments.'));
+    herramientas.ejecutar.mockResolvedValue({
+      datos: {
+        citas: [],
+        nota: 'No tiene citas próximas. Ofrécele buscar una.',
+      },
+      tarjetas: [],
+      resumen: 'mis citas: ninguna',
+    });
+
+    await servicio.chat(CLIENTE, { texto: 'ok' });
+
+    for (const n of [0, 1]) {
+      expect(llamadaAlModelo(anthropic.chat, n).mensajes.at(-1)).toEqual({
+        role: 'system',
+        content: notaDeIdiomaSinClaro('en'),
+      });
+    }
+    expect(llamadaAlModelo(anthropic.chat, 1).mensajes.at(-2)?.role).toBe(
+      'tool',
+    );
+  });
+});
+
+describe('AsistenteBookmyService · cancelar una cita reservada con su extra', () => {
+  const sigue = {
+    ref: 'c2',
+    servicio: 'Manicura semipermanente',
+    dia: '2099-12-23',
+    hora: '11:30',
+  };
+  const cuando = (idioma: 'es' | 'en') =>
+    fechaRelativa(sigue.dia, diaEnZona(new Date(), perfil.zona), idioma);
+
+  /** El botón Confirmar de la cancelación p5; la otra cita sigue. */
+  function cancelando(textoDelModelo: string, conOtra = true) {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.propuesta = {
+      ref: 'p5',
+      tipo: 'CANCELACION',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00Z',
+    };
+    const m = montar({ contexto: ctx, turnos: 3 });
+    m.herramientas.ejecutar.mockResolvedValue({
+      datos: { ok: true },
+      tarjetas: [
+        {
+          tipo: 'cancelada',
+          cita: {
+            servicio: 'Corte de pelo',
+            sede: 'Estudio Aura',
+            fecha: 'el miércoles 23',
+            hora: '10:30',
+          },
+          prueba: false,
+        },
+      ],
+      resumen: 'cita 900 cancelada',
+      sigueReservada: conOtra ? sigue : null,
+    });
+    m.anthropic.chat.mockResolvedValue({
+      content: textoDelModelo,
+      finishReason: 'stop',
+      model: 'claude',
+    });
+    return m.servicio.chat(CLIENTE, {
+      texto: 'Confirmar',
+      conversacionId: 'conv-1',
+      accion: { tipo: 'confirmar', ref: 'p5' },
+    });
+  }
+
+  it('dice que la otra sigue reservada y ofrece cancelarla, en el idioma del texto', async () => {
+    const es = await cancelando('Listo, he cancelado tu corte de pelo.');
+    expect(es.mensaje.texto).toBe(
+      `Listo, he cancelado tu corte de pelo. ${textoSigueReservada(
+        { servicio: sigue.servicio, cuando: cuando('es'), hora: '11:30' },
+        'es',
+      )}`,
+    );
+    expect(es.mensaje.texto).toMatch(
+      /sigue reservada\. Si quieres, te la cancelo también\.$/,
+    );
+
+    const en = await cancelando('Done, your haircut has been cancelled.');
+    expect(en.mensaje.texto).toBe(
+      `Done, your haircut has been cancelled. ${textoSigueReservada(
+        { servicio: sigue.servicio, cuando: cuando('en'), hora: '11:30' },
+        'en',
+      )}`,
+    );
+  });
+
+  it('si el texto ya dice que sigue, solo se ofrece cancelarla; si también lo ofrece, nada', async () => {
+    const dicho =
+      'Listo, he cancelado tu corte de pelo. Tu manicura de las 11:30 sigue reservada.';
+    expect((await cancelando(dicho)).mensaje.texto).toBe(
+      `${dicho} ${textoCancelarTambien('es')}`,
+    );
+    const ofrecido = `${dicho} ¿Quieres que la cancele también?`;
+    expect((await cancelando(ofrecido)).mensaje.texto).toBe(ofrecido);
+  });
+
+  it('sin otra cita, el texto no cambia', async () => {
+    const r = await cancelando('Listo, he cancelado tu corte de pelo.', false);
+    expect(r.mensaje.texto).toBe('Listo, he cancelado tu corte de pelo.');
+  });
+
+  it('yaDiceQueSigue mira la hora y «sigue» (o «still»), y si lo ofrece', () => {
+    expect(
+      yaDiceQueSigue('Tu manicura de las 11:30 sigue reservada.', sigue),
+    ).toEqual({
+      sigue: true,
+      ofrece: false,
+    });
+    expect(
+      yaDiceQueSigue(
+        'Your manicure at 11:30 is still booked. Want me to cancel it too?',
+        sigue,
+      ),
+    ).toEqual({ sigue: true, ofrece: true });
+    /* «sigue» sin la hora (o la hora de la cancelada) no basta. */
+    expect(yaDiceQueSigue('Tu manicura sigue reservada.', sigue).sigue).toBe(
+      false,
+    );
+    expect(yaDiceQueSigue('Cancelada la de las 10:30.', sigue).sigue).toBe(
+      false,
+    );
   });
 });

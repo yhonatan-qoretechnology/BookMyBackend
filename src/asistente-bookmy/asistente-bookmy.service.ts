@@ -24,6 +24,8 @@ import {
   textoSinModelo,
   textoTopeGlobal,
   textoTopeUsuario,
+  textoCancelarTambien,
+  textoSigueReservada,
   textoTurnoLargo,
   textoYaHecha,
 } from './asistente-bookmy.prompt';
@@ -51,13 +53,21 @@ import {
   textoSinRespaldo,
 } from './logica/afirmaciones';
 import {
+  fechaRelativa,
   Idioma,
   idiomaClaro,
   idiomaDelTexto,
   textoPlano,
 } from './logica/formato';
-import { pideSusCitas } from './logica/intencion';
-import { contextoVacio, leerContexto, notaDeContexto, recortarHistorial } from './logica/memoria';
+import { normalizarClave } from './logica/horario';
+import { herramientaObligada, pideAnadir } from './logica/intencion';
+import {
+  contextoVacio,
+  leerContexto,
+  MemoriaConversacion,
+  notaDeContexto,
+  recortarHistorial,
+} from './logica/memoria';
 import {
   diaEnZona,
   esDiaValido,
@@ -70,7 +80,11 @@ import {
   AsistenteConfigService,
   idiomaDeCuenta,
 } from './servicios/config.service';
-import { HerramientasService, TurnoHerramientas } from './servicios/herramientas.service';
+import {
+  CitaQueSigue,
+  HerramientasService,
+  TurnoHerramientas,
+} from './servicios/herramientas.service';
 import { PerfilClienteService } from './servicios/perfil.service';
 
 /** Vueltas máximas modelo → herramientas por mensaje del usuario. */
@@ -415,16 +429,21 @@ export function diasBuscados(
   if (!datos || typeof datos !== 'object' || datos.error) return [];
   let desde: string | null = null;
   let hasta: string | null = null;
+  /* El día del que partió la búsqueda lo dice la herramienta: puede no
+     ser la fecha del modelo (se corrige al día que nombró la persona). */
+  const pedido = esDiaValido(datos.dia_pedido) ? datos.dia_pedido : null;
   if (esDiaValido(datos.dia)) {
     hasta = datos.dia;
-    desde = esDiaValido(datos.dia_pedido_sin_hueco)
-      ? datos.dia_pedido_sin_hueco
-      : datos.dia;
+    desde =
+      pedido ??
+      (esDiaValido(datos.dia_pedido_sin_hueco)
+        ? datos.dia_pedido_sin_hueco
+        : datos.dia);
     if (desde > hasta) desde = hasta;
   } else if (Array.isArray(datos.huecos)) {
     const fecha =
       typeof args?.fecha === 'string' && args.fecha.trim() ? args.fecha : null;
-    desde = fecha ? resolverFecha(fecha, hoy) : hoy;
+    desde = pedido ?? (fecha ? resolverFecha(fecha, hoy) : hoy);
     hasta = desde
       ? sumarDias(desde, args?.solo_ese_dia === true ? 0 : 13)
       : null;
@@ -539,6 +558,59 @@ export function notaDeIdiomaDeToque(idioma: Idioma): string {
   return idioma === 'en'
     ? 'IDIOMA DE LA CONVERSACIÓN: inglés. The text of this message comes from a tap in the app, in the app language: keep answering in English.'
     : 'IDIOMA DE LA CONVERSACIÓN: español. El texto de este mensaje es un toque en la app y va en el idioma de la app: sigue contestando en español.';
+}
+
+/**
+ * Nota para un mensaje escrito que no deja claro su idioma («ok», «10:30»):
+ * sigue el idioma en que se venía hablando, como un toque.
+ */
+export function notaDeIdiomaSinClaro(idioma: Idioma): string {
+  return idioma === 'en'
+    ? 'IDIOMA DE LA CONVERSACIÓN: inglés. This message does not show its language clearly: keep answering in English, the language of the conversation.'
+    : 'IDIOMA DE LA CONVERSACIÓN: español. Este mensaje no deja claro su idioma: sigue contestando en español, el idioma de la conversación.';
+}
+
+/**
+ * La nota de idioma de este turno. Va al final de cada llamada al modelo
+ * (también después de lo que devuelvan las herramientas, que está en
+ * español): es lo último que lee antes de escribir.
+ *  · escribió en un idioma claro: ese;
+ *  · tocó una tarjeta o escribió sin idioma claro: el de la conversación.
+ * Sin idioma de la conversación, ninguna: el modelo sigue su mensaje.
+ */
+export function notaDeIdiomaDelTurno(p: {
+  escrito: Idioma | null;
+  toque: boolean;
+  conversacion: Idioma | null;
+}): string | null {
+  if (p.escrito && !p.toque) return notaDeIdioma(p.escrito);
+  if (!p.conversacion) return null;
+  return p.toque
+    ? notaDeIdiomaDeToque(p.conversacion)
+    : notaDeIdiomaSinClaro(p.conversacion);
+}
+
+/**
+ * ¿Dice ya el texto que la otra cita sigue? Su hora y «sigue» (o «still»).
+ * Entonces solo falta ofrecer cancelarla, si no lo ofrece ya.
+ */
+export function yaDiceQueSigue(
+  texto: string,
+  cita: CitaQueSigue,
+): { sigue: boolean; ofrece: boolean } {
+  const t = normalizarClave(texto);
+  const sinCero = cita.hora.replace(/^0/, '');
+  const conHora = new RegExp(`(^|[^0-9])(${cita.hora}|${sinCero})\\b`).test(t);
+  const sigue =
+    conHora &&
+    /\b(sigue|seguira|siguen|se mantiene|mantiene|mantenemos|still|remains|stays|is kept)\b/.test(
+      t,
+    );
+  const ofrece =
+    /\b(si quieres|quieres que|te la cancelo|la cancelo|cancelo tambien|if you want|want me to|would you like|shall i|i can cancel)\b/.test(
+      t,
+    );
+  return { sigue, ofrece };
 }
 
 /** El idioma en que se viene hablando: el de la última respuesta clara. */
@@ -777,7 +849,7 @@ export class AsistenteBookmyService {
     }
 
     const conv = await this.conversacionPara(sesion, canal, dto.conversacionId);
-    const ctx: ContextoConversacion = leerContexto(conv.contexto);
+    const ctx: MemoriaConversacion = leerContexto(conv.contexto);
     const turno = await this.tomarTurno(
       conv.id,
       conv.turnos,
@@ -901,7 +973,7 @@ export class AsistenteBookmyService {
     dto: ChatAsistenteDto;
     config: AsistenteBookmyConfig;
     conv: { id: string };
-    ctx: ContextoConversacion;
+    ctx: MemoriaConversacion;
     turno: number;
     modoPrueba: boolean;
     /** Date.now() al llegar el mensaje */
@@ -959,23 +1031,33 @@ export class AsistenteBookmyService {
     ]);
     const restantesHoy = Math.max(0, config.topeUsuarioDia - delUsuarioHoy);
     /* Los textos fijos del mensaje van en el idioma en que escribe, si se
-       ve claro (como contesta el modelo); si no, en el de su app: el del
-       perfil guardado o, antes de tenerlo, el de la cuenta. El texto de un
-       toque en una tarjeta lo pone la app (en el idioma de la app): no
-       dice en qué idioma escribe. */
+       ve claro (como contesta el modelo); si no, en el último en que
+       escribió claro; si no, en el de su app: el del perfil guardado o,
+       antes de tenerlo, el de la cuenta. El texto de un toque en una
+       tarjeta lo pone la app (en el idioma de la app): no dice en qué
+       idioma escribe. En el historial no se distingue un toque de lo
+       escrito (solo se guarda el texto): por eso la memoria apunta el
+       idioma del último mensaje escrito claro. */
     const idiomaEscrito = dto.accion ? null : idiomaClaro(texto);
+    if (idiomaEscrito) ctx.idiomaEscrito = idiomaEscrito;
     const idiomaInicial = async () =>
       idiomaEscrito ??
+      ctx.idiomaEscrito ??
       ctx.perfil?.idioma ??
       (await this.idiomaDeCuenta(sesion.userId));
 
-    /* El Confirmar repetido: la tarjeta de lo que se hizo, sin el modelo. */
+    /* El Confirmar repetido: la tarjeta de lo que se hizo, sin el modelo.
+       En modo prueba dice que fue una prueba. */
     if (repetida) {
       return this.responder({
         convId: conv.id,
         turno,
         ctx,
-        texto: textoYaHecha(repetida.tipo, await idiomaInicial()),
+        texto: textoYaHecha(
+          repetida.tipo,
+          await idiomaInicial(),
+          !!repetida.tarjeta.prueba,
+        ),
         tarjetas: [repetida.tarjeta],
         restantesHoy,
         modoPrueba,
@@ -1013,7 +1095,7 @@ export class AsistenteBookmyService {
       ctx.perfil.proximas = await this.perfil.contarProximas(sesion.userId);
     }
     const perfil = ctx.perfil!;
-    let idioma = idiomaEscrito ?? perfil.idioma;
+    let idioma = idiomaEscrito ?? ctx.idiomaEscrito ?? perfil.idioma;
 
     const proveedor = this.config.proveedor();
     if (!proveedor.claveConfigurada) {
@@ -1044,40 +1126,41 @@ export class AsistenteBookmyService {
         .filter((m) => m.texto)
         .map((m) => ({ rol: m.rol === 'user' ? ('user' as const) : ('assistant' as const), texto: m.texto! })),
     );
-    /* Un toque sigue en el idioma en que se venía hablando (el de la última
-       respuesta), aunque su texto llegue en el de la app. */
-    const idiomaDelToque = dto.accion
-      ? idiomaDeLaConversacion(anteriores)
-      : null;
-    if (idiomaDelToque) idioma = idiomaDelToque;
-    const notaDelToque =
-      idiomaDelToque &&
-      idiomaDelToque !== (idiomaDelTexto(texto) ?? perfil.idioma)
-        ? notaDeIdiomaDeToque(idiomaDelToque)
-        : null;
+    /* Un toque, o un mensaje sin idioma claro («ok»), sigue en el idioma
+       en que se venía hablando: el último en que escribió claro o, si no
+       se sabe, el de la última respuesta clara. */
+    const idiomaConversacion =
+      ctx.idiomaEscrito ?? idiomaDeLaConversacion(anteriores);
+    if (!idiomaEscrito && idiomaConversacion) idioma = idiomaConversacion;
+    /* Va al final de cada llamada al modelo, no en el historial: así es lo
+       último que lee también después de las herramientas. */
+    const notaIdioma = notaDeIdiomaDelTurno({
+      escrito: idiomaEscrito,
+      toque: !!dto.accion,
+      conversacion: idiomaConversacion,
+    });
+    const conNotaDeIdioma = (
+      lista: AssistantMessageDto[],
+    ): AssistantMessageDto[] =>
+      notaIdioma
+        ? [...lista, { role: 'system', content: notaIdioma }]
+        : [...lista];
 
+    const categorias = await this.categoriasDisponibles();
     const pista = pistaDeAccion(dto);
     const mensajes: AssistantMessageDto[] = [
       {
         role: 'system',
-        content: instruccionesAsistente(
-          config.nombre,
-          await this.categoriasDisponibles(),
-        ),
+        content: instruccionesAsistente(config.nombre, categorias),
       },
       {
         role: 'system',
         content: notaDeContexto(ctx, { ahora: new Date(), zona: perfil.zona, modoPrueba, indicaciones: config.indicaciones }),
       },
-      ...historial.map<AssistantMessageDto>((m) => ({ role: m.rol, content: m.texto })),
-      /* El idioma de este mensaje manda sobre el del historial; un toque no
-         lo cambia. */
-      ...(idiomaEscrito
-        ? [{ role: 'system' as const, content: notaDeIdioma(idiomaEscrito) }]
-        : []),
-      ...(notaDelToque
-        ? [{ role: 'system' as const, content: notaDelToque }]
-        : []),
+      ...historial.map<AssistantMessageDto>((m) => ({
+        role: m.rol,
+        content: m.texto,
+      })),
       { role: 'user', content: pista ? `${texto}\n\n${pista}` : texto },
     ];
 
@@ -1092,8 +1175,14 @@ export class AsistenteBookmyService {
       confirmadaConBoton: null,
       huecoElegido:
         dto.accion?.tipo === 'elegir_hueco' ? (dto.accion.ref ?? null) : null,
+      /* buscar_huecos mira el día que nombra lo que escribió (no un toque) */
+      mensaje: dto.accion ? null : texto,
+      categorias,
+      busquedasVacias: [],
       guardarContexto: () => this.guardarContexto(conv.id, turno, ctx),
     };
+    /* La otra cita de una reserva con extra que sigue tras cancelar una. */
+    let sigueReservada: CitaQueSigue | null = null;
 
     const tarjetas: Tarjeta[] = [];
     const usadas: Array<{ herramienta: string; resumen: string }> = [];
@@ -1108,6 +1197,7 @@ export class AsistenteBookmyService {
       const args = { propuesta: dto.accion.ref };
       const r = await this.herramientas.ejecutar('confirmar', args, turnoHerramientas);
       if (!confirmarHizoAlgo(r.tarjetas)) confirmarFallido = tipoPropuesta;
+      if (r.sigueReservada) sigueReservada = r.sigueReservada;
       tarjetas.push(...r.tarjetas);
       usadas.push({ herramienta: 'confirmar (botón)', resumen: r.resumen });
       citasCreadas += r.citasCreadas ?? 0;
@@ -1129,14 +1219,32 @@ export class AsistenteBookmyService {
       maxTokens: 700,
       cachearPrompt: true,
     };
-    /* Pregunta por sus citas («¿cuándo es mi próxima cita?»): la primera
-       llamada usa mis_citas sí o sí, para no contestar de memoria. No si
-       tocó una tarjeta o hay una propuesta esperando su respuesta. */
-    const propuestaViva =
-      !!ctx.propuesta &&
-      new Date(ctx.propuesta.expiraEn).getTime() > Date.now();
-    let obligada: string | null =
-      !dto.accion && !propuestaViva && pideSusCitas(texto) ? 'mis_citas' : null;
+    /* Lo que escribió pide una herramienta concreta: la primera llamada la
+       usa sí o sí (herramientaObligada). Un «sí» a secas a la propuesta que
+       acaba de ver: confirmar (que sigue comprobando su referencia). Añadir
+       un servicio a la hora elegida: sugerir_extra. Preguntar por sus citas
+       o cancelar una: mis_citas, para no contestar de memoria. */
+    const ultimaRespuesta = [...anteriores]
+      .reverse()
+      .find((m) => m.rol === 'assistant');
+    const posUltima = ultimaRespuesta
+      ? anteriores.lastIndexOf(ultimaRespuesta)
+      : -1;
+    const mensajeAnterior =
+      posUltima > 0 && anteriores[posUltima - 1]?.rol === 'user'
+        ? anteriores[posUltima - 1].texto
+        : null;
+    let obligada: string | null = herramientaObligada({
+      texto,
+      toque: !!dto.accion,
+      ctx,
+      anterior: ultimaRespuesta
+        ? { texto: ultimaRespuesta.texto, tarjetas: ultimaRespuesta.tarjetas }
+        : null,
+      mensajeAnterior,
+    });
+    /* Lo que pidió añadir, para sugerir_extra si el modelo no lo pasa. */
+    const pedidoEscrito = dto.accion ? null : pideAnadir(texto);
     /* Ya se pidió al modelo que corrigiera un texto sin respaldo. */
     let revisado = false;
     /* Para la revisión: tocó un hueco, una opción o el extra (la
@@ -1168,7 +1276,7 @@ export class AsistenteBookmyService {
         /* Las herramientas van siempre: Anthropic rechaza una conversación
            con tool_use si la petición no las declara. */
         const r = await this.proveedor().chat(
-          mensajes,
+          conNotaDeIdioma(mensajes),
           HERRAMIENTAS_ASISTENTE,
           true,
           obligada
@@ -1229,7 +1337,20 @@ export class AsistenteBookmyService {
           } catch {
             /* argumentos rotos: la herramienta contestará qué falta */
           }
+          /* Pidió añadir algo concreto («añádeme una manicura»): sugerir_extra
+             mira eso, aunque el modelo no lo pase. */
+          if (
+            llamada.function.name === 'sugerir_extra' &&
+            pedidoEscrito &&
+            !(
+              typeof args.pedido === 'number' ||
+              (typeof args.pedido === 'string' && args.pedido.trim())
+            )
+          ) {
+            args = { ...args, pedido: pedidoEscrito };
+          }
           const res = await this.herramientas.ejecutar(llamada.function.name, args, turnoHerramientas);
+          if (res.sigueReservada) sigueReservada = res.sigueReservada;
           if (
             llamada.function.name === 'confirmar' &&
             !confirmarHizoAlgo(res.tarjetas)
@@ -1309,6 +1430,30 @@ export class AsistenteBookmyService {
         simulada.tipo === 'cancelada' ? 'CANCELACION' : 'RESERVA',
         idiomaDelTexto(textoLimpio) ?? idioma,
       )}`;
+    }
+
+    /* Se canceló una cita reservada junto con otra (servicio y extra): se
+       dice que la otra sigue y se ofrece cancelarla, con su propio «sí».
+       Siempre, en el idioma del texto, aunque el modelo no lo diga. */
+    if (sigueReservada) {
+      const idiomaTexto = idiomaDelTexto(textoLimpio) ?? idioma;
+      const dice = yaDiceQueSigue(textoLimpio, sigueReservada);
+      if (!dice.sigue) {
+        textoLimpio = `${textoLimpio} ${textoSigueReservada(
+          {
+            servicio: sigueReservada.servicio,
+            cuando: fechaRelativa(
+              sigueReservada.dia,
+              diaEnZona(new Date(), perfil.zona),
+              idiomaTexto,
+            ),
+            hora: sigueReservada.hora,
+          },
+          idiomaTexto,
+        )}`;
+      } else if (!dice.ofrece) {
+        textoLimpio = `${textoLimpio} ${textoCancelarTambien(idiomaTexto)}`;
+      }
     }
 
     /* «Cliente habitual · 14 visitas», una vez por conversación. */
