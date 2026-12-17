@@ -242,6 +242,76 @@ function comaFuera(item: string): boolean {
   return item.replace(/\([^)]*\)/g, '').includes(',');
 }
 
+/** ¿Lleva su propia «y» («Confirmas y listo», «Color y mechas»)? */
+const LLEVA_Y = /(^|\s)(y|e|and)(\s|$)/i;
+
+/* Palabras que, al empezar una línea de la lista, van en minúscula dentro
+   de la frase: artículos, pronombres y preposiciones, y los verbos de los
+   pasos («Eliges el servicio» → «eliges el servicio»). Sin tildes. No hay
+   nombres de servicios ni días: esos llevan la mayúscula de la ficha
+   («Corte de pelo», «Lunes a Viernes»). Tampoco «I» ni «Mira» (un nombre). */
+const PALABRAS_CORRIENTES = new Set(
+  [
+    'el la los las lo un una unos unas al del este esta estos estas ese esa esos esas mi mis tu tus su sus nuestro nuestra nuestros nuestras otro otra otros otras cada todo toda todos todas algun alguna algunos algunas',
+    'yo te me se le les nos os usted ustedes a con de desde en entre hacia hasta para por sin sobre tras que si no cuando como donde o y pero solo tambien luego despues antes primero hay es son',
+    'the a an this that these those my your his her its our their each every all some any another other you we he she it they me us them',
+    'at on in for with from to by of and or but if when then also just only not no first next after before there here',
+  ]
+    .join(' ')
+    .split(' '),
+);
+const VERBOS_CORRIENTES = new Set(
+  [
+    'eliges elige elegir escoges escoge escoger buscas busca buscar encuentras encuentra encontrar reservas reserva reservar confirmas confirma confirmar cancelas cancela cancelar cambias cambia cambiar mueves mueve mover',
+    'recibes recibe recibir puedes puede tienes tiene vas va pagas paga pagar ves ver miras mirar consultas consulta consultar pides pide pedir preguntas pregunta preguntar llegas llega llegar vienes ven traes trae traer',
+    'dime dices decir escribes escribe escribir tocas toca tocar pulsas pulsa pulsar abres abre abrir entras entra entrar seleccionas selecciona seleccionar indicas indica indicar anades anade anadir apuntas apunta apuntar',
+    'gestionas gestiona gestionar revisas revisa revisar guardas guarda guardar recuerdas recuerda recordar comparas compara comparar',
+    'choose pick select find search browse look book reserve confirm cancel change move reschedule check see view get receive pay tap click press open enter tell ask add manage come arrive bring call write type go use keep save compare review remember show send let make take wait',
+  ]
+    .join(' ')
+    .split(' '),
+);
+/** Los pronombres que van pegados detrás del verbo («cambiarla», «dímelo»). */
+const PRONOMBRE_DETRAS = /(me|te|se|nos|os|lo|la|los|las|le|les)$/;
+
+/** ¿Es una palabra corriente (sin tildes, en minúscula)? */
+function esPalabraCorriente(clave: string): boolean {
+  if (PALABRAS_CORRIENTES.has(clave) || VERBOS_CORRIENTES.has(clave)) {
+    return true;
+  }
+  /* El verbo con uno o dos pronombres detrás: «resérvamela» → «reserva».
+     Solo verbos: «Lola» no es «lo» con «la». */
+  let raiz = clave;
+  for (let i = 0; i < 2; i += 1) {
+    const sin = raiz.replace(PRONOMBRE_DETRAS, '');
+    if (sin === raiz || sin.length < 2) return false;
+    raiz = sin;
+    if (VERBOS_CORRIENTES.has(raiz)) return true;
+  }
+  return false;
+}
+
+/**
+ * La línea con la primera letra en minúscula si empieza por una palabra
+ * corriente. No si va en mayúsculas («SPA») ni si la siguiente palabra
+ * también lleva mayúscula: es un nombre («El Rincón de Ana», «Entre
+ * Tijeras») o un título.
+ */
+function enMinuscula(item: string): string {
+  const m = /^(\p{L}+)(?:[’']\p{L}+)?(\s+(\S))?/u.exec(item);
+  if (!m) return item;
+  const palabra = m[1];
+  if (palabra.length > 1 && palabra === palabra.toUpperCase()) return item;
+  const siguiente = m[3];
+  if (siguiente && /\p{Lu}/u.test(siguiente)) return item;
+  const clave = palabra
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase();
+  if (!esPalabraCorriente(clave)) return item;
+  return `${item.charAt(0).toLowerCase()}${item.slice(1)}`;
+}
+
 /** Las líneas de una lista en una sola frase, como se diría hablando. */
 function enUnaFrase(items: string[], y: string): string {
   const limpios = items.map((i) =>
@@ -250,11 +320,15 @@ function enUnaFrase(items: string[], y: string): string {
       .replace(NUMERADA, '')
       .replace(/[.;,]+$/, ''),
   );
-  /* Si son frases o llevan comas dentro, una frase detrás de otra. */
+  /* Si son frases, llevan comas dentro o su propia «y», una frase detrás
+     de otra: «la hora y Confirmas y listo» se lee mal. */
   const sonFrases =
-    items.some((i) => /\.$/.test(i.trim())) || limpios.some(comaFuera);
+    items.some((i) => /\.$/.test(i.trim())) ||
+    limpios.some(comaFuera) ||
+    limpios.some((i) => LLEVA_Y.test(i));
   if (sonFrases) return limpios.map((i) => `${i}.`).join(' ');
-  return `${limpios.slice(0, -1).join(', ')} ${y} ${limpios[limpios.length - 1]}.`;
+  const enFrase = limpios.map(enMinuscula);
+  return `${enFrase.slice(0, -1).join(', ')} ${y} ${enFrase[enFrase.length - 1]}.`;
 }
 
 /**

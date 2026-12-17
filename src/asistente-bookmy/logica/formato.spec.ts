@@ -255,6 +255,94 @@ describe('unirListas', () => {
     );
   });
 
+  /* De la revisión: «Eliges el servicio, Eliges la hora y Confirmas y
+     listo» llevaba mayúsculas en mitad de la frase y dos «y» seguidas. */
+  it('una línea con su propia «y» hace de la lista frases sueltas', () => {
+    expect(
+      textoPlano(
+        'Te cuento cómo funciona:\nEliges el servicio\nEliges la hora\nConfirmas y listo\n\n¿Empezamos?',
+      ),
+    ).toBe(
+      'Te cuento cómo funciona: Eliges el servicio. Eliges la hora. Confirmas y listo.\n\n¿Empezamos?',
+    );
+    expect(
+      unirListas(
+        'How it works:\nYou choose the service\nYou pick a time\nYou confirm and that is it',
+      ),
+    ).toBe(
+      'How it works: You choose the service. You pick a time. You confirm and that is it.',
+    );
+    expect(unirListas('Servicios:\nCorte y peinado\nTinte\nMechas')).toBe(
+      'Servicios: Corte y peinado. Tinte. Mechas.',
+    );
+  });
+
+  it('dentro de la frase, las líneas que empiezan por una palabra corriente van en minúscula', () => {
+    expect(
+      unirListas(
+        'Puedo ayudarte a:\nBuscar un servicio\nReservar una cita\nCancelar una reserva',
+      ),
+    ).toBe(
+      'Puedo ayudarte a: buscar un servicio, reservar una cita y cancelar una reserva.',
+    );
+    expect(
+      unirListas(
+        'I can help you:\nFind a service\nBook an appointment\nCancel a booking',
+      ),
+    ).toBe(
+      'I can help you: find a service, book an appointment and cancel a booking.',
+    );
+    expect(
+      unirListas(
+        'Opciones:\nA las 10:00 con Lucía\nA las 11:00 con Pedro\nA las 12:00 con Ana',
+      ),
+    ).toBe(
+      'Opciones: a las 10:00 con Lucía, a las 11:00 con Pedro y a las 12:00 con Ana.',
+    );
+    expect(
+      unirListas(
+        'Tienes:\nUn corte a las 10:00\nManicura a las 11:00\nLa pedicura a las 12:00',
+      ),
+    ).toBe(
+      'Tienes: un corte a las 10:00, Manicura a las 11:00 y la pedicura a las 12:00.',
+    );
+    expect(
+      unirListas(
+        'Para cambiarla puedes:\nResérvamela otra vez\nDímelo aquí\nCancelarla',
+      ),
+    ).toBe(
+      'Para cambiarla puedes: resérvamela otra vez, dímelo aquí y cancelarla.',
+    );
+    expect(
+      unirListas(
+        "Steps:\nYou're choosing the service\nIt's booked\nI confirm it",
+      ),
+    ).toBe("Steps: you're choosing the service, it's booked and I confirm it.");
+  });
+
+  it('los nombres, las siglas, los servicios y los días guardan su mayúscula', () => {
+    const nombres = [
+      [
+        'Te recomiendo:\nEl Rincón de Ana\nBarbería Paco\nDemo Playa',
+        'Te recomiendo: El Rincón de Ana, Barbería Paco y Demo Playa.',
+      ],
+      ['Equipo:\nLola\nPaula\nMira', 'Equipo: Lola, Paula y Mira.'],
+      [
+        'Te ofrezco:\nSPA completo\nUVI facial\nTinte',
+        'Te ofrezco: SPA completo, UVI facial y Tinte.',
+      ],
+      [
+        'Here are your options:\nHaircut at 10:00\nHaircut at 11:00\nHaircut at 12:00',
+        'Here are your options: Haircut at 10:00, Haircut at 11:00 and Haircut at 12:00.',
+      ],
+      [
+        'Estos son los horarios de Demo Playa:\nLunes a viernes: 9:00 a 20:00\nSábado: 10:00 a 14:00\nDomingo: cerrado',
+        'Estos son los horarios de Demo Playa: Lunes a viernes: 9:00 a 20:00, Sábado: 10:00 a 14:00 y Domingo: cerrado.',
+      ],
+    ];
+    for (const [entra, sale] of nombres) expect(unirListas(entra)).toBe(sale);
+  });
+
   it('textoPlano también las une', () => {
     expect(textoPlano('Tengo libre:\n- **09:00**\n- 10:30\n- 12:00')).toBe(
       'Tengo libre: 09:00, 10:30 y 12:00.',
