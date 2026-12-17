@@ -209,7 +209,7 @@ const NO_ES_UN_SERVICIO = new Set([
 
 /**
  * Donde acaba el servicio pedido: «un corte de pelo | justo después»,
- * «el masaje | mejor el martes», «la manicura | en vez del corte».
+ * «un masaje | mejor el martes», «una manicura | a las 11».
  */
 const FIN_DEL_PEDIDO = new Set([
   'tambien',
@@ -237,7 +237,6 @@ const FIN_DEL_PEDIDO = new Set([
   'with',
   'for',
   'at',
-  'instead',
   'rather',
 ]);
 
@@ -303,6 +302,11 @@ const PIDE_ANADIR: RegExp[] = [
 
 /** Si busca otra cosa («busca también una peluquería»), no es añadir. */
 const BUSCA = /\b(busc\w*|encuentr\w*|find|search\w*|look\w* for)\b/;
+/**
+ * Cambia una cosa por otra («una manicura en vez del corte», «a manicure
+ * instead»): no añade nada. Lo decide el modelo.
+ */
+const EN_VEZ_DE = /\b(en (vez|lugar)|instead|rather than)\b/;
 
 /** Lo que solo une las palabras del nombre de un servicio. */
 const UNION_DE_SERVICIO = new Set([
@@ -371,7 +375,9 @@ export function pideAnadir(
   ctx?: ContextoConversacion | null,
 ): string | null {
   const t = normalizar(texto);
-  if (!t || BUSCA.test(t) || /\b(no|dont|not)\b/.test(t)) return null;
+  if (!t || BUSCA.test(t) || EN_VEZ_DE.test(t) || /\b(no|dont|not)\b/.test(t)) {
+    return null;
+  }
   /* Frase a frase: «Y una manicura también, ¿cuánto sería?» */
   for (const frase of t.split(/[¿?¡!.,;:()"«»]+/)) {
     const limpia = frase.replace(/\s+/g, ' ').trim();
@@ -379,12 +385,8 @@ export function pideAnadir(
       const pedido = patron.exec(limpia)?.groups?.servicio;
       if (!pedido) continue;
       const palabras: string[] = [];
-      const sueltas = pedido.split(' ');
-      for (let i = 0; i < sueltas.length; i++) {
-        const p = sueltas[i];
+      for (const p of pedido.split(' ')) {
         if (FIN_DEL_PEDIDO.has(p) || palabras.length >= 5) break;
-        /* «en vez del corte», «en lugar de»: ahí acaba lo pedido */
-        if (p === 'en' && /^(vez|lugar)$/.test(sueltas[i + 1] ?? '')) break;
         palabras.push(p);
       }
       const primera = palabras[0] ?? '';

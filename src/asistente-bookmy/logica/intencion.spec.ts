@@ -180,6 +180,9 @@ describe('pideAnadir', () => {
     ['I also want a manicure', 'manicure'],
     ['And a pedicure too', 'pedicure'],
     ['Can you add a haircut after?', 'haircut'],
+    /* lo pedido acaba en «a las» o «mejor» */
+    ['Añade una manicura a las 11', 'manicura'],
+    ['Añade un masaje mejor el martes', 'masaje'],
   ])('«%s» → «%s»', (texto, pedido) => {
     expect(pideAnadir(texto)).toBe(pedido);
   });
@@ -217,6 +220,12 @@ describe('pideAnadir', () => {
     /* un hueco o una hora no son un servicio */
     'I would also like the slot at 11',
     'Also, the one at 11 please',
+    /* cambiar una cosa por otra no es añadir */
+    'Añade una manicura en vez del corte',
+    'Ponme una manicura en lugar del corte',
+    'Add a manicure instead of the haircut',
+    'Add a manicure instead',
+    'Add a pedicure rather than a manicure',
   ])('«%s» → nada', (texto) => {
     expect(pideAnadir(texto)).toBeNull();
   });
