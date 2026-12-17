@@ -8,6 +8,7 @@ import {
   idiomaDelTexto,
   metrosMostrados,
   textoPlano,
+  unirListas,
 } from './formato';
 import { resumenSemanal } from './horario';
 import { contextoVacio, notaDeContexto, recortarHistorial } from './memoria';
@@ -163,5 +164,100 @@ describe('idiomaClaro', () => {
     expect(idiomaClaro('thanks')).toBeNull();
     expect(idiomaClaro('Vale')).toBeNull();
     expect(idiomaClaro('Hola, can you?')).toBeNull();
+  });
+
+  it('las palabras de pedir, añadir o cancelar cuentan (sin leer mal el español)', () => {
+    expect(idiomaClaro('Also add a relaxing massage')).toBe('en');
+    expect(idiomaClaro('Monday morning works for me')).toBe('en');
+    expect(idiomaClaro('Please cancel my haircut appointment on Monday.')).toBe(
+      'en',
+    );
+    expect(idiomaClaro('Is there a spa near me?')).toBe('en');
+    expect(idiomaClaro('Añádeme también una manicura')).toBe('es');
+    expect(idiomaClaro('Sí, a las 10')).toBe('es');
+    /* Un nombre de negocio en inglés no hace inglés el mensaje. */
+    expect(idiomaClaro('El Barber Shop de la calle Larios')).toBe('es');
+    expect(idiomaClaro('Busca Nails Factory')).toBeNull();
+    expect(idiomaClaro('Quiero un haircut')).toBeNull();
+    /* Un nombre de servicio en español no hace español una respuesta en inglés. */
+    expect(
+      idiomaClaro(
+        'Your Manicura semipermanente con esmalte de gel is booked for Monday at 10:30.',
+      ),
+    ).toBe('en');
+  });
+});
+
+describe('unirListas', () => {
+  /* Textos reales del chat (de las pruebas con el modelo). */
+  it('una lista de horas va en una frase (es y en)', () => {
+    expect(
+      unirListas(
+        'Para el lunes 21 de diciembre, en Demo Centro, tienes las siguientes disponibilidades para el servicio de "Color y mechas":\n\n09:00 con Lucia Fernandez  \n10:30 con Lucia Fernandez  \n12:00 con Lucia Fernandez  \n13:30 con Lucia Fernandez  \n\n¿Cuál de estas horas prefieres?',
+      ),
+    ).toBe(
+      'Para el lunes 21 de diciembre, en Demo Centro, tienes las siguientes disponibilidades para el servicio de "Color y mechas": 09:00 con Lucia Fernandez, 10:30 con Lucia Fernandez, 12:00 con Lucia Fernandez y 13:30 con Lucia Fernandez.\n\n¿Cuál de estas horas prefieres?',
+    );
+    expect(
+      unirListas(
+        'For a haircut at Demo Playa on Friday, December 18, you have the following available times:\n09:00\n10:30\n12:00\n13:30\n\nWhich one would you like to choose?',
+      ),
+    ).toBe(
+      'For a haircut at Demo Playa on Friday, December 18, you have the following available times: 09:00, 10:30, 12:00 and 13:30.\n\nWhich one would you like to choose?',
+    );
+  });
+
+  it('una carta de servicios, también', () => {
+    expect(
+      unirListas(
+        'En Demo Playa ofrecen los siguientes servicios:\nCorte de pelo: 18 € (30 min)\nManicura semipermanente: 25 € (45 min)\nPedicura spa: 30 € (50 min)\n\n¿Cuál de estos servicios te interesa?',
+      ),
+    ).toBe(
+      'En Demo Playa ofrecen los siguientes servicios: Corte de pelo: 18 € (30 min), Manicura semipermanente: 25 € (45 min) y Pedicura spa: 30 € (50 min).\n\n¿Cuál de estos servicios te interesa?',
+    );
+  });
+
+  it('la ficha de un negocio: el bloque con la dirección no se toca; el horario sí se une', () => {
+    const ficha =
+      'Aquí tienes la ficha de Demo Centro:\nNombre: Demo Centro\nNegocio: Bookmy Free Demo\nDirección: Calle Larios 5, Málaga\nTeléfono: +34600100210\nHorario: \nLunes a Viernes: 09:00–20:00\nSábado: 10:00–14:00\nDomingo: Cerrado\n\nSi quieres reservar, ¡dímelo!';
+    expect(unirListas(ficha)).toBe(
+      'Aquí tienes la ficha de Demo Centro:\nNombre: Demo Centro\nNegocio: Bookmy Free Demo\nDirección: Calle Larios 5, Málaga\nTeléfono: +34600100210\nHorario: Lunes a Viernes: 09:00–20:00, Sábado: 10:00–14:00 y Domingo: Cerrado.\n\nSi quieres reservar, ¡dímelo!',
+    );
+  });
+
+  it('no toca párrafos, listas cortas, numeraciones mezcladas ni líneas largas', () => {
+    const parrafos =
+      'He preparado la reserva para el lunes 21 a las 09:00 en Demo Centro.\n\n¿Confirmas esta reserva?';
+    expect(unirListas(parrafos)).toBe(parrafos);
+    const dos =
+      'Opciones para corte de pelo:\n1. Bookmy Free Demo (Centro) - 18 €, 30 min, a solo 50 m.\n2. Bookmy Free Demo (Arroyo de la Miel) - 18 €, 30 min, a 16 km.\n\n¿Cuál te gustaría reservar?';
+    expect(unirListas(dos)).toBe(dos);
+    const mezcla = 'Tienes:\n1. 09:00\n10:30\n12:00';
+    expect(unirListas(mezcla)).toBe(mezcla);
+    const larga = `Tienes:\n${'Una línea que es mucho más larga que un elemento de lista corriente y moliente, de verdad'}\n10:30\n12:00`;
+    expect(unirListas(larga)).toBe(larga);
+    const sinDosPuntos = 'Hola\n09:00\n10:30\n12:00';
+    expect(unirListas(sinDosPuntos)).toBe(sinDosPuntos);
+    const direccion = 'Te espero en:\nCalle Larios 5\n29005 Málaga\nEspaña';
+    expect(unirListas(direccion)).toBe(direccion);
+  });
+
+  it('una lista numerada entera va sin sus números; con comas dentro, en frases', () => {
+    expect(unirListas('Tengo estas horas:\n1. 09:00\n2. 10:30\n3. 12:00')).toBe(
+      'Tengo estas horas: 09:00, 10:30 y 12:00.',
+    );
+    expect(
+      unirListas(
+        'Opciones:\n1. Demo Playa: 30 minutos, 18 €, a 16 km.\n2. Demo Centro: 30 minutos, 18 €, a 50 m.\n3. Demo Norte: 30 minutos, 20 €, a 3 km.',
+      ),
+    ).toBe(
+      'Opciones: Demo Playa: 30 minutos, 18 €, a 16 km. Demo Centro: 30 minutos, 18 €, a 50 m. Demo Norte: 30 minutos, 20 €, a 3 km.',
+    );
+  });
+
+  it('textoPlano también las une', () => {
+    expect(textoPlano('Tengo libre:\n- **09:00**\n- 10:30\n- 12:00')).toBe(
+      'Tengo libre: 09:00, 10:30 y 12:00.',
+    );
   });
 });

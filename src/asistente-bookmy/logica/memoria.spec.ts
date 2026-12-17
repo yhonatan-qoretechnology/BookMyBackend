@@ -192,3 +192,20 @@ describe('leerContexto · ultimaEjecutada', () => {
     expect(leerContexto(null).ultimaEjecutada).toBeNull();
   });
 });
+
+describe('leerContexto · idiomaEscrito', () => {
+  it('guarda el idioma del último mensaje escrito claro; lo demás, null', () => {
+    expect(contextoVacio().idiomaEscrito).toBeNull();
+    expect(leerContexto({ idiomaEscrito: 'en' }).idiomaEscrito).toBe('en');
+    expect(leerContexto({ idiomaEscrito: 'es' }).idiomaEscrito).toBe('es');
+    expect(leerContexto({ idiomaEscrito: 'fr' }).idiomaEscrito).toBeNull();
+    /* Una memoria de antes de existir: sin él. */
+    expect(leerContexto({ contador: 3 }).idiomaEscrito).toBeNull();
+    /* Va y vuelve igual (se guarda como JSON). */
+    const ctx = contextoVacio();
+    ctx.idiomaEscrito = 'en';
+    expect(leerContexto(JSON.parse(JSON.stringify(ctx))).idiomaEscrito).toBe(
+      'en',
+    );
+  });
+});

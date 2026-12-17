@@ -1,4 +1,13 @@
-import { diaEnZona, diaSemanaDeDia, esDiaValido, horaLocalAInstante, minutosEnZona, resolverFecha, sumarDias } from './tiempo';
+import {
+  diaEnZona,
+  diaNombrado,
+  diaSemanaDeDia,
+  esDiaValido,
+  horaLocalAInstante,
+  minutosEnZona,
+  resolverFecha,
+  sumarDias,
+} from './tiempo';
 
 describe('tiempo', () => {
   it('convierte la hora de pared de Madrid a UTC en invierno y en verano', () => {
@@ -68,6 +77,29 @@ describe('resolverFecha', () => {
     expect(resolverFecha(texto, hoy)).toBe(dia);
   });
 
+  /* La franja o la hora de detrás no cambian el día. */
+  it.each([
+    ['monday morning', '2026-12-21'],
+    ['friday evening', '2026-12-18'],
+    ['next friday in the afternoon', '2026-12-18'],
+    ['tomorrow at 5pm', '2026-12-17'],
+    ['tomorrow early', '2026-12-17'],
+    ['mañana por la mañana', '2026-12-17'],
+    ['mañana tarde', '2026-12-17'],
+    ['mañana a mediodía', '2026-12-17'],
+    ['el viernes por la tarde', '2026-12-18'],
+    ['viernes a las 10', '2026-12-18'],
+    ['el lunes a primera hora', '2026-12-21'],
+    ['hoy por la noche', '2026-12-16'],
+  ])('«%s» → %s (con la franja detrás)', (texto, dia) => {
+    expect(resolverFecha(texto, hoy)).toBe(dia);
+  });
+
+  it('una franja sola no es un día', () => {
+    expect(resolverFecha('por la mañana', hoy)).toBeNull();
+    expect(resolverFecha('this morning', hoy)).toBeNull();
+  });
+
   it('lo que no entiende, null (una fecha pasada se devuelve tal cual)', () => {
     expect(resolverFecha('viernes 19', hoy)).toBeNull();
     expect(resolverFecha('18/12/2026', hoy)).toBeNull();
@@ -78,5 +110,62 @@ describe('resolverFecha', () => {
     expect(resolverFecha('2026-02-30', hoy)).toBeNull();
     expect(resolverFecha('', hoy)).toBeNull();
     expect(resolverFecha('2025-12-18', hoy)).toBe('2025-12-18');
+  });
+});
+
+describe('diaNombrado', () => {
+  /* Hoy, jueves 17 de diciembre de 2026. */
+  const hoy = '2026-12-17';
+
+  it.each([
+    ['Quiero cita el miércoles por la tarde', '2026-12-23'],
+    ['Monday morning works for me', '2026-12-21'],
+    /* «mañana por la mañana» es mañana */
+    ['Mañana por la mañana', '2026-12-18'],
+    ['mañana a primera hora', '2026-12-18'],
+    ['pasado mañana por la tarde', '2026-12-19'],
+    ['the day after tomorrow', '2026-12-19'],
+    ['el próximo martes', '2026-12-22'],
+    ['el martes que viene', '2026-12-22'],
+    ['next Friday at 5pm', '2026-12-18'],
+    ['¿Y el jueves?', '2026-12-17'],
+    ['el día 2', '2027-01-02'],
+    /* la hora no es el día del mes */
+    ['el viernes 10:30', '2026-12-18'],
+    ['el viernes a las 10', '2026-12-18'],
+    ['tomorrow at 9', '2026-12-18'],
+    /* «may» no es mayo */
+    ['May I book tomorrow?', '2026-12-18'],
+    /* lo negado no cuenta */
+    ['Hoy no, mañana', '2026-12-18'],
+    ['No, mejor el viernes', '2026-12-18'],
+    ['Te he pedido el miércoles, no el lunes', '2026-12-23'],
+    /* dos formas del mismo día */
+    ['Can I come tomorrow morning or Friday?', '2026-12-18'],
+  ])('«%s» → %s', (texto, dia) => {
+    expect(diaNombrado(texto, hoy)).toBe(dia);
+  });
+
+  it.each([
+    /* una franja no es un día */
+    'por la mañana',
+    'Mejor por la mañana, si puede ser',
+    'toda la mañana',
+    'una mañana de estas',
+    'this morning',
+    'in the afternoon please',
+    /* dos días, un día negado o algo que no está claro */
+    'el lunes o el martes',
+    'el lunes no puedo',
+    'la semana que viene',
+    'los sábados',
+    'el 5 de enero',
+    'el lunes pasado',
+    /* «el 2» puede ser la opción 2 */
+    'quiero el 2',
+    'Hola, quiero cortarme el pelo',
+    '',
+  ])('«%s» → ninguno', (texto) => {
+    expect(diaNombrado(texto, hoy)).toBeNull();
   });
 });

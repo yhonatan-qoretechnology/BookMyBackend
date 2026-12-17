@@ -19,16 +19,28 @@ export function idiomaDe(valor: string | null | undefined): Idioma {
   return (valor ?? '').toLowerCase().startsWith('en') ? 'en' : 'es';
 }
 
-/* Palabras muy corrientes que solo son de un idioma (sin tildes). */
+/* Palabras muy corrientes que solo son de un idioma (sin tildes). Ni
+   nombres de servicios en español (una respuesta en inglés los copia de
+   la tarjeta) ni palabras que salen en nombres de negocios de aquí
+   («Nails», «Barber Shop», «Free», «Open»). */
 const PALABRAS_ES = new Set(
-  'el la los las del de que y en un una unos unas por para con mi mis tu tus su sus es son esta estoy hay tengo quiero queria necesito puedes hola gracias si vale donde cuando cuanto como cual cerca hoy manana tarde noche pelo corte cita citas reserva reservar busca buscame al lo le se nos ya pero muy mas sin desde hasta otra otro'.split(
-    ' ',
-  ),
+  [
+    'el la los las del de que y en un una unos unas por para con mi mis tu tus su sus es son esta estoy hay tengo quiero queria necesito puedes hola gracias si vale donde cuando cuanto como cual cerca hoy manana tarde noche pelo corte cita citas reserva reservar busca buscame al lo le se nos ya pero muy mas sin desde hasta otra otro',
+    'tambien porfa gustaria hacer hacen algo alguna alguno algun ninguna ninguno semana cancela cancelar cambia cambiar anade anademe anadir tienes tiene tienen puedo podria quisiera este eso esa ese aqui ahora luego despues antes mejor bien todo toda nada quien mismo misma hora horas dia dias te yo usted',
+    'lunes martes miercoles jueves viernes sabado domingo',
+  ]
+    .join(' ')
+    .split(' '),
 );
 const PALABRAS_EN = new Set(
-  'the an and of to in is are am my your i im ive you it its for with hi hello hey want would need please thanks thank book booking appointment appointments what when where which how can could near find yes today tomorrow evening at on this that next have get there some any time'.split(
-    ' ',
-  ),
+  [
+    'the an and of to in is are am my your i im ive you it its for with hi hello hey want would need please thanks thank book booking appointment appointments what when where which how can could near find yes today tomorrow evening at on this that next have get there some any time',
+    'also add adding added cancel cancelled canceled cancellation reschedule change move available availability slot slots show tell give let know see help sure great perfect right just only too then than without from about after before other another more one do does did dont doesnt didnt cant cannot wont isnt not be will we our us they their was were been should might must got like love work works but or if so here all up out by',
+    'morning afternoon tonight night noon day days hour week weekend monday tuesday wednesday thursday friday saturday sunday',
+    'massage haircut manicure pedicure relaxing phone number address hours close closes closed price prices cost costs much many cheap cheapest nearest nearby closest dentist beard shave first second last later soon now',
+  ]
+    .join(' ')
+    .split(' '),
 );
 
 /** Cuántas palabras de cada idioma tiene un texto. */
@@ -188,13 +200,99 @@ export function recortar(texto: string | null | undefined, max: number): string 
 
 /** Quita markdown que se le escape al modelo: la app pinta texto plano. */
 export function textoPlano(texto: string): string {
-  return texto
-    .replace(/\*\*(.+?)\*\*/g, '$1')
-    .replace(/__(.+?)__/g, '$1')
-    .replace(/(^|\s)\*(\S[^*]*?)\*(?=\s|$|[.,;:!?])/g, '$1$2')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/^\s*[-*•]\s+/gm, '')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return unirListas(
+    texto
+      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(/__(.+?)__/g, '$1')
+      .replace(/(^|\s)\*(\S[^*]*?)\*(?=\s|$|[.,;:!?])/g, '$1$2')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/^\s*[-*•]\s+/gm, '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim(),
+  );
+}
+
+/* ── Listas en una frase ──────────────────────────────────── */
+
+/** Mínimo de líneas seguidas para ser una lista. */
+const MIN_LINEAS_LISTA = 3;
+/** Más que esto ya no es una línea de lista. */
+const MAX_LARGO_LINEA = 80;
+const MAX_LINEAS_LISTA = 12;
+/** Una dirección: esa lista se deja como está. */
+const DIRECCION =
+  /(^|\s)(calle|c\/|c\.|avda?\.?|avenida|plaza|pza\.?|paseo|carrera|cra\.?|carretera|ctra\.?|camino|ronda|v[ií]a|direcci[oó]n:?|address:?|street|st\.|road|rd\.|avenue|ave\.)(\s|$)/i;
+/** «1. Corte», «2) Tinte»: la numeración se quita al unirlas. */
+const NUMERADA = /^\d{1,2}[.)]\s+/;
+
+/** ¿Es una línea de lista (corta, sin pregunta, sin dos puntos al final)? */
+function esLineaDeLista(linea: string): boolean {
+  const l = linea.trim();
+  return (
+    l.length > 0 &&
+    l.length <= MAX_LARGO_LINEA &&
+    !/[?!:]$/.test(l) &&
+    !/[¿¡]/.test(l)
+  );
+}
+
+/** ¿Lleva una coma fuera de los paréntesis («18 €, 30 min»)? */
+function comaFuera(item: string): boolean {
+  return item.replace(/\([^)]*\)/g, '').includes(',');
+}
+
+/** Las líneas de una lista en una sola frase, como se diría hablando. */
+function enUnaFrase(items: string[], y: string): string {
+  const limpios = items.map((i) =>
+    i
+      .trim()
+      .replace(NUMERADA, '')
+      .replace(/[.;,]+$/, ''),
+  );
+  /* Si son frases o llevan comas dentro, una frase detrás de otra. */
+  const sonFrases =
+    items.some((i) => /\.$/.test(i.trim())) || limpios.some(comaFuera);
+  if (sonFrases) return limpios.map((i) => `${i}.`).join(' ');
+  return `${limpios.slice(0, -1).join(', ')} ${y} ${limpios[limpios.length - 1]}.`;
+}
+
+/**
+ * Junta en una frase las listas de 3 líneas o más que van detrás de dos
+ * puntos («Los horarios son:\n09:00\n10:30\n12:00» → «Los horarios son:
+ * 09:00, 10:30 y 12:00.»): la app pinta texto plano y el prompt pide
+ * frases. No toca los párrafos normales (sin los dos puntos delante, o
+ * con líneas largas, preguntas o exclamaciones) ni una lista con una
+ * dirección dentro.
+ */
+export function unirListas(texto: string): string {
+  if (!texto.includes('\n')) return texto;
+  const y = idiomaDelTexto(texto) === 'en' ? 'and' : 'y';
+  const lineas = texto.split('\n');
+  const salida: string[] = [];
+  let i = 0;
+  while (i < lineas.length) {
+    const intro = lineas[i];
+    salida.push(intro);
+    i += 1;
+    if (!/:\s*$/.test(intro)) continue;
+    /* La lista puede ir tras una línea en blanco. */
+    let desde = i;
+    if (desde < lineas.length && !lineas[desde].trim()) desde += 1;
+    let hasta = desde;
+    while (hasta < lineas.length && esLineaDeLista(lineas[hasta])) hasta += 1;
+    const items = lineas.slice(desde, hasta);
+    const numeradas = items.filter((l) => NUMERADA.test(l.trim())).length;
+    if (
+      items.length < MIN_LINEAS_LISTA ||
+      items.length > MAX_LINEAS_LISTA ||
+      items.some((l) => DIRECCION.test(l)) ||
+      (numeradas > 0 && numeradas < items.length)
+    ) {
+      continue;
+    }
+    salida[salida.length - 1] = `${intro.trimEnd()} ${enUnaFrase(items, y)}`;
+    i = hasta;
+  }
+  return salida.join('\n');
 }

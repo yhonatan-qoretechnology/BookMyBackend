@@ -184,13 +184,35 @@ const RELLENO_FECHA = new Set([
 ]);
 
 /**
+ * Lo que va detrás del día y solo dice la franja o la hora: «el lunes por
+ * la mañana», «monday morning», «mañana tarde», «el viernes a las 10». No
+ * cambia el día. Solo detrás de algo: «por la mañana» sola no es mañana.
+ * Sobre la frase ya sin signos («10:30» es «10 30»).
+ */
+const FRANJA_DETRAS = new RegExp(
+  String.raw`\s+(?:` +
+    [
+      String.raw`(?:por|de|en|a|durante|toda) la (?:manana|tarde|noche)`,
+      String.raw`(?:a )?(?:primera|ultima) hora(?: de la (?:manana|tarde))?`,
+      String.raw`a mediodia`,
+      String.raw`(?:tarde|noche|mediodia|temprano|pronto)`,
+      String.raw`(?:a las?|sobre las?|hacia las?|at|around|by) \d{1,2}(?: \d{2})? ?(?:h|am|pm)?`,
+      String.raw`(?:in the )?(?:morning|afternoon|evening|night)`,
+      String.raw`(?:at )?(?:noon|midday)`,
+      String.raw`(?:early|late)(?: (?:morning|afternoon|evening))?`,
+    ].join('|') +
+    String.raw`)$`,
+);
+
+/**
  * El día (YYYY-MM-DD) que nombra `texto`, contando desde `hoy` (el día de
  * hoy en la zona del negocio): una fecha YYYY-MM-DD, «hoy», «mañana»,
  * «pasado mañana», «today», «tomorrow», «day after tomorrow» o un día de
  * la semana («viernes», «el próximo lunes», «next Friday»), que es el
  * siguiente con ese nombre (hoy incluido; con «próximo», «que viene» o
  * «next», desde mañana). Con un número («viernes 18», «el 18»), el
- * siguiente día 18; con dos («18/12») no se adivina: null.
+ * siguiente día 18; con dos («18/12») no se adivina: null. La franja o la
+ * hora de detrás no lo cambian («monday morning» es el lunes).
  * Null si no se entiende. Una fecha pasada se devuelve tal cual.
  */
 export function resolverFecha(
@@ -206,7 +228,11 @@ export function resolverFecha(
   const iso = /^(\d{4}-\d{2}-\d{2})(?:[t ][\d:.]+z?)?$/.exec(t);
   if (iso) return esDiaValido(iso[1]) ? iso[1] : null;
 
-  const frase = t.replace(/[^a-z0-9]+/g, ' ').trim();
+  let frase = t.replace(/[^a-z0-9]+/g, ' ').trim();
+  /* «el lunes por la mañana a las 10»: primero la hora, luego la franja. */
+  for (let i = 0; i < 3 && FRANJA_DETRAS.test(frase); i++) {
+    frase = frase.replace(FRANJA_DETRAS, '');
+  }
   if (/^(pasado manana|(the )?day after tomorrow)$/.test(frase)) {
     return sumarDias(hoy, 2);
   }
@@ -241,4 +267,148 @@ export function resolverFecha(
     return dia;
   }
   return null;
+}
+
+/* ── El día que nombra un mensaje ──────────────────────────── */
+
+/** Con esto el día no está claro y no se nombra ninguno. */
+const DIA_DUDOSO = new RegExp(
+  [
+    /* un mes («el 5 de marzo»): el número solo no basta */
+    String.raw`\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre|january|february|march|april|june|july|august|september|october|november|december)\b`,
+    /* «May 22» sí; «May I book…?» no */
+    String.raw`\bmay \d`,
+    /* una semana entera, un fin de semana o una costumbre */
+    String.raw`\b(semana|semanas|finde|week|weeks|weekend|cada|every)\b`,
+    /* «18/12», «18-12» */
+    String.raw`\d{1,2}\s*[/-]\s*\d{1,2}`,
+    /* en plural: los sábados, los domingos, on mondays */
+    String.raw`\b(sabados|domingos|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)\b`,
+  ].join('|'),
+);
+
+/** «mañana» detrás de esto es la franja («por la mañana»), no el día. */
+const ANTES_DE_LA_FRANJA = new Set([
+  'la',
+  'las',
+  'esta',
+  'una',
+  'cada',
+  'toda',
+  'media',
+]);
+
+/** Una de estas en la misma frase niega el día («el lunes no puedo»). */
+const NIEGA = new Set([
+  'no',
+  'ni',
+  'nunca',
+  'jamas',
+  'tampoco',
+  'menos',
+  'salvo',
+  'excepto',
+  'imposible',
+  'not',
+  'never',
+  'cant',
+  'cannot',
+  'dont',
+  'doesnt',
+  'wont',
+  'isnt',
+  'arent',
+  'except',
+  'unless',
+  'impossible',
+]);
+
+/** Los días que nombra una frase (sin signos), o null si alguno no está claro. */
+function diasDeLaFrase(palabras: string[], hoy: string): string[] | null {
+  const dias: string[] = [];
+  for (let i = 0; i < palabras.length; i++) {
+    const p = palabras[i];
+    const antes = palabras[i - 1] ?? '';
+    const despues = palabras[i + 1] ?? '';
+    if (p === 'pasado' && despues === 'manana') {
+      dias.push(sumarDias(hoy, 2));
+      i += 1;
+    } else if (
+      p === 'day' &&
+      despues === 'after' &&
+      palabras[i + 2] === 'tomorrow'
+    ) {
+      dias.push(sumarDias(hoy, 2));
+      i += 2;
+    } else if (p === 'hoy' || p === 'today') {
+      dias.push(hoy);
+    } else if (p === 'tomorrow') {
+      dias.push(sumarDias(hoy, 1));
+    } else if (p === 'manana') {
+      if (!ANTES_DE_LA_FRANJA.has(antes)) dias.push(sumarDias(hoy, 1));
+    } else if (DIA_DE_LA_SEMANA.has(p)) {
+      /* «los lunes» (todos), «el lunes pasado» o «last Monday»: no es un día por venir. */
+      if (antes === 'los' || antes === 'last' || despues === 'pasado') {
+        return null;
+      }
+      const proximo =
+        /^(proximo|proxima|next)$/.test(antes) ||
+        (despues === 'que' && palabras[i + 2] === 'viene');
+      const numero = /^\d{1,2}(st|nd|rd|th)?$/.test(despues) ? despues : '';
+      const dia = resolverFecha(
+        [proximo ? 'proximo' : '', p, numero].filter(Boolean).join(' '),
+        hoy,
+      );
+      if (!dia) return null;
+      dias.push(dia);
+      if (numero) i += 1;
+    } else if (p === 'dia' && /^\d{1,2}$/.test(despues)) {
+      /* «el día 18» (un número solo, «el 2», puede ser la opción 2) */
+      const dia = resolverFecha(despues, hoy);
+      if (!dia) return null;
+      dias.push(dia);
+      i += 1;
+    }
+  }
+  return dias;
+}
+
+/**
+ * El único día que la persona nombra en su mensaje, contando desde `hoy`:
+ * «el miércoles por la tarde», «mañana por la mañana», «Monday morning»,
+ * «el día 18». «Por la mañana», «de la tarde» o «this morning» son la
+ * franja, no un día. Un día negado («el lunes no puedo», «no el lunes»)
+ * no cuenta. Si nombra dos días distintos, ninguno, o algo que no está
+ * claro (un mes, «la semana que viene», «los lunes»), null: entonces
+ * no se corrige nada.
+ */
+export function diaNombrado(
+  texto: string | null | undefined,
+  hoy: string,
+): string | null {
+  const t = (texto ?? '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[’'`´]/g, '')
+    /* Las horas fuera: «el viernes 10:30» no es el viernes 10. */
+    .replace(/\b\d{1,2}[:.h]\d{2}\b/g, ' ')
+    .replace(
+      /\b(?:a las?|sobre las?|hacia las?|at|around|by)\s+\d{1,2}\b/g,
+      ' ',
+    )
+    .replace(/\b\d{1,2}\s*(?:am|pm|h)\b/g, ' ');
+  if (!t.trim() || DIA_DUDOSO.test(t)) return null;
+  const nombrados = new Set<string>();
+  /* Cada frase por su lado: «no» niega el día de su frase, no el de la otra. */
+  for (const frase of t.split(
+    /[.,;:!?¿¡()\n]+|\s(?:pero|but|aunque|although|sino)\s/,
+  )) {
+    const palabras = frase.split(/[^a-z0-9]+/).filter(Boolean);
+    const dias = diasDeLaFrase(palabras, hoy);
+    if (dias === null) return null;
+    if (dias.length === 0 || palabras.some((p) => NIEGA.has(p))) continue;
+    for (const dia of dias) nombrados.add(dia);
+  }
+  return nombrados.size === 1 ? [...nombrados][0] : null;
 }

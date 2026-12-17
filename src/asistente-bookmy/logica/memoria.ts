@@ -13,10 +13,24 @@ import {
   PerfilCliente,
   TurnoEnCurso,
 } from '../asistente-bookmy.tipos';
-import { ahoraLegible, diaDeLaSemana, fechaRelativa } from './formato';
+import { ahoraLegible, diaDeLaSemana, fechaRelativa, Idioma } from './formato';
 import { diaEnZona, minutosEnZona, sumarDias } from './tiempo';
 
-export function contextoVacio(): ContextoConversacion {
+/**
+ * La memoria tal como se guarda: ContextoConversacion y lo que solo usa
+ * el backend (no está en los tipos que comparte con la app).
+ */
+export interface MemoriaConversacion extends ContextoConversacion {
+  /**
+   * El idioma en que escribió la persona por última vez, cuando se vio
+   * claro. En el historial no se distingue lo que escribió de lo que tocó
+   * (de un toque solo se guarda su texto, en el idioma de la app): por eso
+   * se apunta aquí. Null hasta su primer mensaje claro.
+   */
+  idiomaEscrito: Idioma | null;
+}
+
+export function contextoVacio(): MemoriaConversacion {
   return {
     version: 1,
     contador: 0,
@@ -30,14 +44,15 @@ export function contextoVacio(): ContextoConversacion {
     etiquetaClienteMostrada: false,
     ultimaEjecutada: null,
     enCurso: null,
+    idiomaEscrito: null,
   };
 }
 
 /** Lee el JSON guardado sin fiarse de su forma (puede venir de otra versión). */
-export function leerContexto(valor: unknown): ContextoConversacion {
+export function leerContexto(valor: unknown): MemoriaConversacion {
   const base = contextoVacio();
   if (!valor || typeof valor !== 'object') return base;
-  const v = valor as Partial<ContextoConversacion>;
+  const v = valor as Partial<MemoriaConversacion>;
   return {
     ...base,
     contador: typeof v.contador === 'number' ? v.contador : 0,
@@ -51,6 +66,10 @@ export function leerContexto(valor: unknown): ContextoConversacion {
     etiquetaClienteMostrada: !!v.etiquetaClienteMostrada,
     ultimaEjecutada: leerEjecutada(v.ultimaEjecutada),
     enCurso: leerEnCurso(v.enCurso),
+    idiomaEscrito:
+      v.idiomaEscrito === 'es' || v.idiomaEscrito === 'en'
+        ? v.idiomaEscrito
+        : null,
   };
 }
 
