@@ -12,7 +12,13 @@ import {
   TarjetaConfirmada,
   TramoGuardado,
 } from '../asistente-bookmy.tipos';
-import { CandidatoExtra, elegirExtra, etiquetaExtra } from '../logica/extra';
+import {
+  CandidatoExtra,
+  etiquetaExtra,
+  ExtraElegido,
+  ordenarExtras,
+  SenalesExtra,
+} from '../logica/extra';
 import {
   distanciaLegible,
   duracionLegible,
@@ -24,6 +30,7 @@ import {
   idiomaDelTexto,
   recortar,
 } from '../logica/formato';
+import { normalizarClave } from '../logica/horario';
 import { siguienteRef } from '../logica/memoria';
 import {
   diaEnZona,
@@ -197,6 +204,73 @@ function descartadoFrente(
   return fuera;
 }
 
+/** De dónde sale el extra: la hora elegida (o, sin ella, sede y servicio). */
+interface BaseDelExtra {
+  sedeId: number;
+  sede: string | null;
+  /** el servicio principal */
+  servicioId: number;
+  profesionalId: number | null;
+  profesional: string | null;
+  /** día y hora del hueco o la propuesta (null si no se sabe) */
+  dia: string | null;
+  hora: string | null;
+  duracion: number | null;
+  /** el hueco de la lista para preparar_reserva, si sigue en ella */
+  hueco: string | null;
+  yaLlevaExtra: boolean;
+  /** lo que mandó el modelo y no se usa */
+  descartado: string[];
+}
+
+/** Palabras de relleno de un pedido («añádeme también un corte justo después»). */
+const RELLENO_PEDIDO =
+  /^(una?|unos|unas|del?|los|las|con|para|por|que|the|and|for|with|also|too|just|right|after|then|justo|despues|tambien|luego|otro|otra|mas|quiero|want|please|anad\w*|agreg\w*|sum\w*|add\w*)$/;
+
+/**
+ * Los servicios de la sede que pidió añadir la persona: su servicio_id o
+ * su nombre («corte de pelo», «haircut», en cualquier idioma de la carta).
+ * Devuelve los que mejor encajan (varios si empatan; ninguno si nada).
+ */
+function serviciosDePedido(
+  pedido: unknown,
+  nombres: Map<number, string[]>,
+): number[] {
+  const id = num(pedido);
+  if (id && nombres.has(id)) return [id];
+  const texto = normalizarClave(typeof pedido === 'string' ? pedido : '')
+    .replace(/[^a-z0-9ñ ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!texto) return [];
+  const palabras = texto
+    .split(' ')
+    .filter((p) => p.length >= 3 && !RELLENO_PEDIDO.test(p));
+  const mismaPalabra = (p: string, w: string) =>
+    p === w || (p.length >= 4 && w.length >= 4 && (w.startsWith(p) || p.startsWith(w)));
+  /* Igual 4; uno dentro del otro 3; todas sus palabras 2; la mitad o más, menos. */
+  const puntosDe = (nombre: string): number => {
+    if (nombre === texto) return 4;
+    if (nombre.includes(texto) || texto.includes(nombre)) return 3;
+    if (palabras.length === 0) return 0;
+    const suyas = nombre.split(' ');
+    const dentro = palabras.filter((p) => suyas.some((w) => mismaPalabra(p, w))).length;
+    if (dentro === palabras.length) return 2;
+    return dentro * 2 >= palabras.length ? dentro / palabras.length : 0;
+  };
+  let mejor = 0;
+  let ids: number[] = [];
+  for (const [servicioId, lista] of nombres) {
+    const puntos = Math.max(0, ...lista.map(puntosDe));
+    if (puntos <= 0) continue;
+    if (puntos > mejor + 1e-9) {
+      mejor = puntos;
+      ids = [servicioId];
+    } else if (Math.abs(puntos - mejor) <= 1e-9) ids.push(servicioId);
+  }
+  return ids;
+}
+
 /**
  * Ejecuta las herramientas del asistente con la sesión del usuario y
  * va dejando en la memoria de la conversación lo que hace falta para
@@ -300,6 +374,14 @@ export class HerramientasService {
         fueraDeLaCiudad: r.opciones.some((o) => !o.enCiudad),
         conUbicacion,
         texto,
+        negocio: r.negocioNombrado
+          ? {
+              nombres: [...new Set(r.sedesPorNombre.map((x) => x.sede))].join(
+                ', ',
+              ),
+              servicio: r.negocioNombrado.servicio,
+            }
+          : null,
       }),
     };
 
@@ -356,6 +438,7 @@ export class HerramientasService {
         negocio: s.empresa,
         descripcion: s.descripcion,
         direccion: s.direccion,
+        telefono: s.telefono,
         valoracion: s.valoracion,
         horario: s.horario,
         profesionales: s.profesionales.map((p) => ({ profesional_id: p.id, nombre: p.nombre })),
@@ -411,7 +494,7 @@ export class HerramientasService {
       extraServicioId: extraId && extraId !== servicioId ? extraId : null,
       profesionalId,
       profesionalPreferidoId: habitual && habitual.sedeId === sedeId ? habitual.id : null,
-      fecha: str(args.fecha, 10),
+      fecha: str(args.fecha, 40),
       soloEseDia: args.solo_ese_dia === true,
       horaPreferida: str(args.hora_preferida, 5),
       franja: str(args.franja, 10),
@@ -504,15 +587,49 @@ export class HerramientasService {
     };
   }
 
-  private async sugerirExtra(args: Record<string, unknown>, t: TurnoHerramientas): Promise<ResultadoHerramienta> {
-    const sedeId = num(args.sede_id);
-    const servicioId = num(args.servicio_id);
-    if (!sedeId || !servicioId) return error('Faltan sede_id y servicio_id.');
-    const profesionalId = num(args.profesional_id);
+  /**
+   * UN extra para la hora elegida. El servicio, el profesional, el día y la
+   * hora salen del hueco (el que pasa el modelo, el que tocó la persona en
+   * este turno) o de la propuesta pendiente: un sede_id, servicio_id o
+   * profesional_id del modelo que no cuadre no se usa (va en `descartado`).
+   * Solo se ofrece lo que ese profesional hace en esa sede y cabe justo
+   * después en su agenda. Con `pedido` (lo que pidió añadir la persona) se
+   * mira ese servicio: si cabe, se ofrece igual que un extra; si no, se dice
+   * por qué y que se reserva aparte. Sin hueco ni propuesta, valen sede_id y
+   * servicio_id (y no se puede mirar la agenda).
+   */
+  private async sugerirExtra(
+    args: Record<string, unknown>,
+    t: TurnoHerramientas,
+  ): Promise<ResultadoHerramienta> {
+    const base = this.baseDelExtra(args, t);
+    if ('error' in base) return error(base.error, base.resumen);
+    const { sedeId, servicioId, descartado } = base;
+    const ids = `sede ${sedeId}, servicio ${servicioId}${base.profesionalId ? `, profesional ${base.profesionalId}` : ''}`;
+    const ninguno = (motivo: string, nota: string): ResultadoHerramienta => ({
+      datos: {
+        extra: null,
+        nota,
+        ...(descartado.length ? { descartado } : {}),
+      },
+      tarjetas: [],
+      resumen: `extra: ninguno (${motivo}) · ${ids}`,
+    });
+    if (base.yaLlevaExtra) {
+      return ninguno(
+        'ya lleva un extra',
+        'Esa hora ya lleva un extra. Sigue con la reserva.',
+      );
+    }
 
     const relaciones = await this.prisma.serviceSedeProfesional.findMany({
-      where: { ...RELACION_RESERVABLE, sedeId, ...(profesionalId ? { profesionalId } : {}), service: { is: { interno: false } } },
+      where: {
+        ...RELACION_RESERVABLE,
+        sedeId,
+        service: { is: { interno: false } },
+      },
       select: {
+        profesionalId: true,
         service: {
           select: {
             id: true,
@@ -525,43 +642,339 @@ export class HerramientasService {
     });
     const sede = await this.prisma.sede.findUnique({
       where: { id: sedeId },
-      select: { empresa: { select: { country: { select: { moneda: true } } } } },
+      select: {
+        nombre: true,
+        empresa: { select: { country: { select: { moneda: true } } } },
+      },
     });
     const moneda = sede?.empresa?.country?.moneda ?? 'EUR';
+    const nombreSede = base.sede ?? sede?.nombre ?? 'esa sede';
 
-    const porId = new Map<number, CandidatoExtra>();
+    /* La carta de la sede y lo que hace allí cada profesional. */
+    const oferta = new Map<number, CandidatoExtra>();
+    const nombres = new Map<number, string[]>();
+    const porProfesional = new Map<number, Set<number>>();
     for (const r of relaciones) {
       const s = r.service;
-      if (porId.has(s.id)) continue;
-      const { base } = tarifaBase(s.prices, moneda);
-      if (!base) continue;
-      porId.set(s.id, {
+      if (r.profesionalId) {
+        const suyos = porProfesional.get(r.profesionalId) ?? new Set<number>();
+        porProfesional.set(r.profesionalId, suyos.add(s.id));
+      }
+      if (oferta.has(s.id)) continue;
+      const { base: tarifa } = tarifaBase(s.prices, moneda);
+      if (!tarifa) continue;
+      oferta.set(s.id, {
         servicioId: s.id,
         nombre: traducir(s.translations, t.idioma).nombre,
         categoriaId: s.categoryId,
-        importe: base.importe,
-        duracion: base.duracion,
-        moneda: base.moneda,
+        importe: tarifa.importe,
+        duracion: tarifa.duracion,
+        moneda: tarifa.moneda,
       });
+      nombres.set(
+        s.id,
+        s.translations.map((x) => normalizarClave(x.name)),
+      );
     }
-    const principal = porId.get(servicioId) ?? (await this.servicioSuelto(servicioId, t.idioma, moneda));
+    const principal =
+      oferta.get(servicioId) ??
+      (await this.servicioSuelto(servicioId, t.idioma, moneda));
     if (!principal) return error('Ese servicio no se ofrece en esta sede.');
-    const candidatos = [...porId.values()].filter((c) => c.servicioId !== servicioId);
-    if (candidatos.length === 0) {
-      return { datos: { extra: null, nota: 'No hay un extra que encaje. Sigue con la reserva.' }, tarjetas: [], resumen: 'extra: ninguno' };
+    /* Sin hueco, un profesional_id que no hace el servicio no filtra nada. */
+    if (
+      base.profesionalId &&
+      !base.dia &&
+      !porProfesional.get(base.profesionalId)?.has(servicioId)
+    ) {
+      descartado.push(
+        `profesional_id ${base.profesionalId}: no hace ese servicio en esta sede`,
+      );
+      base.profesionalId = null;
+    }
+    const loHace = base.profesionalId
+      ? (porProfesional.get(base.profesionalId) ?? new Set<number>())
+      : new Set(oferta.keys());
+
+    const pedido = args.pedido;
+    if (typeof pedido === 'number' || str(pedido, 80)) {
+      const encontrados = serviciosDePedido(pedido, nombres)
+        .map((id) => oferta.get(id))
+        .filter((c): c is CandidatoExtra => !!c);
+      /* Si empatan varios, el que hace ese profesional. */
+      const suyos = encontrados.filter((c) => loHace.has(c.servicioId));
+      return this.extraPedido(
+        { ...base, nombreSede, ids },
+        suyos.length === 1 ? suyos : encontrados,
+        typeof pedido === 'number' ? String(pedido) : (str(pedido, 80) ?? ''),
+        loHace,
+        t,
+      );
     }
 
+    const candidatos = [...oferta.values()].filter(
+      (c) => c.servicioId !== servicioId && loHace.has(c.servicioId),
+    );
+    if (candidatos.length === 0) {
+      return ninguno(
+        base.profesionalId
+          ? 'el profesional no hace otros servicios aquí'
+          : 'no hay otros servicios en esta sede',
+        'No hay un extra que encaje. Sigue con la reserva.',
+      );
+    }
+
+    const ordenados = ordenarExtras(
+      candidatos,
+      await this.senalesDelExtra(t, sedeId, principal, candidatos),
+    );
+    if (ordenados.length === 0) {
+      return ninguno(
+        'ninguno encaja: precio, duración o categoría',
+        'No hay un extra que encaje con sentido. Sigue con la reserva.',
+      );
+    }
+    /* El mejor que cabe justo después (se prueban los tres primeros). */
+    for (const elegido of ordenados.slice(0, 3)) {
+      if (!(await this.cabeDespues(base, elegido.candidato.servicioId, t))) {
+        continue;
+      }
+      return this.ofrecerExtra(base, elegido, t, {
+        etiqueta: etiquetaExtra(elegido.motivo, t.idioma),
+        nota: 'Pregúntale UNA vez si lo añade (di su nombre y su precio tal cual). Si dice que sí, usa preparar_reserva con extra_servicio_id.',
+        resumen: `extra: ${elegido.candidato.nombre} (${elegido.motivo}) · ${ids}`,
+      });
+    }
+    return ninguno(
+      'sin hueco después',
+      `Ningún extra cabe justo después con ${base.profesional ?? 'ese profesional'}. Sigue con la reserva sin extra.`,
+    );
+  }
+
+  /** Lo que la persona pidió añadir: si cabe justo después, como un extra. */
+  private async extraPedido(
+    base: BaseDelExtra & { nombreSede: string; ids: string },
+    encontrados: CandidatoExtra[],
+    pedido: string,
+    loHace: Set<number>,
+    t: TurnoHerramientas,
+  ): Promise<ResultadoHerramienta> {
+    const sinTarjeta = (resumen: string, nota: string) => ({
+      datos: {
+        extra: null,
+        pedido,
+        nota,
+        ...(base.descartado.length ? { descartado: base.descartado } : {}),
+      },
+      tarjetas: [],
+      resumen: `extra pedido ${resumen} · ${base.ids}`,
+    });
+    if (encontrados.length === 0) {
+      return sinTarjeta(
+        `«${recortar(pedido, 40)}»: no está en esta sede`,
+        `No encuentro «${pedido}» en la carta de ${base.nombreSede}. Mira su carta con ver_sede antes de decir que no lo hay; si de verdad no está, díselo.`,
+      );
+    }
+    if (encontrados.length > 1) {
+      const lista = encontrados.map((c) => c.nombre).join(', ');
+      return sinTarjeta(
+        `«${recortar(pedido, 40)}»: varios (${recortar(lista, 80)})`,
+        `«${pedido}» puede ser: ${lista}. Pregúntale cuál y vuelve a llamar con ese nombre en pedido.`,
+      );
+    }
+    const servicio = encontrados[0];
+    if (servicio.servicioId === base.servicioId) {
+      return sinTarjeta(
+        `${servicio.nombre}: es el servicio principal`,
+        `${servicio.nombre} es el servicio que ya va a reservar. Pregúntale qué quiere añadir.`,
+      );
+    }
+    const aparte = `Se reserva aparte: díselo así (sí existe, no digas que no está disponible) y ofrécele huecos con buscar_huecos (sede_id ${base.sedeId}, servicio_id ${servicio.servicioId}).`;
+    if (!loHace.has(servicio.servicioId)) {
+      return sinTarjeta(
+        `${servicio.nombre}: aparte (${base.profesional ?? 'el profesional'} no lo hace)`,
+        `${base.profesional ?? 'Ese profesional'} no hace ${servicio.nombre} en ${base.nombreSede}, así que no puede ir justo después con la misma persona. ${aparte}`,
+      );
+    }
+    if (!base.dia || !base.hora) {
+      return sinTarjeta(
+        `${servicio.nombre}: falta la hora`,
+        `Para añadirlo justo después hace falta la hora: busca huecos con buscar_huecos (sede_id ${base.sedeId}, servicio_id ${base.servicioId}, extra_servicio_id ${servicio.servicioId}) y salen los dos seguidos.`,
+      );
+    }
+    if (!(await this.cabeDespues(base, servicio.servicioId, t))) {
+      return sinTarjeta(
+        `${servicio.nombre}: aparte (sin hueco después)`,
+        `${servicio.nombre} no cabe justo después con ${base.profesional ?? 'ese profesional'} (${base.dia} a las ${base.hora}). ${aparte}`,
+      );
+    }
+    return this.ofrecerExtra(
+      base,
+      {
+        candidato: servicio,
+        motivo: 'similar',
+        puntos: 0,
+        detalle: 'Lo ha pedido la persona.',
+        leEncanto: false,
+      },
+      t,
+      {
+        etiqueta: t.idioma === 'en' ? 'You asked for it' : 'Lo has pedido',
+        nota: 'Cabe justo después con el mismo profesional. Pregúntale si lo añade (di su precio). Si dice que sí, usa preparar_reserva con el hueco y extra_servicio_id.',
+        resumen: `extra pedido ${servicio.nombre}: cabe después · ${base.ids}`,
+      },
+    );
+  }
+
+  /**
+   * De qué hueco o propuesta sale el extra: el hueco que pasa el modelo, el
+   * que tocó la persona en este turno o la propuesta pendiente. Si no hay
+   * ninguno, sede_id y servicio_id (y profesional_id) del modelo.
+   */
+  private baseDelExtra(
+    args: Record<string, unknown>,
+    t: TurnoHerramientas,
+  ): BaseDelExtra | { error: string; resumen: string } {
+    const pedido = {
+      sedeId: num(args.sede_id),
+      servicioId: num(args.servicio_id),
+      profesionalId: num(args.profesional_id),
+      fecha: null,
+      hora: null,
+    };
+    const ref = str(args.hueco, 8) ?? t.huecoElegido ?? null;
+    const hueco = ref ? t.ctx.huecos.find((h) => h.ref === ref) : undefined;
+    if (str(args.hueco, 8) && !hueco) {
+      return {
+        error: 'Ese hueco ya no está en la lista. Vuelve a buscar huecos.',
+        resumen: `extra: hueco ${ref} no vale`,
+      };
+    }
+    const p = t.ctx.propuesta;
+    const origen: OrigenReserva | null = hueco
+      ? {
+          de: 'hueco',
+          sedeId: hueco.sedeId,
+          sede: hueco.sede,
+          profesionalId: hueco.profesionalId,
+          profesional: hueco.profesional,
+          dia: hueco.dia,
+          hora: hueco.hora,
+          tramos: hueco.tramos,
+        }
+      : p?.tipo === 'RESERVA' &&
+          p.sedeId &&
+          p.dia &&
+          p.hora &&
+          p.tramos?.length &&
+          new Date(p.expiraEn).getTime() > Date.now()
+        ? {
+            de: 'propuesta',
+            sedeId: p.sedeId,
+            sede: p.sede ?? '',
+            profesionalId: p.tramos[0].profesionalId,
+            profesional: p.tramos[0].profesional,
+            dia: p.dia,
+            hora: p.hora,
+            tramos: p.tramos,
+          }
+        : null;
+    if (origen) {
+      const principal = origen.tramos[0];
+      /* El hueco de la propuesta, si sigue en la lista: para preparar_reserva. */
+      const suHueco =
+        hueco ??
+        t.ctx.huecos.find(
+          (h) =>
+            h.sedeId === origen.sedeId &&
+            h.dia === origen.dia &&
+            h.hora === origen.hora &&
+            h.profesionalId === origen.profesionalId,
+        );
+      return {
+        sedeId: origen.sedeId,
+        sede: origen.sede || null,
+        servicioId: principal.servicioId,
+        profesionalId: origen.profesionalId,
+        profesional: origen.profesional,
+        dia: origen.dia,
+        hora: origen.hora,
+        duracion: principal.duracion,
+        hueco: suHueco?.ref ?? null,
+        yaLlevaExtra: origen.tramos.length > 1,
+        descartado: descartadoFrente(origen, pedido),
+      };
+    }
+    if (!pedido.sedeId || !pedido.servicioId) {
+      return {
+        error: 'Falta el hueco elegido (h1, h2…) o, si no hay, sede_id y servicio_id.',
+        resumen: 'extra: faltan datos',
+      };
+    }
+    return {
+      sedeId: pedido.sedeId,
+      sede: null,
+      servicioId: pedido.servicioId,
+      profesionalId: pedido.profesionalId,
+      profesional: null,
+      dia: null,
+      hora: null,
+      duracion: null,
+      hueco: null,
+      yaLlevaExtra: false,
+      descartado: [],
+    };
+  }
+
+  /** ¿Cabe el extra justo después, con el mismo profesional? (Sin hora, sí.) */
+  private async cabeDespues(
+    b: BaseDelExtra,
+    extraId: number,
+    t: TurnoHerramientas,
+  ): Promise<boolean> {
+    if (!b.dia || !b.hora) return true;
+    const r = await this.agenda.buscarHuecos({
+      sedeId: b.sedeId,
+      servicioId: b.servicioId,
+      extraServicioId: extraId,
+      profesionalId: b.profesionalId,
+      fecha: b.dia,
+      soloEseDia: true,
+      soloInicioMin: minutosDeHHmm(b.hora),
+      duracion: b.duracion,
+      idioma: t.idioma,
+    });
+    return r.ok && r.huecos.length > 0;
+  }
+
+  /** Historial del usuario y lo que se reserva junto en la sede. */
+  private async senalesDelExtra(
+    t: TurnoHerramientas,
+    sedeId: number,
+    principal: CandidatoExtra,
+    candidatos: CandidatoExtra[],
+  ): Promise<SenalesExtra> {
+    const servicioId = principal.servicioId;
     const ids = candidatos.map((c) => c.servicioId);
     const hace180 = new Date(Date.now() - 180 * 86_400_000);
     const [delUsuario, deLaSede] = await Promise.all([
       this.prisma.appointment.findMany({
-        where: { userId: t.sesion.userId, serviceId: { in: ids }, estado: { notIn: ESTADOS_ANULADOS }, horaInicio: { lt: new Date() } },
+        where: {
+          userId: t.sesion.userId,
+          serviceId: { in: ids },
+          estado: { notIn: ESTADOS_ANULADOS },
+          horaInicio: { lt: new Date() },
+        },
         orderBy: { horaInicio: 'desc' },
         take: 100,
         select: { serviceId: true, horaInicio: true },
       }),
       this.prisma.appointment.findMany({
-        where: { sedeId, serviceId: { in: [servicioId, ...ids] }, estado: { notIn: ESTADOS_ANULADOS }, horaInicio: { gte: hace180 } },
+        where: {
+          sedeId,
+          serviceId: { in: [servicioId, ...ids] },
+          estado: { notIn: ESTADOS_ANULADOS },
+          horaInicio: { gte: hace180 },
+        },
         take: 3000,
         select: { userId: true, serviceId: true, horaInicio: true },
       }),
@@ -573,7 +986,12 @@ export class HerramientasService {
       const ya = historial.get(c.serviceId);
       const dia = diaEnZona(c.horaInicio, t.zona);
       if (ya) ya.veces += 1;
-      else historial.set(c.serviceId, { veces: 1, ultimoDia: fechaRelativa(dia, hoy, t.idioma) });
+      else {
+        historial.set(c.serviceId, {
+          veces: 1,
+          ultimoDia: fechaRelativa(dia, hoy, t.idioma),
+        });
+      }
     }
     const grupos = new Map<string, Set<number>>();
     for (const c of deLaSede) {
@@ -584,19 +1002,30 @@ export class HerramientasService {
     const combinados = new Map<number, number>();
     for (const servicios of grupos.values()) {
       if (!servicios.has(servicioId)) continue;
-      for (const s of servicios) if (s !== servicioId) combinados.set(s, (combinados.get(s) ?? 0) + 1);
+      for (const s of servicios) {
+        if (s !== servicioId) combinados.set(s, (combinados.get(s) ?? 0) + 1);
+      }
     }
-
-    const elegido = elegirExtra(candidatos, {
-      principal: { servicioId, categoriaId: principal.categoriaId, importe: principal.importe, duracion: principal.duracion },
+    return {
+      principal: {
+        servicioId,
+        categoriaId: principal.categoriaId,
+        importe: principal.importe,
+        duracion: principal.duracion,
+      },
       historial,
       encantaron: new Set(t.ctx.perfil?.serviciosQueLeEncantaron ?? []),
       combinados,
-    });
-    if (!elegido) {
-      return { datos: { extra: null, nota: 'No hay un extra que encaje con sentido. Sigue con la reserva.' }, tarjetas: [], resumen: 'extra: ninguno' };
-    }
+    };
+  }
 
+  /** La tarjeta del extra y lo que lee el modelo. */
+  private ofrecerExtra(
+    base: BaseDelExtra,
+    elegido: ExtraElegido,
+    t: TurnoHerramientas,
+    textos: { etiqueta: string; nota: string; resumen: string },
+  ): ResultadoHerramienta {
     const c = elegido.candidato;
     const precio = formatearPrecio(c.importe, c.moneda, t.idioma);
     return {
@@ -610,7 +1039,12 @@ export class HerramientasService {
           por_que: elegido.detalle,
           le_encanto: elegido.leEncanto,
         },
-        nota: 'Pregúntale UNA vez si lo añade (di el precio). Si dice que sí, usa preparar_reserva con extra_servicio_id.',
+        ...(base.hueco ? { hueco: base.hueco } : {}),
+        ...(base.descartado.length ? { descartado: base.descartado } : {}),
+        nota:
+          base.hueco || !base.dia
+            ? textos.nota
+            : `${textos.nota} Esa hora ya no está en la lista de huecos: si dice que sí, búscala de nuevo con buscar_huecos y extra_servicio_id ${c.servicioId}.`,
       },
       tarjetas: [
         {
@@ -620,10 +1054,10 @@ export class HerramientasService {
           precio: `+${precio}`,
           duracion: duracionLegible(c.duracion),
           motivo: elegido.motivo,
-          etiqueta: etiquetaExtra(elegido.motivo, t.idioma),
+          etiqueta: textos.etiqueta,
         },
       ],
-      resumen: `extra: ${c.nombre} (${elegido.motivo})`,
+      resumen: textos.resumen,
     };
   }
 
@@ -809,7 +1243,9 @@ export class HerramientasService {
             : {}),
         },
         tarjetas: [cancelada],
-        resumen: `cita ${p.citaId} cancelada${t.modoPrueba ? ' (prueba)' : ''}`,
+        resumen: t.modoPrueba
+          ? `cancelación simulada de la cita ${p.citaId} (prueba)`
+          : `cita ${p.citaId} cancelada`,
       };
     }
 
@@ -874,7 +1310,7 @@ export class HerramientasService {
           : 'Reserva hecha. Confírmaselo en una frase con el total y la hora; menciona el recordatorio.',
       },
       tarjetas: [confirmada],
-      resumen: `reserva ${t.modoPrueba ? '(prueba) ' : ''}${r.creadas.map((c) => c.id ?? '—').join(', ')}${avisos.length ? ` · ${avisos.join(' · ')}` : ''}`,
+      resumen: `${t.modoPrueba ? 'reserva simulada (prueba)' : `reserva ${r.creadas.map((c) => c.id ?? '—').join(', ')}`}${avisos.length ? ` · ${avisos.join(' · ')}` : ''}`,
       citasCreadas: realesCreadas,
     };
   }
@@ -1051,7 +1487,11 @@ export class HerramientasService {
           extra: origen.tramos.length > 1,
           tarifa: await this.tarifaDistintaEnLaApp(principal),
         },
-        descartado: eleccion.descartado,
+        descartado: await this.explicarDescartado(
+          eleccion.descartado,
+          num(args.profesional_id),
+          origen,
+        ),
       });
     }
 
@@ -1080,7 +1520,15 @@ export class HerramientasService {
     if (profesionalId) {
       if (relaciones.some((r) => r.profesionalId === profesionalId))
         params.profesionalId = profesionalId;
-      else descartado.push('profesional_id: no hace ese servicio en esa sede');
+      else {
+        const porQue = await this.porQueNoProfesional(profesionalId, {
+          sedeId,
+          servicioId,
+        });
+        descartado.push(
+          `profesional_id ${profesionalId}: ${porQue ?? 'no hace ese servicio en esa sede.'}`,
+        );
+      }
     }
     if (fecha) {
       if (!esDiaValido(fecha))
@@ -1262,6 +1710,88 @@ export class HerramientasService {
     return null;
   }
 
+  /**
+   * El profesional que pidió el modelo y no va en el botón: por qué
+   * («Paula Gomez no trabaja en Demo Centro: trabaja en Demo Playa»), para
+   * que se lo diga a la persona en vez de callárselo.
+   */
+  private async explicarDescartado(
+    descartado: string[],
+    profesionalId: number | null,
+    o: OrigenReserva,
+  ): Promise<string[]> {
+    if (!profesionalId || profesionalId === o.profesionalId) return descartado;
+    const principal = o.tramos[0];
+    const porQue = await this.porQueNoProfesional(
+      profesionalId,
+      {
+        sedeId: o.sedeId,
+        sede: o.sede,
+        servicioId: principal.servicioId,
+        servicio: principal.servicio,
+      },
+      o.profesional,
+    );
+    if (!porQue) return descartado;
+    const prefijo = `profesional_id ${profesionalId}:`;
+    return descartado.map((d) =>
+      d.startsWith(prefijo)
+        ? `${prefijo} ${porQue} El botón va con ${o.profesional} (${DE_ORIGEN[o.de]}).`
+        : d,
+    );
+  }
+
+  /** Por qué ese profesional no puede ir en el botón (null si no se sabe). */
+  private async porQueNoProfesional(
+    profesionalId: number,
+    d: {
+      sedeId: number;
+      sede?: string;
+      servicioId: number;
+      servicio?: string;
+    },
+    horaCon?: string,
+  ): Promise<string | null> {
+    const servicio = d.servicio ?? 'ese servicio';
+    try {
+      const sede =
+        d.sede ??
+        (
+          await this.prisma.sede.findUnique({
+            where: { id: d.sedeId },
+            select: { nombre: true },
+          })
+        )?.nombre ??
+        'esa sede';
+      const pro = await this.prisma.profesional.findUnique({
+        where: { id: profesionalId },
+        select: {
+          nombre: true,
+          sede: { select: { id: true, nombre: true } },
+          serviceSedeProfesional: {
+            where: { sedeId: d.sedeId },
+            select: { serviceId: true },
+          },
+        },
+      });
+      if (!pro) return 'ese profesional no existe.';
+      if (pro.serviceSedeProfesional.length === 0 && pro.sede.id !== d.sedeId) {
+        return `${pro.nombre} no trabaja en ${sede}: trabaja en ${pro.sede.nombre}.`;
+      }
+      if (!pro.serviceSedeProfesional.some((r) => r.serviceId === d.servicioId)) {
+        return `${pro.nombre} no hace ${servicio} en ${sede}.`;
+      }
+      return horaCon
+        ? `${pro.nombre} sí hace ${servicio} en ${sede}, pero la hora elegida es con ${horaCon}: para ir con ${pro.nombre}, busca sus huecos (buscar_huecos con profesional_id ${profesionalId}).`
+        : null;
+    } catch (e) {
+      this.logger.warn(
+        `Asistente Bookmy: no se pudo leer el profesional ${profesionalId}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return null;
+    }
+  }
+
   private async sedeReservable(sedeId: number): Promise<boolean> {
     const sede = await this.prisma.sede.findFirst({
       where: { id: sedeId, empresa: { is: { bloqueada: false } } },
@@ -1312,6 +1842,16 @@ export class HerramientasService {
     ]
       .filter(Boolean)
       .join(' ');
+    /* Solo un botón: no se abre nada ni cambia ninguna reserva. */
+    const nota = [
+      'Solo se ha puesto un botón en la app: no se ha abierto nada ni ha cambiado ninguna reserva. Di «te dejo un botón para…» (nunca «he abierto» ni «he actualizado») y que lo pulse para seguir allí.',
+      aviso ? 'Dile en pocas palabras lo que tendrá que elegir allí.' : null,
+      b.descartado?.length
+        ? 'Lo de descartado NO se ha aplicado (el botón lleva los datos de params): dile qué no se pudo y por qué, en pocas palabras.'
+        : null,
+    ]
+      .filter(Boolean)
+      .join(' ');
     return {
       datos: {
         ok: true,
@@ -1319,7 +1859,7 @@ export class HerramientasService {
         params: b.params,
         ...(aviso ? { aviso } : {}),
         ...(b.descartado?.length ? { descartado: b.descartado } : {}),
-        nota: `La app enseña el botón. Dile que lo pulse para seguir allí.${aviso ? ' Dile en pocas palabras lo que tendrá que elegir allí.' : ''}${b.descartado?.length ? ' Lo de descartado no se ha usado: el botón lleva los datos de params.' : ''}`,
+        nota,
       },
       tarjetas: [tarjeta],
       resumen: `abrir ${b.pantalla}${aviso ? ' (con aviso)' : ''}`,
@@ -1335,7 +1875,18 @@ function notaDeBusqueda(b: {
   fueraDeLaCiudad: boolean;
   conUbicacion: boolean;
   texto: string;
+  /** nombró un negocio: las opciones son solo suyas */
+  negocio?: { nombres: string; servicio: string | null } | null;
 }): string {
+  if (b.negocio) {
+    const { nombres, servicio } = b.negocio;
+    if (!b.hay) {
+      return servicio
+        ? `${nombres} no tiene «${servicio}» en Bookmy. Díselo y ofrécele ver su carta con ver_sede o buscarlo en otro negocio.`
+        : `${nombres} no tiene ahora servicios que se puedan reservar en Bookmy. Díselo.`;
+    }
+    return `Son solo de ${nombres}, el negocio que ha nombrado${servicio ? ` (lo que coincide con «${servicio}»)` : ' (su carta)'}. Enseñadas en una tarjeta. Nómbralo tal cual y pregunta cuál le encaja.`;
+  }
   if (!b.hay) {
     if (b.ciudadSinResultados) {
       return `No hay «${b.texto}» en ${b.ciudad}. Díselo y ofrécele buscar en otra ciudad o con otra palabra.`;

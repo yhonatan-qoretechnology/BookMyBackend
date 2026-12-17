@@ -64,13 +64,23 @@ function montar() {
   const catalogo = { verSede: jest.fn(), buscarServicios: jest.fn() };
   /* Lo que abrir_en_app comprueba en la base de datos. */
   const prisma = {
-    sede: { findFirst: jest.fn().mockResolvedValue({ id: 3 }) },
+    sede: {
+      findFirst: jest.fn().mockResolvedValue({ id: 3 }),
+      findUnique: jest.fn().mockResolvedValue({
+        nombre: 'Estudio Aura',
+        empresa: { country: { moneda: 'EUR' } },
+      }),
+    },
     serviceSedeProfesional: {
       findMany: jest.fn().mockResolvedValue([{ profesionalId: 10 }]),
     },
     price: {
       findFirst: jest.fn().mockResolvedValue({ amount: 25, duration: 60 }),
     },
+    /* sugerir_extra: lo que ya se hizo y lo que se suele reservar junto */
+    appointment: { findMany: jest.fn().mockResolvedValue([]) },
+    /* abrir_en_app: por qué no va el profesional que pidió el modelo */
+    profesional: { findUnique: jest.fn().mockResolvedValue(null) },
   };
   const servicio = new HerramientasService(
     prisma as any,
@@ -883,5 +893,407 @@ describe('HerramientasService · ver_sede', () => {
     );
     expect(r.tarjetas[0].tipo).toBe('sede');
     expect(ctx.ultimaSede).toEqual({ id: 3, nombre: 'Estudio Aura' });
+  });
+});
+
+describe('HerramientasService · sugerir_extra', () => {
+  /* Estudio Aura (sede 3). Andrea (10) hace la manicura del hueco h1,
+     parafina y dos esmaltados; Bea (11) hace uñas de gel (la más barata)
+     y el corte de pelo. */
+  const de = (
+    id: number,
+    nombre: string,
+    importe: number,
+    duracion: number,
+    categoryId = 11,
+  ) => ({
+    id,
+    categoryId,
+    translations: [{ language: 'es', name: nombre }],
+    prices: [{ amount: importe, duration: duracion, currency: 'EUR' }],
+  });
+  const carta = [
+    { profesionalId: 10, service: de(1, 'Manicura semipermanente', 25, 60) },
+    { profesionalId: 10, service: de(2, 'Tratamiento de parafina', 8, 20) },
+    { profesionalId: 10, service: de(6, 'Esmaltado express', 10, 15) },
+    { profesionalId: 10, service: de(8, 'Esmaltado francés', 12, 20) },
+    { profesionalId: 11, service: de(1, 'Manicura semipermanente', 25, 60) },
+    { profesionalId: 11, service: de(7, 'Uñas de gel', 5, 20) },
+    { profesionalId: 11, service: de(3, 'Corte de pelo', 18, 30, 14) },
+  ];
+  const conCarta = () => {
+    const m = montar();
+    m.prisma.serviceSedeProfesional.findMany.mockResolvedValue(carta);
+    m.agenda.buscarHuecos.mockResolvedValue(agendaOk(true));
+    return m;
+  };
+  const sinHueco = { ...agendaOk(true), huecos: [] };
+  const ids = 'sede 3, servicio 1, profesional 10';
+
+  it('sale del hueco elegido (sede, servicio y profesional) aunque el modelo mande otros', async () => {
+    const { servicio, agenda, turno } = conCarta();
+    const r = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1', sede_id: 5, servicio_id: 192, profesional_id: 25 },
+      turno(3),
+    );
+    expect(r.tarjetas).toEqual([
+      expect.objectContaining({
+        tipo: 'extra',
+        servicioId: 2,
+        servicio: 'Tratamiento de parafina',
+        etiqueta: 'Te puede interesar',
+      }),
+    ]);
+    expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sedeId: 3,
+        servicioId: 1,
+        extraServicioId: 2,
+        profesionalId: 10,
+        fecha: '2099-11-27',
+        soloEseDia: true,
+        soloInicioMin: 990,
+      }),
+    );
+    expect(r.datos.hueco).toBe('h1');
+    expect(r.datos.descartado).toEqual([
+      expect.stringContaining('sede_id 5'),
+      expect.stringContaining('servicio_id 192'),
+      expect.stringContaining('profesional_id 25'),
+    ]);
+    expect(r.resumen).toBe(`extra: Tratamiento de parafina (similar) · ${ids}`);
+  });
+
+  it('si el mejor no cabe justo después, ofrece el siguiente que sí cabe', async () => {
+    const { servicio, agenda, turno } = conCarta();
+    agenda.buscarHuecos
+      .mockResolvedValueOnce(sinHueco)
+      .mockResolvedValueOnce(agendaOk(true));
+    const r = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1' },
+      turno(3),
+    );
+    expect(agenda.buscarHuecos).toHaveBeenCalledTimes(2);
+    expect(r.tarjetas[0]).toMatchObject({ tipo: 'extra', servicioId: 6 });
+  });
+
+  it('si ninguno cabe, no hay tarjeta y el resumen dice por qué', async () => {
+    const { servicio, agenda, turno } = conCarta();
+    agenda.buscarHuecos.mockResolvedValue(sinHueco);
+    const r = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1' },
+      turno(3),
+    );
+    expect(r.tarjetas).toEqual([]);
+    expect(r.datos.extra).toBeNull();
+    expect(r.datos.nota).toMatch(/justo después con Andrea/);
+    expect(r.resumen).toBe(`extra: ninguno (sin hueco después) · ${ids}`);
+  });
+
+  it('con la propuesta pendiente (sin hueco en la lista), sale de la propuesta', async () => {
+    const { servicio, agenda, ctx, turno } = conCarta();
+    ctx.huecos = [];
+    ctx.propuesta = {
+      ref: 'p1',
+      tipo: 'RESERVA',
+      turno: 2,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      sedeId: 3,
+      sede: 'Estudio Aura',
+      dia: '2099-11-27',
+      hora: '16:30',
+      tramos: hueco.tramos,
+    };
+    const r = await servicio.ejecutar('sugerir_extra', {}, turno(3));
+    expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({ profesionalId: 10, soloInicioMin: 990 }),
+    );
+    expect(r.tarjetas[0]).toMatchObject({ servicioId: 2 });
+    expect(r.datos.nota).toMatch(/ya no está en la lista de huecos/);
+  });
+
+  it('si la hora ya lleva un extra, no ofrece otro', async () => {
+    const { servicio, agenda, ctx, turno } = conCarta();
+    ctx.huecos = [];
+    ctx.propuesta = {
+      ref: 'p1',
+      tipo: 'RESERVA',
+      turno: 2,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      sedeId: 3,
+      dia: '2099-11-27',
+      hora: '16:30',
+      tramos: [...hueco.tramos, { ...hueco.tramos[0], servicioId: 2 }],
+    };
+    const r = await servicio.ejecutar('sugerir_extra', {}, turno(3));
+    expect(r.tarjetas).toEqual([]);
+    expect(r.resumen).toBe(`extra: ninguno (ya lleva un extra) · ${ids}`);
+    expect(agenda.buscarHuecos).not.toHaveBeenCalled();
+  });
+
+  it('sin hueco ni propuesta valen sede_id y servicio_id; un profesional que no hace el servicio no filtra', async () => {
+    const { servicio, agenda, ctx, turno } = conCarta();
+    ctx.huecos = [];
+    const r = await servicio.ejecutar(
+      'sugerir_extra',
+      { sede_id: 3, servicio_id: 1, profesional_id: 99 },
+      turno(3),
+    );
+    expect(r.tarjetas[0]).toMatchObject({ servicioId: 7 });
+    expect(r.datos.descartado).toEqual([
+      'profesional_id 99: no hace ese servicio en esta sede',
+    ]);
+    expect(agenda.buscarHuecos).not.toHaveBeenCalled();
+
+    const nada = await servicio.ejecutar('sugerir_extra', {}, turno(3));
+    expect(nada.datos.error).toMatch(/Falta el hueco elegido/);
+  });
+
+  it('lo que pide añadir y cabe justo después sale como extra, con su tarjeta', async () => {
+    const { servicio, agenda, turno } = conCarta();
+    const r = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1', pedido: 'parafina' },
+      turno(3),
+    );
+    expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({ extraServicioId: 2, profesionalId: 10 }),
+    );
+    expect(r.tarjetas).toEqual([
+      expect.objectContaining({
+        tipo: 'extra',
+        servicioId: 2,
+        etiqueta: 'Lo has pedido',
+      }),
+    ]);
+    expect(r.resumen).toBe(
+      `extra pedido Tratamiento de parafina: cabe después · ${ids}`,
+    );
+
+    const en = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1', pedido: 'Esmaltado express' },
+      turno(3, { idioma: 'en' }),
+    );
+    expect(en.tarjetas[0]).toMatchObject({
+      servicioId: 6,
+      etiqueta: 'You asked for it',
+    });
+  });
+
+  it('lo que pide y su profesional no hace se reserva aparte: nunca «no está disponible»', async () => {
+    const { servicio, agenda, turno } = conCarta();
+    const r = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1', pedido: 'un corte de pelo justo después' },
+      turno(3),
+    );
+    expect(r.tarjetas).toEqual([]);
+    expect(r.datos.nota).toMatch(
+      /Andrea no hace Corte de pelo en Estudio Aura/,
+    );
+    expect(r.datos.nota).toMatch(/Se reserva aparte/);
+    expect(r.datos.nota).toMatch(/no digas que no está disponible/);
+    expect(r.datos.nota).toMatch(/buscar_huecos \(sede_id 3, servicio_id 3\)/);
+    expect(r.resumen).toBe(
+      `extra pedido Corte de pelo: aparte (Andrea no lo hace) · ${ids}`,
+    );
+    expect(agenda.buscarHuecos).not.toHaveBeenCalled();
+  });
+
+  it('lo que pide y no cabe justo después también se reserva aparte', async () => {
+    const { servicio, agenda, turno } = conCarta();
+    agenda.buscarHuecos.mockResolvedValue(sinHueco);
+    const r = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1', pedido: 'Tratamiento de parafina' },
+      turno(3),
+    );
+    expect(r.tarjetas).toEqual([]);
+    expect(r.datos.nota).toMatch(/no cabe justo después con Andrea/);
+    expect(r.resumen).toBe(
+      `extra pedido Tratamiento de parafina: aparte (sin hueco después) · ${ids}`,
+    );
+  });
+
+  it('lo que no está en la carta no se inventa, y si hay varios pregunta cuál', async () => {
+    const { servicio, turno } = conCarta();
+    const masaje = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1', pedido: 'masaje' },
+      turno(3),
+    );
+    expect(masaje.tarjetas).toEqual([]);
+    expect(masaje.datos.nota).toMatch(/ver_sede antes de decir que no lo hay/);
+    expect(masaje.resumen).toBe(
+      `extra pedido «masaje»: no está en esta sede · ${ids}`,
+    );
+
+    const varios = await servicio.ejecutar(
+      'sugerir_extra',
+      { hueco: 'h1', pedido: 'esmaltado' },
+      turno(3),
+    );
+    expect(varios.tarjetas).toEqual([]);
+    expect(varios.datos.nota).toMatch(
+      /puede ser: Esmaltado express, Esmaltado francés/,
+    );
+  });
+});
+
+describe('HerramientasService · abrir_en_app solo pone un botón', () => {
+  it('le dice al modelo que no se ha abierto nada ni ha cambiado ninguna reserva', async () => {
+    const { servicio, turno } = montar();
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'mis_reservas' },
+      turno(1),
+    );
+    expect(r.datos.nota).toMatch(
+      /^Solo se ha puesto un botón en la app: no se ha abierto nada ni ha cambiado ninguna reserva/,
+    );
+    expect(r.datos.nota).toMatch(/nunca «he abierto» ni «he actualizado»/);
+    expect(r.datos.nota).not.toMatch(/descartado/);
+  });
+
+  it('el profesional que no va en el botón, con el porqué (otra sede, otro servicio u otra hora)', async () => {
+    const { servicio, prisma, turno } = montar();
+    const pedir = () =>
+      servicio.ejecutar(
+        'abrir_en_app',
+        { pantalla: 'reserva', hueco: 'h1', profesional_id: 27 },
+        turno(2),
+      );
+
+    prisma.profesional.findUnique.mockResolvedValue({
+      nombre: 'Paula Gomez',
+      sede: { id: 6, nombre: 'Demo Playa' },
+      serviceSedeProfesional: [],
+    });
+    const otraSede = await pedir();
+    expect(otraSede.datos.descartado).toEqual([
+      'profesional_id 27: Paula Gomez no trabaja en Estudio Aura: trabaja en Demo Playa. El botón va con Andrea (del hueco elegido).',
+    ]);
+    expect(otraSede.datos.nota).toMatch(
+      /Lo de descartado NO se ha aplicado.*dile qué no se pudo y por qué/,
+    );
+    expect(prisma.profesional.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 27 } }),
+    );
+
+    prisma.profesional.findUnique.mockResolvedValue({
+      nombre: 'Bea',
+      sede: { id: 3, nombre: 'Estudio Aura' },
+      serviceSedeProfesional: [{ serviceId: 3 }],
+    });
+    expect((await pedir()).datos.descartado).toEqual([
+      'profesional_id 27: Bea no hace Manicura semipermanente en Estudio Aura. El botón va con Andrea (del hueco elegido).',
+    ]);
+
+    prisma.profesional.findUnique.mockResolvedValue({
+      nombre: 'Bea',
+      sede: { id: 3, nombre: 'Estudio Aura' },
+      serviceSedeProfesional: [{ serviceId: 1 }],
+    });
+    expect((await pedir()).datos.descartado).toEqual([
+      expect.stringContaining(
+        'busca sus huecos (buscar_huecos con profesional_id 27)',
+      ),
+    ]);
+  });
+
+  it('sin hueco ni propuesta, también dice dónde trabaja el profesional que no cuadra', async () => {
+    const { servicio, prisma, ctx, turno } = montar();
+    ctx.huecos = [];
+    prisma.profesional.findUnique.mockResolvedValue({
+      nombre: 'Paula Gomez',
+      sede: { id: 6, nombre: 'Demo Playa' },
+      serviceSedeProfesional: [],
+    });
+    const r = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', sede_id: 3, servicio_id: 1, profesional_id: 27 },
+      turno(1),
+    );
+    expect(r.tarjetas[0]).toMatchObject({
+      params: { sedeId: 3, servicioId: 1 },
+    });
+    expect(r.datos.descartado).toEqual([
+      'profesional_id 27: Paula Gomez no trabaja en Estudio Aura: trabaja en Demo Playa.',
+    ]);
+  });
+});
+
+describe('HerramientasService · lo simulado se ve en el resumen', () => {
+  it('una reserva en modo prueba queda como «reserva simulada (prueba)»', async () => {
+    const { servicio, agenda, reservas, ctx, turno } = montar();
+    agenda.buscarHuecos.mockResolvedValue(agendaOk(false));
+    await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco: 'h1' },
+      turno(2, { modoPrueba: true }),
+    );
+    reservas.reservar.mockResolvedValue({
+      creadas: [{ id: null, tramo: hueco.tramos[0] }],
+      fallidas: [],
+      recordatorio: null,
+    });
+    const r = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: ctx.propuesta!.ref },
+      turno(3, { modoPrueba: true }),
+    );
+    expect(r.resumen).toBe('reserva simulada (prueba)');
+  });
+
+  it('una cancelación en modo prueba queda como «cancelación simulada»', async () => {
+    const cancelar = async (modoPrueba: boolean) => {
+      const { servicio, reservas, ctx, turno } = montar();
+      ctx.propuesta = {
+        ref: 'c1',
+        tipo: 'CANCELACION',
+        turno: 1,
+        expiraEn: '2099-01-01T00:00:00.000Z',
+        citaId: 44,
+        cita: {
+          servicio: 'Manicura',
+          sede: 'Estudio Aura',
+          fecha: 'jueves 27',
+          hora: '16:30',
+          profesional: 'Andrea',
+        },
+      };
+      reservas.cancelar.mockResolvedValue({ ok: true });
+      const r = await servicio.ejecutar(
+        'confirmar',
+        { propuesta: 'c1' },
+        turno(2, { modoPrueba }),
+      );
+      return r.resumen;
+    };
+    expect(await cancelar(true)).toBe(
+      'cancelación simulada de la cita 44 (prueba)',
+    );
+    expect(await cancelar(false)).toBe('cita 44 cancelada');
+  });
+});
+
+describe('HerramientasService · buscar_huecos', () => {
+  it('pasa la fecha entera a la agenda («el próximo viernes», «pasado mañana»)', async () => {
+    const { servicio, agenda, turno } = montar();
+    agenda.buscarHuecos.mockResolvedValue({ ok: false, motivo: 'Sin datos' });
+    for (const fecha of ['el próximo viernes', 'pasado mañana']) {
+      await servicio.ejecutar(
+        'buscar_huecos',
+        { sede_id: 3, servicio_id: 1, fecha },
+        turno(1),
+      );
+      expect(agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fecha }),
+      );
+    }
   });
 });

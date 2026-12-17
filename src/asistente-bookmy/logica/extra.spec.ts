@@ -1,4 +1,9 @@
-import { CandidatoExtra, elegirExtra, SenalesExtra } from './extra';
+import {
+  CandidatoExtra,
+  elegirExtra,
+  ordenarExtras,
+  SenalesExtra,
+} from './extra';
 
 const c = (servicioId: number, nombre: string, importe: number, duracion: number, categoriaId: number | null = 1): CandidatoExtra => ({
   servicioId,
@@ -113,5 +118,41 @@ describe('elegirExtra', () => {
     expect(
       elegirExtra([cejas], senales({ combinados: new Map([[5, 1]]) })),
     ).toBeNull();
+  });
+});
+
+describe('ordenarExtras', () => {
+  it('da todos los que entran, del mejor al peor, para probar el siguiente si el mejor no cabe', () => {
+    const corte = c(191, 'Corte de pelo', 18, 30, 14);
+    const peinado = c(197, 'Peinado', 15, 30, 14);
+    const masaje = c(196, 'Masaje relajante', 45, 60, 12);
+    const lista = ordenarExtras(
+      [masaje, corte, peinado],
+      senales({
+        principal: {
+          servicioId: 192,
+          categoriaId: 14,
+          importe: 55,
+          duracion: 90,
+        },
+        combinados: new Map([[191, 3]]),
+      }),
+    );
+    expect(lista.map((x) => x.candidato.servicioId)).toEqual([191, 197]);
+    expect(lista[0].motivo).toBe('combinado');
+    expect(
+      elegirExtra(
+        [masaje, corte, peinado],
+        senales({
+          principal: {
+            servicioId: 192,
+            categoriaId: 14,
+            importe: 55,
+            duracion: 90,
+          },
+          combinados: new Map([[191, 3]]),
+        }),
+      ),
+    ).toEqual(lista[0]);
   });
 });

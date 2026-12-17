@@ -55,7 +55,19 @@ export function esExtraRazonable(c: CandidatoExtra, principal: SenalesExtra['pri
 }
 
 export function elegirExtra(candidatos: CandidatoExtra[], s: SenalesExtra): ExtraElegido | null {
-  let mejor: ExtraElegido | null = null;
+  return ordenarExtras(candidatos, s)[0] ?? null;
+}
+
+/**
+ * Todos los que entran, del mejor al peor (más puntos; a igualdad, el
+ * más barato). Sirve para probar el siguiente si el mejor no cabe justo
+ * después en la agenda.
+ */
+export function ordenarExtras(
+  candidatos: CandidatoExtra[],
+  s: SenalesExtra,
+): ExtraElegido[] {
+  const elegidos: ExtraElegido[] = [];
   for (const c of candidatos) {
     if (!esExtraRazonable(c, s.principal)) continue;
 
@@ -86,16 +98,14 @@ export function elegirExtra(candidatos: CandidatoExtra[], s: SenalesExtra): Extr
       detalle = `Es de la misma categoría y en este negocio se ha reservado junto a este servicio ${juntos === 1 ? 'una vez' : `${juntos} veces`}.`;
     }
 
-    const candidato: ExtraElegido = { candidato: c, motivo, puntos, detalle, leEncanto };
-    if (
-      !mejor ||
-      candidato.puntos > mejor.puntos + 1e-9 ||
-      (Math.abs(candidato.puntos - mejor.puntos) < 1e-9 && c.importe < mejor.candidato.importe)
-    ) {
-      mejor = candidato;
-    }
+    elegidos.push({ candidato: c, motivo, puntos, detalle, leEncanto });
   }
-  return mejor;
+  /* sort es estable: a igualdad de todo, el primero de la lista. */
+  return elegidos.sort((a, b) =>
+    Math.abs(a.puntos - b.puntos) < 1e-9
+      ? a.candidato.importe - b.candidato.importe
+      : b.puntos - a.puntos,
+  );
 }
 
 export function etiquetaExtra(motivo: MotivoExtra, idioma: 'es' | 'en' = 'es'): string {

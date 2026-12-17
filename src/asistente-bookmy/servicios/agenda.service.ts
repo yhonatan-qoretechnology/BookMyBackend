@@ -14,7 +14,7 @@ import {
 } from '../logica/huecos';
 import { cierresDelDia, tramosDelDia } from '../logica/horario';
 import { Idioma } from '../logica/formato';
-import { diaEnZona, diaSemanaDeDia, esDiaValido, minutosDeHHmm, sumarDias, zonaValida } from '../logica/tiempo';
+import { diaEnZona, diaSemanaDeDia, minutosDeHHmm, resolverFecha, sumarDias, zonaValida } from '../logica/tiempo';
 import { RELACION_RESERVABLE, Tarifa, tarifaBase, traducir } from './catalogo.service';
 import { ESTADOS_ANULADOS } from './perfil.service';
 
@@ -57,6 +57,7 @@ export interface ParametrosHuecos {
   profesionalId?: number | null;
   /** el que se prueba primero si no se pidió uno */
   profesionalPreferidoId?: number | null;
+  /** YYYY-MM-DD, «hoy», «mañana» o un día de la semana (resolverFecha); sin ella, hoy */
   fecha?: string | null;
   soloEseDia?: boolean;
   horaPreferida?: string | null;
@@ -188,9 +189,23 @@ export class AgendaAsistenteService {
       };
     }
 
-    /* Ventana de días a mirar, en la hora de la sede. */
+    /* Ventana de días a mirar, en la hora de la sede. La fecha puede ser
+       YYYY-MM-DD, «hoy», «mañana» o un día de la semana («viernes»). Si
+       no se entiende o ya pasó, se dice: nunca se busca hoy en silencio. */
     const hoy = diaEnZona(new Date(), zona);
-    const diaPedido = esDiaValido(p.fecha) && p.fecha >= hoy ? p.fecha : hoy;
+    const diaPedido = p.fecha?.trim() ? resolverFecha(p.fecha, hoy) : hoy;
+    if (!diaPedido) {
+      return {
+        ok: false,
+        motivo: `No entiendo la fecha «${p.fecha}». Usa YYYY-MM-DD, «hoy», «mañana», «pasado mañana» o un día de la semana («viernes»).`,
+      };
+    }
+    if (diaPedido < hoy) {
+      return {
+        ok: false,
+        motivo: `La fecha ${diaPedido} ya ha pasado: hoy es ${hoy}. Busca desde hoy o un día posterior.`,
+      };
+    }
     const ultimoDia = p.soloEseDia ? diaPedido : sumarDias(diaPedido, DIAS_ADELANTE - 1);
 
     const proIds = aptos.map((x) => x.id);

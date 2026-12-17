@@ -13,6 +13,8 @@
 ============================================================ */
 import { AssistantToolDefinition } from '../assistant/assistant-tools';
 
+const SIN_HUECO = 'Solo si no hay hueco ni propuesta.';
+
 export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
   {
     name: 'buscar_servicios',
@@ -30,7 +32,7 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
   {
     name: 'ver_sede',
     description:
-      'Ficha de un negocio (sede): dirección, valoración, horario de la semana y su carta de servicios con precios. Úsala cuando ya se sabe el negocio y hace falta ver qué ofrece. Si la persona lo nombró, pasa ese nombre: si no es esa sede, te lo dirá (entonces búscalo con buscar_servicios).',
+      'Ficha de un negocio (sede): dirección, teléfono, valoración, horario de la semana y su carta de servicios con precios. Úsala cuando ya se sabe el negocio y hace falta ver qué ofrece, y SIEMPRE que pregunte su horario, su dirección o su teléfono (si no tienes su sede_id, búscalo antes por su nombre con buscar_servicios). Si la persona lo nombró, pasa ese nombre: si no es esa sede, te lo dirá (entonces búscalo con buscar_servicios).',
     parameters: {
       type: 'object',
       properties: {
@@ -62,7 +64,11 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
       properties: {
         sede_id: { type: 'number' },
         servicio_id: { type: 'number' },
-        fecha: { type: 'string', description: 'Día a buscar, YYYY-MM-DD (hora del negocio). Por defecto, hoy.' },
+        fecha: {
+          type: 'string',
+          description:
+            'Día a buscar (hora del negocio): YYYY-MM-DD, «hoy», «mañana», «pasado mañana» o un día de la semana («viernes», «Friday»). Por defecto, hoy.',
+        },
         solo_ese_dia: { type: 'boolean', description: 'true si solo le vale esa fecha. Por defecto se buscan los días siguientes si ese día no hay hueco.' },
         hora_preferida: { type: 'string', description: 'HH:mm si ha dicho una hora ("hacia las 5" → 17:00).' },
         franja: { type: 'string', enum: ['manana', 'tarde', 'noche'], description: 'Si ha dicho mañana, tarde o noche.' },
@@ -76,15 +82,24 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
   {
     name: 'sugerir_extra',
     description:
-      'Propone UN extra que encaje con el servicio elegido en esa sede, según el historial del usuario o lo que se suele combinar. Devuelve nada si no hay uno bueno. Úsala una vez, después de que elija hora y antes de preparar la reserva.',
+      'Propone UN extra para la hora elegida: algo que ese profesional hace en esa sede y cabe justo después, según el historial del usuario o lo que se suele combinar. Devuelve nada si no hay uno bueno (y por qué). Úsala una vez, después de que elija hora y antes de preparar la reserva, con el hueco elegido. Si la persona pide añadir algo concreto ("y un corte justo después"), pásalo en pedido: te dice si cabe (con su tarjeta) o si se reserva aparte.',
     parameters: {
       type: 'object',
       properties: {
-        sede_id: { type: 'number' },
-        servicio_id: { type: 'number' },
-        profesional_id: { type: 'number', description: 'El del hueco elegido, para que pueda hacerlo él mismo.' },
+        hueco: {
+          type: 'string',
+          description:
+            'El hueco elegido (h1, h2…). Sin él se usa la propuesta pendiente.',
+        },
+        pedido: {
+          type: 'string',
+          description:
+            'Solo si pidió añadir algo: el servicio tal y como lo dijo ("corte de pelo").',
+        },
+        sede_id: { type: 'number', description: SIN_HUECO },
+        servicio_id: { type: 'number', description: SIN_HUECO },
+        profesional_id: { type: 'number', description: SIN_HUECO },
       },
-      required: ['sede_id', 'servicio_id'],
     },
   },
   {
@@ -130,7 +145,7 @@ export const HERRAMIENTAS_ASISTENTE: AssistantToolDefinition[] = [
   {
     name: 'abrir_en_app',
     description:
-      'Pone un botón para abrir una pantalla de la app: "reserva" (para pagar con tarjeta o terminar allí: si ya hay un hueco elegido o una propuesta, pasa el hueco: el botón lleva sus datos y no otros ids; si no, sede_id y servicio_id y, si los hay, profesional_id, fecha y hora, que se comprueban), "sede" (ficha del negocio, con sede_id), "mis_reservas", "perfil", "notificaciones" o "metodos_pago".',
+      'Pone un botón en la app para abrir una pantalla: no abre nada ni cambia ninguna reserva (la persona lo pulsa y sigue allí). Pantallas: "reserva" (para pagar con tarjeta o terminar allí: si ya hay un hueco elegido o una propuesta, pasa el hueco: el botón lleva sus datos y no otros ids; si no, sede_id y servicio_id y, si los hay, profesional_id, fecha y hora, que se comprueban), "sede" (ficha del negocio, con sede_id), "mis_reservas", "perfil", "notificaciones" o "metodos_pago".',
     parameters: {
       type: 'object',
       properties: {

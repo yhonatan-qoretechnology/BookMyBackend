@@ -1,4 +1,4 @@
-import { diaEnZona, diaSemanaDeDia, esDiaValido, horaLocalAInstante, minutosEnZona, sumarDias } from './tiempo';
+import { diaEnZona, diaSemanaDeDia, esDiaValido, horaLocalAInstante, minutosEnZona, resolverFecha, sumarDias } from './tiempo';
 
 describe('tiempo', () => {
   it('convierte la hora de pared de Madrid a UTC en invierno y en verano', () => {
@@ -32,5 +32,45 @@ describe('tiempo', () => {
     expect(esDiaValido('2026-02-29')).toBe(false);
     expect(esDiaValido('2028-02-29')).toBe(true);
     expect(esDiaValido('27/11/2026')).toBe(false);
+  });
+});
+
+describe('resolverFecha', () => {
+  /* Hoy, miércoles 16 de diciembre de 2026. */
+  const hoy = '2026-12-16';
+
+  it.each([
+    ['2026-12-18', '2026-12-18'],
+    ['2026-12-18T10:00', '2026-12-18'],
+    ['hoy', '2026-12-16'],
+    ['mañana', '2026-12-17'],
+    ['Pasado mañana', '2026-12-18'],
+    ['today', '2026-12-16'],
+    ['tomorrow', '2026-12-17'],
+    ['the day after tomorrow', '2026-12-18'],
+    ['viernes', '2026-12-18'],
+    ['el viernes', '2026-12-18'],
+    ['Friday', '2026-12-18'],
+    ['this friday', '2026-12-18'],
+    ['sábado', '2026-12-19'],
+    ['lunes', '2026-12-21'],
+    ['Monday', '2026-12-21'],
+    ['miércoles', '2026-12-16'],
+    ['el próximo miércoles', '2026-12-23'],
+    ['next Wednesday', '2026-12-23'],
+    ['viernes 18', '2026-12-18'],
+    ['el 18', '2026-12-18'],
+    ['el 2', '2027-01-02'],
+  ])('«%s» → %s', (texto, dia) => {
+    expect(resolverFecha(texto, hoy)).toBe(dia);
+  });
+
+  it('lo que no entiende, null (una fecha pasada se devuelve tal cual)', () => {
+    expect(resolverFecha('viernes 19', hoy)).toBeNull();
+    expect(resolverFecha('18/12/2026', hoy)).toBeNull();
+    expect(resolverFecha('la semana que viene', hoy)).toBeNull();
+    expect(resolverFecha('2026-02-30', hoy)).toBeNull();
+    expect(resolverFecha('', hoy)).toBeNull();
+    expect(resolverFecha('2025-12-18', hoy)).toBe('2025-12-18');
   });
 });

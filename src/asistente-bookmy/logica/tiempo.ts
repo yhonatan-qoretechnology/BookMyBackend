@@ -148,3 +148,93 @@ export function diasEntre(a: string, b: string): number {
   const [b1, b2, b3] = b.split('-').map(Number);
   return Math.round((Date.UTC(b1, b2 - 1, b3) - Date.UTC(a1, a2 - 1, a3)) / 86_400_000);
 }
+
+/** Días de la semana, sin tildes y en minúsculas (0 = domingo). */
+export const DIA_DE_LA_SEMANA: ReadonlyMap<string, number> = new Map([
+  ['domingo', 0],
+  ['lunes', 1],
+  ['martes', 2],
+  ['miercoles', 3],
+  ['jueves', 4],
+  ['viernes', 5],
+  ['sabado', 6],
+  ['sunday', 0],
+  ['monday', 1],
+  ['tuesday', 2],
+  ['wednesday', 3],
+  ['thursday', 4],
+  ['friday', 5],
+  ['saturday', 6],
+]);
+
+/** Palabras que acompañan al día y no cambian cuál es. */
+const RELLENO_FECHA = new Set([
+  'el',
+  'la',
+  'este',
+  'esta',
+  'dia',
+  'que',
+  'viene',
+  'this',
+  'on',
+  'the',
+  'day',
+  'coming',
+]);
+
+/**
+ * El día (YYYY-MM-DD) que nombra `texto`, contando desde `hoy` (el día de
+ * hoy en la zona del negocio): una fecha YYYY-MM-DD, «hoy», «mañana»,
+ * «pasado mañana», «today», «tomorrow», «day after tomorrow» o un día de
+ * la semana («viernes», «el próximo lunes», «next Friday»), que es el
+ * siguiente con ese nombre (hoy incluido; con «próximo» o «next», desde
+ * mañana). Con un número («viernes 18», «el 18»), el siguiente día 18.
+ * Null si no se entiende. Una fecha pasada se devuelve tal cual.
+ */
+export function resolverFecha(
+  texto: string | null | undefined,
+  hoy: string,
+): string | null {
+  const t = (texto ?? '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .trim();
+  if (!t) return null;
+  const iso = /^(\d{4}-\d{2}-\d{2})(?:[t ][\d:.]+z?)?$/.exec(t);
+  if (iso) return esDiaValido(iso[1]) ? iso[1] : null;
+
+  const frase = t.replace(/[^a-z0-9]+/g, ' ').trim();
+  if (/^(pasado manana|(the )?day after tomorrow)$/.test(frase)) {
+    return sumarDias(hoy, 2);
+  }
+  let proximo = false;
+  let desplazamiento: number | null = null;
+  let diaSemana: number | null = null;
+  let numero: number | null = null;
+  for (const palabra of frase.split(' ')) {
+    if (RELLENO_FECHA.has(palabra)) continue;
+    if (/^(proximo|proxima|next)$/.test(palabra)) proximo = true;
+    else if (palabra === 'hoy' || palabra === 'today') desplazamiento = 0;
+    else if (palabra === 'manana' || palabra === 'tomorrow') desplazamiento = 1;
+    else if (DIA_DE_LA_SEMANA.has(palabra)) {
+      diaSemana = DIA_DE_LA_SEMANA.get(palabra)!;
+    } else if (/^\d{1,2}(st|nd|rd|th)?$/.test(palabra)) {
+      numero = parseInt(palabra, 10);
+    } else return null;
+  }
+  if (desplazamiento !== null) {
+    return diaSemana === null && numero === null
+      ? sumarDias(hoy, desplazamiento)
+      : null;
+  }
+  if (diaSemana === null && numero === null) return null;
+  for (let n = proximo ? 1 : 0; n <= 62; n++) {
+    const dia = sumarDias(hoy, n);
+    if (diaSemana !== null && diaSemanaDeDia(dia) !== diaSemana) continue;
+    if (numero !== null && Number(dia.slice(8)) !== numero) continue;
+    return dia;
+  }
+  return null;
+}
