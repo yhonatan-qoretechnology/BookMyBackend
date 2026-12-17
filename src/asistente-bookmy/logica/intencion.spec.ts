@@ -1,3 +1,10 @@
+import { textoTurnoLargo } from '../asistente-bookmy.prompt';
+import {
+  ContextoConversacion,
+  HuecoGuardado,
+  PropuestaGuardada,
+  TramoGuardado,
+} from '../asistente-bookmy.tipos';
 import { contextoVacio } from './memoria';
 import {
   esSoloUnSi,
@@ -6,6 +13,53 @@ import {
   pideSoloConfirmar,
   pideSusCitas,
 } from './intencion';
+
+/* Una reserva preparada (corte mañana a las 10:00 con Lucía en Demo
+   Playa, hoy es jueves 17) y una cancelación (el corte del miércoles). */
+const tramo = (
+  servicio: string,
+  profesional = 'Lucía Fernández',
+): TramoGuardado => ({
+  servicioId: 191,
+  servicio,
+  profesionalId: 9,
+  profesional,
+  inicio: '2026-12-18T09:00:00.000Z',
+  fin: '2026-12-18T09:30:00.000Z',
+  duracion: 30,
+  importe: 18,
+  moneda: 'EUR',
+});
+const RESERVA: PropuestaGuardada = {
+  ref: 'p2',
+  tipo: 'RESERVA',
+  turno: 3,
+  expiraEn: '2026-12-17T10:15:00Z',
+  sedeId: 6,
+  sede: 'Demo Playa',
+  dia: '2026-12-18',
+  hora: '10:00',
+  tramos: [tramo('Corte de pelo')],
+};
+const CANCELACION: PropuestaGuardada = {
+  ref: 'p2',
+  tipo: 'CANCELACION',
+  turno: 3,
+  expiraEn: '2026-12-17T10:15:00Z',
+  citaId: 40,
+  cita: {
+    servicio: 'Corte de pelo',
+    sede: 'Demo Centro',
+    fecha: 'el miércoles 23',
+    hora: '10:00',
+    profesional: 'Lucía Fernández',
+  },
+};
+const CANCELACION_EN: PropuestaGuardada = {
+  ...CANCELACION,
+  cita: { ...CANCELACION.cita!, fecha: 'Wednesday 23' },
+};
+const DATOS = { hoy: '2026-12-17', nombre: 'Marta' };
 
 describe('pideSusCitas', () => {
   it.each([
@@ -37,6 +91,8 @@ describe('pideSusCitas', () => {
     '¿Y la manicura del miércoles? Cancélala también',
     'Cancel it too',
     'Cancel the manicure too',
+    'cancela el corte y busca otro día',
+    'Cancel it',
   ])('«%s» → sí', (texto) => {
     expect(pideSusCitas(texto)).toBe(true);
   });
@@ -66,6 +122,17 @@ describe('pideSusCitas', () => {
     'Cancela la búsqueda',
     'Cancela la propuesta',
     'Cancel the search',
+    '¿Puedo cancelar gratis?',
+    '¿Cuál es la política de cancelación?',
+    /* «no» al extra que se le ofrece, con coma */
+    'No, cancela la manicura',
+    /* la propuesta que aún no se ha hecho */
+    'Cancela la reserva que me ibas a hacer',
+    'Cancel the booking you were about to make',
+    /* pregunta cómo se hace */
+    'Si no puedo ir, ¿cómo cancelo la cita?',
+    '¿Cómo puedo cambiar una cita?',
+    'How do I cancel my appointment?',
   ])('«%s» → no', (texto) => {
     expect(pideSusCitas(texto)).toBe(false);
   });
@@ -104,6 +171,9 @@ describe('pideAnadir', () => {
     ['También quiero un masaje relajante', 'masaje relajante'],
     ['Quiero una manicura también', 'manicura'],
     ['Ponme también un peinado', 'peinado'],
+    ['Ponle también un lavado', 'lavado'],
+    ['Ponme una manicura', 'manicura'],
+    ['Incluye el lavado', 'lavado'],
     ['Y una manicura también, ¿cuánto sería?', 'manicura'],
     ['Also add a relaxing massage', 'relaxing massage'],
     ['Add a beard trim please', 'beard trim'],
@@ -121,6 +191,7 @@ describe('pideAnadir', () => {
     '¿Puedo añadir a mi hija?',
     'añade otra cita',
     'También quiero saber el precio',
+    'Inclúyeme en la lista de espera',
     /* no es añadir */
     'Sí, añádelo',
     'Busca también una peluquería',
@@ -128,39 +199,141 @@ describe('pideAnadir', () => {
     'No añadas nada',
     'Quiero una manicura',
     '',
+    /* «poner» sin «también» ni «un» cambia la reserva: la hora, el
+       profesional, el servicio o el nombre */
+    'Ponme el hueco de las 11',
+    'Pon el turno de las 11:00',
+    'Ponme el corte a las 11',
+    'Ponme la manicura en vez del corte',
+    'Pon el masaje mejor el martes',
+    'Pon la cita a las 11',
+    'Ponme el de las 11:30',
+    'Ponle el nombre de mi hija',
+    'Pon la reserva a nombre de mi marido',
+    'Ponme otra hora',
+    'Pon otro día',
+    'pon otro profesional',
+    'Mejor pon otro profesional',
+    /* un hueco o una hora no son un servicio */
+    'I would also like the slot at 11',
+    'Also, the one at 11 please',
   ])('«%s» → nada', (texto) => {
     expect(pideAnadir(texto)).toBeNull();
   });
+
+  it('nunca pide el servicio que ya va a reservar', () => {
+    const conCorte = contextoVacio();
+    conCorte.propuesta = RESERVA;
+    expect(pideAnadir('Ponme también un corte', conCorte)).toBeNull();
+    expect(pideAnadir('Añade otro corte de pelo', conCorte)).toBeNull();
+    expect(pideAnadir('Añádeme también una manicura', conCorte)).toBe(
+      'manicura',
+    );
+
+    const conHuecos = contextoVacio();
+    conHuecos.huecos = [hueco('10:00', 'Manicura semipermanente')];
+    expect(pideAnadir('Y también una manicura', conHuecos)).toBeNull();
+    expect(pideAnadir('Y también una pedicura', conHuecos)).toBe('pedicura');
+
+    const buscado = contextoVacio();
+    buscado.ultimoServicio = { id: 196, nombre: 'Masaje relajante' };
+    expect(pideAnadir('Añade también un masaje', buscado)).toBeNull();
+    expect(pideAnadir('Añade también un masaje', contextoVacio())).toBe(
+      'masaje',
+    );
+  });
 });
+
+function hueco(hora: string, servicio = 'Corte de pelo'): HuecoGuardado {
+  return {
+    ref: `h-${hora}`,
+    sedeId: 6,
+    sede: 'Demo Playa',
+    dia: '2026-12-18',
+    hora,
+    profesionalId: 9,
+    profesional: 'Lucía Fernández',
+    tramos: [tramo(servicio)],
+  };
+}
 
 describe('esSoloUnSi', () => {
   it.each([
     ['Sí', 'RESERVA'],
+    ['si', 'RESERVA'],
+    ['Siii', 'RESERVA'],
     ['sí, confírmala', 'RESERVA'],
     ['Vale, adelante', 'RESERVA'],
     ['ok', 'RESERVA'],
+    ['Okay', 'RESERVA'],
+    ['Dale', 'RESERVA'],
+    ['Claro', 'RESERVA'],
+    ['Claro que sí', 'RESERVA'],
     ['Perfecto, resérvala', 'RESERVA'],
     ['De acuerdo', 'RESERVA'],
     ['Sí, por favor', 'RESERVA'],
+    ['Hazlo', 'RESERVA'],
     ['Confirmo', 'RESERVA'],
+    ['Confirmo la reserva', 'RESERVA'],
+    ['Confirma la cita', 'RESERVA'],
+    ['Sí, resérvamela por favor', 'RESERVA'],
     ['Yes please', 'RESERVA'],
+    ['Yep', 'RESERVA'],
     ['Sure, go ahead', 'RESERVA'],
+    ['Do it', 'RESERVA'],
+    ['Yes, book it', 'RESERVA'],
+    ['Please confirm the booking', 'RESERVA'],
+    ['I confirm', 'RESERVA'],
     ['Sí, cancélala', 'CANCELACION'],
+    ['Vale', 'CANCELACION'],
+    ['Cancela la cita', 'CANCELACION'],
+    ['Confirmo la cancelación', 'CANCELACION'],
     ['Yes, cancel it', 'CANCELACION'],
+    ['Confirm the cancellation', 'CANCELACION'],
+    ['Go ahead and cancel it', 'CANCELACION'],
   ] as const)('«%s» (%s) → sí', (texto, tipo) => {
     expect(esSoloUnSi(texto, tipo)).toBe(true);
   });
 
   it.each([
-    /* «cancélala» no es un «sí» a una reserva */
+    /* «cancélala» no es un «sí» a una reserva, ni «resérvala» a una cancelación */
     ['Sí, cancélala', 'RESERVA'],
+    ['Confirma la cancelación', 'RESERVA'],
+    ['Sí, resérvala', 'CANCELACION'],
+    ['Yes, confirm the booking', 'CANCELACION'],
+    ['Confirmo la reserva', 'CANCELACION'],
+    /* «la cita» sola no dice que cancele: puede querer quedársela */
+    ['Confirmo la cita', 'CANCELACION'],
+    /* algo más que un «sí» */
     ['Sí pero a las 11', 'RESERVA'],
+    ['sí, pero a las 11', 'RESERVA'],
+    ['vale, ¿y el martes?', 'RESERVA'],
+    ['Sí, con Lucía', 'RESERVA'],
+    ['sí a las 11', 'RESERVA'],
     ['Sí, el viernes', 'RESERVA'],
     ['Sí, y añade una manicura', 'RESERVA'],
+    ['sí, y una manicura', 'RESERVA'],
+    ['Sí, añádelo', 'RESERVA'],
     ['¿Sí?', 'RESERVA'],
-    ['Gracias', 'RESERVA'],
     ['No', 'RESERVA'],
+    ['vale no', 'RESERVA'],
+    /* dar las gracias puede ser despedirse */
+    ['Gracias', 'RESERVA'],
+    ['Thanks', 'RESERVA'],
+    ['ok, gracias', 'RESERVA'],
+    ['Vale, gracias', 'RESERVA'],
+    ['Ok thanks', 'RESERVA'],
     ['Claro que sí, muchas gracias', 'RESERVA'],
+    ['Muy bien, gracias', 'RESERVA'],
+    ['Perfecto, gracias', 'RESERVA'],
+    ['Vale, gracias, mejor la mantengo', 'CANCELACION'],
+    /* no son un «sí» claro */
+    ['Bien', 'RESERVA'],
+    ['Genial', 'RESERVA'],
+    ['hecho', 'RESERVA'],
+    ['Está bien', 'RESERVA'],
+    ['Fine', 'RESERVA'],
+    ['Great', 'RESERVA'],
   ] as const)('«%s» (%s) → no', (texto, tipo) => {
     expect(esSoloUnSi(texto, tipo)).toBe(false);
   });
@@ -168,27 +341,106 @@ describe('esSoloUnSi', () => {
 
 describe('pideSoloConfirmar', () => {
   it.each([
+    'Aquí tienes el resumen: corte con Lucía mañana a las 10:00, 18 €. ¿Confirmas la reserva?',
     'Te lo dejo preparado: manicura el viernes a las 16:30. ¿Lo confirmo?',
-    '¿Confirmas la cancelación?',
     '¿Te la reservo?',
+    '¿Te reservo el corte con Lucía mañana a las 10:00?',
+    '¿Te reservo el corte de pelo en Demo Playa el viernes 18 de diciembre a las 10?',
+    '¿Confirmo la reserva para mañana por la mañana, Marta?',
+    '¿Lo confirmo? Así quedará reservado.',
+    '¿Te parece bien?',
+    '¿Confirmas la reserva? ¿Te la dejo a las 10:00?',
     'Shall I book it?',
     'Is that OK?',
-    /* sin pregunta: un «sí» solo puede ir a la propuesta */
-    'Aquí tienes el resumen.',
-    null,
-  ])('«%s» → sí', (texto) => {
-    expect(pideSoloConfirmar(texto)).toBe(true);
+    'Would you like me to confirm the booking for tomorrow at 10am?',
+    'Summary:\nHaircut with Lucía\nTomorrow at 10:00\nShall I book it?',
+    '¿Te reservo el corte de mañana por la mañana?',
+    'Shall I book it for tomorrow morning?',
+  ])('reserva: «%s» → sí', (texto) => {
+    expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(true);
   });
 
   it.each([
+    /* no pregunta nada: un «vale» no es un «sí» a la propuesta */
+    'Aquí tienes el resumen.',
+    'Aquí tienes el resumen. Si quieres añadir algo, dímelo.',
+    'Te dejo el resumen; Lucía empieza a las 10:00, llega 5 minutos antes.',
+    textoTurnoLargo('es'),
+    textoTurnoLargo('en'),
+    'Mira:',
+    'Here you go:',
+    '',
+    null,
+    /* pregunta otra cosa, o algo más que confirmar */
     '¿Quieres añadir algo más?',
     '¿Lo confirmo o prefieres otra hora?',
     '¿Prefieres otra hora?',
     'Would you like to add anything else?',
-    /* una de sus preguntas no es la de confirmar */
     '¿Te va bien? ¿Lo confirmo?',
-  ])('«%s» → no', (texto) => {
-    expect(pideSoloConfirmar(texto)).toBe(false);
+    'Aquí está el resumen. ¿Quieres que te recuerde la cita por correo?',
+    'Do you want a confirmation email?',
+    'Shall I add a manicure?',
+    /* «también», otra persona, otro día, otra hora, otro profesional u
+       otro servicio */
+    'Aquí tienes el resumen del corte mañana a las 10:00. ¿Quieres que te reserve también una manicura justo después?',
+    'Te he preparado el corte de mañana a las 10:00. ¿Te lo reservo también para tu hijo?',
+    'Resumen listo. ¿Te reservo también el sábado a la misma hora?',
+    'Te preparo el corte. También te puedo poner una manicura. ¿Te parece bien?',
+    '¿Te reservo el corte para ti y para tu hija?',
+    'Shall I book it for your son?',
+    '¿Confirmo la reserva para 2 personas?',
+    '¿Te reservo el corte el sábado?',
+    '¿Te lo reservo a las 11:00?',
+    '¿Lo confirmo para las 11?',
+    '¿Te reservo el corte con Lucía mañana a las 10:00 o a las 11:00?',
+    '¿Te reservo el corte con Andrea?',
+    '¿Te reservo la manicura?',
+    /* la propuesta es a las 10:00: otra franja es otra hora */
+    '¿Te la reservo por la tarde?',
+    '¿Confirmo la reserva para mañana por la tarde?',
+    '¿Te reservo el corte de mañana por la noche?',
+    'Shall I book it for tomorrow evening?',
+    'Shall I book it for this afternoon?',
+    /* cancelar no es parte de esta reserva */
+    '¿Confirmas la reserva y cancelo la de las 9:00?',
+    '¿Quieres que la cancele?',
+  ])('reserva: «%s» → no', (texto) => {
+    expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
+  });
+
+  it.each([
+    '¿Confirmas la cancelación?',
+    'Esta es la cita que se cancelaría. ¿Confirmas la cancelación?',
+    '¿Confirmas que cancele tu corte del miércoles a las 10:00?',
+    '¿Cancelo tu reserva del miércoles?',
+    '¿La cancelo?',
+    '¿Cancelo tu cita del miércoles por la mañana?',
+  ])('cancelación: «%s» → sí', (texto) => {
+    expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(true);
+  });
+
+  it('cancelación en inglés: «Shall I cancel your appointment on Wednesday at 10:00?» → sí', () => {
+    expect(
+      pideSoloConfirmar(
+        'Shall I cancel your appointment on Wednesday at 10:00?',
+        CANCELACION_EN,
+        DATOS,
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    '¿Confirmas que cancele el corte de las 09:00? La manicura de las 10:30 sigue reservada, ¿quieres que la cancele también?',
+    '¿Cancelo también la manicura?',
+    '¿Cancelo el corte y la manicura?',
+    '¿Confirmas que cancele tu corte del jueves?',
+    '¿Confirmas que cancele la de las 11:00?',
+    '¿Cancelo tu cita del miércoles por la tarde?',
+    /* ¿confirmar la reserva, con una cancelación pendiente? No se sabe */
+    '¿Confirmas la reserva?',
+    '¿Quieres que te busque otro hueco?',
+  ])('cancelación: «%s» → no', (texto) => {
+    expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(false);
   });
 });
 
@@ -234,19 +486,35 @@ describe('herramientaObligada', () => {
         },
       }),
     ).toBe('confirmar');
+    /* «Cliente habitual» solo informa */
+    expect(
+      obligada('Sí', {
+        anterior: {
+          ...resumen,
+          tarjetas: [{ tipo: 'cliente' }, ...resumen.tarjetas],
+        },
+      }),
+    ).toBe('confirmar');
   });
 
   it('confirmar no: un toque, otra cosa a la vez, otra tarjeta, otra pregunta o la propuesta caducada', () => {
     expect(obligada('Sí', { toque: true })).toBeNull();
     expect(obligada('Sí, pero a las 11')).toBeNull();
-    expect(
-      obligada('Sí', {
-        anterior: {
-          ...resumen,
-          tarjetas: [...resumen.tarjetas, { tipo: 'extra' }],
-        },
-      }),
-    ).toBeNull();
+    for (const otra of [
+      { tipo: 'extra' },
+      { tipo: 'huecos' },
+      { tipo: 'opciones' },
+      { tipo: 'citas' },
+      { tipo: 'sede' },
+      { tipo: 'cancelacion', propuesta: 'p3' },
+      { tipo: 'resumen', propuesta: 'p3' },
+    ]) {
+      expect(
+        obligada('Sí', {
+          anterior: { ...resumen, tarjetas: [...resumen.tarjetas, otra] },
+        }),
+      ).toBeNull();
+    }
     expect(
       obligada('Sí', {
         anterior: { ...resumen, texto: '¿Quieres añadir algo más?' },
@@ -264,6 +532,237 @@ describe('herramientaObligada', () => {
       obligada('Sí', { ahora: Date.parse('2026-12-17T11:00:00Z') }),
     ).toBeNull();
     expect(obligada('Sí', { anterior: null })).toBeNull();
+  });
+
+  /* Lo que probó la revisión: con el resumen a la vista, solo un «sí» a
+     secas a «¿Confirmas la reserva?» obliga a confirmar. */
+  describe('confirmar, como lo probó la revisión', () => {
+    const conP2 = (
+      tipo: 'RESERVA' | 'CANCELACION',
+      expira = AHORA + 600_000,
+    ) => {
+      const ctx = contextoVacio();
+      ctx.propuesta = {
+        ref: 'p2',
+        tipo,
+        turno: 3,
+        expiraEn: new Date(expira).toISOString(),
+      };
+      return ctx;
+    };
+    const conTarjeta = (
+      tipo: 'RESERVA' | 'CANCELACION',
+      texto: string,
+      mas: unknown[] = [],
+    ) => ({
+      texto,
+      tarjetas: [
+        {
+          tipo: tipo === 'RESERVA' ? 'resumen' : 'cancelacion',
+          propuesta: 'p2',
+        },
+        ...mas,
+      ],
+    });
+    const probar = (
+      texto: string,
+      ctx: ContextoConversacion,
+      anterior: { texto: string; tarjetas: unknown[] },
+    ) =>
+      herramientaObligada({
+        texto,
+        toque: false,
+        ctx,
+        anterior,
+        mensajeAnterior: 'El de las 10:00',
+        ahora: AHORA,
+      });
+    const CONFIRMAS =
+      'Aquí tienes el resumen: corte con Lucía mañana a las 10:00, 18 €. ¿Confirmas la reserva?';
+
+    it.each(['De acuerdo', 'Claro', 'Vale', 'ok', 'Sure'])(
+      '«%s» a «¿Confirmas la reserva?» → confirmar',
+      (texto) => {
+        expect(
+          probar(texto, conP2('RESERVA'), conTarjeta('RESERVA', CONFIRMAS)),
+        ).toBe('confirmar');
+      },
+    );
+
+    it.each([
+      'sí, pero a las 11',
+      'vale, ¿y el martes?',
+      'Sí, con Lucía',
+      'sí a las 11',
+      'no',
+      'vale no',
+      'Sí, añádelo',
+      'sí, y una manicura',
+      'Muy bien, gracias',
+      'Perfecto, gracias',
+      'Bien',
+      'Genial',
+      'hecho',
+      'Está bien',
+      'Fine',
+      'Great',
+      'Ok, gracias',
+      'Thanks',
+      'Confirma la cancelación',
+    ])('«%s» a «¿Confirmas la reserva?» → nada', (texto) => {
+      expect(
+        probar(texto, conP2('RESERVA'), conTarjeta('RESERVA', CONFIRMAS)),
+      ).toBeNull();
+    });
+
+    it.each([
+      'Aquí tienes el resumen del corte mañana a las 10:00. ¿Quieres que te reserve también una manicura justo después?',
+      'Te he preparado el corte de mañana a las 10:00. ¿Te lo reservo también para tu hijo?',
+      'Resumen listo. ¿Te reservo también el sábado a la misma hora?',
+      'Aquí está el resumen. ¿Quieres que te recuerde la cita por correo?',
+      'Aquí tienes el resumen. Si quieres añadir algo, dímelo.',
+      'Te dejo el resumen; Lucía empieza a las 10:00, llega 5 minutos antes.',
+      textoTurnoLargo('es'),
+      'Mira:',
+    ])('«Sí» a «%s» → nada', (anterior) => {
+      expect(
+        probar('Sí', conP2('RESERVA'), conTarjeta('RESERVA', anterior)),
+      ).toBeNull();
+    });
+
+    it('un turno cortado por tiempo que dejó el resumen: «vale» u «ok» no confirman', () => {
+      for (const [texto, anterior] of [
+        ['Vale', textoTurnoLargo('es')],
+        ['Ok, gracias', textoTurnoLargo('es')],
+        ['ok', textoTurnoLargo('en')],
+        ['Vale', 'Mira:'],
+      ]) {
+        expect(
+          probar(texto, conP2('RESERVA'), conTarjeta('RESERVA', anterior)),
+        ).toBeNull();
+      }
+    });
+
+    it('la tarjeta de un extra, la propuesta caducada u otra referencia → nada', () => {
+      expect(
+        probar(
+          'Sí',
+          conP2('RESERVA'),
+          conTarjeta('RESERVA', '¿Confirmas la reserva?', [{ tipo: 'extra' }]),
+        ),
+      ).toBeNull();
+      expect(
+        probar(
+          'Sí',
+          conP2('RESERVA', AHORA - 1000),
+          conTarjeta('RESERVA', '¿Confirmas la reserva?'),
+        ),
+      ).toBeNull();
+      expect(
+        probar('Sí', conP2('RESERVA'), {
+          texto: '¿Confirmas la reserva?',
+          tarjetas: [{ tipo: 'resumen', propuesta: 'p1' }],
+        }),
+      ).toBeNull();
+    });
+
+    it('cancelación: lo que no dice que cancele, o una respuesta que ofrece más', () => {
+      const C = conP2('CANCELACION');
+      expect(
+        probar(
+          'Confirmo la cita',
+          C,
+          conTarjeta(
+            'CANCELACION',
+            '¿Confirmas que cancele tu corte del miércoles a las 10:00?',
+          ),
+        ),
+      ).toBeNull();
+      expect(
+        probar(
+          'Vale, gracias, mejor la mantengo',
+          C,
+          conTarjeta('CANCELACION', '¿Confirmas que la cancele?'),
+        ),
+      ).toBeNull();
+      expect(
+        probar(
+          'Sí',
+          C,
+          conTarjeta(
+            'CANCELACION',
+            '¿Confirmas que cancele el corte de las 09:00? La manicura de las 10:30 sigue reservada, ¿quieres que la cancele también?',
+          ),
+        ),
+      ).toBeNull();
+      expect(
+        probar(
+          'Yes, confirm the booking',
+          C,
+          conTarjeta(
+            'CANCELACION',
+            'Shall I cancel your haircut on Wednesday at 10:00?',
+          ),
+        ),
+      ).toBeNull();
+      expect(
+        probar(
+          'Confirma la cancelación',
+          conP2('RESERVA'),
+          conTarjeta(
+            'RESERVA',
+            'Primero reservamos la nueva a las 12:00 y luego cancelamos la de las 10:00. ¿Confirmas la reserva?',
+          ),
+        ),
+      ).toBeNull();
+      /* …y un «sí» claro a la cancelación sí confirma */
+      expect(
+        probar(
+          'Sí, cancélala',
+          C,
+          conTarjeta('CANCELACION', '¿Confirmas que la cancele?'),
+        ),
+      ).toBe('confirmar');
+    });
+
+    it('con los datos de la propuesta: su servicio, su día y su hora sí; otra hora no', () => {
+      const ctx = contextoVacio();
+      ctx.propuesta = {
+        ...RESERVA,
+        expiraEn: new Date(AHORA + 600_000).toISOString(),
+      };
+      ctx.perfil = {
+        nombre: 'Marta',
+        idioma: 'es',
+        visitas: 0,
+        ultimaVisita: null,
+        servicioHabitual: null,
+        profesionalHabitual: null,
+        serviciosQueLeEncantaron: [],
+        ciudad: null,
+        lat: null,
+        lng: null,
+        zona: 'Europe/Madrid',
+        calculadoEn: '2026-12-17T09:00:00Z',
+      };
+      expect(
+        probar(
+          'Vale',
+          ctx,
+          conTarjeta(
+            'RESERVA',
+            '¿Te reservo el corte con Lucía mañana a las 10:00, Marta?',
+          ),
+        ),
+      ).toBe('confirmar');
+      expect(
+        probar(
+          'Vale',
+          ctx,
+          conTarjeta('RESERVA', '¿Te reservo el corte mañana a las 11:00?'),
+        ),
+      ).toBeNull();
+    });
   });
 
   it('sugerir_extra: pide añadir un servicio con la hora elegida', () => {
@@ -308,6 +807,61 @@ describe('herramientaObligada', () => {
     expect(obligada('¿Puedo añadir a mi hija?')).toBeNull();
   });
 
+  it.each([
+    'Ponme el hueco de las 11',
+    'Pon el turno de las 11:00',
+    'Ponme el corte a las 11',
+    'Ponme la manicura en vez del corte',
+    'Pon la cita a las 11',
+    'Ponme el de las 11:30',
+    'I would also like the slot at 11',
+    'Also, the one at 11 please',
+    'Pon el masaje mejor el martes',
+    'Añade una nota: llego tarde',
+    'Inclúyeme en la lista de espera',
+    'Ponle el nombre de mi hija',
+    'Pon la reserva a nombre de mi marido',
+    'Ponme otra hora',
+    'Pon otro día',
+    'pon otro profesional',
+  ])(
+    'sugerir_extra no: «%s» (con un hueco elegido o la reserva preparada)',
+    (texto) => {
+      const conHueco = contextoVacio();
+      conHueco.huecos = ['10:00', '11:00', '11:30'].map((h) => hueco(h));
+      expect(
+        obligada(texto, {
+          ctx: conHueco,
+          anterior: null,
+          mensajeAnterior: '10:00 con Lucía',
+        }),
+      ).toBeNull();
+      expect(
+        obligada(texto, { anterior: null, mensajeAnterior: null }),
+      ).toBeNull();
+    },
+  );
+
+  it('sugerir_extra: «Incluye el lavado» sí; el servicio que ya reserva, no', () => {
+    expect(obligada('Incluye el lavado', { anterior: null })).toBe(
+      'sugerir_extra',
+    );
+    const conCorte = contextoVacio();
+    conCorte.propuesta = {
+      ...RESERVA,
+      expiraEn: new Date(AHORA + 600_000).toISOString(),
+    };
+    expect(
+      obligada('Ponme también un corte', { ctx: conCorte, anterior: null }),
+    ).toBeNull();
+    expect(
+      obligada('Añádeme también una manicura', {
+        ctx: conCorte,
+        anterior: null,
+      }),
+    ).toBe('sugerir_extra');
+  });
+
   it('mis_citas: pregunta por sus citas o quiere cancelar otra, sin una propuesta delante', () => {
     const libre = {
       ctx: contextoVacio(),
@@ -320,5 +874,13 @@ describe('herramientaObligada', () => {
     expect(obligada('Cancélala también')).toBeNull();
     expect(obligada('¿Me queda bien el pelo corto?', libre)).toBeNull();
     expect(obligada('Cancélala también', { ...libre, toque: true })).toBeNull();
+    /* «no» con coma, la propuesta que no se ha hecho, o cómo se cancela */
+    expect(obligada('No, cancela la manicura', libre)).toBeNull();
+    expect(
+      obligada('Cancela la reserva que me ibas a hacer', libre),
+    ).toBeNull();
+    expect(
+      obligada('Si no puedo ir, ¿cómo cancelo la cita?', libre),
+    ).toBeNull();
   });
 });
