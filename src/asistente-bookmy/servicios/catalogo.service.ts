@@ -60,6 +60,8 @@ export const MAX_SEDES_OPCIONES = 12;
  * una sede con muchos servicios no deja fuera a la más cercana.
  */
 export const MAX_SERVICIOS_POR_SEDE = 20;
+/** Sedes que se leen para saber si el usuario nombró un negocio. */
+export const MAX_SEDES_NOMBRADAS = 200;
 
 interface LugarDeSede {
   nombre: string;
@@ -204,6 +206,147 @@ export function lugarDeSede(sede: {
     .join(' ');
 }
 
+/** Una sede con lo que hace falta para saber si el usuario la nombró. */
+export interface SedeConNombre {
+  id: number;
+  nombre: string;
+  empresa: string | null;
+  /** municipio, localidad, provincia… (lugarDeSede) */
+  lugar: string;
+}
+
+/** ¿Es la misma palabra? «juan» vale por «juanito» (desde 4 letras). */
+const mismaPalabra = (a: string, b: string) =>
+  a === b ||
+  (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+
+/**
+ * Las sedes que el usuario nombró: dijo todas las palabras que distinguen
+ * su nombre («demo» y «playa» en Demo Playa, «paco» en Barbería Paco) o las
+ * de su empresa (todas sus sedes: «Glow»). Si varias encajan, se quedan
+ * las que dejan menos palabras sin explicar: «Glow Marbella» es esa sede y
+ * no todas las de Glow. Lo que sobra («corte de pelo» en «corte de pelo en
+ * Demo Playa») es el servicio.
+ */
+export function sedesNombradas<T extends SedeConNombre>(
+  pedido: string,
+  sedes: T[],
+): T[] {
+  const puntuadas: Array<{ sede: T; sueltas: number; dichas: number }> = [];
+  for (const s of sedes) {
+    const dichas = palabrasDistintivas(pedido, s.lugar);
+    const esta = (p: string) => dichas.some((d) => mismaPalabra(d, p));
+    const deSede = palabrasDistintivas(s.nombre, s.lugar);
+    const deEmpresa = palabrasDistintivas(s.empresa ?? '', s.lugar);
+    const nombrada = [deSede, deEmpresa].some(
+      (suyas) => suyas.length > 0 && suyas.every(esta),
+    );
+    if (!nombrada) continue;
+    const suyas = [...deSede, ...deEmpresa];
+    puntuadas.push({
+      sede: s,
+      sueltas: dichas.filter((d) => !suyas.some((p) => mismaPalabra(d, p)))
+        .length,
+      dichas: dichas.length,
+    });
+  }
+  const minimo = Math.min(...puntuadas.map((p) => p.sueltas));
+  return puntuadas.filter((p) => p.sueltas === minimo).map((p) => p.sede);
+}
+
+/** Palabras de la pregunta que no dicen qué servicio («¿qué servicios tiene…?»). */
+const RELLENO_DE_PREGUNTA = new Set([
+  'que',
+  'cual',
+  'cuales',
+  'servicio',
+  'servicios',
+  'tiene',
+  'tienen',
+  'tienes',
+  'hay',
+  'ofrece',
+  'ofrecen',
+  'hace',
+  'hacen',
+  'carta',
+  'precio',
+  'precios',
+  'lista',
+  'todo',
+  'todos',
+  'todas',
+  'what',
+  'which',
+  'service',
+  'services',
+  'does',
+  'have',
+  'has',
+  'offer',
+  'offers',
+  'list',
+  'price',
+  'prices',
+  'menu',
+  'all',
+]);
+/** Lo que une el servicio y el negocio («corte de pelo en Demo Playa»). */
+const CONECTORES = new Set([
+  'en',
+  'de',
+  'del',
+  'la',
+  'el',
+  'los',
+  'las',
+  'y',
+  'o',
+  'con',
+  'para',
+  'at',
+  'in',
+  'on',
+  'the',
+  'of',
+  'from',
+  'for',
+  'and',
+  'or',
+  'with',
+]);
+
+/**
+ * Lo que pidió sin el nombre de los negocios nombrados ni las palabras de
+ * la pregunta: el servicio («corte de pelo»), o '' si solo dijo el negocio.
+ */
+export function servicioSinNegocio(
+  pedido: string,
+  nombradas: SedeConNombre[],
+): string {
+  const delNegocio = new Set(
+    nombradas.flatMap((s) => palabrasDe(`${s.nombre} ${s.empresa ?? ''}`)),
+  );
+  const limpia = (p: string) =>
+    normalizarClave(p).replace(/[^\p{L}\p{N}]+/gu, '');
+  const quedan = pedido
+    .split(/\s+/)
+    .map((p) => p.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter((p) => {
+      const clave = limpia(p);
+      return (
+        !!clave &&
+        !RELLENO_DE_PREGUNTA.has(clave) &&
+        ![...delNegocio].some((n) => mismaPalabra(n, clave))
+      );
+    });
+  while (quedan.length && CONECTORES.has(limpia(quedan[0]))) quedan.shift();
+  while (quedan.length && CONECTORES.has(limpia(quedan[quedan.length - 1]))) {
+    quedan.pop();
+  }
+  return quedan.join(' ');
+}
+
 export interface SedeOrdenable {
   id: number;
   distanciaKm: number | null;
@@ -281,8 +424,17 @@ export class CatalogoAsistenteService {
     return mapa;
   }
 
-  /** Servicios que coinciden con alguno de los términos (nombre o descripción). */
-  private filtroTexto(terminos: string[]): Prisma.ServiceWhereInput {
+  /**
+   * Servicios que coinciden con alguno de los términos (nombre o
+   * descripción). Los de `soloNombre` (palabras del nombre de un negocio)
+   * solo en el nombre: «Demo» no vale por estar en «… en Bookmy Free Demo».
+   * Sin términos, todos los servicios.
+   */
+  private filtroTexto(
+    terminos: string[] | null,
+    soloNombre: ReadonlySet<string> = new Set(),
+  ): Prisma.ServiceWhereInput {
+    if (!terminos) return { interno: false };
     return {
       interno: false,
       OR: terminos.map((t) => ({
@@ -290,7 +442,16 @@ export class CatalogoAsistenteService {
           some: {
             OR: [
               { name: { contains: t, mode: 'insensitive' as const } },
-              { description: { contains: t, mode: 'insensitive' as const } },
+              ...(soloNombre.has(t)
+                ? []
+                : [
+                    {
+                      description: {
+                        contains: t,
+                        mode: 'insensitive' as const,
+                      },
+                    },
+                  ]),
             ],
           },
         },
@@ -299,11 +460,79 @@ export class CatalogoAsistenteService {
   }
 
   /**
+   * Las sedes cuyo nombre o el de su empresa lleva alguna de las palabras
+   * que distinguen lo pedido (como la escribió y sin tildes): de ellas
+   * salen los negocios que nombró y las palabras que son de un nombre.
+   */
+  private async sedesConEsasPalabras(texto: string) {
+    const palabras = [
+      ...new Set(
+        texto
+          .split(/[^\p{L}\p{N}]+/u)
+          .filter((p) => p.length >= 3)
+          .flatMap((p) => [p.toLowerCase(), normalizarClave(p)])
+          .filter((p) => palabrasDistintivas(p).length > 0),
+      ),
+    ];
+    if (palabras.length === 0) return [];
+    const sedes = await this.prisma.sede.findMany({
+      where: {
+        empresa: { is: { bloqueada: false } },
+        OR: palabras.flatMap((p) => [
+          { nombre: { contains: p, mode: 'insensitive' as const } },
+          {
+            empresa: {
+              is: { nombre: { contains: p, mode: 'insensitive' as const } },
+            },
+          },
+        ]),
+      },
+      orderBy: { id: 'asc' },
+      take: MAX_SEDES_NOMBRADAS,
+      select: {
+        id: true,
+        nombre: true,
+        direccion: true,
+        provincia: true,
+        municipio: true,
+        localidad: true,
+        latitud: true,
+        longitud: true,
+        empresa: { select: { nombre: true } },
+      },
+    });
+    return sedes.map((s) => ({
+      ...s,
+      empresa: s.empresa?.nombre ?? null,
+      lugar: lugarDeSede(s),
+    }));
+  }
+
+  /** ¿Algún servicio reservable se llama así (la frase entera, en su nombre)? */
+  private async hayServicioLlamado(texto: string): Promise<boolean> {
+    const uno = await this.prisma.service.findFirst({
+      where: {
+        interno: false,
+        translations: {
+          some: { name: { contains: texto, mode: 'insensitive' } },
+        },
+        serviceSedeProfesional: { some: RELACION_RESERVABLE },
+      },
+      select: { id: true },
+    });
+    return !!uno;
+  }
+
+  /**
    * Todas las sedes (hasta MAX_SEDES_CANDIDATAS, por id) que ofrecen de
    * forma reservable algo que coincide. Primero la frase entera; si no hay
    * nada, palabra a palabra.
    */
-  private async sedesCandidatas(texto: string) {
+  private async sedesCandidatas(
+    texto: string,
+    palabrasDeNegocio: ReadonlySet<string> = new Set(),
+  ) {
+    let soloNombre = new Set<string>();
     const buscar = (terminos: string[]) =>
       this.prisma.sede.findMany({
         where: {
@@ -311,7 +540,7 @@ export class CatalogoAsistenteService {
           serviceSedeProfesional: {
             some: {
               ...RELACION_RESERVABLE,
-              service: { is: this.filtroTexto(terminos) },
+              service: { is: this.filtroTexto(terminos, soloNombre) },
             },
           },
         },
@@ -338,24 +567,33 @@ export class CatalogoAsistenteService {
         .filter((p) => p.length >= 4);
       if (palabras.length > 1) {
         terminos = palabras;
+        /* Una palabra del nombre de un negocio solo vale en el nombre del
+           servicio, no en su descripción. */
+        soloNombre = new Set(
+          palabras.filter((p) => palabrasDeNegocio.has(normalizarClave(p))),
+        );
         sedes = await buscar(terminos);
       }
     }
-    return { sedes, terminos };
+    return { sedes, terminos, soloNombre };
   }
 
   /**
    * Los servicios que coinciden en UNA sede (como mucho
    * MAX_SERVICIOS_POR_SEDE, por id), con su relación reservable en ella.
    */
-  private serviciosEnSede(terminos: string[], sedeId: number) {
+  private serviciosEnSede(
+    terminos: string[] | null,
+    sedeId: number,
+    soloNombre: ReadonlySet<string> = new Set(),
+  ) {
     const relacion: Prisma.ServiceSedeProfesionalWhereInput = {
       ...RELACION_RESERVABLE,
       sedeId,
     };
     return this.prisma.service.findMany({
       where: {
-        ...this.filtroTexto(terminos),
+        ...this.filtroTexto(terminos, soloNombre),
         serviceSedeProfesional: { some: relacion },
       },
       orderBy: { id: 'asc' },
@@ -405,6 +643,11 @@ export class CatalogoAsistenteService {
    * las más cercanas (y antes las de la ciudad que diga, si dice una); sin
    * ella, las de esa ciudad, por valoración. Las tildes de la ciudad no
    * importan.
+   *
+   * Si nombra un negocio («Demo Playa», «corte de pelo en Barbería Paco»)
+   * y ningún servicio se llama así, las opciones son SOLO de ese negocio
+   * (de sus sedes, si dijo la empresa): las de lo que pidió o, si solo
+   * dijo el nombre, su carta. Nunca otro negocio bajo su nombre.
    */
   async buscarServicios(params: {
     texto: string;
@@ -423,6 +666,8 @@ export class CatalogoAsistenteService {
     }>;
     /** se pidió una ciudad y ninguna sede que lo ofrece está en ella */
     ciudadSinResultados: boolean;
+    /** nombró un negocio: las opciones son solo suyas (y qué servicio pidió) */
+    negocioNombrado?: { servicio: string | null };
   }> {
     const texto = recortar(params.texto, 80);
     if (!texto)
@@ -439,8 +684,21 @@ export class CatalogoAsistenteService {
         ? distanciaKm(lat, lng, s.latitud, s.longitud)
         : null;
 
-    const [{ sedes, terminos }, porNombre] = await Promise.all([
-      this.sedesCandidatas(texto),
+    /* ¿Nombra un negocio? Si ningún servicio se llama así, sus opciones
+       son solo las de ese negocio. */
+    const conEsasPalabras = await this.sedesConEsasPalabras(texto);
+    const nombradas = sedesNombradas(texto, conEsasPalabras);
+    if (nombradas.length > 0 && !(await this.hayServicioLlamado(texto))) {
+      return this.opcionesDelNegocio(texto, nombradas, params);
+    }
+    const palabrasDeNegocio = new Set(
+      conEsasPalabras.flatMap((s) =>
+        palabrasDe(`${s.nombre} ${s.empresa ?? ''}`),
+      ),
+    );
+
+    const [{ sedes, terminos, soloNombre }, porNombre] = await Promise.all([
+      this.sedesCandidatas(texto, palabrasDeNegocio),
       this.prisma.sede.findMany({
         where: {
           empresa: { is: { bloqueada: false } },
@@ -490,15 +748,128 @@ export class CatalogoAsistenteService {
     /* Sede a sede: los servicios de una no dejan sin sitio a los de otra. */
     const servicios = (
       await Promise.all(
-        elegidas.map((s) => this.serviciosEnSede(terminos, s.id)),
+        elegidas.map((s) => this.serviciosEnSede(terminos, s.id, soloNombre)),
       )
     ).flat();
+    const opciones = await this.armarOpciones(
+      servicios,
+      enCiudadPorSede,
+      params.idioma,
+      distanciaA,
+    );
 
+    const negocios = ordenarSedes(
+      porNombre.map((s) => ({
+        ...s,
+        distanciaKm: distanciaA(s),
+        enCiudad: ciudad ? sedeEnCiudad(s, ciudad) : true,
+      })),
+      conUbicacion,
+    ).slice(0, 5);
+
+    return {
+      opciones: opciones.slice(0, params.maximo ?? 6),
+      sedesPorNombre: negocios.map((s) => ({
+        sedeId: s.id,
+        sede: s.nombre,
+        empresa: s.empresa?.nombre ?? null,
+        direccion: s.direccion ?? null,
+      })),
+      ciudadSinResultados,
+    };
+  }
+
+  /**
+   * Las opciones de los negocios que nombró: los servicios de lo que pidió
+   * (la frase y, si nada, palabra a palabra) o, si solo dijo el nombre, su
+   * carta. La ciudad no los quita (los nombró él): solo ordena.
+   */
+  private async opcionesDelNegocio(
+    texto: string,
+    nombradas: Array<
+      SedeConNombre & {
+        direccion: string | null;
+        provincia: string | null;
+        municipio: string | null;
+        localidad: string | null;
+        latitud: number | null;
+        longitud: number | null;
+      }
+    >,
+    params: {
+      ciudad?: string | null;
+      idioma: Idioma;
+      lat?: number | null;
+      lng?: number | null;
+      maximo?: number;
+    },
+  ) {
+    const ciudad = params.ciudad?.trim() || null;
+    const lat = params.lat ?? null;
+    const lng = params.lng ?? null;
+    const distanciaA = (s: {
+      latitud: number | null;
+      longitud: number | null;
+    }) =>
+      lat != null && lng != null && s.latitud != null && s.longitud != null
+        ? distanciaKm(lat, lng, s.latitud, s.longitud)
+        : null;
+    const elegidas = ordenarSedes(
+      nombradas.map((s) => ({
+        ...s,
+        distanciaKm: distanciaA(s),
+        enCiudad: ciudad ? sedeEnCiudad(s, ciudad) : true,
+      })),
+      true,
+    ).slice(0, MAX_SEDES_OPCIONES);
+    const enCiudadPorSede = new Map(elegidas.map((s) => [s.id, s.enCiudad]));
+
+    const servicio = servicioSinNegocio(texto, nombradas);
+    const leer = async (terminos: string[] | null) =>
+      (
+        await Promise.all(
+          elegidas.map((s) => this.serviciosEnSede(terminos, s.id)),
+        )
+      ).flat();
+    let servicios = await leer(servicio ? [servicio] : null);
+    if (servicio && servicios.length === 0) {
+      const palabras = servicio.split(/\s+/).filter((p) => p.length >= 4);
+      if (palabras.length > 1) servicios = await leer(palabras);
+    }
+    const opciones = await this.armarOpciones(
+      servicios,
+      enCiudadPorSede,
+      params.idioma,
+      distanciaA,
+    );
+    return {
+      opciones: opciones.slice(0, params.maximo ?? 6),
+      sedesPorNombre: elegidas.slice(0, 5).map((s) => ({
+        sedeId: s.id,
+        sede: s.nombre,
+        empresa: s.empresa,
+        direccion: s.direccion ?? null,
+      })),
+      ciudadSinResultados: false,
+      negocioNombrado: { servicio: servicio || null },
+    };
+  }
+
+  /** Las opciones (servicio + sede) de unos servicios ya leídos, ordenadas. */
+  private async armarOpciones(
+    servicios: Awaited<ReturnType<CatalogoAsistenteService['serviciosEnSede']>>,
+    enCiudadPorSede: Map<number, boolean>,
+    idioma: Idioma,
+    distanciaA: (s: {
+      latitud: number | null;
+      longitud: number | null;
+    }) => number | null,
+  ): Promise<OpcionBuscada[]> {
     const opciones: OpcionBuscada[] = [];
     const vistos = new Set<string>();
     for (const s of servicios) {
-      const { nombre, descripcion } = traducir(s.translations, params.idioma);
-      const categoria = s.category ? traducir(s.category.translations, params.idioma).nombre : null;
+      const { nombre, descripcion } = traducir(s.translations, idioma);
+      const categoria = s.category ? traducir(s.category.translations, idioma).nombre : null;
       for (const rel of s.serviceSedeProfesional) {
         const sede = rel.sede;
         if (!enCiudadPorSede.has(sede.id)) continue;
@@ -549,26 +920,7 @@ export class CatalogoAsistenteService {
         a.servicioId - b.servicioId
       );
     });
-
-    const negocios = ordenarSedes(
-      porNombre.map((s) => ({
-        ...s,
-        distanciaKm: distanciaA(s),
-        enCiudad: ciudad ? sedeEnCiudad(s, ciudad) : true,
-      })),
-      conUbicacion,
-    ).slice(0, 5);
-
-    return {
-      opciones: opciones.slice(0, params.maximo ?? 6),
-      sedesPorNombre: negocios.map((s) => ({
-        sedeId: s.id,
-        sede: s.nombre,
-        empresa: s.empresa?.nombre ?? null,
-        direccion: s.direccion ?? null,
-      })),
-      ciudadSinResultados,
-    };
+    return opciones;
   }
 
   /** Ficha de una sede con su carta de servicios reservables. */

@@ -6,6 +6,8 @@ import {
   nombreEncaja,
   ordenarSedes,
   sedeEnCiudad,
+  sedesNombradas,
+  servicioSinNegocio,
 } from './catalogo.service';
 
 /** El usuario, en el centro de Málaga. */
@@ -391,5 +393,318 @@ describe('CatalogoAsistenteService.buscarServicios', () => {
 
     expect(r.opciones).toEqual([]);
     expect(r.ciudadSinResultados).toBe(true);
+  });
+});
+
+describe('sedesNombradas y servicioSinNegocio', () => {
+  const glow = [
+    {
+      id: 1,
+      nombre: 'Glow Benalmádena',
+      empresa: 'Glow',
+      lugar: 'Benalmádena España',
+    },
+    {
+      id: 2,
+      nombre: 'Glow Fuengirola',
+      empresa: 'Glow',
+      lugar: 'Fuengirola España',
+    },
+    { id: 3, nombre: 'Glow Marbella', empresa: 'Glow', lugar: 'Málaga España' },
+    { id: 4, nombre: 'Lash By Glow', empresa: 'Glow', lugar: 'Málaga' },
+  ];
+  const ids = (pedido: string) => sedesNombradas(pedido, glow).map((s) => s.id);
+
+  it('la empresa nombra todas sus sedes; la sede, solo esa', () => {
+    expect(ids('Glow')).toEqual([1, 2, 3, 4]);
+    expect(ids('Glow Marbella')).toEqual([3]);
+    expect(ids('Glow Benalmádena')).toEqual([1]);
+    expect(ids('glow benalmadena')).toEqual([1]);
+    expect(ids('Lash by Glow')).toEqual([4]);
+  });
+
+  it('un servicio o un sector solos no nombran ningún negocio', () => {
+    expect(ids('corte de pelo')).toEqual([]);
+    expect(ids('barbería en Marbella')).toEqual([]);
+  });
+
+  it('lo que sobra del nombre es el servicio', () => {
+    const playa = [
+      {
+        id: 6,
+        nombre: 'Demo Playa',
+        empresa: 'Bookmy Free Demo',
+        lugar: 'Benalmadena',
+      },
+    ];
+    expect(servicioSinNegocio('corte de pelo en Demo Playa', playa)).toBe(
+      'corte de pelo',
+    );
+    expect(servicioSinNegocio('¿Qué servicios tiene Demo Playa?', playa)).toBe(
+      '',
+    );
+    expect(
+      servicioSinNegocio('What services does Demo Playa have?', playa),
+    ).toBe('');
+    expect(
+      servicioSinNegocio('¿Tiene Barbería Paco arreglo de barba?', [
+        { id: 30, nombre: 'Barbería Paco', empresa: null, lugar: 'Málaga' },
+      ]),
+    ).toBe('arreglo de barba');
+  });
+});
+
+describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre', () => {
+  interface Negocio {
+    id: number;
+    nombre: string;
+    empresa: string;
+    municipio: string;
+    km: number;
+    servicios: Array<{ id: number; nombre: string; descripcion: string }>;
+  }
+  type Texto = { contains: string };
+  type FiltroServicio = {
+    OR?: Array<{
+      translations: {
+        some: { OR: Array<{ name?: Texto; description?: Texto }> };
+      };
+    }>;
+    translations?: { some: { name: Texto } };
+  };
+  const tiene = (valor: string, f?: Texto) =>
+    !!f && valor.toLowerCase().includes(f.contains.toLowerCase());
+  const cumple = (
+    s: { nombre: string; descripcion: string },
+    f: FiltroServicio,
+  ) =>
+    (!f.OR ||
+      f.OR.some((t) =>
+        t.translations.some.OR.some(
+          (c) => tiene(s.nombre, c.name) || tiene(s.descripcion, c.description),
+        ),
+      )) &&
+    (!f.translations || tiene(s.nombre, f.translations.some.name));
+
+  /** Base de datos de mentira que aplica los filtros de texto de verdad. */
+  function montarNegocios(negocios: Negocio[]) {
+    const fila = (n: Negocio) => ({
+      id: n.id,
+      nombre: n.nombre,
+      direccion: `Calle ${n.id}, ${n.municipio}`,
+      provincia: null,
+      municipio: n.municipio,
+      localidad: null,
+      latitud: USUARIO.lat + n.km / 111,
+      longitud: USUARIO.lng,
+      empresa: { nombre: n.empresa },
+    });
+    const prisma = {
+      sede: {
+        findMany: jest.fn(
+          (q: {
+            where: {
+              serviceSedeProfesional?: {
+                some: { service: { is: FiltroServicio } };
+              };
+              OR?: Array<{
+                nombre?: Texto;
+                empresa?: { is: { nombre: Texto } };
+              }>;
+            };
+          }) => {
+            const { serviceSedeProfesional, OR } = q.where;
+            return Promise.resolve(
+              negocios
+                .filter((n) =>
+                  serviceSedeProfesional
+                    ? n.servicios.some((s) =>
+                        cumple(s, serviceSedeProfesional.some.service.is),
+                      )
+                    : (OR ?? []).some(
+                        (c) =>
+                          tiene(n.nombre, c.nombre) ||
+                          tiene(n.empresa, c.empresa?.is.nombre),
+                      ),
+                )
+                .map(fila),
+            );
+          },
+        ),
+      },
+      service: {
+        findMany: jest.fn(
+          (
+            q: {
+              where: { serviceSedeProfesional: { some: { sedeId: number } } };
+            } & { where: FiltroServicio },
+          ) => {
+            const n = negocios.find(
+              (x) => x.id === q.where.serviceSedeProfesional.some.sedeId,
+            );
+            return Promise.resolve(
+              (n?.servicios ?? [])
+                .filter((s) => cumple(s, q.where))
+                .map((s) => ({
+                  id: s.id,
+                  imagenes: [],
+                  translations: [
+                    {
+                      language: 'es',
+                      name: s.nombre,
+                      description: s.descripcion,
+                    },
+                  ],
+                  prices: [{ amount: 18, duration: 30, currency: 'EUR' }],
+                  category: null,
+                  serviceSedeProfesional: [
+                    {
+                      sede: {
+                        ...fila(n!),
+                        imagenes: [],
+                        empresa: {
+                          nombre: n!.empresa,
+                          logo: null,
+                          country: { moneda: 'EUR' },
+                        },
+                      },
+                    },
+                  ],
+                })),
+            );
+          },
+        ),
+        findFirst: jest.fn((q: { where: FiltroServicio }) =>
+          Promise.resolve(
+            negocios
+              .flatMap((n) => n.servicios)
+              .find((s) => cumple(s, q.where)) ?? null,
+          ),
+        ),
+      },
+      resena: { groupBy: jest.fn().mockResolvedValue([]) },
+    };
+    return new CatalogoAsistenteService(prisma as unknown as PrismaService);
+  }
+
+  /* Como en la base de datos de pruebas: las descripciones llevan el
+     nombre de la empresa («… en Bookmy Free Demo»). */
+  const carta = [
+    'Corte de pelo',
+    'Color y mechas',
+    'Manicura semipermanente',
+    'Pedicura spa',
+    'Tratamiento facial',
+    'Masaje relajante',
+  ];
+  const demo = (id: number, nombre: string, municipio: string, km: number) => ({
+    id,
+    nombre,
+    empresa: 'Bookmy Free Demo',
+    municipio,
+    km,
+    servicios: carta.map((s, i) => ({
+      id: 191 + i,
+      nombre: s,
+      descripcion: `${s} en Bookmy Free Demo`,
+    })),
+  });
+  const demos = [
+    demo(5, 'Demo Centro', 'Malaga', 0.05),
+    demo(6, 'Demo Playa', 'Benalmadena', 9),
+  ];
+  const barberia = (id: number, nombre: string, km: number) => ({
+    id,
+    nombre,
+    empresa: `${nombre} SL`,
+    municipio: 'Malaga',
+    km,
+    servicios: [
+      {
+        id: id * 10,
+        nombre: 'Corte de pelo',
+        descripcion: `Corte clásico en ${nombre}`,
+      },
+      {
+        id: id * 10 + 1,
+        nombre: 'Arreglo de barba',
+        descripcion: `Barba en ${nombre}`,
+      },
+    ],
+  });
+  const barberias = [
+    barberia(31, 'Barbería Juan', 0.2),
+    barberia(32, 'Barbería El Puerto', 0.4),
+    barberia(30, 'Barbería Paco', 3),
+    barberia(33, 'Barbería Corte', 0.3),
+  ];
+  const buscar = (negocios: Negocio[], texto: string) =>
+    montarNegocios(negocios).buscarServicios({
+      texto,
+      idioma: 'es',
+      ...USUARIO,
+    });
+
+  it('«¿Qué servicios tiene Demo Playa?» enseña solo los de Demo Playa (es y en)', async () => {
+    for (const texto of [
+      '¿Qué servicios tiene Demo Playa?',
+      'Demo Playa',
+      'What services does Demo Playa have?',
+    ]) {
+      const r = await buscar(demos, texto);
+      expect(r.opciones).toHaveLength(6);
+      expect(new Set(r.opciones.map((o) => o.sedeId))).toEqual(new Set([6]));
+      expect(r.sedesPorNombre.map((s) => s.sedeId)).toEqual([6]);
+      expect(r.negocioNombrado).toEqual({ servicio: null });
+    }
+  });
+
+  it('«corte de pelo en Demo Playa» es ese servicio en ese negocio', async () => {
+    const r = await buscar(demos, 'corte de pelo en Demo Playa');
+    expect(r.opciones.map((o) => [o.sedeId, o.servicio])).toEqual([
+      [6, 'Corte de pelo'],
+    ]);
+    expect(r.negocioNombrado).toEqual({ servicio: 'corte de pelo' });
+  });
+
+  it('la empresa nombra todas sus sedes (y ningún otro negocio)', async () => {
+    const r = await buscar([...demos, ...barberias], 'Bookmy Free Demo');
+    expect(r.sedesPorNombre.map((x) => x.sedeId)).toEqual([5, 6]);
+    expect(r.opciones.every((o) => [5, 6].includes(o.sedeId))).toBe(true);
+    const corte = await buscar(
+      [...demos, ...barberias],
+      'corte de pelo en Bookmy Free Demo',
+    );
+    expect(corte.opciones.map((o) => o.sedeId)).toEqual([5, 6]);
+  });
+
+  it('«Barbería Paco» entre otras barberías: solo Barbería Paco, aunque esté más lejos', async () => {
+    const r = await buscar(barberias, 'Barbería Paco');
+    expect(new Set(r.opciones.map((o) => o.sedeId))).toEqual(new Set([30]));
+    const barba = await buscar(
+      barberias,
+      '¿Tiene Barbería Paco arreglo de barba?',
+    );
+    expect(barba.opciones.map((o) => [o.sedeId, o.servicio])).toEqual([
+      [30, 'Arreglo de barba'],
+    ]);
+  });
+
+  it('un servicio que se llama así gana a un negocio con esa palabra', async () => {
+    const r = await buscar(barberias, 'corte de pelo');
+    expect(r.negocioNombrado).toBeUndefined();
+    expect(new Set(r.opciones.map((o) => o.sedeId))).toEqual(
+      new Set([30, 31, 32, 33]),
+    );
+  });
+
+  it('palabra a palabra, la del nombre de un negocio no vale en la descripción', async () => {
+    /* «Demo» está en todas las descripciones, pero no nombra ningún negocio. */
+    const r = await buscar(demos, 'masaje Demo');
+    expect(r.negocioNombrado).toBeUndefined();
+    expect(r.opciones.map((o) => o.servicio)).toEqual([
+      'Masaje relajante',
+      'Masaje relajante',
+    ]);
   });
 });
