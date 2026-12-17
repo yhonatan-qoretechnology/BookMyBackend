@@ -298,7 +298,10 @@ const ANTES_DE_LA_FRANJA = new Set([
   'media',
 ]);
 
-/** Una de estas en la misma frase niega el día («el lunes no puedo»). */
+/**
+ * Una de estas en la misma frase niega el día o dice que no le va («el
+ * lunes no puedo», «el lunes me viene fatal», «el martes trabajo»).
+ */
 const NIEGA = new Set([
   'no',
   'ni',
@@ -309,6 +312,15 @@ const NIEGA = new Set([
   'salvo',
   'excepto',
   'imposible',
+  'mal',
+  'fatal',
+  'peor',
+  'ocupado',
+  'ocupada',
+  'complicado',
+  'complicada',
+  'trabajo',
+  'curro',
   'not',
   'never',
   'cant',
@@ -321,31 +333,178 @@ const NIEGA = new Set([
   'except',
   'unless',
   'impossible',
+  'bad',
+  'worse',
+  'busy',
+  'terrible',
+  'horrible',
+  'work',
+  'working',
 ]);
 
+/**
+ * Con una de estas en la frase, el día no es el que busca sino un límite
+ * («antes del viernes», «hasta el lunes», «a partir del lunes», «by
+ * Friday», «las uñas antes»). Los límites de hora («antes de las 11»)
+ * se quitan antes: esos no tocan el día.
+ */
+const LIMITE = new Set([
+  'antes',
+  'despues',
+  'hasta',
+  'desde',
+  'partir',
+  'before',
+  'after',
+  'until',
+  'till',
+  'by',
+  'from',
+]);
+
+/** Un límite de hora, con su hora: «antes de las 11», «after 5pm», «antes de comer». */
+const LIMITE_DE_HORA = new RegExp(
+  [
+    String.raw`\b(?:antes|despues|a\s+partir|desde|hasta)\s+(?:de\s+)?(?:las?\s+)?\d{1,2}(?:[:.h]\d{2})?\s*(?:h|am|pm)?\b`,
+    String.raw`\b(?:antes|despues|a\s+partir|desde|hasta)\s+(?:del?\s+)?(?:la\s+)?(?:mediodia|comer|comida|cenar|cena|almorzar|almuerzo)\b`,
+    String.raw`\b(?:before|after|until|till|from|by)\s+\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|h)?\b`,
+    String.raw`\b(?:before|after|until|till|by)\s+(?:noon|midday|lunch|dinner)\b`,
+  ].join('|'),
+  'g',
+);
+
+/**
+ * Ya tiene algo ese día («ya tengo cita el lunes», «tengo una boda el
+ * sábado», «I have a wedding on Saturday»)… «Tengo que…», «I have to…» o
+ * «Can I have…?» no: eso es lo que quiere hacer.
+ */
+const YA_TIENE =
+  /\b(?:tengo|tenemos)\b(?! que)|\b(?<!(?:can|could|may) )(?:i|we) (?:have|had|got)\b(?! to)|\b(?:ive|weve)\b(?! to)/;
+/** …salvo que lo tenga libre («tengo libre el lunes», «I have time on Monday»). */
+const LO_TIENE_LIBRE =
+  /\b(?:libre|libres|disponible|disponibles|tiempo|hueco|huecos|sitio|free|available|time|opening|openings)\b/;
+
+/** Una cita o una reserva: la que ya tiene, si va con «mi», «la… del»… */
+const CITA_O_RESERVA = new Set([
+  'cita',
+  'citas',
+  'reserva',
+  'reservas',
+  'appointment',
+  'appointments',
+  'booking',
+  'bookings',
+  'reservation',
+  'reservations',
+]);
+/** Lo que dice que esa cita ya es suya («mi cita», «my appointment», «the booking»). */
+const SUYA = new Set([
+  'mi',
+  'mis',
+  'su',
+  'sus',
+  'my',
+  'our',
+  'his',
+  'her',
+  'their',
+  'the',
+  'that',
+  'this',
+]);
+/** Cambiar o cancelar una cita: el día «del» que habla es el de esa cita. */
+const CAMBIA =
+  /\b(?:cambi\w*|mover|mueve\w*|muev\w*|aplaz\w*|retras\w*|adelant\w*|cancel\w*|anul\w*|reschedul\w*|postpon\w*|move|moving|change|changing)\b/;
+/** Lo que puede ir entre la preposición y el día («del próximo lunes»). */
+const ARTICULO_DEL_DIA = new Set([
+  'el',
+  'la',
+  'este',
+  'esta',
+  'proximo',
+  'proxima',
+  'the',
+  'this',
+  'next',
+  'coming',
+]);
+
+/** ¿La frase entera no busca su día? Lo niega, es un límite o ya tiene algo. */
+function fraseQueNoBusca(palabras: string[]): boolean {
+  const frase = palabras.join(' ');
+  /* «the day after tomorrow» es un día, no un límite */
+  const limite = (p: string, i: number) =>
+    LIMITE.has(p) &&
+    !(
+      p === 'after' &&
+      palabras[i - 1] === 'day' &&
+      palabras[i + 1] === 'tomorrow'
+    );
+  return (
+    palabras.some((p, i) => NIEGA.has(p) || limite(p, i)) ||
+    (YA_TIENE.test(frase) && !LO_TIENE_LIBRE.test(frase))
+  );
+}
+
+/**
+ * ¿Es el día de una cita que ya tiene? «mi cita del miércoles», «la
+ * reserva de mañana», «my appointment on Monday», «my Monday
+ * appointment», o el día «del» que habla al cambiar o cancelar una
+ * («quiero cambiar la del lunes»; «al miércoles» sí es el que busca).
+ */
+function esDeOtraCita(
+  palabras: string[],
+  pos: number,
+  cambia: boolean,
+): boolean {
+  if (
+    SUYA.has(palabras[pos - 1] ?? '') &&
+    CITA_O_RESERVA.has(palabras[pos + 1] ?? '')
+  ) {
+    return true;
+  }
+  let i = pos - 1;
+  while (i >= 0 && ARTICULO_DEL_DIA.has(palabras[i])) i--;
+  const prep = palabras[i] ?? '';
+  const de = prep === 'del' || prep === 'de' || prep === 'from';
+  if (cambia && de) return true;
+  if (!de && prep !== 'on' && prep !== 'for') return false;
+  if (!CITA_O_RESERVA.has(palabras[i - 1] ?? '')) return false;
+  /* «la cita del lunes» es una que ya tiene; «an appointment on Monday»
+     no, «my appointment on Monday» sí. */
+  return prep === 'del' || prep === 'de' || SUYA.has(palabras[i - 2] ?? '');
+}
+
+/** Un día que nombra la frase, y dónde (el índice de su primera palabra). */
+interface DiaDeLaFrase {
+  dia: string;
+  pos: number;
+}
+
 /** Los días que nombra una frase (sin signos), o null si alguno no está claro. */
-function diasDeLaFrase(palabras: string[], hoy: string): string[] | null {
-  const dias: string[] = [];
+function diasDeLaFrase(palabras: string[], hoy: string): DiaDeLaFrase[] | null {
+  const dias: DiaDeLaFrase[] = [];
+  const apunta = (dia: string, pos: number) => dias.push({ dia, pos });
   for (let i = 0; i < palabras.length; i++) {
     const p = palabras[i];
     const antes = palabras[i - 1] ?? '';
     const despues = palabras[i + 1] ?? '';
     if (p === 'pasado' && despues === 'manana') {
-      dias.push(sumarDias(hoy, 2));
+      apunta(sumarDias(hoy, 2), i);
       i += 1;
     } else if (
       p === 'day' &&
       despues === 'after' &&
       palabras[i + 2] === 'tomorrow'
     ) {
-      dias.push(sumarDias(hoy, 2));
+      apunta(sumarDias(hoy, 2), i);
       i += 2;
     } else if (p === 'hoy' || p === 'today') {
-      dias.push(hoy);
+      apunta(hoy, i);
     } else if (p === 'tomorrow') {
-      dias.push(sumarDias(hoy, 1));
+      apunta(sumarDias(hoy, 1), i);
     } else if (p === 'manana') {
-      if (!ANTES_DE_LA_FRANJA.has(antes)) dias.push(sumarDias(hoy, 1));
+      if (!ANTES_DE_LA_FRANJA.has(antes)) apunta(sumarDias(hoy, 1), i);
     } else if (DIA_DE_LA_SEMANA.has(p)) {
       /* «los lunes» (todos), «el lunes pasado» o «last Monday»: no es un día por venir. */
       if (antes === 'los' || antes === 'last' || despues === 'pasado') {
@@ -360,13 +519,13 @@ function diasDeLaFrase(palabras: string[], hoy: string): string[] | null {
         hoy,
       );
       if (!dia) return null;
-      dias.push(dia);
+      apunta(dia, i);
       if (numero) i += 1;
     } else if (p === 'dia' && /^\d{1,2}$/.test(despues)) {
       /* «el día 18» (un número solo, «el 2», puede ser la opción 2) */
       const dia = resolverFecha(despues, hoy);
       if (!dia) return null;
-      dias.push(dia);
+      apunta(dia, i);
       i += 1;
     }
   }
@@ -377,8 +536,12 @@ function diasDeLaFrase(palabras: string[], hoy: string): string[] | null {
  * El único día que la persona nombra en su mensaje, contando desde `hoy`:
  * «el miércoles por la tarde», «mañana por la mañana», «Monday morning»,
  * «el día 18». «Por la mañana», «de la tarde» o «this morning» son la
- * franja, no un día. Un día negado («el lunes no puedo», «no el lunes»)
- * no cuenta. Si nombra dos días distintos, ninguno, o algo que no está
+ * franja, no un día. No cuenta el día que no busca: uno negado o que no
+ * le va («el lunes no puedo», «el lunes me viene fatal»), un límite
+ * («antes del viernes», «hasta el lunes», «after Monday»), algo que ya
+ * tiene («ya tengo cita el lunes», «tengo una boda el sábado») o el día
+ * de una cita suya («mi cita del miércoles», «quiero cambiar la del
+ * lunes»). Si nombra dos días distintos, ninguno, o algo que no está
  * claro (un mes, «la semana que viene», «los lunes»), null: entonces
  * no se corrige nada.
  */
@@ -391,6 +554,9 @@ export function diaNombrado(
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase()
     .replace(/[’'`´]/g, '')
+    /* Un límite de hora no es un límite del día: «el viernes antes de
+       las 11» busca el viernes. */
+    .replace(LIMITE_DE_HORA, ' ')
     /* Las horas fuera: «el viernes 10:30» no es el viernes 10. */
     .replace(/\b\d{1,2}[:.h]\d{2}\b/g, ' ')
     .replace(
@@ -407,8 +573,11 @@ export function diaNombrado(
     const palabras = frase.split(/[^a-z0-9]+/).filter(Boolean);
     const dias = diasDeLaFrase(palabras, hoy);
     if (dias === null) return null;
-    if (dias.length === 0 || palabras.some((p) => NIEGA.has(p))) continue;
-    for (const dia of dias) nombrados.add(dia);
+    if (dias.length === 0 || fraseQueNoBusca(palabras)) continue;
+    const cambia = CAMBIA.test(palabras.join(' '));
+    for (const { dia, pos } of dias) {
+      if (!esDeOtraCita(palabras, pos, cambia)) nombrados.add(dia);
+    }
   }
   return nombrados.size === 1 ? [...nombrados][0] : null;
 }

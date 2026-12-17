@@ -142,6 +142,29 @@ describe('diaNombrado', () => {
     ['Te he pedido el miércoles, no el lunes', '2026-12-23'],
     /* dos formas del mismo día */
     ['Can I come tomorrow morning or Friday?', '2026-12-18'],
+    ['Quiero un masaje en Demo Playa el miércoles por la tarde', '2026-12-23'],
+    ['What times do you have on Monday morning?', '2026-12-21'],
+    ['El lunes no puedo, ¿y el martes?', '2026-12-22'],
+    ['Lo antes posible, mañana si puede ser', '2026-12-18'],
+    /* un límite de hora no es un límite del día */
+    ['el viernes antes de las 11', '2026-12-18'],
+    ['el miércoles por la mañana, a partir de las 10:30', '2026-12-23'],
+    ['el lunes después de comer', '2026-12-21'],
+    ['Monday after 5pm', '2026-12-21'],
+    /* lo que ya tiene va en otra frase */
+    [
+      'Ya tengo cita el lunes; ¿hay algo el miércoles por la mañana?',
+      '2026-12-23',
+    ],
+    ['Busca para el lunes, que el martes trabajo', '2026-12-21'],
+    /* tenerlo libre, tener que ir o pedirlo no es algo que ya tiene */
+    ['Tengo libre el lunes por la mañana', '2026-12-21'],
+    ['Tengo que cortarme el pelo el lunes por la mañana', '2026-12-21'],
+    ['Can I have a haircut on Monday morning?', '2026-12-21'],
+    ['Quiero una cita el lunes por la mañana', '2026-12-21'],
+    /* al cambiar una cita, cuenta el día al que va, no el «del» que tiene */
+    ['Cámbiala al miércoles por la mañana', '2026-12-23'],
+    ['Quiero mover la cita del lunes al miércoles por la mañana', '2026-12-23'],
   ])('«%s» → %s', (texto, dia) => {
     expect(diaNombrado(texto, hoy)).toBe(dia);
   });
@@ -165,6 +188,33 @@ describe('diaNombrado', () => {
     'quiero el 2',
     'Hola, quiero cortarme el pelo',
     '',
+    /* un límite: el día no es el que busca */
+    '¿Tienes algo antes del viernes?',
+    'Anything before Friday?',
+    'después del lunes',
+    '¿Hay hueco después del lunes?',
+    'after Monday',
+    'a partir del lunes',
+    'hasta el viernes',
+    '¿Qué tienes hasta el viernes?',
+    'by Friday',
+    'Something after Monday morning?',
+    /* algo que ya tiene ese día, o el día de una cita suya */
+    'Mi cita del miércoles, ¿la puedes adelantar un día?',
+    'Ya tengo cita el lunes; ¿qué hay otro día?',
+    'Quiero cambiar mi cita del lunes, ¿qué otros días tienes?',
+    'Quiero cambiar la cita del lunes por la mañana',
+    'Tengo una boda el sábado y quiero hacerme las uñas antes',
+    'I have a wedding on Saturday',
+    'Do I have an appointment on Monday?',
+    'Can you move my appointment on Monday?',
+    'Cancel my Monday appointment',
+    /* un día que no le va */
+    'El lunes me viene fatal',
+    'El lunes me viene mal',
+    'El lunes no me va',
+    'El lunes imposible',
+    'Monday is bad for me',
   ])('«%s» → ninguno', (texto) => {
     expect(diaNombrado(texto, hoy)).toBeNull();
   });

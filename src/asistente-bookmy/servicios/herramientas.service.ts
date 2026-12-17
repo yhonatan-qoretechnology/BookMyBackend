@@ -74,8 +74,12 @@ export interface TurnoHerramientas {
    * buscar_huecos mira el día que nombra.
    */
   mensaje?: string | null;
-  /** buscar_huecos ya miró en este turno el día que nombró: puede mirar otros */
-  diaDelMensajeBuscado?: boolean;
+  /**
+   * Sede y servicio («5:191») para los que buscar_huecos ya miró en este
+   * turno el día que nombró: ahí puede mirar otros. Otra sede u otro
+   * servicio en la misma respuesta se corrige igual.
+   */
+  diaDelMensajeBuscadoEn?: string[];
   /** las categorías que hay hoy en Bookmy (las mismas que lleva el prompt) */
   categorias?: string[];
   /** lo que buscó en este turno sin ningún resultado */
@@ -120,6 +124,14 @@ const num = (v: unknown): number | null => {
 };
 const str = (v: unknown, max = 200): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const error = (mensaje: string, resumen = mensaje): ResultadoHerramienta => ({ datos: { error: mensaje }, tarjetas: [], resumen });
+
+/**
+ * La franja de la mañana («por la mañana», «en la mañana», «toda la
+ * mañana», «Monday morning»): la que el modelo lee a veces como el día
+ * «mañana». Sobre el texto sin tildes y en minúsculas.
+ */
+const DICE_POR_LA_MANANA =
+  /\b(?:la|las|esta|una|toda|cada|media) mananas?\b|\bmornings?\b/;
 
 const PANTALLAS: PantallaApp[] = ['reserva', 'sede', 'mis_reservas', 'perfil', 'notificaciones', 'metodos_pago'];
 const TEXTO_BOTON: Record<Idioma, Record<PantallaApp, string>> = {
@@ -418,6 +430,8 @@ export class HerramientasService {
         ...(ciudad && !r.negocioNombrado
           ? { en_la_ciudad_pedida: o.enCiudad }
           : {}),
+        /* Pidió un tipo de negocio («una barbería»): si este es de ese tipo. */
+        ...(o.delTipo !== undefined ? { del_tipo_pedido: o.delTipo } : {}),
         distancia:
           o.distanciaKm != null
             ? distanciaLegible(o.distanciaKm, t.idioma)
@@ -436,6 +450,9 @@ export class HerramientasService {
         ciudadSinResultados: r.ciudadSinResultados,
         fueraDeLaCiudad: r.opciones.some((o) => !o.enCiudad),
         conUbicacion,
+        otrasDelTipo:
+          r.opciones.some((o) => o.delTipo === true) &&
+          r.opciones.some((o) => o.delTipo === false),
         texto,
         negocio: r.negocioNombrado
           ? {
@@ -556,17 +573,21 @@ export class HerramientasService {
     const profesionalId = num(args.profesional_id);
     const habitual = t.ctx.perfil?.profesionalHabitual;
 
-    /* El día lo pone la persona. Si su mensaje nombra uno solo y el modelo
-       pide otro (casi siempre «por la mañana» leído como «mañana»), se
-       busca el suyo y se le dice al modelo. */
+    /* El día lo pone la persona, pero solo se corrige el error de siempre:
+       su mensaje nombra un día «por la mañana» («el lunes por la mañana»,
+       «Monday morning») y el modelo pide mañana o ningún día. Si pide
+       otro día, lo ha calculado él («antes del viernes», «adelántala un
+       día»): se deja. */
     const fechaDada = str(args.fecha, 40);
     let fecha = fechaDada;
     let fechaCorregida: string | null = null;
-    const delMensaje = await this.diaDelMensaje(sedeId, t);
+    const claveDelMensaje = `${sedeId}:${servicioId}`;
+    const delMensaje = await this.diaDelMensaje(sedeId, claveDelMensaje, t);
     if (delMensaje) {
       const { hoy, dia } = delMensaje;
       const pedida = fechaDada ? resolverFecha(fechaDada, hoy) : hoy;
-      if (pedida !== dia) {
+      const leyoManana = !fechaDada || pedida === sumarDias(hoy, 1);
+      if (pedida !== dia && leyoManana) {
         fecha = dia;
         fechaCorregida =
           `Pediste ${fechaDada ? `«${fechaDada}»` : 'hoy'}${pedida && pedida !== fechaDada ? ` (${pedida})` : ''}, ` +
@@ -596,9 +617,14 @@ export class HerramientasService {
     if (!r.ok)
       return error(r.motivo, `huecos: ${r.motivo} · ${pedidoTexto(fecha)}`);
 
-    /* El día de su mensaje ya está mirado: desde aquí puede buscar otros. */
-    if (delMensaje && r.diaPedido === delMensaje.dia)
-      t.diaDelMensajeBuscado = true;
+    /* El día de su mensaje ya está mirado en esta sede y para este
+       servicio: aquí puede buscar otros. */
+    if (delMensaje && r.diaPedido === delMensaje.dia) {
+      t.diaDelMensajeBuscadoEn = [
+        ...(t.diaDelMensajeBuscadoEn ?? []),
+        claveDelMensaje,
+      ];
+    }
     t.ctx.ultimaSede = { id: r.sede.id, nombre: r.sede.nombre };
     t.ctx.ultimoServicio = { id: r.servicio.id, nombre: r.servicio.nombre };
     const hoy = diaEnZona(new Date(), r.zona);
@@ -690,14 +716,18 @@ export class HerramientasService {
   }
 
   /**
-   * El día que nombra lo que escribió en este turno, si nombra uno solo y
-   * aún no se ha mirado. Con «hoy» de la sede, como la agenda.
+   * El día que nombra lo que escribió en este turno, si dice «por la
+   * mañana» (o «morning»), nombra un solo día que busca y aún no se ha
+   * mirado en esa sede para ese servicio. Con «hoy» de la sede, como la
+   * agenda.
    */
   private async diaDelMensaje(
     sedeId: number,
+    clave: string,
     t: TurnoHerramientas,
   ): Promise<{ hoy: string; dia: string } | null> {
-    if (!t.mensaje || t.diaDelMensajeBuscado) return null;
+    if (!t.mensaje || t.diaDelMensajeBuscadoEn?.includes(clave)) return null;
+    if (!DICE_POR_LA_MANANA.test(normalizarClave(t.mensaje))) return null;
     /* Primero con la zona del usuario: casi ningún mensaje nombra un día,
        y así no se pregunta la zona de la sede. */
     if (!diaNombrado(t.mensaje, diaEnZona(new Date(), t.zona))) return null;
@@ -2098,6 +2128,8 @@ function notaDeBusqueda(b: {
   ciudadSinResultados: boolean;
   fueraDeLaCiudad: boolean;
   conUbicacion: boolean;
+  /** pidió un tipo de negocio y, detrás de los de ese tipo, salen otros */
+  otrasDelTipo?: boolean;
   texto: string;
   /** nombró un negocio: las opciones son solo suyas */
   negocio?: {
@@ -2148,6 +2180,7 @@ function notaDeLaBusqueda(b: {
   ciudadSinResultados: boolean;
   fueraDeLaCiudad: boolean;
   conUbicacion: boolean;
+  otrasDelTipo?: boolean;
   texto: string;
   negocio?: {
     nombres: string;
@@ -2183,11 +2216,19 @@ function notaDeLaBusqueda(b: {
       ? base
       : `${base} Si la palabra está en otro idioma, busca antes con la palabra en español (haircut → corte de pelo, barber → barbería, nails → uñas, massage → masaje, vet → veterinario), aunque le sigas hablando en su idioma.`;
   }
+  /* Pidió un tipo de negocio: los de ese tipo van primero, y los otros
+     no se presentan como si lo fueran. */
+  const delTipo = b.otrasDelTipo
+    ? ' Van primero las del tipo de negocio que pidió (del_tipo_pedido: true); las otras también lo ofrecen, pero no las presentes como de ese tipo.'
+    : '';
   if (b.ciudadSinResultados) {
-    return `Ninguna está en ${b.ciudad}: son las más cercanas a su ubicación. Díselo. Enseñadas en una tarjeta.`;
+    return `Ninguna está en ${b.ciudad}: son las más cercanas a su ubicación. Díselo. Enseñadas en una tarjeta.${delTipo}`;
   }
   if (b.fueraDeLaCiudad) {
-    return `Primero las de ${b.ciudad}; detrás, las más cercanas a su ubicación (en_la_ciudad_pedida: false). Enseñadas en una tarjeta. Pregunta cuál le encaja.`;
+    return `Primero las de ${b.ciudad}; detrás, las más cercanas a su ubicación (en_la_ciudad_pedida: false). Enseñadas en una tarjeta. Pregunta cuál le encaja.${delTipo}`;
+  }
+  if (delTipo) {
+    return `Enseñadas en una tarjeta.${delTipo} Pregunta cuál le encaja.`;
   }
   return b.conUbicacion
     ? 'Enseñadas en una tarjeta, de la más cercana a la más lejana. Pregunta cuál le encaja (o propón la más cercana).'

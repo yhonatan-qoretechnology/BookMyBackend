@@ -847,6 +847,63 @@ describe('HerramientasService · buscar_servicios', () => {
     expect(espanol.datos.nota).not.toMatch(/con la palabra en español/);
   });
 
+  it('un tipo de negocio: los de ese tipo primero, y la nota no presenta los otros como de ese tipo', async () => {
+    const { servicio, catalogo, turno } = montar();
+    const opcion = (sedeId: number, sede: string, delTipo?: boolean) => ({
+      sedeId,
+      sede,
+      empresa: null,
+      direccion: null,
+      ciudad: 'Malaga',
+      enCiudad: true,
+      distanciaKm: 0.2,
+      imagen: null,
+      valoracion: null,
+      servicioId: sedeId * 10,
+      servicio: 'Corte de pelo',
+      descripcion: null,
+      categoria: null,
+      tarifa: { importe: 18, duracion: 30, moneda: 'EUR' },
+      variasTarifas: false,
+      ...(delTipo === undefined ? {} : { delTipo }),
+    });
+    catalogo.buscarServicios.mockResolvedValue({
+      opciones: [
+        opcion(31, 'Barbería Juan', true),
+        opcion(5, 'Demo Centro', false),
+      ],
+      sedesPorNombre: [],
+      ciudadSinResultados: false,
+    });
+    const r = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'Busco una barbería en el centro' },
+      turno(1),
+    );
+    const opciones = r.datos.opciones as Array<Record<string, unknown>>;
+    expect(opciones.map((o) => o.del_tipo_pedido)).toEqual([true, false]);
+    expect(r.datos.nota).toBe(
+      'Enseñadas en una tarjeta. Van primero las del tipo de negocio que pidió (del_tipo_pedido: true); las otras también lo ofrecen, pero no las presentes como de ese tipo. Pregunta cuál le encaja.',
+    );
+
+    /* Sin un tipo pedido, como siempre. */
+    catalogo.buscarServicios.mockResolvedValue({
+      opciones: [opcion(31, 'Barbería Juan'), opcion(5, 'Demo Centro')],
+      sedesPorNombre: [],
+      ciudadSinResultados: false,
+    });
+    const corte = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'corte de pelo' },
+      turno(1),
+    );
+    const sinTipo = corte.datos.opciones as Array<Record<string, unknown>>;
+    expect(sinTipo.every((o) => !('del_tipo_pedido' in o))).toBe(true);
+    expect(corte.datos.nota).toBe(
+      'Enseñadas en una tarjeta. Pregunta cuál le encaja.',
+    );
+  });
+
   it('si el negocio que nombra no tiene lo que pide, la tarjeta es su carta y la nota lo dice', async () => {
     const { servicio, catalogo, turno } = montar();
     catalogo.buscarServicios.mockResolvedValue({
@@ -1538,11 +1595,93 @@ describe('HerramientasService · buscar_huecos busca el día que nombró', () =>
     const m = conAgenda();
     const t = m.turno(1, { mensaje: 'Quiero cita el miércoles por la mañana' });
     await buscar(m, 'miércoles', null, t);
-    expect(t.diaDelMensajeBuscado).toBe(true);
-    await buscar(m, 'jueves', null, t);
-    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
-      expect.objectContaining({ fecha: 'jueves' }),
+    expect(t.diaDelMensajeBuscadoEn).toEqual(['3:1']);
+    /* aunque sea mañana: ya no es leer «por la mañana» como el día */
+    for (const fecha of ['jueves', 'mañana']) {
+      const r = await buscar(m, fecha, null, t);
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fecha }),
+      );
+      expect(r.datos.fecha_corregida).toBeUndefined();
+    }
+  });
+
+  /* T3-dos-sedes: lo mirado es por sede y servicio. */
+  it('dos sedes en la misma respuesta con «mañana»: corrige las dos', async () => {
+    const m = conAgenda();
+    const t = m.turno(1, {
+      mensaje:
+        'Quiero un corte el lunes por la mañana en Demo Centro o en Demo Playa',
+    });
+    for (const sede_id of [5, 6]) {
+      const r = await m.servicio.ejecutar(
+        'buscar_huecos',
+        { sede_id, servicio_id: 191, fecha: 'mañana', franja: 'mañana' },
+        t,
+      );
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sedeId: sede_id, fecha: '2026-12-21' }),
+      );
+      expect(r.datos.fecha_corregida).toMatch(
+        /^Pediste «mañana» \(2026-12-18\), pero su mensaje nombra el lunes 21/,
+      );
+    }
+    expect(t.diaDelMensajeBuscadoEn).toEqual(['5:191', '6:191']);
+    /* otra vez la primera sede, con otro día: lo deja */
+    await m.servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 5, servicio_id: 191, fecha: 'jueves' },
+      t,
     );
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sedeId: 5, fecha: 'jueves' }),
+    );
+  });
+
+  /* T3-dia-forzado: solo el error de «por la mañana» leído como mañana. */
+  it('«el lunes por la mañana» leído como mañana: busca el lunes', async () => {
+    const m = conAgenda();
+    const r = await buscar(
+      m,
+      'mañana',
+      'Quiero un corte el lunes por la mañana',
+    );
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fecha: '2026-12-21' }),
+    );
+    expect(r.datos.dia_pedido).toBe('2026-12-21');
+  });
+
+  it.each([
+    /* un límite, no el día que busca */
+    ['¿Tienes algo antes del viernes?', 'hoy'],
+    ['Anything before Friday?', 'today'],
+    ['¿Hay hueco después del lunes?', 'martes'],
+    ['¿Qué tienes hasta el viernes?', 'hoy'],
+    ['¿Tienes algo antes del lunes por la mañana?', 'mañana'],
+    ['Something after Monday morning?', 'tomorrow'],
+    /* el día de una cita que ya tiene, o algo que ya tiene */
+    ['Ya tengo cita el lunes; ¿qué hay otro día?', 'martes'],
+    ['Tengo cita el lunes por la mañana; ¿qué hay otro día?', 'mañana'],
+    ['Mi cita del miércoles, ¿la puedes adelantar un día?', 'martes'],
+    ['Quiero cambiar mi cita del lunes, ¿qué otros días tienes?', 'martes'],
+    ['Quiero cambiar mi cita del lunes por la mañana', 'mañana'],
+    ['Tengo una boda el sábado y quiero hacerme las uñas antes', 'viernes'],
+    /* un día que no le va */
+    ['El lunes me viene fatal', 'martes'],
+    ['El lunes por la mañana me viene mal', 'mañana'],
+    ['El lunes por la mañana no me va', 'mañana'],
+    /* el modelo pidió otro día, no mañana: lo ha calculado él */
+    ['Quiero cita el lunes por la mañana', 'martes'],
+    /* sin «por la mañana» no es el error de siempre */
+    ['Quiero cita el lunes', 'mañana'],
+  ])('«%s» con «%s» del modelo: no se corrige', async (mensaje, fecha) => {
+    const m = conAgenda();
+    const r = await buscar(m, fecha, mensaje);
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fecha }),
+    );
+    expect(r.datos.fecha_corregida).toBeUndefined();
   });
 
   it('el resumen lleva lo que pidió el modelo también sin huecos o con un error', async () => {
