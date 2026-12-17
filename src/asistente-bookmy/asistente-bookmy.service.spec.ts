@@ -15,6 +15,7 @@ import { Prisma, Role } from '@prisma/client';
 import {
   AsistenteBookmyService,
   CONFIRMAR_REPETIDO,
+  diasBuscados,
   extrasPendientes,
   notaDeIdioma,
   notaDeIdiomaDeToque,
@@ -42,6 +43,7 @@ import {
   ContextoConversacion,
   PerfilCliente,
   Tarjeta,
+  TarjetaConfirmada,
   TramoGuardado,
   TurnoEnCurso,
 } from './asistente-bookmy.tipos';
@@ -2252,5 +2254,303 @@ describe('respaldoDelTurno · huecos y extras', () => {
         leerContexto({ huecos: [{ ref: 'h2' }] }),
       ),
     ).not.toThrow();
+  });
+});
+
+describe('AsistenteBookmyService · un día sin huecos, solo si lo ha buscado', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({
+      doNotFake: [
+        'nextTick',
+        'setImmediate',
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'queueMicrotask',
+      ],
+    });
+    /* Miércoles 16 de diciembre de 2026, 10:00 en Madrid. */
+    jest.setSystemTime(new Date('2026-12-16T09:00:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const dice = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+  /* buscar_huecos mira solo el viernes 18 y no encuentra nada. */
+  const buscaElViernes: LlmChatResult = {
+    content: null,
+    toolCalls: [
+      {
+        id: 't1',
+        type: 'function',
+        function: {
+          name: 'buscar_huecos',
+          arguments:
+            '{"sede_id":3,"servicio_id":1,"fecha":"viernes","solo_ese_dia":true}',
+        },
+      },
+    ],
+    finishReason: 'tool_calls',
+    model: 'claude',
+  };
+
+  it('sin buscarlo en esta respuesta, se le pide buscarlo antes', async () => {
+    const { servicio, anthropic } = montar();
+    anthropic.chat
+      .mockResolvedValueOnce(
+        dice('El viernes está completo. ¿Te busco otro día?'),
+      )
+      .mockResolvedValueOnce(dice('¿Para qué servicio miro el viernes?'));
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Tenéis hueco el viernes?',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    expect(llamadaAlModelo(anthropic.chat, 1).mensajes.at(-1)?.content).toMatch(
+      /^REVISIÓN DEL SISTEMA: .*Llama a buscar_huecos con fecha 2026-12-18/,
+    );
+    expect(r.mensaje.texto).toBe('¿Para qué servicio miro el viernes?');
+  });
+
+  it('si lo sigue diciendo, sale un texto fijo que ofrece mirarlo', async () => {
+    const { servicio, anthropic } = montar();
+    anthropic.chat
+      .mockResolvedValueOnce(dice('El viernes está completo.'))
+      .mockResolvedValueOnce(dice('Lo siento, el viernes no hay huecos.'));
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Tenéis hueco el viernes?',
+    });
+
+    expect(r.mensaje.texto).toBe(
+      'Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que lo compruebe para el viernes 18 de diciembre?',
+    );
+  });
+
+  it('el día que miró buscar_huecos, aunque no encontrara nada, sí lo puede decir', async () => {
+    const { servicio, anthropic, herramientas } = montar();
+    herramientas.ejecutar.mockResolvedValue({
+      datos: { huecos: [], nota: 'No queda ningún hueco el viernes 18.' },
+      tarjetas: [],
+      resumen: 'huecos: ninguno',
+    });
+    anthropic.chat
+      .mockResolvedValueOnce(buscaElViernes)
+      .mockResolvedValueOnce(
+        dice('El viernes no queda ningún hueco. ¿Miro el sábado?'),
+      );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Tenéis hueco el viernes?',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    expect(r.mensaje.texto).toBe(
+      'El viernes no queda ningún hueco. ¿Miro el sábado?',
+    );
+  });
+});
+
+describe('diasBuscados', () => {
+  const hoy = '2026-12-16';
+
+  it('con huecos: del día pedido al de los huecos', () => {
+    expect(
+      diasBuscados(
+        { fecha: 'hoy' },
+        { dia: '2026-12-18', dia_pedido_sin_hueco: '2026-12-16' },
+        hoy,
+      ),
+    ).toEqual(['2026-12-16', '2026-12-17', '2026-12-18']);
+    expect(
+      diasBuscados({}, { dia: '2026-12-18', dia_pedido_sin_hueco: null }, hoy),
+    ).toEqual(['2026-12-18']);
+  });
+
+  it('sin huecos: toda la ventana que miró', () => {
+    expect(
+      diasBuscados(
+        { fecha: 'viernes', solo_ese_dia: true },
+        { huecos: [], nota: 'No queda ningún hueco.' },
+        hoy,
+      ),
+    ).toEqual(['2026-12-18']);
+    const ventana = diasBuscados({ fecha: 'viernes' }, { huecos: [] }, hoy);
+    expect(ventana).toHaveLength(14);
+    expect([ventana[0], ventana.at(-1)]).toEqual(['2026-12-18', '2026-12-31']);
+    expect(diasBuscados({}, { huecos: [] }, hoy)[0]).toBe(hoy);
+  });
+
+  it('con un error o una fecha que no entiende, ninguno', () => {
+    expect(
+      diasBuscados({ fecha: 'viernes' }, { error: 'Faltan sede_id.' }, hoy),
+    ).toEqual([]);
+    expect(diasBuscados({ fecha: 'el otro' }, { huecos: [] }, hoy)).toEqual([]);
+    expect(diasBuscados({}, null, hoy)).toEqual([]);
+  });
+});
+
+describe('respaldoDelTurno · los datos de cada reserva', () => {
+  const AHORA = Date.parse('2026-12-16T09:00:00Z');
+  const tramo = (
+    servicio: string,
+    inicio: string,
+    importe: number,
+  ): TramoGuardado => ({
+    servicioId: 1,
+    servicio,
+    profesionalId: 10,
+    profesional: 'Lucía',
+    inicio,
+    fin: inicio,
+    duracion: 30,
+    importe,
+    moneda: 'EUR',
+  });
+  const conPropuesta = (): ContextoConversacion => {
+    const ctx = contextoVacio();
+    ctx.propuesta = {
+      ref: 'p1',
+      tipo: 'RESERVA',
+      turno: 1,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      sede: 'Demo Centro',
+      dia: '2026-12-18',
+      hora: '10:00',
+      tramos: [
+        tramo('Corte de pelo', '2026-12-18T09:00:00.000Z', 18),
+        tramo('Manicura', '2026-12-18T09:30:00.000Z', 25),
+      ],
+      total: 43,
+      moneda: 'EUR',
+    };
+    return ctx;
+  };
+  const confirmada: TarjetaConfirmada = {
+    tipo: 'confirmada',
+    citas: [
+      {
+        id: 900,
+        servicio: 'Corte de pelo',
+        profesional: 'Lucía',
+        hora: '10:00',
+      },
+    ],
+    sede: 'Demo Centro',
+    direccion: null,
+    fecha: 'viernes 18 de diciembre',
+    total: '18 €',
+    pago: 'Pagas en el local',
+    recordatorio: null,
+    prueba: false,
+    avisos: [],
+  };
+
+  it('la propuesta: cada servicio a su hora, sus importes y el total', () => {
+    expect(respaldoDelTurno([], conPropuesta(), {}, AHORA).propuesta).toEqual({
+      citas: [
+        { servicio: 'Corte de pelo', hora: '10:00' },
+        { servicio: 'Manicura', hora: '10:30' },
+      ],
+      importes: [18, 25, 43],
+      total: null,
+      precio: { importe: 43, moneda: 'EUR' },
+      dia: '2026-12-18',
+      fecha: null,
+      sede: 'Demo Centro',
+    });
+    /* Si eligió otra cosa, la de antes ya no cuenta (salvo con su resumen). */
+    expect(
+      respaldoDelTurno([], conPropuesta(), { eligioAlgoNuevo: true }, AHORA)
+        .propuesta,
+    ).toBeNull();
+    /* A medias (sin tramos ni hora) no rompe nada. */
+    const aMedias = contextoVacio();
+    aMedias.propuesta = {
+      ref: 'p4',
+      tipo: 'RESERVA',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+    };
+    expect(respaldoDelTurno([], aMedias, {}, AHORA).propuesta?.citas).toEqual(
+      [],
+    );
+  });
+
+  it('lo reservado en esta respuesta, lo último ejecutado y sus citas', () => {
+    const ctx = contextoVacio();
+    ctx.ultimaEjecutada = {
+      ref: 'p1',
+      tipo: 'RESERVA',
+      turno: 1,
+      tarjeta: confirmada,
+    };
+    const r = respaldoDelTurno([confirmada, tarjetaHuecos], ctx, {}, AHORA);
+    expect(r.confirmada).toEqual({
+      citas: [{ servicio: 'Corte de pelo', hora: '10:00' }],
+      importes: [18],
+      total: '18 €',
+      dia: null,
+      fecha: 'viernes 18 de diciembre',
+      sede: 'Demo Centro',
+    });
+    expect(r.anterior).toEqual(r.confirmada);
+    expect(r.susCitas).toBeNull();
+    /* Un confirmar que no salió en este turno: lo de antes no cuenta. */
+    expect(
+      respaldoDelTurno([], ctx, { confirmarSinExito: true }, AHORA).anterior,
+    ).toBeNull();
+    const citas: Tarjeta = {
+      tipo: 'citas',
+      citas: [
+        {
+          ref: 'c1',
+          id: 870,
+          servicio: 'Manicura',
+          sede: 'Estudio Aura',
+          fecha: 'el viernes 27',
+          hora: '16:30',
+          profesional: 'Andrea',
+          estado: 'Confirmada',
+        },
+      ],
+    };
+    expect(respaldoDelTurno([citas], ctx, {}, AHORA).susCitas?.citas).toEqual([
+      { servicio: 'Manicura', hora: '16:30' },
+    ]);
+  });
+
+  it('lo buscado solo si se sabe, y si quedan opciones o huecos de antes', () => {
+    expect(
+      respaldoDelTurno([], contextoVacio(), {}, AHORA).busqueda,
+    ).toBeNull();
+    expect(
+      respaldoDelTurno(
+        [],
+        contextoVacio(),
+        { diasBuscados: ['2026-12-18', '2026-12-18'], zona: 'Europe/Madrid' },
+        AHORA,
+      ).busqueda,
+    ).toEqual({ dias: ['2026-12-18'], hoy: '2026-12-16' });
+    const ctx = contextoVacio();
+    expect(respaldoDelTurno([], ctx, {}, AHORA).opcionesAntes).toBe(false);
+    ctx.huecos = [
+      {
+        ref: 'h1',
+        sedeId: 3,
+        sede: 'Demo Centro',
+        dia: '2026-12-18',
+        hora: '10:00',
+        profesionalId: 10,
+        profesional: 'Lucía',
+        tramos: [],
+      },
+    ];
+    expect(respaldoDelTurno([], ctx, {}, AHORA).opcionesAntes).toBe(true);
   });
 });

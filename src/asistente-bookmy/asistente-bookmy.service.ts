@@ -35,6 +35,7 @@ import {
   RespuestaChat,
   Tarjeta,
   TarjetaCancelada,
+  TarjetaCitas,
   TarjetaConfirmada,
   TarjetaExtra,
   TarjetaHuecos,
@@ -42,6 +43,7 @@ import {
 import { ChatAsistenteDto } from './dto/chat-asistente.dto';
 import {
   afirmacionSinRespaldo,
+  DatosDeReserva,
   diceQueEsPrueba,
   importesEn,
   notaDeRevision,
@@ -56,7 +58,14 @@ import {
 } from './logica/formato';
 import { pideSusCitas } from './logica/intencion';
 import { contextoVacio, leerContexto, notaDeContexto, recortarHistorial } from './logica/memoria';
-import { diaEnZona } from './logica/tiempo';
+import {
+  diaEnZona,
+  esDiaValido,
+  hhmm,
+  minutosDeHHmm,
+  resolverFecha,
+  sumarDias,
+} from './logica/tiempo';
 import {
   AsistenteConfigService,
   idiomaDeCuenta,
@@ -208,11 +217,16 @@ const ELECCIONES_NUEVAS = new Set([
  *    respalda «tu cita está confirmada»: puede hablar de la que falló.
  *  · Los huecos enseñados en esta respuesta (sus días y sus horas): el
  *    texto no puede ponerlos en otro día.
+ *  · Los días que miró buscar_huecos en esta respuesta: decir que otro
+ *    día no hay huecos es hablar sin haberlo mirado.
  *  · Los extras ofrecidos de verdad (su tarjeta en esta respuesta o una
  *    anterior todavía sin contestar): solo esos se pueden ofrecer.
  *  · Los precios que el chat ya enseña (las tarjetas de esta respuesta, lo
  *    elegido y lo elegido más cada extra ofrecido): «el total sería 33 €»
  *    no es un extra inventado.
+ *  · Los datos (servicios, horas, importes) de la propuesta, de lo
+ *    reservado en esta respuesta, de lo último ejecutado y de sus citas:
+ *    lo que el texto diga de ellos tiene que coincidir.
  */
 export function respaldoDelTurno(
   tarjetas: Tarjeta[],
@@ -222,6 +236,11 @@ export function respaldoDelTurno(
     confirmarSinExito?: boolean;
     /** días (YYYY-MM-DD) de los huecos que buscó en esta respuesta */
     diasDeHuecos?: string[];
+    /**
+     * días (YYYY-MM-DD) que miró buscar_huecos en esta respuesta, con
+     * huecos o sin ellos. Sin esto no se mira si dice que un día no hay.
+     */
+    diasBuscados?: string[];
     /** huso del usuario, para «hoy» y «mañana» */
     zona?: string;
     /** importes de los extras ofrecidos antes y aún sin contestar */
@@ -236,7 +255,15 @@ export function respaldoDelTurno(
     tipos.has('huecos') ||
     tipos.has('extra');
   const p = ctx.propuesta;
+  const vigente = !!p && new Date(p.expiraEn).getTime() > ahora;
+  const pendiente = p && vigente && !otraEleccion ? p.tipo : null;
+  const ejecutada = turno.confirmarSinExito ? null : ctx.ultimaEjecutada;
+  const hoy = diaEnZona(new Date(ahora), turno.zona ?? 'Europe/Madrid');
   const huecos = tarjetas.filter((t): t is TarjetaHuecos => t.tipo === 'huecos');
+  const confirmada = tarjetas.find(
+    (t): t is TarjetaConfirmada => t.tipo === 'confirmada',
+  );
+  const citas = tarjetas.filter((t): t is TarjetaCitas => t.tipo === 'citas');
   const extras = [
     ...tarjetas
       .filter((t): t is TarjetaExtra => t.tipo === 'extra')
@@ -245,23 +272,172 @@ export function respaldoDelTurno(
   ];
   return {
     tarjetas: tipos,
-    pendiente:
-      p && !otraEleccion && new Date(p.expiraEn).getTime() > ahora
-        ? p.tipo
-        : null,
-    ejecutada: turno.confirmarSinExito
-      ? null
-      : (ctx.ultimaEjecutada?.tipo ?? null),
+    pendiente,
+    ejecutada: ejecutada?.tipo ?? null,
     huecos: huecos.length
       ? {
           dias: [...new Set(turno.diasDeHuecos ?? [])],
           horas: huecos.flatMap((t) => t.huecos.map((h) => h.hora)),
-          hoy: diaEnZona(new Date(ahora), turno.zona ?? 'Europe/Madrid'),
+          hoy,
         }
       : null,
     extras,
     importes: importesConocidos(tarjetas, ctx, extras),
+    /* La que enseña el resumen de esta respuesta o la que sigue pendiente. */
+    propuesta:
+      p?.tipo === 'RESERVA' &&
+      vigente &&
+      (pendiente === 'RESERVA' || tipos.has('resumen'))
+        ? datosDePropuesta(p)
+        : null,
+    confirmada: datosDeTarjeta(confirmada),
+    anterior: datosDeTarjeta(ejecutada?.tarjeta),
+    susCitas: citas.length ? datosDeSusCitas(citas) : null,
+    busqueda: turno.diasBuscados
+      ? { dias: [...new Set(turno.diasBuscados)], hoy }
+      : null,
+    opcionesAntes:
+      (Array.isArray(ctx.opciones) && ctx.opciones.length > 0) ||
+      (Array.isArray(ctx.huecos) && ctx.huecos.length > 0),
   };
+}
+
+/* Sin fiarse de la forma: un dato que falte nunca rompe el turno. */
+const textoSiHay = (x: unknown): string | null =>
+  typeof x === 'string' && x.trim() ? x : null;
+const citaDe = (
+  c: { servicio?: unknown; hora?: unknown } | null | undefined,
+) =>
+  typeof c?.servicio === 'string' && typeof c?.hora === 'string'
+    ? [{ servicio: c.servicio, hora: c.hora }]
+    : [];
+
+/**
+ * Los datos de una propuesta de reserva: cada servicio a su hora (la del
+ * primero más lo que empieza después), sus importes y el total.
+ */
+function datosDePropuesta(p: PropuestaGuardada): DatosDeReserva {
+  const tramos = Array.isArray(p.tramos) ? p.tramos : [];
+  const primero = Date.parse(tramos[0]?.inicio ?? '');
+  const desde = minutosDeHHmm(p.hora);
+  const citas = tramos.flatMap((t) => {
+    const minutos =
+      desde + Math.round((Date.parse(t?.inicio ?? '') - primero) / 60_000);
+    return typeof t?.servicio === 'string' && Number.isFinite(minutos)
+      ? [{ servicio: t.servicio, hora: hhmm(minutos) }]
+      : [];
+  });
+  const importes = tramos
+    .map((t) => t?.importe)
+    .filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+  const total =
+    typeof p.total === 'number' && Number.isFinite(p.total) ? p.total : null;
+  return {
+    citas,
+    importes: total === null ? importes : [...importes, total],
+    total: null,
+    ...(total !== null
+      ? {
+          precio: {
+            importe: total,
+            moneda:
+              textoSiHay(p.moneda) ?? textoSiHay(tramos[0]?.moneda) ?? 'EUR',
+          },
+        }
+      : {}),
+    dia: esDiaValido(p.dia) ? p.dia : null,
+    fecha: null,
+    sede: textoSiHay(p.sede),
+  };
+}
+
+/** Los datos de una reserva hecha o de una cita cancelada (su tarjeta). */
+function datosDeTarjeta(
+  t: TarjetaConfirmada | TarjetaCancelada | null | undefined,
+): DatosDeReserva | null {
+  if (t?.tipo === 'confirmada') {
+    const citas = (Array.isArray(t.citas) ? t.citas : []).flatMap(citaDe);
+    const total = textoSiHay(t.total);
+    return {
+      citas,
+      /* Con varias citas la tarjeta solo trae el total: el importe de cada
+         servicio no se sabe y no se mira. */
+      importes: total && citas.length <= 1 ? importesEn(total) : [],
+      total,
+      dia: null,
+      fecha: textoSiHay(t.fecha),
+      sede: textoSiHay(t.sede),
+    };
+  }
+  if (t?.tipo === 'cancelada') {
+    const fecha = textoSiHay(t.cita?.fecha);
+    return {
+      citas: citaDe(t.cita),
+      importes: [],
+      total: null,
+      dia: esDiaValido(fecha) ? fecha : null,
+      fecha: esDiaValido(fecha) ? null : fecha,
+      sede: textoSiHay(t.cita?.sede),
+    };
+  }
+  return null;
+}
+
+/** Sus citas consultadas (la tarjeta de mis_citas): sus servicios y sus horas. */
+function datosDeSusCitas(tarjetas: TarjetaCitas[]): DatosDeReserva {
+  return {
+    citas: tarjetas.flatMap((t) =>
+      (Array.isArray(t.citas) ? t.citas : []).flatMap(citaDe),
+    ),
+    importes: [],
+    total: null,
+    dia: null,
+    fecha: null,
+    sede: null,
+  };
+}
+
+/** Días que mira buscar_huecos como mucho de una vez (con margen). */
+const MAX_DIAS_BUSCADOS = 31;
+
+/**
+ * Los días (YYYY-MM-DD) que miró una llamada a buscar_huecos: si encontró
+ * huecos, del día pedido al día de esos huecos; si no, toda la ventana
+ * que miró (14 días desde el pedido, o solo ese con solo_ese_dia). Con un
+ * error, ninguno. Los días de después del de los huecos no cuentan:
+ * otros_dias_con_hueco no dice cuáles se miraron.
+ */
+export function diasBuscados(
+  args: Record<string, unknown>,
+  datos: Record<string, unknown> | null | undefined,
+  hoy: string,
+): string[] {
+  if (!datos || typeof datos !== 'object' || datos.error) return [];
+  let desde: string | null = null;
+  let hasta: string | null = null;
+  if (esDiaValido(datos.dia)) {
+    hasta = datos.dia;
+    desde = esDiaValido(datos.dia_pedido_sin_hueco)
+      ? datos.dia_pedido_sin_hueco
+      : datos.dia;
+    if (desde > hasta) desde = hasta;
+  } else if (Array.isArray(datos.huecos)) {
+    const fecha =
+      typeof args?.fecha === 'string' && args.fecha.trim() ? args.fecha : null;
+    desde = fecha ? resolverFecha(fecha, hoy) : hoy;
+    hasta = desde
+      ? sumarDias(desde, args?.solo_ese_dia === true ? 0 : 13)
+      : null;
+  }
+  const dias: string[] = [];
+  for (
+    let dia = desde;
+    dia && hasta && dia <= hasta && dias.length < MAX_DIAS_BUSCADOS;
+    dia = sumarDias(dia, 1)
+  ) {
+    dias.push(dia);
+  }
+  return dias;
 }
 
 /**
@@ -972,6 +1148,8 @@ export class AsistenteBookmyService {
       confirmarSinExito: confirmarFallido !== null,
       /* los días de los huecos que busque: el texto no los cambia de día */
       diasDeHuecos: [] as string[],
+      /* los días que miró: de otro no puede decir que no hay huecos */
+      diasBuscados: [] as string[],
       zona: perfil.zona,
       /* un extra ofrecido antes y aún sin contestar se puede repetir */
       extrasPendientes: extrasPendientes(anteriores),
@@ -1058,11 +1236,17 @@ export class AsistenteBookmyService {
           ) {
             enEsteTurno.confirmarSinExito = true;
           }
-          if (
-            llamada.function.name === 'buscar_huecos' &&
-            typeof res.datos.dia === 'string'
-          ) {
-            enEsteTurno.diasDeHuecos.push(res.datos.dia);
+          if (llamada.function.name === 'buscar_huecos') {
+            if (typeof res.datos.dia === 'string') {
+              enEsteTurno.diasDeHuecos.push(res.datos.dia);
+            }
+            enEsteTurno.diasBuscados.push(
+              ...diasBuscados(
+                args,
+                res.datos,
+                diaEnZona(new Date(), perfil.zona),
+              ),
+            );
           }
           tarjetas.push(...res.tarjetas);
           usadas.push({ herramienta: llamada.function.name, resumen: res.resumen });
