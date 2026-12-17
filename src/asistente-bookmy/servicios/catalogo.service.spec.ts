@@ -521,6 +521,14 @@ describe('sedesNombradas y servicioSinNegocio', () => {
       ['corte de pelo en Demo Playa a las cinco y media', 'corte de pelo'],
       /* «uñas» no es el artículo «unas» */
       ['uñas de gel en Demo Playa', 'uñas de gel'],
+      /* a primera o última hora, lo antes posible, los sábados */
+      ['masaje relajante en Demo Playa a primera hora', 'masaje relajante'],
+      ['masaje relajante en Demo Playa a última hora', 'masaje relajante'],
+      ['corte de pelo en Demo Playa lo antes posible', 'corte de pelo'],
+      ['haircut at Demo Playa as soon as possible', 'haircut'],
+      ['manicura en Demo Playa los sábados', 'manicura'],
+      /* «buena» no es parte del servicio */
+      ['una buena manicura en Demo Playa', 'manicura'],
     ]) {
       expect({ pedido, servicio: servicioSinNegocio(pedido, playa) }).toEqual({
         pedido,
@@ -1088,6 +1096,38 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
       }
     });
 
+    /* CAT-1: con dos palabras o más que la frase no encuentra, se busca
+       palabra a palabra (antes no, si todas tenían 4 letras o más). */
+    it('lo que la frase no encuentra se busca palabra a palabra', async () => {
+      for (const [texto, servicios] of [
+        ['corte para mi hijo en Demo Playa', ['Corte de pelo']],
+        ['color rubio en Demo Playa', ['Color y mechas']],
+        [
+          'masaje facial en Demo Playa',
+          ['Tratamiento facial', 'Masaje relajante'],
+        ],
+        ['masaje relajante en Demo Playa a primera hora', ['Masaje relajante']],
+        ['masaje relajante en Demo Playa a última hora', ['Masaje relajante']],
+        [
+          'manicura semipermanente francesa en Demo Playa',
+          ['Manicura semipermanente'],
+        ],
+        ['pedicura completa en Demo Playa', ['Pedicura spa']],
+        ['masaje relajante para regalar en Demo Playa', ['Masaje relajante']],
+        ['corte de pelo en Demo Playa lo antes posible', ['Corte de pelo']],
+      ] as const) {
+        const r = await buscar(demos, texto);
+        expect({
+          texto,
+          noEncontrado: r.negocioNombrado?.noEncontrado,
+          servicios: r.opciones.map((o) => o.servicio),
+        }).toEqual({ texto, servicios });
+      }
+      const paco = await buscar(todos, 'corte degradado en Barbería Paco');
+      expect(paco.negocioNombrado?.noEncontrado).toBeUndefined();
+      expect(pares(paco)).toEqual([[30, 'Corte de pelo']]);
+    });
+
     it('lo que de verdad no tiene sigue marcado', async () => {
       const r = await buscar(demos, 'uñas de gel en Demo Playa');
       expect(r.negocioNombrado).toEqual({
@@ -1150,9 +1190,43 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
         });
         expect(sedesDe(r)).toEqual(expect.arrayContaining([45, 31, 30]));
       }
-      /* Con la zona en la ciudad, primero las de esa zona. */
+      /* Primero las de ese tipo: las barberías y el salón (su misma
+         familia), de la más cercana a la más lejana; detrás, Demo Centro
+         y Demo Playa, que también cortan el pelo. */
+      const tipo = await buscar(todos, 'Busco una barbería en el centro');
+      expect(sedesDe(tipo)).toEqual([31, 30, 44, 45, 5, 6]);
+      expect(tipo.opciones.map((o) => [o.sedeId, o.delTipo])).toEqual([
+        [31, true],
+        [30, true],
+        [44, true],
+        [45, true],
+        [5, false],
+        [6, false],
+      ]);
+      /* Con la zona en la ciudad, primero las de esa zona; dentro de cada
+         grupo, primero las barberías. */
       const zona = await buscar(todos, 'barbería', { ciudad: 'centro' });
-      expect(sedesDe(zona).slice(0, 2)).toEqual([5, 45]);
+      expect(sedesDe(zona)).toEqual([45, 5, 31, 30, 44, 6]);
+    });
+
+    it('«una buena clínica dental», «a good dental clinic»: la valoración no es el servicio', async () => {
+      for (const texto of [
+        'busco una buena clínica dental',
+        'una buena clínica dental en Málaga',
+        'a good dental clinic',
+        'una clínica dental buena',
+      ]) {
+        const r = await buscar(todos, texto);
+        expect({
+          texto,
+          nombrado: r.negocioNombrado,
+          sedes: sedesDe(r),
+        }).toEqual({ texto, sedes: [41, 40] });
+      }
+      const barberia = await buscar(todos, 'una barbería buena en el centro');
+      expect(sedesDe(barberia).slice(0, 4)).toEqual([31, 30, 44, 45]);
+      const estetica = await buscar(todos, 'un buen centro de estética');
+      expect(sedesDe(estetica)).toEqual([43, 42]);
     });
 
     it('«Busco una clínica dental en Málaga» no esconde Sonrisas Málaga, que está más cerca', async () => {
@@ -1319,6 +1393,27 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
     expect(sedesDe(r)).toEqual([900]);
   });
 
+  /* CAT-3: «Belleza» es de sector, pero también es parte de un nombre. */
+  it('«Salon Maria Belleza» sin tildes: con mayúsculas o si nada más encuentra un nombre', async () => {
+    for (const texto of [
+      'Salon Maria Belleza',
+      'salon maria belleza',
+      '¿Qué servicios tiene Salon Maria Belleza?',
+    ]) {
+      const r = await buscar(todos, texto);
+      expect({
+        texto,
+        nombrado: r.negocioNombrado,
+        sedes: sedesDe(r),
+      }).toEqual({ texto, nombrado: { servicio: null }, sedes: [44] });
+    }
+    const peinado = await buscar(todos, 'peinado en Salon Maria Belleza');
+    expect(pares(peinado)).toEqual([[44, 'Peinado']]);
+    /* Una palabra de sector sola sigue sin nombrar ningún negocio. */
+    const belleza = await buscar(todos, 'algo de belleza');
+    expect(belleza.negocioNombrado).toBeUndefined();
+  });
+
   it('el nombre, sin tildes ni mayúsculas en los dos lados', async () => {
     for (const [texto, id] of [
       ['DEMO PLAYA', 6],
@@ -1467,6 +1562,13 @@ describe('palabrasSueltas y repartirPorSede', () => {
     expect(palabrasSueltas('colores')).toEqual(['colores', 'colore', 'color']);
     expect(palabrasSueltas('pedicura')).toEqual(['pedicura']);
     expect(palabrasSueltas('¿uñas de gel?')).toEqual(['uñas']);
+    /* sin lo que nunca es un servicio */
+    expect(palabrasSueltas('masaje relajante para regalar')).toEqual([
+      'masaje',
+      'relajante',
+      'regalar',
+    ]);
+    expect(palabrasSueltas('busco una buena manicura')).toEqual(['manicura']);
   });
 
   it('la tarjeta se reparte entre las sedes y no cambia el orden', () => {

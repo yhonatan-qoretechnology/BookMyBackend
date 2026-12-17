@@ -609,6 +609,59 @@ export function nombreCorriente(
 const comoUnTipo = (pedido: string, nombradas: SedeConNombre[]) =>
   dichoComoTipo(pedido, nombradas) || nombreCorriente(pedido, nombradas);
 
+/**
+ * El tipo de negocio que pidió («una barbería», «una clínica dental»): las
+ * palabras de sector («barbería», que vale también por «peluquería» o
+ * «salón», de su familia) y las de oficio («dental»).
+ */
+export interface TipoPedido {
+  sectores: string[];
+  oficios: string[];
+}
+
+export function tipoPedido(texto: string): TipoPedido {
+  const dichas = palabrasDelNombre(texto);
+  return {
+    sectores: dichas.filter(
+      (p) => PALABRAS_DE_SECTOR.has(p) || TIPOS_DE_NEGOCIO.has(p),
+    ),
+    oficios: dichas.filter((p) => DE_OFICIO.has(p)),
+  };
+}
+
+/**
+ * ¿Es de ese tipo? Por el nombre de la sede o de su empresa (su sector o
+ * su oficio: «Barbería Juan», «Salón María Belleza», «Clínica Dental») o
+ * por un servicio con su oficio («Limpieza dental» en Sonrisas Málaga).
+ */
+export function esDelTipo(
+  tipo: TipoPedido,
+  nombre: string,
+  servicios: string[] = [],
+): boolean {
+  const conOficio = (p: string) => tipo.oficios.some((o) => mismaPalabra(o, p));
+  return (
+    palabrasDelNombre(nombre).some(
+      (p) => tipo.sectores.some((s) => mismoSector(s, p)) || conOficio(p),
+    ) || servicios.some((x) => palabrasDelNombre(x).some(conOficio))
+  );
+}
+
+/**
+ * Primero las de ese tipo, sin cambiar nada más: la ciudad pedida sigue
+ * delante (como en ordenarSedes) y, dentro, el orden que traían.
+ */
+function primeroDelTipo<T extends { enCiudad: boolean }>(
+  lista: T[],
+  delTipo: (x: T) => boolean,
+): T[] {
+  return [...lista].sort(
+    (a, b) =>
+      Number(!a.enCiudad) - Number(!b.enCiudad) ||
+      Number(!delTipo(a)) - Number(!delTipo(b)),
+  );
+}
+
 /** El negocio que nombró, si nombró alguno (leerNegocio). */
 export interface NegocioLeido<T> {
   /** sus sedes (ninguna si no nombró un negocio) */
@@ -765,6 +818,10 @@ const RELLENO_DE_PREGUNTA = new Set([
   'favor',
   'porfa',
   'gracias',
+  /* «una buena clínica dental»: buena no es parte del servicio */
+  'buen',
+  'buena',
+  'buenos',
   'persona',
   'personas',
   'gente',
@@ -846,6 +903,9 @@ const RELLENO_DE_PREGUNTA = new Set([
   'best',
   'cheap',
   'cheapest',
+  'good',
+  'nice',
+  'great',
   'thanks',
   'hi',
   'hello',
@@ -893,6 +953,16 @@ const PALABRAS_DE_CUANDO = new Set([
   'friday',
   'saturday',
   'sunday',
+  /* en plural: «los sábados» */
+  'sabados',
+  'domingos',
+  'mondays',
+  'tuesdays',
+  'wednesdays',
+  'thursdays',
+  'fridays',
+  'saturdays',
+  'sundays',
   'enero',
   'febrero',
   'marzo',
@@ -1069,6 +1139,12 @@ const clave = (p: string) => normalizarClave(p).replace(/[^\p{L}\p{N}]+/gu, '');
 /** ¿Es un conector? Con su eñe: «uñas» no es «unas». */
 const esConector = (p: string) => CONECTORES.has(p.toLowerCase());
 
+/** ¿Puede ser parte del nombre de un servicio? Un conector, la pregunta o cuándo, no. */
+const esPalabraDeServicio = (p: string) =>
+  !esConector(p) &&
+  !RELLENO_DE_PREGUNTA.has(clave(p)) &&
+  !PALABRAS_DE_CUANDO.has(clave(p));
+
 /**
  * Lo que pidió sin el nombre de los negocios nombrados, su ciudad, su
  * sector («peluquería» si es Barbería Paco), las palabras de la pregunta
@@ -1107,6 +1183,21 @@ export function servicioSinNegocio(
   const cuando = fichas.map(
     (f, i) => PALABRAS_DE_CUANDO.has(claves[i]) || HORA_O_FECHA.test(f),
   );
+  for (let i = 0; i < claves.length; i++) {
+    /* «a primera hora», «a última hora» */
+    if (
+      /^(primera|ultima|primer|ultimo)$/.test(claves[i]) &&
+      /^horas?$/.test(claves[i + 1] ?? '')
+    ) {
+      cuando[i] = true;
+    }
+    /* «lo antes posible», «lo más pronto posible» */
+    if (claves[i] === 'posible' && cuando[i - 1]) cuando[i] = true;
+    /* «as soon as possible» */
+    if (claves.slice(i, i + 4).join(' ') === 'as soon as possible') {
+      cuando.fill(true, i, i + 4);
+    }
+  }
   /* «a las cinco y media», «a las 5 en punto» */
   for (let i = 2; i < claves.length; i++) {
     const tras = claves[i - 1];
@@ -1149,12 +1240,12 @@ export function servicioSinNegocio(
 /**
  * Lo que pidió, para buscarlo palabra a palabra: las de 4 letras o más y,
  * si acaban en «s», también sin ella («manicuras» → «manicura», «colores»
- * → «color»).
+ * → «color»). Sin las que nunca son un servicio («para», «busco», «tarde»).
  */
 export function palabrasSueltas(servicio: string): string[] {
   const sueltas = new Set<string>();
   for (const p of servicio.split(/\s+/).map(sinSignos)) {
-    if (p.length < 4) continue;
+    if (p.length < 4 || !esPalabraDeServicio(p)) continue;
     sueltas.add(p);
     if (/s$/i.test(p) && p.length >= 5) sueltas.add(p.slice(0, -1));
     if (/es$/i.test(p) && p.length >= 6) sueltas.add(p.slice(0, -2));
@@ -1262,6 +1353,11 @@ export interface OpcionBuscada {
   categoria: string | null;
   tarifa: Tarifa;
   variasTarifas: boolean;
+  /**
+   * Pidió un tipo de negocio («una barbería»): esta sede es de ese tipo
+   * (esDelTipo). Las del tipo van primero. Sin tipo pedido, no viene.
+   */
+  delTipo?: boolean;
 }
 
 /** Lo que se pasa a una búsqueda, además del texto. */
@@ -1361,18 +1457,33 @@ export class CatalogoAsistenteService {
    * Las sedes cuyo nombre o el de su empresa lleva alguna de las palabras
    * que distinguen lo pedido (como la escribió y sin tildes): de ellas
    * salen los negocios que nombró y las palabras que son de un nombre.
+   * Las de sector («Belleza» en Salón María Belleza) no distinguen, pero
+   * también son nombres: cuentan si las escribió con mayúscula («Salon
+   * Maria Belleza») o si con las otras no sale ningún nombre (en la base
+   * de datos las tildes cuentan: «maria» no encuentra «María»).
    */
   private async sedesConEsasPalabras(texto: string) {
-    const palabras = [
-      ...new Set(
-        texto
-          .split(/[^\p{L}\p{N}]+/u)
-          .filter((p) => p.length >= 3)
-          .flatMap((p) => [p.toLowerCase(), normalizarClave(p)])
-          .filter((p) => palabrasDistintivas(p).length > 0),
-      ),
+    const fichas = texto.split(/[^\p{L}\p{N}]+/u).filter((p) => p.length >= 3);
+    const formas = (lista: string[]) => [
+      ...new Set(lista.flatMap((p) => [p.toLowerCase(), normalizarClave(p)])),
     ];
-    if (palabras.length === 0) return [];
+    const distintivas = formas(fichas).filter(
+      (p) => palabrasDistintivas(p).length > 0,
+    );
+    const deSector = fichas.filter((p) =>
+      PALABRAS_DE_SECTOR.has(normalizarClave(p)),
+    );
+    const conMayuscula = formas(deSector.filter((p) => /^\p{Lu}/u.test(p)));
+    const primeras = [...new Set([...distintivas, ...conMayuscula])];
+    const sedes = primeras.length > 0 ? await this.sedesLlamadas(primeras) : [];
+    if (sedes.length > 0 || distintivas.length === 0 || deSector.length === 0) {
+      return sedes;
+    }
+    return this.sedesLlamadas(formas(deSector));
+  }
+
+  /** Las sedes cuyo nombre o el de su empresa lleva alguna de esas palabras. */
+  private async sedesLlamadas(palabras: string[]) {
     const sedes = await this.prisma.sede.findMany({
       where: {
         empresa: { is: { bloqueada: false } },
@@ -1455,6 +1566,7 @@ export class CatalogoAsistenteService {
           localidad: true,
           latitud: true,
           longitud: true,
+          empresa: { select: { nombre: true } },
         },
       });
 
@@ -1465,11 +1577,21 @@ export class CatalogoAsistenteService {
       sedes = await buscar(terminos);
     }
     if (sedes.length === 0) {
-      const palabras = texto
-        .split(/\s+/)
-        .map((p) => p.trim())
-        .filter((p) => p.length >= 4);
-      if (palabras.length > 1) {
+      /* Palabra a palabra, con dos o más o con una que no es la frase
+         («masaje» de «un masaje»). Sin las que nunca son un servicio
+         («busco», «buena», «para»). */
+      const palabras = [
+        ...new Set(
+          texto
+            .split(/\s+/)
+            .map(sinSignos)
+            .filter((p) => p.length >= 4 && esPalabraDeServicio(p)),
+        ),
+      ];
+      if (
+        palabras.length > 1 ||
+        (palabras.length === 1 && palabras[0] !== texto)
+      ) {
         terminos = palabras;
         /* Una palabra del nombre de un negocio solo vale en el nombre del
            servicio, no en su descripción. */
@@ -1608,6 +1730,8 @@ export class CatalogoAsistenteService {
    * las de esa ciudad, por valoración. Las tildes de la ciudad no importan.
    * `frases` se buscan antes que `texto` (opcionesDelTipo); las sedes de
    * `fijas` no se quedan fuera y entonces la tarjeta se reparte por sede.
+   * Con `tipo` (pidió un tipo de negocio), dentro de la ciudad pedida y
+   * de las de fuera, primero las de ese tipo.
    */
   private async opcionesGenerales(b: {
     texto: string;
@@ -1617,6 +1741,7 @@ export class CatalogoAsistenteService {
     fijas?: SedeConLugar[];
     /** con qué se buscan negocios por su nombre (por defecto, `texto`) */
     porNombre?: string;
+    tipo?: TipoPedido;
   }): Promise<ResultadoDeBusqueda> {
     const { texto, params } = b;
     const ciudad = params.ciudad?.trim() || null;
@@ -1681,8 +1806,15 @@ export class CatalogoAsistenteService {
       for (const c of candidatas) c.valoracion = valoraciones.get(c.id) ?? null;
     }
     const fijas = b.fijas ?? [];
+    const tipo = b.tipo;
+    let ordenadas = ordenarSedes(candidatas, conUbicacion);
+    if (tipo) {
+      ordenadas = primeroDelTipo(ordenadas, (s) =>
+        esDelTipo(tipo, `${s.nombre} ${s.empresa?.nombre ?? ''}`),
+      );
+    }
     const elegidas = primerasCon(
-      ordenarSedes(candidatas, conUbicacion),
+      ordenadas,
       new Set(fijas.map((s) => s.id)),
       MAX_SEDES_OPCIONES,
     );
@@ -1694,12 +1826,30 @@ export class CatalogoAsistenteService {
         elegidas.map((s) => this.serviciosEnSede(terminos, s.id, soloNombre)),
       )
     ).flat();
-    const opciones = await this.armarOpciones(
+    let opciones = await this.armarOpciones(
       servicios,
       enCiudadPorSede,
       params.idioma,
       distanciaA,
     );
+    if (tipo) {
+      /* De ese tipo por su nombre o por un servicio con su oficio. */
+      const delTipo = new Set(
+        opciones
+          .filter((o) =>
+            esDelTipo(
+              tipo,
+              `${o.sede} ${o.empresa ?? ''}`,
+              opciones
+                .filter((x) => x.sedeId === o.sedeId)
+                .map((x) => x.servicio),
+            ),
+          )
+          .map((o) => o.sedeId),
+      );
+      for (const o of opciones) o.delTipo = delTipo.has(o.sedeId);
+      opciones = primeroDelTipo(opciones, (o) => !!o.delTipo);
+    }
 
     const negocios = ordenarSedes(
       porNombre.map((s) => ({
@@ -1750,6 +1900,8 @@ export class CatalogoAsistenteService {
    * con lo que distingue al tipo: «limpieza en una clínica dental» es
    * «limpieza dental»); si no, se buscan los que hacen lo mismo que él (su
    * carta). Él no se queda fuera, y la tarjeta se reparte entre las sedes.
+   * Van primero los de ese tipo (esDelTipo): las barberías (y peluquerías
+   * o salones) antes que Demo Centro, que también corta el pelo.
    */
   private async opcionesDelTipo(
     texto: string,
@@ -1798,6 +1950,7 @@ export class CatalogoAsistenteService {
       frases,
       fijas: modelos,
       porNombre: texto,
+      tipo: tipoPedido(texto),
     });
   }
 
@@ -1843,10 +1996,14 @@ export class CatalogoAsistenteService {
       ).flat();
     let servicios = await leer(servicio ? [servicio] : null);
     if (servicio && servicios.length === 0) {
-      /* Palabra a palabra si eso cambia algo: «pedicura» de «pedicura
-         cinco», «manicura» de «manicuras». */
+      /* Palabra a palabra si eso cambia algo: con dos o más («color
+         rubio» encuentra Color y mechas) o con una que no es la frase
+         («manicura» de «manicuras», «uñas» de «uñas de gel»). */
       const sueltas = palabrasSueltas(servicio);
-      if (sueltas.length > 0 && sueltas.join(' ') !== servicio) {
+      if (
+        sueltas.length > 1 ||
+        (sueltas.length === 1 && sueltas[0] !== servicio)
+      ) {
         servicios = await leer(sueltas);
       }
     }
