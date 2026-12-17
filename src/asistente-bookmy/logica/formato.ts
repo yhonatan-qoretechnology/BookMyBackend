@@ -31,13 +31,11 @@ const PALABRAS_EN = new Set(
   ),
 );
 
-/**
- * El idioma en que está escrito un texto, si se ve claro (español o
- * inglés); si no (un «ok», «Confirmar», un nombre), null.
- */
-export function idiomaDelTexto(
-  texto: string | null | undefined,
-): Idioma | null {
+/** Cuántas palabras de cada idioma tiene un texto. */
+function contarIdiomas(texto: string | null | undefined): {
+  es: number;
+  en: number;
+} {
   const palabras = (texto ?? '')
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
@@ -51,8 +49,31 @@ export function idiomaDelTexto(
     if (PALABRAS_ES.has(p)) es += 1;
     if (PALABRAS_EN.has(p)) en += 1;
   }
+  return { es, en };
+}
+
+/**
+ * El idioma en que está escrito un texto, si se ve claro (español o
+ * inglés); si no (un «ok», «Confirmar», un nombre), null.
+ */
+export function idiomaDelTexto(
+  texto: string | null | undefined,
+): Idioma | null {
+  const { es, en } = contarIdiomas(texto);
   if (es > en) return 'es';
   if (en > es) return 'en';
+  return null;
+}
+
+/**
+ * Como idiomaDelTexto, pero solo si no hay duda: al menos dos palabras de
+ * un idioma más que del otro («Can you find me a haircut?» sí; «yes»,
+ * «Hola, can you?» no). Para cambiar el idioma de la conversación.
+ */
+export function idiomaClaro(texto: string | null | undefined): Idioma | null {
+  const { es, en } = contarIdiomas(texto);
+  if (es - en >= 2) return 'es';
+  if (en - es >= 2) return 'en';
   return null;
 }
 

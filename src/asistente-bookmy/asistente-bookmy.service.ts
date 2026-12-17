@@ -48,7 +48,12 @@ import {
   Respaldo,
   textoSinRespaldo,
 } from './logica/afirmaciones';
-import { Idioma, idiomaDelTexto, textoPlano } from './logica/formato';
+import {
+  Idioma,
+  idiomaClaro,
+  idiomaDelTexto,
+  textoPlano,
+} from './logica/formato';
 import { pideSusCitas } from './logica/intencion';
 import { contextoVacio, leerContexto, notaDeContexto, recortarHistorial } from './logica/memoria';
 import { diaEnZona } from './logica/tiempo';
@@ -205,6 +210,9 @@ const ELECCIONES_NUEVAS = new Set([
  *    texto no puede ponerlos en otro día.
  *  · Los extras ofrecidos de verdad (su tarjeta en esta respuesta o una
  *    anterior todavía sin contestar): solo esos se pueden ofrecer.
+ *  · Los precios que el chat ya enseña (las tarjetas de esta respuesta, lo
+ *    elegido y lo elegido más cada extra ofrecido): «el total sería 33 €»
+ *    no es un extra inventado.
  */
 export function respaldoDelTurno(
   tarjetas: Tarjeta[],
@@ -229,7 +237,12 @@ export function respaldoDelTurno(
     tipos.has('extra');
   const p = ctx.propuesta;
   const huecos = tarjetas.filter((t): t is TarjetaHuecos => t.tipo === 'huecos');
-  const extras = tarjetas.filter((t): t is TarjetaExtra => t.tipo === 'extra');
+  const extras = [
+    ...tarjetas
+      .filter((t): t is TarjetaExtra => t.tipo === 'extra')
+      .flatMap((t) => importesEn(t.precio)),
+    ...(turno.extrasPendientes ?? []),
+  ];
   return {
     tarjetas: tipos,
     pendiente:
@@ -246,11 +259,69 @@ export function respaldoDelTurno(
           hoy: diaEnZona(new Date(ahora), turno.zona ?? 'Europe/Madrid'),
         }
       : null,
-    extras: [
-      ...extras.flatMap((t) => importesEn(t.precio)),
-      ...(turno.extrasPendientes ?? []),
-    ],
+    extras,
+    importes: importesConocidos(tarjetas, ctx, extras),
   };
+}
+
+/**
+ * Los precios que el chat ya enseña: los de las tarjetas de esta
+ * respuesta, lo elegido (la propuesta, los huecos y las opciones de la
+ * memoria) y lo elegido más cada extra ofrecido.
+ */
+function importesConocidos(
+  tarjetas: Tarjeta[],
+  ctx: ContextoConversacion,
+  extras: number[],
+): number[] {
+  const sumar = (xs: number[]) =>
+    Math.round(xs.reduce((s, x) => s + x, 0) * 100) / 100;
+  /* Sin fiarse de la forma: un dato que falte nunca rompe el turno. */
+  const lista = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x : []);
+  const leer = (precio: unknown) =>
+    typeof precio === 'string' ? importesEn(precio) : [];
+  const importesDe = (tramos: unknown) =>
+    (Array.isArray(tramos) ? (tramos as Array<{ importe?: unknown }>) : [])
+      .map((x) => x?.importe)
+      .filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+  const deTarjetas = tarjetas.flatMap((t) => {
+    switch (t.tipo) {
+      case 'opciones':
+        return lista(t.opciones).flatMap((o) => leer(o.precio));
+      case 'sede':
+        return lista(t.servicios).flatMap((s) => leer(s.precio));
+      case 'resumen':
+        return [
+          ...lista(t.lineas).flatMap((l) => leer(l.precio)),
+          ...leer(t.total),
+        ];
+      case 'confirmada':
+        return leer(t.total);
+      default:
+        return [];
+    }
+  });
+  const p = ctx.propuesta;
+  const elegidos = [
+    ...(p?.tipo === 'RESERVA'
+      ? [
+          ...(typeof p.total === 'number' ? [p.total] : []),
+          ...importesDe(p.tramos),
+        ]
+      : []),
+    ...lista(ctx.huecos).flatMap((h) => {
+      const suyos = importesDe(h?.tramos);
+      return suyos.length > 1 ? [...suyos, sumar(suyos)] : suyos;
+    }),
+    ...lista(ctx.opciones).flatMap((o) => leer(o?.precio)),
+  ];
+  return [
+    ...new Set([
+      ...deTarjetas,
+      ...elegidos,
+      ...elegidos.flatMap((b) => extras.map((e) => sumar([b, e]))),
+    ]),
+  ];
 }
 
 /**
@@ -282,6 +353,29 @@ export function notaDeIdioma(idioma: Idioma): string {
   return idioma === 'en'
     ? 'IDIOMA DE ESTE MENSAJE: inglés. This message is in English: answer in English, even if earlier messages or the app are in Spanish.'
     : 'IDIOMA DE ESTE MENSAJE: español. Este mensaje está en español: contesta en español, aunque los mensajes anteriores o la app estén en inglés.';
+}
+
+/**
+ * Nota para un toque en una tarjeta: su texto lo pone la app, en el idioma
+ * de la app, así que no cambia el idioma en que se venía hablando.
+ */
+export function notaDeIdiomaDeToque(idioma: Idioma): string {
+  return idioma === 'en'
+    ? 'IDIOMA DE LA CONVERSACIÓN: inglés. The text of this message comes from a tap in the app, in the app language: keep answering in English.'
+    : 'IDIOMA DE LA CONVERSACIÓN: español. El texto de este mensaje es un toque en la app y va en el idioma de la app: sigue contestando en español.';
+}
+
+/** El idioma en que se viene hablando: el de la última respuesta clara. */
+function idiomaDeLaConversacion(
+  mensajes: Array<{ rol: string; texto: string | null }>,
+): Idioma | null {
+  for (let i = mensajes.length - 1; i >= 0; i--) {
+    const m = mensajes[i];
+    if (m.rol !== 'assistant' || !m.texto) continue;
+    const idioma = idiomaClaro(m.texto);
+    if (idioma) return idioma;
+  }
+  return null;
 }
 
 /** Lo que se apunta en el mensaje de un Confirmar repetido (no gasta el tope). */
@@ -690,8 +784,10 @@ export class AsistenteBookmyService {
     const restantesHoy = Math.max(0, config.topeUsuarioDia - delUsuarioHoy);
     /* Los textos fijos del mensaje van en el idioma en que escribe, si se
        ve claro (como contesta el modelo); si no, en el de su app: el del
-       perfil guardado o, antes de tenerlo, el de la cuenta. */
-    const idiomaEscrito = idiomaDelTexto(texto);
+       perfil guardado o, antes de tenerlo, el de la cuenta. El texto de un
+       toque en una tarjeta lo pone la app (en el idioma de la app): no
+       dice en qué idioma escribe. */
+    const idiomaEscrito = dto.accion ? null : idiomaClaro(texto);
     const idiomaInicial = async () =>
       idiomaEscrito ??
       ctx.perfil?.idioma ??
@@ -741,7 +837,7 @@ export class AsistenteBookmyService {
       ctx.perfil.proximas = await this.perfil.contarProximas(sesion.userId);
     }
     const perfil = ctx.perfil!;
-    const idioma = idiomaEscrito ?? perfil.idioma;
+    let idioma = idiomaEscrito ?? perfil.idioma;
 
     const proveedor = this.config.proveedor();
     if (!proveedor.claveConfigurada) {
@@ -772,6 +868,17 @@ export class AsistenteBookmyService {
         .filter((m) => m.texto)
         .map((m) => ({ rol: m.rol === 'user' ? ('user' as const) : ('assistant' as const), texto: m.texto! })),
     );
+    /* Un toque sigue en el idioma en que se venía hablando (el de la última
+       respuesta), aunque su texto llegue en el de la app. */
+    const idiomaDelToque = dto.accion
+      ? idiomaDeLaConversacion(anteriores)
+      : null;
+    if (idiomaDelToque) idioma = idiomaDelToque;
+    const notaDelToque =
+      idiomaDelToque &&
+      idiomaDelToque !== (idiomaDelTexto(texto) ?? perfil.idioma)
+        ? notaDeIdiomaDeToque(idiomaDelToque)
+        : null;
 
     const pista = pistaDeAccion(dto);
     const mensajes: AssistantMessageDto[] = [
@@ -787,9 +894,13 @@ export class AsistenteBookmyService {
         content: notaDeContexto(ctx, { ahora: new Date(), zona: perfil.zona, modoPrueba, indicaciones: config.indicaciones }),
       },
       ...historial.map<AssistantMessageDto>((m) => ({ role: m.rol, content: m.texto })),
-      /* El idioma de este mensaje manda sobre el del historial. */
+      /* El idioma de este mensaje manda sobre el del historial; un toque no
+         lo cambia. */
       ...(idiomaEscrito
         ? [{ role: 'system' as const, content: notaDeIdioma(idiomaEscrito) }]
+        : []),
+      ...(notaDelToque
+        ? [{ role: 'system' as const, content: notaDelToque }]
         : []),
       { role: 'user', content: pista ? `${texto}\n\n${pista}` : texto },
     ];

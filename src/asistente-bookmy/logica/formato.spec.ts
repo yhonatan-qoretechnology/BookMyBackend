@@ -4,6 +4,7 @@ import {
   fechaLarga,
   fechaRelativa,
   formatearPrecio,
+  idiomaClaro,
   idiomaDelTexto,
   metrosMostrados,
   textoPlano,
@@ -152,5 +153,15 @@ describe('idiomaDelTexto', () => {
     expect(idiomaDelTexto('ok')).toBeNull();
     expect(idiomaDelTexto('Andrea')).toBeNull();
     expect(idiomaDelTexto('')).toBeNull();
+  });
+});
+
+describe('idiomaClaro', () => {
+  it('solo con dos palabras de ventaja: una sola palabra no cambia el idioma', () => {
+    expect(idiomaClaro('Can you find me a haircut for tomorrow?')).toBe('en');
+    expect(idiomaClaro('¿Tenéis hueco para manicura el viernes?')).toBe('es');
+    expect(idiomaClaro('thanks')).toBeNull();
+    expect(idiomaClaro('Vale')).toBeNull();
+    expect(idiomaClaro('Hola, can you?')).toBeNull();
   });
 });

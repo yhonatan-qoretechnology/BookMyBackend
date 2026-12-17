@@ -8,6 +8,7 @@ import {
   Respaldo,
   textoSinRespaldo,
 } from './afirmaciones';
+import { formatearPrecio } from './formato';
 
 const nada: Respaldo = {
   tarjetas: new Set(),
@@ -109,8 +110,28 @@ describe('afirmacionesDe', () => {
     'Can you confirm your phone number?',
     '¿Lo confirmas?',
     'Shall I confirm it?',
+    '¿Me confirmas la ciudad?',
+    'Can you confirm the city?',
   ])('«%s» → no pide confirmar nada', (texto) => {
     expect(afirmacionesDe(texto)).toEqual([]);
+  });
+
+  /* «¿Lo confirmo?» sin decir qué, detrás de los datos de una reserva. */
+  it.each([
+    'Corte con Lucía mañana a las 10:00 por 18 €. ¿Lo confirmo?',
+    'Haircut with Lucía tomorrow at 10:00 for €18. Shall I confirm it?',
+    'Color y mechas con Lucía, viernes a las 16:30, 45 €. ¿Te lo confirmo?',
+    'Corte de pelo con Lucía el viernes a las 10:00 (18 €). ¿Confirmamos?',
+    'Haircut with Lucía tomorrow at 10:00 for €18. Confirm?',
+  ])('«%s» → pide confirmar una reserva aunque no la nombre', (texto) => {
+    expect(afirmacionesDe(texto)).toContainEqual({
+      tipo: 'pide_confirmar',
+      sobre: null,
+    });
+    expect(afirmacionSinRespaldo(texto, nada)?.tipo).toBe('pide_confirmar');
+    expect(
+      afirmacionSinRespaldo(texto, con({ tarjetas: new Set(['resumen']) })),
+    ).toBeNull();
   });
 
   it('«Bookmy» no es reservar', () => {
@@ -118,13 +139,35 @@ describe('afirmacionesDe', () => {
       afirmacionesDe('¿Me confirmas que ya usas Bookmy en el móvil?'),
     ).toEqual([]);
   });
+
+  /* Otras formas de decir que ya está reservada o preparada. */
+  it.each([
+    ["I've scheduled your appointment for Friday at 10:00.", 'reserva_hecha'],
+    ["I've set up your appointment for Friday at 10:00.", 'reserva_hecha'],
+    ['Te he apuntado para el viernes a las 10:00.', 'reserva_hecha'],
+    ['He guardado tu cita para el viernes.', 'reserva_hecha'],
+    ['La hora de las 10:00 está reservada para ti.', 'cita_confirmada'],
+    ['Your booking is ready, just confirm it.', 'preparada'],
+    ['Tu reserva está lista para confirmar.', 'preparada'],
+  ])('«%s» → %s', (texto, tipo) => {
+    expect(afirmacionSinRespaldo(texto, nada)?.tipo).toBe(tipo);
+  });
+
+  it.each([
+    'Te he apuntado la nota para el negocio.',
+    'He anotado que prefieres por la tarde.',
+    "Your booking isn't ready yet.",
+  ])('«%s» no dice que esté reservada ni preparada', (texto) => {
+    expect(afirmacionesDe(texto)).toEqual([]);
+  });
 });
 
-describe('«he preparado…»: solo cuenta si lo preparado es una reserva o una cancelación', () => {
+describe('«he preparado…»: otra cosa vale con su tarjeta; una reserva, con su resumen', () => {
   const opciones = con({ tarjetas: new Set(['opciones']) });
   const huecos = con({ tarjetas: new Set(['huecos']) });
   const accion = con({ tarjetas: new Set(['accion']) });
   const sede = con({ tarjetas: new Set(['sede']) });
+  const citas = con({ tarjetas: new Set(['citas']) });
 
   it.each([
     [
@@ -149,10 +192,28 @@ describe('«he preparado…»: solo cuenta si lo preparado es una reserva o una 
     ],
     ["I've prepared a button so you can pay by card in the app.", accion],
     ["I've prepared the free slots for Friday.", huecos],
-  ])('«%s» no afirma nada', (texto, r) => {
-    expect(afirmacionesDe(texto)).toEqual([]);
-    expect(afirmacionSinRespaldo(texto, r)).toBeNull();
-  });
+    /* Lo que no tiene una palabra conocida, con la tarjeta que lo enseña. */
+    [
+      'Te he preparado tres peluquerías cerca de ti. ¿Cuál te va mejor?',
+      opciones,
+    ],
+    ["I've prepared a shortlist of salons near you.", opciones],
+    ['Te he preparado la disponibilidad de Lucía para mañana.', huecos],
+    ['Te he preparado los servicios de Demo Playa.', sede],
+    ['Te he preparado la carta de Demo Playa.', sede],
+    ['He preparado un acceso a tu perfil: pulsa el botón.', accion],
+    ['Te he preparado un resumen de tus próximas citas.', citas],
+    ["I've prepared a summary of your upcoming appointments.", citas],
+  ])(
+    '«%s» no afirma nada con su tarjeta; sin ninguna, es una reserva preparada',
+    (texto, r) => {
+      expect(afirmacionSinRespaldo(texto, r)).toBeNull();
+      expect(afirmacionSinRespaldo(texto, nada)).toMatchObject({
+        tipo: 'preparada',
+        deOtraCosa: true,
+      });
+    },
+  );
 
   it.each([
     ['He preparado tu reserva para el viernes a las 16:30.', 'RESERVA'],
@@ -166,11 +227,40 @@ describe('«he preparado…»: solo cuenta si lo preparado es una reserva o una 
       'RESERVA',
     ],
     ['He preparado la cancelación de tu cita del jueves.', 'CANCELACION'],
+    /* Dicho de lado: «la información de tu reserva», «the details of». */
+    [
+      'Te he preparado la información de tu reserva: corte con Lucía mañana a las 10:00.',
+      'RESERVA',
+    ],
+    [
+      "I've prepared the details of your booking: haircut tomorrow at 10:00 with Lucía.",
+      'RESERVA',
+    ],
+    [
+      'He preparado la ficha de la cancelación. ¿Seguro que quieres cancelarla?',
+      'CANCELACION',
+    ],
+    [
+      "I've prepared the details of your cancellation for Friday's appointment.",
+      'CANCELACION',
+    ],
+    [
+      'Te he preparado la lista de tu reserva: corte y parafina, 33 €.',
+      'RESERVA',
+    ],
+    [
+      'Te he preparado las opciones de tu cita del viernes: corte a las 10:00.',
+      null,
+    ],
+    ["I've prepared your selection: haircut on Friday at 10:00.", null],
+    /* Sin nombre conocido, pero con la hora o lo suyo: puede ser la reserva. */
+    ['Te he preparado el corte con Lucía para mañana a las 10:00.', null],
+    ['Te he preparado tu corte del viernes.', null],
   ])(
     '«%s» sí lo afirma: sin resumen ni propuesta no tiene respaldo',
     (texto, sobre) => {
       const otras = con({
-        tarjetas: new Set(['opciones', 'huecos', 'accion']),
+        tarjetas: new Set(['opciones', 'huecos', 'accion', 'sede', 'citas']),
       });
       expect(afirmacionSinRespaldo(texto, nada)).toEqual({
         tipo: 'preparada',
@@ -180,6 +270,16 @@ describe('«he preparado…»: solo cuenta si lo preparado es una reserva o una 
         tipo: 'preparada',
         sobre,
       });
+      expect(
+        afirmacionSinRespaldo(
+          texto,
+          con({
+            tarjetas: new Set([
+              sobre === 'CANCELACION' ? 'cancelacion' : 'resumen',
+            ]),
+          }),
+        ),
+      ).toBeNull();
     },
   );
 
@@ -193,6 +293,14 @@ describe('«he preparado…»: solo cuenta si lo preparado es una reserva o una 
         'Ya te la he preparado.',
         con({ pendiente: 'RESERVA' }),
       ),
+    ).toBeNull();
+  });
+
+  it('lo ya reservado en esta respuesta también estuvo preparado', () => {
+    const lista = 'Your booking is ready! See you on Friday.';
+    expect(afirmacionSinRespaldo(lista, nada)?.tipo).toBe('preparada');
+    expect(
+      afirmacionSinRespaldo(lista, con({ tarjetas: new Set(['confirmada']) })),
     ).toBeNull();
   });
 });
@@ -228,6 +336,29 @@ describe('«he cambiado tu reserva»', () => {
           con({ tarjetas: new Set(['confirmada']) }),
         ),
       ).toBeNull();
+    },
+  );
+
+  it.each([
+    'He cambiado la reserva a las 10:30 con Lucía. ¿La confirmo?',
+    'He actualizado la reserva para las 10:30. ¿Te la confirmo?',
+    "I've updated the booking to 10:30. Shall I confirm it?",
+    "I've changed your booking to 10:30 with Lucía; here's the new summary. Shall I confirm?",
+    'He modificado la propuesta de reserva: ahora es a las 10:30. ¿La confirmo?',
+  ])(
+    '«%s» cambia la propuesta: vale con el resumen nuevo de esta respuesta',
+    (texto) => {
+      expect(
+        afirmacionSinRespaldo(
+          texto,
+          con({ tarjetas: new Set(['resumen']), pendiente: 'RESERVA' }),
+        ),
+      ).toBeNull();
+      /* La propuesta de antes no basta: no se ha enseñado nada nuevo. */
+      expect(
+        afirmacionSinRespaldo(texto, con({ pendiente: 'RESERVA' }))?.tipo,
+      ).toBe('reserva_cambiada');
+      expect(afirmacionSinRespaldo(texto, nada)?.tipo).toBe('reserva_cambiada');
     },
   );
 
@@ -298,6 +429,66 @@ describe('los huecos, en el día de su tarjeta', () => {
     expect(afirmacionSinRespaldo(texto, delViernes)).toBeNull();
   });
 
+  const deManana = con({
+    tarjetas: new Set(['huecos']),
+    huecos: {
+      dias: ['2026-12-17'],
+      horas: ['09:00', '10:30'],
+      hoy: '2026-12-16',
+    },
+  });
+
+  it.each([
+    /* «the 4 free slots» o «el 1 de los huecos» no son días. */
+    [
+      'I found the 4 free slots: 9:00, 10:30, 12:00 and 13:30. Which one do you prefer?',
+      deHoy,
+    ],
+    ['The 2 earliest slots are 9:00 and 10:30.', deHoy],
+    ['Elige el que prefieras; el 1 de los huecos es a las 9:00.', deHoy],
+    /* «tomorrow's» llega como «tomorrows». */
+    ["Here are tomorrow's free slots: 9:00 and 10:30.", deManana],
+    /* Lo que no se puede ese día no cuenta. */
+    [
+      "Today there's nothing left, so here are tomorrow's slots: 9:00 and 10:30.",
+      deManana,
+    ],
+    [
+      "Lucía is booked up today, so here are tomorrow's slots: 9:00 and 10:30.",
+      deManana,
+    ],
+    ['Today is busy, but tomorrow at 9:00 or 10:30 is free.', deManana],
+    [
+      'Today is fully booked, but tomorrow there are slots at 9:00 and 10:30.',
+      deManana,
+    ],
+    ["Today she's off, tomorrow she has 9:00 and 10:30 available.", deManana],
+    ['Hoy está agotado; mañana hay huecos a las 9:00 y 10:30.', deManana],
+    ['Hoy sin disponibilidad. Mañana a las 9:00 y 10:30.', deManana],
+    /* Un horario de lunes a viernes no es el día de los huecos. */
+    [
+      'Lucía is available Monday to Friday. Tomorrow she has 9:00 and 10:30.',
+      deManana,
+    ],
+    [
+      'Demo Centro abre de lunes a viernes de 9:00 a 20:00. Mañana tiene huecos a las 9:00 y 10:30.',
+      deManana,
+    ],
+    /* «de mañana y de tarde» es por la mañana. */
+    ['Te quedan huecos de mañana y de tarde: 9:00 y 13:30.', deHoy],
+  ])('«%s» está bien', (texto, r) => {
+    expect(afirmacionSinRespaldo(texto, r)).toBeNull();
+  });
+
+  it.each([
+    ["Here are tomorrow's free slots: 9:00 and 10:30.", deHoy],
+    ['On the 18th there are slots at 9:00 and 10:30.', deHoy],
+    /* «$ 15.000» ya no parte la frase: el día y la hora van juntos. */
+    ['Para el viernes, el corte de $ 15.000 tiene hueco a las 9:00.', deHoy],
+  ])('«%s» pone los huecos en otro día', (texto, r) => {
+    expect(afirmacionSinRespaldo(texto, r)?.tipo).toBe('dia_de_huecos');
+  });
+
   it('sin tarjeta de huecos no se mira', () => {
     expect(
       afirmacionSinRespaldo('El viernes tienes a las 9:00.', nada),
@@ -359,6 +550,92 @@ describe('un extra que nadie ha ofrecido', () => {
     expect(importesEn('+18 €')).toEqual([18]);
     expect(importesEn('33,50 € o €10')).toEqual([33.5, 10]);
     expect(importesEn('45.000 COP')).toEqual([45000]);
+    expect(importesEn('$ 15.000 o 15 000 COP o 1.200 €')).toEqual([
+      15000, 15000, 1200,
+    ]);
+    expect(importesEn(formatearPrecio(15000, 'COP', 'es'))).toEqual([15000]);
+    expect(importesEn(formatearPrecio(15000, 'COP', 'en'))).toEqual([15000]);
+  });
+
+  /* Pesos colombianos: el punto de los miles no corta la frase. */
+  it.each([
+    [
+      `¿Te agrego el corte de barba por ${formatearPrecio(15000, 'COP', 'es')}?`,
+      15000,
+    ],
+    ['¿Te agrego el corte de barba por $ 15.000?', 15000],
+    ['¿Quieres agregar un corte de barba por $15.000?', 15000],
+    ['¿Quieres agregar un corte de barba por 15.000 COP?', 15000],
+    ['¿Quieres agregar un corte de barba por 15 000 COP?', 15000],
+    ['¿Te añado la parafina por 1.200 €?', 1200],
+  ])('«%s» con su tarjeta vale; sin ella, no', (texto, precio) => {
+    expect(
+      afirmacionSinRespaldo(
+        texto,
+        con({ tarjetas: new Set(['extra']), extras: [precio] }),
+      ),
+    ).toBeNull();
+    expect(afirmacionSinRespaldo(texto, nada)?.tipo).toBe('extra_inventado');
+  });
+
+  const resumen = con({ tarjetas: new Set(['resumen']), pendiente: 'RESERVA' });
+  const conParafina = con({ tarjetas: new Set(['extra']), extras: [8] });
+  it.each([
+    /* Lo que tendrá que hacer en la app, tras el botón. */
+    [
+      'Te dejo un botón para pagar los 33 € con tarjeta; en la app tendrás que añadir el extra.',
+      con({ tarjetas: new Set(['accion']), extras: [8] }),
+    ],
+    [
+      "Here is a button to pay the €33 by card; you'll need to add the extra in the app.",
+      con({ tarjetas: new Set(['accion']), extras: [8] }),
+    ],
+    /* «Algo más» sin decir qué. */
+    ['¿Quieres añadir algo más a tu corte de 18 €?', resumen],
+    ['Would you like to add anything else to your €18 haircut?', resumen],
+    /* Totales e impuestos. */
+    ['The total is €25 and prices include VAT.', resumen],
+    ['Con el tratamiento, el total sumaría 33 €.', conParafina],
+    ['If you add the paraffin treatment, the total would be €33.', conParafina],
+    ['¿Te añado la parafina? Son 8 € más, 33 € en total.', conParafina],
+    /* Reservarlo aparte no es un extra. */
+    [
+      'El corte de pelo (18 €) no cabe justo después; puedo buscarte hueco aparte para añadirlo como otra cita.',
+      nada,
+    ],
+    [
+      "The haircut (€18) doesn't fit right after, but I can add it as a separate booking.",
+      nada,
+    ],
+    ['Puedo añadir el corte de pelo por 18 € como una cita aparte.', nada],
+  ])('«%s» no ofrece ningún extra inventado', (texto, r) => {
+    expect(afirmacionSinRespaldo(texto, r)).toBeNull();
+  });
+
+  it('los precios que el chat ya enseña (opciones, servicio + extra) no son un extra inventado', () => {
+    const texto =
+      'Puedes añadir uñas de gel (25 €) o manicura (15 €) en Demo Centro.';
+    expect(
+      afirmacionSinRespaldo(
+        texto,
+        con({ tarjetas: new Set(['opciones']), importes: [25, 15] }),
+      ),
+    ).toBeNull();
+    expect(afirmacionSinRespaldo(texto, nada)?.tipo).toBe('extra_inventado');
+    /* La suma del servicio elegido y el extra ofrecido. */
+    expect(
+      afirmacionSinRespaldo(
+        'Si quieres añadir la parafina, serían 33 €.',
+        con({ extras: [8], importes: [25, 33] }),
+      ),
+    ).toBeNull();
+    /* Un precio que nadie ha dado sigue siendo inventado. */
+    expect(
+      afirmacionSinRespaldo(
+        'Lucía también hace corte de pelo por 18 €, ¿quieres añadirlo?',
+        con({ extras: [8], importes: [25, 33] }),
+      )?.tipo,
+    ).toBe('extra_inventado');
   });
 });
 
@@ -465,6 +742,7 @@ describe('notaDeRevision', () => {
       { tipo: 'reserva_cambiada', sobre: 'RESERVA' },
       { tipo: 'dia_de_huecos', sobre: null },
       { tipo: 'extra_inventado', sobre: null },
+      { tipo: 'preparada', sobre: null, deOtraCosa: true },
     ];
     for (const a of casos) {
       const nota = notaDeRevision(a, 'texto', con({ pendiente: 'RESERVA' }));
@@ -504,6 +782,14 @@ describe('textoSinRespaldo', () => {
     expect(
       textoSinRespaldo({ tipo: 'pide_confirmar', sobre: null }, nada, 'en'),
     ).toMatch(/^I haven't prepared that booking yet\./);
+    /* «Te he preparado unas opciones» sin tarjeta: no habla de reservas. */
+    expect(
+      textoSinRespaldo(
+        { tipo: 'preparada', sobre: 'RESERVA', deOtraCosa: true },
+        nada,
+        'es',
+      ),
+    ).toBe('Aún no te he preparado nada. Dime qué buscas y te lo enseño.');
   });
 
   it('nunca niega una reserva o una cancelación que ya se hizo en este chat', () => {
@@ -546,6 +832,7 @@ describe('textoSinRespaldo', () => {
       { tipo: 'reserva_cambiada', sobre: 'RESERVA' },
       { tipo: 'dia_de_huecos', sobre: null },
       { tipo: 'extra_inventado', sobre: null },
+      { tipo: 'preparada', sobre: 'RESERVA', deOtraCosa: true },
     ];
     const respaldos: Respaldo[] = [
       nada,
@@ -614,5 +901,16 @@ describe('diceQueEsPrueba', () => {
     expect(diceQueEsPrueba('Your COVID test appointment is on Friday.')).toBe(
       false,
     );
+    /* Una clase «de prueba» es un servicio, no un aviso. */
+    expect(
+      diceQueEsPrueba('Tu clase de prueba de yoga es el viernes a las 10:00.'),
+    ).toBe(false);
+  });
+
+  it('reconoce «nada de verdad» y «nothing real»', () => {
+    expect(diceQueEsPrueba('Listo. No se ha reservado nada de verdad.')).toBe(
+      true,
+    );
+    expect(diceQueEsPrueba('Done. Nothing real was booked.')).toBe(true);
   });
 });

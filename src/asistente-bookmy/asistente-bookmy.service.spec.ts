@@ -17,6 +17,7 @@ import {
   CONFIRMAR_REPETIDO,
   extrasPendientes,
   notaDeIdioma,
+  notaDeIdiomaDeToque,
   ordenarTarjetas,
   PRESUPUESTO_TURNO_MS,
   respaldoDelTurno,
@@ -1816,6 +1817,84 @@ describe('AsistenteBookmyService · el idioma de este mensaje', () => {
       llamadaAlModelo(ok.anthropic.chat, 0).mensajes.map((m) => m.role),
     ).toEqual(['system', 'system', 'user']);
   });
+
+  it('una sola palabra («thanks», «vale») no cambia el idioma', async () => {
+    for (const texto of ['thanks', 'Vale', 'yes!']) {
+      const m = montar();
+      m.anthropic.chat.mockResolvedValue(dice('Perfecto.'));
+      await m.servicio.chat(CLIENTE, { texto });
+      expect(
+        llamadaAlModelo(m.anthropic.chat, 0).mensajes.map((x) => x.role),
+      ).toEqual(['system', 'system', 'user']);
+    }
+  });
+
+  /* El historial en inglés; el toque llega con el texto de la app (en español). */
+  const historialEnIngles = [
+    {
+      rol: 'assistant',
+      texto: 'Tomorrow Lucía has 9:00 or 9:30. Which one suits you?',
+      tarjetas: null,
+    },
+    {
+      rol: 'user',
+      texto: 'Can you find me a haircut for tomorrow?',
+      tarjetas: null,
+    },
+  ];
+
+  it('un toque en una tarjeta no pone la nota de su texto: sigue en el idioma de la conversación', async () => {
+    const { servicio, prisma, anthropic } = montar();
+    prisma.asistenteMensaje.findMany.mockResolvedValue(historialEnIngles);
+    anthropic.chat.mockResolvedValue(dice('Great, 9:00 with Lucía it is.'));
+
+    await servicio.chat(CLIENTE, {
+      texto: 'Quiero el hueco de las 9:00 con Lucía',
+      accion: { tipo: 'elegir_hueco', ref: 'h1' },
+    });
+
+    const notas = llamadaAlModelo(anthropic.chat, 0)
+      .mensajes.filter((m) => m.role === 'system')
+      .map((m) => m.content);
+    expect(notas).not.toContain(notaDeIdioma('es'));
+    expect(notas).not.toContain(notaDeIdioma('en'));
+    expect(notas).toContain(notaDeIdiomaDeToque('en'));
+  });
+
+  it('los textos fijos de un toque van en el idioma de la conversación', async () => {
+    const { servicio, prisma, anthropic } = montar();
+    prisma.asistenteMensaje.findMany.mockResolvedValue(historialEnIngles);
+    anthropic.chat.mockResolvedValue(dice(''));
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Quiero el hueco de las 9:00 con Lucía',
+      accion: { tipo: 'elegir_hueco', ref: 'h1' },
+    });
+
+    expect(r.mensaje.texto).toBe(textoSinModelo('en'));
+  });
+
+  it('si la conversación va en el idioma del toque, no hace falta nota', async () => {
+    const { servicio, prisma, anthropic } = montar();
+    prisma.asistenteMensaje.findMany.mockResolvedValue([
+      {
+        rol: 'assistant',
+        texto: 'Mañana Lucía tiene a las 9:00 o a las 9:30. ¿Cuál te va mejor?',
+        tarjetas: null,
+      },
+      { rol: 'user', texto: 'Quiero cortarme el pelo mañana', tarjetas: null },
+    ]);
+    anthropic.chat.mockResolvedValue(dice('Perfecto, a las 9:00 con Lucía.'));
+
+    await servicio.chat(CLIENTE, {
+      texto: 'Quiero el hueco de las 9:00 con Lucía',
+      accion: { tipo: 'elegir_hueco', ref: 'h1' },
+    });
+
+    expect(
+      llamadaAlModelo(anthropic.chat, 0).mensajes.map((m) => m.role),
+    ).toEqual(['system', 'system', 'user', 'assistant', 'user']);
+  });
 });
 
 describe('AsistenteBookmyService · los huecos, en el día de su tarjeta', () => {
@@ -2126,5 +2205,52 @@ describe('respaldoDelTurno · huecos y extras', () => {
       respaldoDelTurno([extra], contextoVacio(), { extrasPendientes: [18] })
         .extras,
     ).toEqual([8, 18]);
+  });
+
+  it('los precios que el chat ya enseña: las tarjetas, lo elegido y lo elegido más el extra', () => {
+    const extra: Tarjeta = {
+      tipo: 'extra',
+      servicioId: 2,
+      servicio: 'Tratamiento de parafina',
+      precio: '+8 €',
+      duracion: '20 min',
+      motivo: 'similar',
+      etiqueta: 'Te puede interesar',
+    };
+    const ctx = contextoVacio();
+    ctx.huecos = [
+      {
+        ref: 'h1',
+        sedeId: 3,
+        sede: 'Demo Centro',
+        dia: '2026-12-18',
+        hora: '10:00',
+        profesionalId: 10,
+        profesional: 'Lucía',
+        tramos: [
+          {
+            servicioId: 1,
+            servicio: 'Corte de pelo',
+            profesionalId: 10,
+            profesional: 'Lucía',
+            inicio: '2026-12-18T09:00:00.000Z',
+            fin: '2026-12-18T09:30:00.000Z',
+            duracion: 30,
+            importe: 25,
+            moneda: 'EUR',
+          },
+        ],
+      },
+    ];
+    const importes = respaldoDelTurno([extra], ctx).importes;
+    expect(importes).toEqual(expect.arrayContaining([25, 33]));
+    expect(importes).not.toContain(8);
+    /* Un dato que falta no rompe nada. */
+    expect(() =>
+      respaldoDelTurno(
+        [{ tipo: 'resumen' } as unknown as Tarjeta],
+        leerContexto({ huecos: [{ ref: 'h2' }] }),
+      ),
+    ).not.toThrow();
   });
 });

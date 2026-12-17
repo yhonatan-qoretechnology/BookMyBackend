@@ -18,7 +18,8 @@
       sus citas recién consultadas (la tarjeta de mis_citas).
 
    Y, con lo que hay en esta respuesta, tres cosas más:
-    · «He cambiado tu reserva»: desde el chat no se cambia ninguna.
+    · «He cambiado tu reserva»: desde el chat no se cambia ninguna
+      (sí la propuesta, si la enseña ahora y pide confirmarla).
     · Unos huecos puestos en otro día («el viernes tienes a las
       9:00» con la tarjeta de hoy).
     · Ofrecer añadir un servicio con su precio sin que ninguna
@@ -51,6 +52,18 @@ export interface Afirmacion {
   tipo: TipoAfirmacion;
   /** de qué habla la frase, si se sabe */
   sobre: Sobre | null;
+  /**
+   * «He preparado» algo que no es una reserva (unas opciones, los huecos,
+   * un botón, la carta…): lo respalda una tarjeta que enseñe algo así en
+   * esta respuesta. Sin ninguna, cuenta como una reserva preparada.
+   */
+  deOtraCosa?: true;
+  /**
+   * «He cambiado la reserva a las 10:30. ¿La confirmo?»: el cambio es de
+   * la propuesta (pide confirmarla o habla del resumen). Lo respalda una
+   * propuesta enseñada en esta respuesta.
+   */
+  dePropuesta?: true;
 }
 
 export interface Respaldo {
@@ -71,6 +84,12 @@ export interface Respaldo {
    * extra de esta respuesta o una anterior que sigue sin contestar.
    */
   extras?: number[];
+  /**
+   * Importes que el chat ya enseña y no son un extra nuevo: el precio del
+   * servicio elegido, el total de la propuesta, servicio + extra y los
+   * precios de las tarjetas de esta respuesta.
+   */
+  importes?: number[];
 }
 
 export interface HuecosEnsenados {
@@ -98,6 +117,11 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
   reserva_hecha: [
     /\b(he|hemos|te he|te hemos|ya he|ya te he|le he|ya le he)\s+(\w+\s+)?(reservado|agendado)\b/,
     /\b(ive|i have|weve|we have|i just|ive just)\s+(\w+\s+)?(booked|reserved)\b/,
+    /* «te he apuntado para el viernes» (no «te he apuntado la nota») */
+    /\b(te|le|os)\s+(he|hemos)\s+(apuntado|anotado|inscrito)\s+(para|a|al|en|con|hoy|manana|el\s+(dia|lunes|martes|miercoles|jueves|viernes|sabado|domingo))\b/,
+    /\b(he|hemos|ya he|te he|ya te he|le he)\s+(guardado|apuntado|anotado|programado)\s+(tu|la|su|una)\s+(cita|reserva)\b/,
+    /\b(ive|i have|weve|we have|i just|ive just)\s+(\w+\s+)?(scheduled|set up|arranged|secured|made)\s+((your|the|a|an|this|that|new)\s+){0,2}(\w+\s+)?(appointments?|bookings?|reservations?)\b/,
+    /\b(ive|i have|weve|we have|i just|ive just)\s+(\w+\s+)?(scheduled|signed)\s+you\s+(in|up)\b/,
   ],
   cancelacion_hecha: [
     /\b(he|hemos|te he|te hemos|ya he|ya te he|le he|ya le he)\s+(\w+\s+)?(cancelado|anulado)\b/,
@@ -110,6 +134,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     ),
     /\b(reserva|cita)\s+(confirmada|hecha|realizada|completada|creada|agendada)\b/,
     /\bya\s+tienes\s+(tu|la|una)\s+(cita|reserva)\b/,
+    /\b(esta|queda|quedo|ha quedado)\s+(reservad[ao]|apartad[ao]|guardad[ao])\s+para\s+(ti|usted|vos)\b/,
     /\b(your|the)\s+(booking|appointment|reservation)\b[^.!?]{0,60}?\b(is|has been|was)\s+(now\s+)?(confirmed|booked|made|set)\b/,
     /\byou(re| are)\s+(all\s+)?(booked|set)\b/,
     /\b(booking|appointment|reservation)\s+confirmed\b/,
@@ -141,6 +166,8 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     /\b(dejo|dejamos|te dejo)\s+(\w+\s+){0,3}preparad[oa]s?\b/,
     /\b(ive|i have|weve|we have|i just)\s+(\w+\s+){0,2}prepared\b/,
     /\b(is|are|its|it is)\s+(now\s+)?(prepared|ready to confirm)\b/,
+    /\b(esta|estan|queda|quedan)\s+(ya\s+)?list[ao]s?\s+para\s+(confirmar|reservar|cancelar)\b/,
+    /\b(your|the)\s+(booking|appointment|reservation|cancellation)\b[^.!?]{0,40}?\b(is|its)\s+(now\s+|all\s+)?ready\b/,
   ],
   /* Nombra el botón Confirmar: cuenta siempre. */
   pide_confirmar: [
@@ -225,17 +252,29 @@ function coincide(texto: string, patron: RegExp): Coincidencia | null {
   return null;
 }
 
+/**
+ * ¿Acaba la frase en `i`? Un punto entre cifras no («$ 15.000», «9.30»):
+ * es parte del número.
+ */
+function acabaFrase(texto: string, i: number): boolean {
+  const c = texto[i];
+  if (c === '!' || c === '?') return true;
+  if (c !== '.') return false;
+  return !(/\d/.test(texto[i - 1] ?? '') && /\d/.test(texto[i + 1] ?? ''));
+}
+
+/** Las frases de un texto, cada una con su punto (un «15.000» no corta). */
+function frasesDe(texto: string): string[] {
+  return texto.match(/(?:[^.!?]|(?<=\d)\.(?=\d))+[.!?]*/g) ?? [];
+}
+
 /** Dónde empieza y dónde acaba la frase (entre puntos) de `indice`. */
 function limitesDeFrase(texto: string, indice: number): [number, number] {
-  const inicio = Math.max(
-    ...['.', '!', '?'].map((c) =>
-      texto.lastIndexOf(c, Math.max(0, indice - 1)),
-    ),
-  );
-  const fines = ['.', '!', '?']
-    .map((c) => texto.indexOf(c, indice))
-    .filter((i) => i >= 0);
-  return [inicio + 1, fines.length ? Math.min(...fines) + 1 : texto.length];
+  let inicio = Math.max(0, indice - 1);
+  while (inicio >= 0 && !acabaFrase(texto, inicio)) inicio--;
+  let fin = indice;
+  while (fin < texto.length && !acabaFrase(texto, fin)) fin++;
+  return [inicio + 1, Math.min(fin + 1, texto.length)];
 }
 
 /** La frase (entre puntos) que contiene `indice`. */
@@ -246,40 +285,81 @@ function fraseEn(texto: string, indice: number): string {
 /* ── «He preparado…»: ¿qué ha preparado? ──────────────────────
    «Te he preparado algunas opciones», «he preparado un botón para
    pagar en la app» o «I've prepared a few options» no dicen que haya
-   una reserva ni una cancelación preparada: lo preparado es otra cosa,
-   y la enseña su tarjeta (opciones, huecos, la ficha, el botón…). Solo
-   cuenta si lo preparado es la reserva, la cita, la cancelación, el
-   resumen, la propuesta o «todo», o si no se sabe qué es («te la he
-   preparado»): ahí sigue contando como siempre. */
+   una reserva ni una cancelación preparada: lo preparado es otra cosa
+   y lo enseña su tarjeta (opciones, huecos, la ficha, el botón, sus
+   citas…). Eso solo vale si esta respuesta enseña una tarjeta así; sin
+   ella, cuenta como una reserva preparada.
+   Es una reserva preparada (y cuenta como siempre) si lo preparado es
+   la reserva, la cita, la cancelación, el resumen, la propuesta o
+   «todo», también dicho de lado («la información de tu reserva», «the
+   details of your booking»); si no dice qué es («te la he preparado»);
+   y si no nombra nada conocido y habla de lo suyo («tu corte») o lleva
+   datos de una reserva (una hora, un precio, un día). */
 
 /** Lo preparado es una reserva, una cancelación o todo: cuenta. */
 const PREPARADO_RESERVA =
   /^(reservas?|citas?|cancelacion(es)?|anulacion(es)?|resumen|propuestas?|todo|bookings?|appointments?|reservations?|cancellations?|summary|proposal|everything)$/;
 
-/** Lo preparado es otra cosa (con su tarjeta): no cuenta. */
+/**
+ * Lo preparado es algo que enseña una tarjeta (unas opciones, unos
+ * huecos, un botón, la carta…). Palabras que no dicen nada por sí solas
+ * («la información», «los detalles», «tu selección») no están: lo que
+ * va detrás decide («la información de tu reserva» es una reserva).
+ */
 const PREPARADO_OTRA_COSA =
-  /^(opciones|alternativas|huecos|horarios|horas|boton|botones|enlaces?|pantallas?|accesos?|negocios?|sedes|sitios|lugares|centros|salones|lista|listado|seleccion|resultados|sugerencias|ficha|mapa|informacion|options|alternatives|slots|times|buttons?|links?|screens?|pages?|access|shortcuts?|business(es)?|places|venues|salons|list|selection|results|suggestions|map|information|info|details)$/;
+  /^(opciones|alternativas|huecos|horarios?|horas|disponibilidad|boton|botones|enlaces?|pantallas?|accesos?|atajos?|negocios?|sedes|sitios|lugares|locales|centros|salones|peluquerias|barberias|esteticas|clinicas|spas|sugerencias|recomendaciones|mapa|carta|menu|servicios|tratamientos|precios|tarifas|profesionales|options|alternatives|slots|times|hours|availability|buttons?|links?|screens?|pages?|access|shortcuts?|business(es)?|places|venues|salons|hairdressers|barbers|barbershops|clinics|suggestions|recommendations|map|services|treatments|prices|rates|professionals|shortlist)$/;
+
+/** Las tarjetas que enseñan otra cosa que una reserva preparada. */
+const TARJETAS_DE_OTRA_COSA = ['opciones', 'huecos', 'sede', 'accion', 'citas'];
 
 /** «todo el listado»: ahí «todo» no es lo preparado. */
 const DETERMINANTE = /^(el|la|los|las|un|una|este|esta|ese|esa|mi|tu|su)$/;
 
-/** «las opciones y la reserva»: detrás de la otra cosa va una reserva. */
-const Y_UNA_RESERVA =
-  /^\s*(\w+\s+){0,2}(y|e|and|plus|ademas|tambien|also)\s+((la|el|tu|su|una|un|the|your|a)\s+)?(reservas?|citas?|cancelacion|resumen|propuesta|bookings?|appointments?|reservations?|cancellation|summary|proposal)\b/;
+const UNA_RESERVA = String.raw`((la|el|los|las|tu|tus|su|sus|una|un|esta|este|esa|ese|nueva|proxima|the|your|a|an|this|that|new|next)\s+){0,2}(reservas?|citas?|cancelacion(es)?|anulacion(es)?|resumen|propuestas?|bookings?|appointments?|reservations?|cancellations?|summary|proposal)\b`;
+
+/**
+ * Detrás de la otra cosa va una reserva: «las opciones y la reserva», «la
+ * ficha de tu reserva», «the slots for your booking».
+ */
+const Y_UNA_RESERVA = new RegExp(
+  String.raw`^\s*((\w+\s+){0,2}(y|e|and|plus|ademas|tambien|also)|de|del|of|for|para|sobre|about)\s+${UNA_RESERVA}`,
+);
+
+/** «tus próximas citas», «your bookings»: sus citas, no una reserva nueva. */
+const SUS_CITAS = String.raw`(tus|sus|your|their)\s+((proximas|futuras|siguientes|pendientes|upcoming|next|future)\s+)?(citas|reservas|appointments|bookings|reservations)\b`;
+const DE_SUS_CITAS = new RegExp(
+  String.raw`^\s*(de|del|of|for|para|a|to)\s+${SUS_CITAS}`,
+);
+const SON_SUS_CITAS = new RegExp(`^${SUS_CITAS}`);
 
 /** Verbos de estado: lo preparado va delante («la reserva está preparada»). */
 const DE_ESTADO = /^(esta|estan|queda|quedan|quedo|is|are|its|it is)\b/;
+
+/** «te la he preparado», «lo tienes preparado»: no dice qué es. */
+const PRONOMBRE = /^(la|lo|las|los|le|les)$/;
+
+/** Palabras de paso antes de lo preparado: artículos, cuántos, adverbios. */
+const DE_PASO =
+  /^(el|la|los|las|un|una|unos|unas|algun[oa]s?|vari[oa]s|cuantos|cuantas|dos|tres|cuatro|cinco|seis|estos|estas|esos|esas|aqui|abajo|ya|ahora|tambien|the|a|an|some|few|several|two|three|four|five|six|these|those|here|below|now|also|just|already|\d+)$/;
+
+/** No nombran una cosa: lo suyo («tu corte»), pronombres, preposiciones… */
+const NO_ES_UNA_COSA =
+  /^(tu|tus|su|sus|mi|mis|vuestr[oa]s?|nuestr[oa]s?|your|my|his|her|their|our|it|them|this|that|esto|eso|algo|something|anything|nada|nothing|para|por|con|de|del|a|al|en|desde|hasta|sobre|for|to|with|of|in|on|at|by|from|about|y|e|o|and|or|que|so|you|ti|te|me|usted)$/;
 
 type Preparado = 'reserva' | 'otra' | null;
 
 /**
  * Qué se ha preparado en la coincidencia `m`: con «he preparado X», lo
- * primero que se nombra detrás (y si nada, lo más cercano delante); con
- * «X está preparada», al revés. Null si no se nombra nada conocido.
+ * primero conocido que se nombra detrás (y si nada, lo más cercano
+ * delante); con «X está preparada», al revés. 'otra' es algo que enseña
+ * una tarjeta. Null si no dice qué es o si puede ser una reserva.
  */
 function loPreparado(t: string, m: Coincidencia): Preparado {
   const [inicio, fin] = limitesDeFrase(t, m.indice);
-  const verbo = /preparad[oa]s?|prepared|ready to confirm/.exec(m.texto);
+  const verbo =
+    /preparad[oa]s?|prepared|ready( to confirm)?|list[ao]s? para \w+/.exec(
+      m.texto,
+    );
   const desde = m.indice + (verbo?.index ?? 0);
   const hasta = desde + (verbo?.[0].length ?? m.texto.length);
   const palabras = [...t.slice(inicio, fin).matchAll(/[a-z0-9]+/g)].map(
@@ -289,28 +369,54 @@ function loPreparado(t: string, m: Coincidencia): Preparado {
   const delante = palabras
     .flatMap((w, k) => (w.i + w.p.length <= desde ? [k] : []))
     .reverse();
-  const orden = DE_ESTADO.test(m.texto)
-    ? [...delante, ...detras]
-    : [...detras, ...delante];
+  const deEstado = DE_ESTADO.test(m.texto);
+  const orden = deEstado ? [...delante, ...detras] : [...detras, ...delante];
   for (const k of orden) {
     const { p, i } = palabras[k];
     if (p === 'todo' && DETERMINANTE.test(palabras[k + 1]?.p ?? '')) continue;
-    if (PREPARADO_RESERVA.test(p)) return 'reserva';
+    const resto = t.slice(i + p.length, fin);
+    if (PREPARADO_RESERVA.test(p)) {
+      /* «tus próximas citas», «el resumen de tus citas»: sus citas. */
+      const previa = palabras[k - 1]?.p ?? '';
+      const suyas =
+        SON_SUS_CITAS.test(`${previa} ${p}`) ||
+        SON_SUS_CITAS.test(`${palabras[k - 2]?.p ?? ''} ${previa} ${p}`);
+      if (suyas) return 'otra';
+      if (/^(resumen|summary)$/.test(p) && DE_SUS_CITAS.test(resto)) {
+        return 'otra';
+      }
+      return 'reserva';
+    }
     if (PREPARADO_OTRA_COSA.test(p)) {
-      return Y_UNA_RESERVA.test(t.slice(i + p.length, fin))
-        ? 'reserva'
-        : 'otra';
+      if (DE_SUS_CITAS.test(resto)) return 'otra';
+      return Y_UNA_RESERVA.test(resto) ? 'reserva' : 'otra';
     }
   }
-  return null;
+  /* No nombra nada conocido: otra cosa solo si nombra una cosa («tres
+     peluquerías», «la disponibilidad de Lucía») sin datos de una reserva. */
+  if (deEstado) return null;
+  const antes = palabras.filter((w) => w.i + w.p.length <= m.indice);
+  if (PRONOMBRE.test(antes.at(-1)?.p ?? '')) return null;
+  const cosa = detras.map((k) => palabras[k].p).find((p) => !DE_PASO.test(p));
+  if (!cosa || NO_ES_UNA_COSA.test(cosa)) return null;
+  return llevaDatosDeReserva(t.slice(inicio, fin)) ? null : 'otra';
 }
 
-/** La primera «está preparada» que habla de una reserva o una cancelación. */
-function preparadaDeVerdad(t: string, patron: RegExp): Coincidencia | null {
-  for (const m of coincidencias(t, patron)) {
-    if (loPreparado(t, m) !== 'otra') return m;
+/**
+ * La primera «está preparada»: antes una que hable de una reserva o de
+ * una cancelación que una de otra cosa (que necesita su tarjeta).
+ */
+function preparadaEn(
+  t: string,
+): { m: Coincidencia; deOtraCosa: boolean } | null {
+  let otra: Coincidencia | null = null;
+  for (const patron of PATRONES.preparada) {
+    for (const m of coincidencias(t, patron)) {
+      if (loPreparado(t, m) !== 'otra') return { m, deOtraCosa: false };
+      if (!otra) otra = m;
+    }
   }
-  return null;
+  return otra ? { m: otra, deOtraCosa: true } : null;
 }
 
 function sobreQue(fragmento: string): Sobre | null {
@@ -326,7 +432,11 @@ function sobreEn(texto: string, indice: number): Sobre | null {
   return sobreQue(fraseEn(texto, indice)) ?? sobreQue(texto);
 }
 
-/** ¿Pide esta pregunta que confirme una reserva o una cancelación? */
+/**
+ * ¿Pide esta pregunta que confirme una reserva o una cancelación? «¿Lo
+ * confirmo?» sin decir qué cuenta si el texto habla de reservas o lleva
+ * sus datos («Corte con Lucía mañana a las 10:00 por 18 €»).
+ */
 function preguntaPideConfirmar(pregunta: string, texto: string): boolean {
   if (coincide(pregunta, CONFIRMAR_RESERVA)) return true;
   const que = CONFIRMAR_QUE.exec(pregunta);
@@ -335,9 +445,12 @@ function preguntaPideConfirmar(pregunta: string, texto: string): boolean {
   }
   return (
     CONFIRMAR_SIN_DECIR_QUE.some((p) => coincide(pregunta, p)) &&
-    DE_RESERVAS.test(texto)
+    (DE_RESERVAS.test(texto) || llevaDatosDeReserva(texto))
   );
 }
+
+/** Habla de la propuesta: «el resumen», «the new summary». */
+const DE_LA_PROPUESTA = /\b(propuestas?|resumen|summary|proposal)\b/;
 
 /** Lo que afirma el texto (sin mirar si es verdad). */
 export function afirmacionesDe(texto: string): Afirmacion[] {
@@ -353,11 +466,19 @@ export function afirmacionesDe(texto: string): Afirmacion[] {
     'preparada',
     'pide_confirmar',
   ] as const) {
+    if (tipo === 'preparada') {
+      const p = preparadaEn(t);
+      if (p) {
+        encontradas.push({
+          tipo,
+          sobre: sobreEn(t, p.m.indice),
+          ...(p.deOtraCosa ? { deOtraCosa: true as const } : {}),
+        });
+      }
+      continue;
+    }
     for (const patron of PATRONES[tipo]) {
-      const m =
-        tipo === 'preparada'
-          ? preparadaDeVerdad(t, patron)
-          : coincide(t, patron);
+      const m = coincide(t, patron);
       if (m) {
         encontradas.push({
           tipo,
@@ -375,7 +496,8 @@ export function afirmacionesDe(texto: string): Afirmacion[] {
     }
   }
   if (!encontradas.some((a) => a.tipo === 'pide_confirmar')) {
-    for (const pregunta of t.matchAll(/[^.!?¡]*\?/g)) {
+    /* Un punto entre cifras («$ 15.000») no corta la pregunta. */
+    for (const pregunta of t.matchAll(/(?:[^.!?¡]|(?<=\d)\.(?=\d))*\?/g)) {
       const frase = pregunta[0];
       if (preguntaPideConfirmar(frase, t)) {
         encontradas.push({
@@ -385,6 +507,16 @@ export function afirmacionesDe(texto: string): Afirmacion[] {
         break;
       }
     }
+  }
+  /* «He cambiado la reserva a las 10:30. ¿La confirmo?»: habla de la
+     propuesta, no de una reserva hecha. */
+  const cambio = encontradas.find((a) => a.tipo === 'reserva_cambiada');
+  if (
+    cambio &&
+    (encontradas.some((a) => a.tipo === 'pide_confirmar') ||
+      DE_LA_PROPUESTA.test(t))
+  ) {
+    cambio.dePropuesta = true;
   }
   return encontradas;
 }
@@ -406,17 +538,38 @@ function respaldada(a: Afirmacion, r: Respaldo): boolean {
       );
     case 'cita_cancelada':
       return r.tarjetas.has('cancelada') || r.ejecutada === 'CANCELACION';
-    /* Desde el chat no se cambia una reserva: solo se cancela o se hace otra. */
+    /* Desde el chat no se cambia una reserva: solo se cancela o se hace
+       otra. Lo que sí cambia es la propuesta, si se enseña ahora. */
     case 'reserva_cambiada':
-      return r.tarjetas.has('confirmada') || r.tarjetas.has('cancelada');
+      return (
+        r.tarjetas.has('confirmada') ||
+        r.tarjetas.has('cancelada') ||
+        (!!a.dePropuesta &&
+          (r.tarjetas.has('resumen') || r.tarjetas.has('cancelacion')))
+      );
     /* Estas dos se comprueban ya al encontrarlas. */
     case 'dia_de_huecos':
     case 'extra_inventado':
       return false;
     default: {
-      const reserva = r.tarjetas.has('resumen') || r.pendiente === 'RESERVA';
+      /* «Te he preparado unas opciones»: con su tarjeta en esta respuesta. */
+      if (
+        a.deOtraCosa &&
+        TARJETAS_DE_OTRA_COSA.some((tipo) => r.tarjetas.has(tipo))
+      ) {
+        return true;
+      }
+      /* Lo ya hecho en esta respuesta también estuvo preparado. */
+      const hecha = (tipo: string) =>
+        a.tipo === 'preparada' && r.tarjetas.has(tipo);
+      const reserva =
+        r.tarjetas.has('resumen') ||
+        r.pendiente === 'RESERVA' ||
+        hecha('confirmada');
       const cancelacion =
-        r.tarjetas.has('cancelacion') || r.pendiente === 'CANCELACION';
+        r.tarjetas.has('cancelacion') ||
+        r.pendiente === 'CANCELACION' ||
+        hecha('cancelada');
       if (a.sobre === 'RESERVA') return reserva;
       if (a.sobre === 'CANCELACION') return cancelacion;
       return reserva || cancelacion;
@@ -447,9 +600,26 @@ const NOMBRES_MES = [...MESES.keys()].join('|');
 const DE_HUECOS =
   /\b(huecos?|disponibilidad|disponibles?|horas libres|slots?|availability|available)\b/;
 
-/** «El viernes está completo», «no queda nada»: ese día no es el de los huecos. */
+/**
+ * «El viernes está completo», «today is busy», «el sábado Lucía libra»:
+ * ese día no es el de los huecos.
+ */
 const NO_HAY =
-  /\b(completo|completa|lleno|llena|cerrado|cerrada|full|closed)\b/;
+  /\b(completo|completa|lleno|llena|cerrado|cerrada|ocupad[oa]s?|agotad[oa]s?|festivo|libra|libran|descansa|descansan|full|fully booked|booked up|busy|closed|shut|nothing|holiday|off)\b|\bsin (huecos?|disponibilidad|horas libres)\b/;
+
+/** «hoy», «mañana» (no «por la mañana»), «el viernes»: un día. */
+const UN_DIA = new RegExp(
+  `\\b(hoy|today|todays|tonight|(?<!\\b(?:la|esta|una|cada|media)\\s)manana|tomorrows?|(${NOMBRES_DIA})s?)\\b`,
+);
+
+/** Una hora, un precio o un día: datos de una reserva. */
+function llevaDatosDeReserva(texto: string): boolean {
+  return (
+    horasEn(texto).length > 0 ||
+    new RegExp(PRECIO.source).test(texto) ||
+    UN_DIA.test(texto)
+  );
+}
 
 interface DiaNombrado {
   desplazamiento?: number;
@@ -489,25 +659,45 @@ function horasEn(texto: string): string[] {
 function diasNombrados(trozo: string): DiaNombrado[] {
   const dias: DiaNombrado[] = [];
   let resto = trozo;
-  /* Cada día leído se borra (con espacios) para no leerlo dos veces. */
-  const leer = (patron: RegExp, dia: (m: RegExpMatchArray) => DiaNombrado) => {
+  /* Cada día leído se borra (con espacios) para no leerlo dos veces. Lo
+     que no es un día (null) se borra sin contarlo. */
+  const leer = (
+    patron: RegExp,
+    dia: (m: RegExpMatchArray) => DiaNombrado | null,
+  ) => {
     for (const m of resto.matchAll(patron)) {
       const i = m.index ?? 0;
-      dias.push(dia(m));
+      const leido = dia(m);
+      if (leido) dias.push(leido);
       resto = `${resto.slice(0, i)}${' '.repeat(m[0].length)}${resto.slice(i + m[0].length)}`;
     }
   };
+  /* Un horario («de lunes a viernes», «Monday to Saturday»): no es el día
+     de los huecos. */
+  leer(
+    new RegExp(
+      `\\b(?:(?:de|from)\\s+)?(?:${NOMBRES_DIA})s?(?:\\s+(?:a|al|hasta|to|through|thru|till|until)\\s+|\\s*-\\s*)(?:el\\s+)?(?:${NOMBRES_DIA})s?\\b`,
+      'g',
+    ),
+    () => null,
+  );
+  /* «huecos de mañana y de tarde»: por la mañana, no el día siguiente. */
+  leer(
+    /\bde manana\s+(?:y|e|o|u|and|or)\s+(?:de\s+)?(?:tarde|noche)\b|\b(?:de\s+)?(?:tarde|noche)\s+(?:y|e|o|u)\s+de manana\b/g,
+    () => null,
+  );
   leer(/\b(pasado manana|day after tomorrow)\b/g, () => ({
     desplazamiento: 2,
   }));
-  leer(/\b(hoy|today|tonight)\b/g, () => ({ desplazamiento: 0 }));
+  /* «today's», «tomorrow's» llegan sin apóstrofo: «todays», «tomorrows». */
+  leer(/\b(hoy|today|todays|tonight)\b/g, () => ({ desplazamiento: 0 }));
   /* «mañana» es el día siguiente, salvo «por la mañana», «esta mañana»… */
-  leer(/(?<!\b(?:la|esta|una|cada|media)\s)\b(manana|tomorrow)\b/g, () => ({
+  leer(/(?<!\b(?:la|esta|una|cada|media)\s)\b(manana|tomorrows?)\b/g, () => ({
     desplazamiento: 1,
   }));
   leer(
     new RegExp(
-      `\\b(${NOMBRES_DIA})s?\\b(?:,?\\s+(?:the\\s+)?(?:dia\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\b(?![:.]\\d))?`,
+      `\\b(${NOMBRES_DIA})s?\\b(?:,?\\s+(?:the\\s+)?(?:dia\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\b(?![:.]\\d|\\s+(?:slots?|huecos?|opciones|options|times|horas|free|libres?)\\b))?`,
       'g',
     ),
     (m) => ({
@@ -529,9 +719,15 @@ function diasNombrados(trozo: string): DiaNombrado[] {
     ),
     (m) => ({ diaMes: Number(m[2]), mes: MESES.get(m[1]) }),
   );
+  /* «el 18» es un día; «el 1 de los huecos», no. */
   leer(
-    /\b(?:el|the)\s+(?:dia\s+)?(\d{1,2})(?:st|nd|rd|th)?\b(?![:.,]\d|\s*(€|eur|euros?|h\b|horas?|min))/g,
+    /\bel\s+(?:dia\s+)?(\d{1,2})\b(?![:.,]\d|\s*(€|eur|euros?|h\b|horas?|min)|\s+(de\s+(los|las|ellos|ellas)|huecos?|opciones)\b)/g,
     (m) => ({ diaMes: Number(m[1]) }),
+  );
+  /* «the 18th» u «on the 18» es un día; «the 4 free slots», no. */
+  leer(
+    /\b(?:on\s+)?the\s+(\d{1,2})(?:st|nd|rd|th)\b|\bon\s+the\s+(\d{1,2})\b(?![:.,]\d|\s*(€|eur|euros?|h\b|hours?|min))/g,
+    (m) => ({ diaMes: Number(m[1] ?? m[2]) }),
   );
   return dias.filter((d) => d.diaMes === undefined || d.diaMes <= 31);
 }
@@ -554,7 +750,7 @@ function esEseDia(d: DiaNombrado, dia: string, hoy: string): boolean {
 function diaDeOtrosHuecos(t: string, h: HuecosEnsenados): boolean {
   const horas = new Set(h.horas);
   const nombrados: DiaNombrado[] = [];
-  for (const frase of t.match(/[^.!?]+[.!?]*/g) ?? []) {
+  for (const frase of frasesDe(t)) {
     const deLosHuecos =
       horasEn(frase).some((x) => horas.has(x)) || DE_HUECOS.test(frase);
     if (!deLosHuecos) continue;
@@ -574,8 +770,10 @@ function diaDeOtrosHuecos(t: string, h: HuecosEnsenados): boolean {
    «¿Quieres añadir un tratamiento por 10 €?» solo vale si una
    herramienta ofreció ese extra (su tarjeta, en esta respuesta o
    antes y sin contestar) y con su precio. No cuentan lo ya añadido
-   («he añadido»), las notas para el negocio ni los precios del
-   resumen (no ofrecen añadir nada). */
+   («he añadido»), las notas para el negocio, los totales («el total
+   sería 33 €»), los precios que el chat ya enseña (el servicio
+   elegido, el resumen, servicio + extra), lo que hará en la app,
+   «algo más» sin decir qué ni reservarlo aparte. */
 
 /** Ofrecer añadir: «¿te añado…?», «puedo añadirte», «would you like to add». */
 const OFRECE_ANADIR =
@@ -583,13 +781,28 @@ const OFRECE_ANADIR =
 /** Un extra con precio en una pregunta: «¿te interesa un extra por 10 €?» */
 const UN_EXTRA = /\b(extra|extras|add on|add-on|complemento)\b/;
 const SON_NOTAS = /\b(notas?|comentarios?|notes?|comments?)\b/;
+/**
+ * Frases que no ofrecen un extra con precio: lo que hará en la app, «algo
+ * más» sin decir qué, reservarlo aparte o los impuestos.
+ */
+const NO_OFRECE_UN_EXTRA =
+  /\b(en la app|desde la app|in the app|from the app|algo mas|nada mas|anything else|something else|aparte|por separado|otra cita|otra reserva|separate|separately|another (appointment|booking)|iva|vat|impuestos|taxes|tax)\b/;
+/**
+ * Un importe: «25 €», «€10», «$ 15.000», «15 000 COP». El punto, la coma
+ * o el espacio separan los miles.
+ */
 const PRECIO =
-  /(?:(€|\$|eur|usd|cop)\s?(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)\b|\b(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)\s?(€|\$|eur\b|euros?\b|cop\b|pesos?\b|usd\b|dolares\b|dollars?\b))/g;
+  /(?:(€|\$|eur|usd|cop)\s?(\d{1,3}(?:[., ]\d{3})+|\d+(?:[.,]\d{1,2})?)\b|\b(\d{1,3}(?:[., ]\d{3})+|\d+(?:[.,]\d{1,2})?)\s?(€|\$|eur\b|euros?\b|cop\b|pesos?\b|usd\b|dolares\b|dollars?\b))/g;
+/** «el total sería 33 €», «33 € en total»: un total, no un extra. */
+const TOTALES = new RegExp(
+  `\\btotal(?:es)?\\b[^.!?]{0,30}?(?:${PRECIO.source})|(?:${PRECIO.source})\\s*(?:en total|in total|de total|total|altogether)\\b`,
+  'g',
+);
 
-/** Un importe escrito («18», «33,50», «45.000») como número. */
+/** Un importe escrito («18», «33,50», «45.000», «15 000») como número. */
 function aNumero(cifra: string): number {
-  if (/^\d{1,3}([.,]\d{3})+$/.test(cifra)) {
-    return Number(cifra.replace(/[.,]/g, ''));
+  if (/^\d{1,3}([., ]\d{3})+$/.test(cifra)) {
+    return Number(cifra.replace(/[., ]/g, ''));
   }
   return Number(cifra.replace(',', '.'));
 }
@@ -600,19 +813,28 @@ export function importesEn(texto: string): number[] {
   return [...t.matchAll(PRECIO)].map((m) => aNumero(m[2] ?? m[3]));
 }
 
+const mismoImporte = (a: number, b: number) => Math.abs(a - b) < 0.005;
+
 /** ¿Ofrece el texto añadir un servicio con un precio que nadie ofreció? */
-function extraSinOfrecer(t: string, extras: number[]): boolean {
-  for (const frase of t.match(/[^.!?]+[.!?]*/g) ?? []) {
-    const importes = importesEn(frase);
-    if (importes.length === 0 || SON_NOTAS.test(frase)) continue;
+function extraSinOfrecer(
+  t: string,
+  extras: number[],
+  conocidos: number[],
+): boolean {
+  for (const frase of frasesDe(t)) {
+    if (SON_NOTAS.test(frase) || NO_OFRECE_UN_EXTRA.test(frase)) continue;
+    const importes = importesEn(frase.replace(TOTALES, ' '));
+    if (importes.length === 0) continue;
     const ofrece =
       coincide(frase, OFRECE_ANADIR) !== null ||
       (frase.trim().endsWith('?') && UN_EXTRA.test(frase));
     if (!ofrece) continue;
-    const ofrecido = importes.some((x) =>
-      extras.some((e) => Math.abs(e - x) < 0.005),
-    );
-    if (!ofrecido) return true;
+    /* El precio del extra ofrecido, o solo precios que el chat ya enseña. */
+    if (importes.some((x) => extras.some((e) => mismoImporte(e, x)))) continue;
+    if (importes.every((x) => conocidos.some((c) => mismoImporte(c, x)))) {
+      continue;
+    }
+    return true;
   }
   return false;
 }
@@ -628,7 +850,7 @@ export function afirmacionSinRespaldo(
   if (r.huecos && r.huecos.dias.length > 0 && diaDeOtrosHuecos(t, r.huecos)) {
     return { tipo: 'dia_de_huecos', sobre: null };
   }
-  if (extraSinOfrecer(t, r.extras ?? [])) {
+  if (extraSinOfrecer(t, r.extras ?? [], r.importes ?? [])) {
     return { tipo: 'extra_inventado', sobre: null };
   }
   return null;
@@ -681,6 +903,9 @@ export function notaDeRevision(
   if (a.tipo === 'cita_confirmada' || a.tipo === 'cita_cancelada') {
     const estado = a.tipo === 'cita_confirmada' ? 'confirmada' : 'cancelada';
     return `${inicio} decía que una cita está ${estado}, pero no lo respalda ninguna tarjeta de esta respuesta ni nada de lo ejecutado en este chat. Si habla de sus citas, míralas antes con mis_citas y di solo lo que salga (mis_citas solo trae las que siguen en pie). Si no, no lo afirmes. ${sinConfirmar}`;
+  }
+  if (a.deOtraCosa) {
+    return `${inicio} decía que le has preparado algo (opciones, huecos, un botón, una ficha…), pero esta respuesta no enseña ninguna tarjeta así ni hay una propuesta preparada. No lo afirmes: enséñalo antes con su herramienta (buscar_servicios, buscar_huecos, ver_sede, mis_citas o abrir_en_app) o dilo sin «he preparado». ${sinConfirmar}`;
   }
   const que: Record<'preparada' | 'pide_confirmar', string> = {
     preparada: cancelacion
@@ -735,6 +960,12 @@ export function textoSinRespaldo(
       : 'Sigo con lo que has elegido, sin añadir nada más. Si quieres otro servicio, dime cuál y miro si cabe justo después.';
   }
 
+  /* «Te he preparado unas opciones» sin ninguna tarjeta que las enseñe. */
+  if (a.deOtraCosa) {
+    return en
+      ? "I haven't prepared anything yet. Tell me what you're looking for and I'll show it to you."
+      : 'Aún no te he preparado nada. Dime qué buscas y te lo enseño.';
+  }
   if (a.tipo === 'preparada' || a.tipo === 'pide_confirmar') {
     if (cancelacion) {
       return en
@@ -809,12 +1040,13 @@ export function textoSinRespaldo(
 
 /**
  * ¿Dice el texto que es una prueba o algo simulado? Solo frases que lo
- * dicen de verdad («es una simulación», «no se ha creado ninguna cita
- * real», «no real appointment»): «Prueba a elegir otra hora» o «your
- * COVID test appointment» no cuentan.
+ * avisan («es una reserva de prueba», «es una simulación», «no se ha
+ * creado nada de verdad», «no real appointment»): «Prueba a elegir otra
+ * hora», «tu clase de prueba de yoga» o «your COVID test appointment» no
+ * cuentan.
  */
 export function diceQueEsPrueba(texto: string): boolean {
-  return /\b(simulaci\w*|simulad\w*|simulat\w*|de prueba|(es|era|solo) una prueba|modo (de )?prueba|de mentira|no es real|no (se ha \w+|ha sido \w+) de verdad|no se ha (creado|hecho|guardado|reservado|cancelado) ningun\w* (cita|reserva|cancelacion)\w*|ningun\w* (cita|reserva|cancelacion)\w* (real|reales|de verdad)|test (booking|mode|cancellation)|in test mode|(is|was|its|just|only) a test|not real|isnt real|not a real|no real (appointment|booking|reservation|cancellation)s?)\b/.test(
+  return /\b(simulaci\w*|simulad\w*|simulat\w*|(reserva|cita|cancelacion|anulacion)s? de prueba|(es|era|ha sido|solo) una prueba|modo (de )?prueba|de mentira|no es real|no (se ha \w+|ha sido \w+) de verdad|nada (de verdad|real)|no se ha (creado|hecho|guardado|reservado|cancelado) ningun\w* (cita|reserva|cancelacion)\w*|ningun\w* (cita|reserva|cancelacion)\w* (real|reales|de verdad)|test (booking|mode|cancellation)|in test mode|(is|was|its|just|only) a test|not real|isnt real|not a real|nothing (real|for real)|no real (appointment|booking|reservation|cancellation)s?)\b/.test(
     normalizarTexto(texto),
   );
 }
