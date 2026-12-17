@@ -188,8 +188,9 @@ const RELLENO_FECHA = new Set([
  * hoy en la zona del negocio): una fecha YYYY-MM-DD, «hoy», «mañana»,
  * «pasado mañana», «today», «tomorrow», «day after tomorrow» o un día de
  * la semana («viernes», «el próximo lunes», «next Friday»), que es el
- * siguiente con ese nombre (hoy incluido; con «próximo» o «next», desde
- * mañana). Con un número («viernes 18», «el 18»), el siguiente día 18.
+ * siguiente con ese nombre (hoy incluido; con «próximo», «que viene» o
+ * «next», desde mañana). Con un número («viernes 18», «el 18»), el
+ * siguiente día 18; con dos («18/12») no se adivina: null.
  * Null si no se entiende. Una fecha pasada se devuelve tal cual.
  */
 export function resolverFecha(
@@ -209,7 +210,8 @@ export function resolverFecha(
   if (/^(pasado manana|(the )?day after tomorrow)$/.test(frase)) {
     return sumarDias(hoy, 2);
   }
-  let proximo = false;
+  /* «el viernes que viene» es el próximo viernes, no el de hoy. */
+  let proximo = /\bque viene\b/.test(frase);
   let desplazamiento: number | null = null;
   let diaSemana: number | null = null;
   let numero: number | null = null;
@@ -221,6 +223,8 @@ export function resolverFecha(
     else if (DIA_DE_LA_SEMANA.has(palabra)) {
       diaSemana = DIA_DE_LA_SEMANA.get(palabra)!;
     } else if (/^\d{1,2}(st|nd|rd|th)?$/.test(palabra)) {
+      /* Dos números («18/12», «18 12»): no se adivina cuál es el día. */
+      if (numero !== null) return null;
       numero = parseInt(palabra, 10);
     } else return null;
   }

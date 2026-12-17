@@ -61,6 +61,9 @@ describe('resolverFecha', () => {
     ['viernes 18', '2026-12-18'],
     ['el 18', '2026-12-18'],
     ['el 2', '2027-01-02'],
+    /* «que viene», como «próximo»: hoy es miércoles. */
+    ['el miércoles que viene', '2026-12-23'],
+    ['el viernes que viene', '2026-12-18'],
   ])('«%s» → %s', (texto, dia) => {
     expect(resolverFecha(texto, hoy)).toBe(dia);
   });
@@ -68,6 +71,9 @@ describe('resolverFecha', () => {
   it('lo que no entiende, null (una fecha pasada se devuelve tal cual)', () => {
     expect(resolverFecha('viernes 19', hoy)).toBeNull();
     expect(resolverFecha('18/12/2026', hoy)).toBeNull();
+    /* Dos números: no se adivina cuál es el día (antes, «18/12» era el 12). */
+    expect(resolverFecha('18/12', hoy)).toBeNull();
+    expect(resolverFecha('viernes 18 19', hoy)).toBeNull();
     expect(resolverFecha('la semana que viene', hoy)).toBeNull();
     expect(resolverFecha('2026-02-30', hoy)).toBeNull();
     expect(resolverFecha('', hoy)).toBeNull();
