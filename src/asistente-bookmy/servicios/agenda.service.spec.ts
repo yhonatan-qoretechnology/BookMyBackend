@@ -104,3 +104,38 @@ describe('AgendaAsistenteService.buscarHuecos · la fecha pedida', () => {
     );
   });
 });
+
+describe('AgendaAsistenteService.buscarHuecos · un servicio que nadie hace en la sede', () => {
+  const sinNadie = () => {
+    const m = montar();
+    m.prisma.serviceSedeProfesional.findMany.mockResolvedValue([]);
+    return m;
+  };
+
+  it('nombra el servicio y la sede (nombres e ids) y manda a volver a buscarlo', async () => {
+    const r = await sinNadie().agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      fecha: null,
+      idioma: 'es',
+    });
+    expect(r).toEqual({
+      ok: false,
+      motivo:
+        '«Color y mechas» (servicio_id 192) no se puede reservar en Demo Centro (sede_id 5). Puede que esos ids no vayan juntos: vuelve a buscar el servicio con buscar_servicios y usa el sede_id y el servicio_id de la misma opción.',
+    });
+  });
+
+  it('con un profesional, dice cuál no lo hace y dónde', async () => {
+    const r = await sinNadie().agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      profesionalId: 31,
+      fecha: null,
+      idioma: 'es',
+    });
+    expect(r.ok ? null : r.motivo).toBe(
+      'El profesional_id 31 no hace «Color y mechas» (servicio_id 192) en Demo Centro (sede_id 5). Búscalo sin profesional_id o mira con ver_sede quién lo hace.',
+    );
+  });
+});

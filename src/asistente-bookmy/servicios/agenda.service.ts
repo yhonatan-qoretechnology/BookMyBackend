@@ -179,13 +179,18 @@ export class AgendaAsistenteService {
     }
     const aptos = [...pros.values()].filter((x) => ids.every((id) => x.servicios.has(id)));
     if (aptos.length === 0) {
+      /* Con los nombres y los ids que llegaron: si el modelo mezcló el
+         servicio de una sede con otra, lo ve y lo vuelve a buscar (y el
+         panel lo enseña en el registro). */
+      const elServicio = `«${servicio.nombre}» (servicio_id ${servicio.id})`;
+      const laSede = `${sede.nombre} (sede_id ${sede.id})`;
       return {
         ok: false,
         motivo: p.profesionalId
-          ? 'Ese profesional no hace ese servicio en esta sede.'
+          ? `El profesional_id ${p.profesionalId} no hace ${elServicio} en ${laSede}. Búscalo sin profesional_id o mira con ver_sede quién lo hace.`
           : extra
-            ? 'Nadie en esta sede hace los dos servicios seguidos.'
-            : 'Ese servicio no se puede reservar en esta sede.',
+            ? `En ${laSede} nadie hace ${elServicio} y «${extra.nombre}» (servicio_id ${extra.id}) seguidos.`
+            : `${elServicio} no se puede reservar en ${laSede}. Puede que esos ids no vayan juntos: vuelve a buscar el servicio con buscar_servicios y usa el sede_id y el servicio_id de la misma opción.`,
       };
     }
 

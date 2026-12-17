@@ -12,6 +12,7 @@ jest.mock('@nestjs/event-emitter', () => ({
 import { Role } from '@prisma/client';
 import { HuecoGuardado, PropuestaGuardada } from '../asistente-bookmy.tipos';
 import { contextoVacio } from '../logica/memoria';
+import { resolverFecha } from '../logica/tiempo';
 import { HerramientasService, TurnoHerramientas } from './herramientas.service';
 
 const hueco: HuecoGuardado = {
@@ -60,8 +61,14 @@ function montar() {
     buscarHuecos: jest.fn(),
     zonaDeSede: jest.fn().mockResolvedValue('Europe/Madrid'),
   };
-  const reservas = { reservar: jest.fn(), cancelar: jest.fn() };
+  const reservas = {
+    reservar: jest.fn(),
+    cancelar: jest.fn(),
+    /* la otra cita de una reserva con extra: ninguna, salvo que se diga */
+    reservadasJunto: jest.fn().mockResolvedValue([]),
+  };
   const catalogo = { verSede: jest.fn(), buscarServicios: jest.fn() };
+  const perfil = { proximasCitas: jest.fn().mockResolvedValue([]) };
   /* Lo que abrir_en_app comprueba en la base de datos. */
   const prisma = {
     sede: {
@@ -85,7 +92,7 @@ function montar() {
   const servicio = new HerramientasService(
     prisma as any,
     catalogo as any,
-    {} as any,
+    perfil as any,
     agenda as any,
     reservas as any,
   );
@@ -109,6 +116,7 @@ function montar() {
     agenda,
     reservas,
     catalogo,
+    perfil,
     prisma,
     ctx,
     turno,
@@ -1414,5 +1422,503 @@ describe('HerramientasService · buscar_huecos', () => {
         expect.objectContaining({ fecha }),
       );
     }
+  });
+});
+
+describe('HerramientasService · buscar_huecos busca el día que nombró', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    /* Jueves 17 de diciembre de 2026, 10:00 en Madrid. */
+    jest.setSystemTime(new Date('2026-12-17T09:00:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  /** La agenda contesta con el día que le llega, como la de verdad. */
+  function conAgenda() {
+    const m = montar();
+    m.agenda.buscarHuecos.mockImplementation((p: { fecha: string | null }) => {
+      const dia = p.fecha
+        ? resolverFecha(p.fecha, '2026-12-17')!
+        : '2026-12-17';
+      const base = agendaOk(false);
+      return Promise.resolve({
+        ...base,
+        diaPedido: dia,
+        dia,
+        huecos: [{ ...base.huecos[0], dia }],
+      });
+    });
+    return m;
+  }
+  const buscar = (
+    m: ReturnType<typeof conAgenda>,
+    fecha: string | null,
+    mensaje: string | null,
+    t = m.turno(1, { mensaje }),
+  ) =>
+    m.servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 1, ...(fecha ? { fecha } : {}) },
+      t,
+    );
+
+  it('«el miércoles por la mañana» leído como «mañana»: busca el miércoles y lo dice', async () => {
+    const m = conAgenda();
+    const r = await buscar(
+      m,
+      'mañana',
+      'Quiero cita el miércoles por la mañana',
+    );
+
+    expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({ fecha: '2026-12-23' }),
+    );
+    expect(r.datos.dia_pedido).toBe('2026-12-23');
+    expect(r.datos.fecha_corregida).toBe(
+      'Pediste «mañana» (2026-12-18), pero su mensaje nombra el miércoles 23 (2026-12-23): se ha buscado ese día. «Por la mañana» o «por la tarde» dicen la franja, no el día. Contesta con este día.',
+    );
+    expect(r.resumen).toBe(
+      'huecos Manicura semipermanente en Estudio Aura 2026-12-23: 16:30 · fecha «mañana» → 2026-12-23 (el día de su mensaje), sede 3, servicio 1, profesional —',
+    );
+  });
+
+  it('«Monday morning» sin fecha (hoy) o con otra: busca el lunes', async () => {
+    const m = conAgenda();
+    const r = await buscar(m, null, 'Monday morning works for me');
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fecha: '2026-12-21' }),
+    );
+    expect(r.datos.fecha_corregida).toMatch(
+      /^Pediste hoy \(2026-12-17\), pero su mensaje nombra el lunes 21/,
+    );
+  });
+
+  it('si el modelo pide ese mismo día, no se toca nada', async () => {
+    for (const [fecha, mensaje] of [
+      ['miércoles', 'Quiero cita el miércoles por la mañana'],
+      ['2026-12-23', 'el miércoles por la tarde'],
+      ['mañana', 'Mañana por la mañana'],
+    ]) {
+      const m = conAgenda();
+      const r = await buscar(m, fecha, mensaje);
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fecha }),
+      );
+      expect(r.datos.fecha_corregida).toBeUndefined();
+      expect(r.resumen).toMatch(
+        new RegExp(`fecha «${fecha}» → \\d{4}-\\d{2}-\\d{2}, sede 3`),
+      );
+    }
+  });
+
+  it('dos días, un día negado, ningún día o un toque: no se corrige', async () => {
+    for (const mensaje of [
+      'el lunes o el martes',
+      'el lunes no puedo',
+      'por la mañana',
+      'Quiero cortarme el pelo',
+      null,
+    ]) {
+      const m = conAgenda();
+      const r = await buscar(m, 'mañana', mensaje);
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fecha: 'mañana' }),
+      );
+      expect(r.datos.fecha_corregida).toBeUndefined();
+    }
+  });
+
+  it('sin un día en el mensaje no pregunta la zona de la sede', async () => {
+    const m = conAgenda();
+    await buscar(m, 'mañana', 'Quiero cortarme el pelo');
+    expect(m.agenda.zonaDeSede).not.toHaveBeenCalled();
+  });
+
+  it('mirado ya el día que nombró, puede buscar otros en la misma respuesta', async () => {
+    const m = conAgenda();
+    const t = m.turno(1, { mensaje: 'Quiero cita el miércoles por la mañana' });
+    await buscar(m, 'miércoles', null, t);
+    expect(t.diaDelMensajeBuscado).toBe(true);
+    await buscar(m, 'jueves', null, t);
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fecha: 'jueves' }),
+    );
+  });
+
+  it('el resumen lleva lo que pidió el modelo también sin huecos o con un error', async () => {
+    const m = conAgenda();
+    m.agenda.buscarHuecos.mockResolvedValueOnce({
+      ...agendaOk(false),
+      diaPedido: '2026-12-23',
+      dia: null,
+      huecos: [],
+    });
+    const sinHuecos = await m.servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 1, fecha: 'mañana', profesional_id: 10 },
+      m.turno(1, { mensaje: 'el miércoles por la mañana' }),
+    );
+    expect(sinHuecos.resumen).toBe(
+      'huecos Manicura semipermanente en Estudio Aura: ninguno · fecha «mañana» → 2026-12-23 (el día de su mensaje), sede 3, servicio 1, profesional 10',
+    );
+    expect(sinHuecos.datos.dia_pedido).toBe('2026-12-23');
+
+    m.agenda.buscarHuecos.mockResolvedValueOnce({
+      ok: false,
+      motivo: 'Ese servicio no existe o no tiene precio.',
+    });
+    const fallo = await m.servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 99, fecha: 'viernes' },
+      m.turno(1),
+    );
+    expect(fallo.datos.error).toBe('Ese servicio no existe o no tiene precio.');
+    expect(fallo.resumen).toBe(
+      'huecos: Ese servicio no existe o no tiene precio. · fecha «viernes» → viernes, sede 3, servicio 99, profesional —',
+    );
+  });
+});
+
+describe('HerramientasService · cancelar una cita reservada con su extra', () => {
+  const corte = {
+    id: 44,
+    sedeId: 3,
+    servicio: 'Corte de pelo',
+    sede: 'Estudio Aura',
+    direccion: null,
+    dia: '2099-11-27',
+    fecha: 'el viernes 27 de noviembre',
+    hora: '16:30',
+    profesional: 'Andrea',
+    estado: 'CONFIRMADA',
+  };
+  const parafina = {
+    ...corte,
+    id: 45,
+    servicio: 'Tratamiento de parafina',
+    hora: '17:00',
+  };
+  const conCitas = () => {
+    const m = montar();
+    m.ctx.citas = [
+      { ref: 'c1', id: 44, resumen: 'Corte de pelo' },
+      { ref: 'c2', id: 45, resumen: 'Tratamiento de parafina' },
+    ];
+    m.perfil.proximasCitas.mockResolvedValue([corte, parafina]);
+    return m;
+  };
+
+  it('preparar_cancelacion dice que la otra sigue y no se cancela con esta', async () => {
+    const m = conCitas();
+    m.reservas.reservadasJunto.mockResolvedValue([45]);
+
+    const r = await m.servicio.ejecutar(
+      'preparar_cancelacion',
+      { cita: 'c1' },
+      m.turno(1),
+    );
+
+    expect(m.reservas.reservadasJunto).toHaveBeenCalledWith(44, 7);
+    expect(m.ctx.propuesta).toMatchObject({ tipo: 'CANCELACION', citaId: 44 });
+    expect(r.datos.reservada_junto_con).toMatchObject({
+      ref: 'c2',
+      servicio: 'Tratamiento de parafina',
+      hora: '17:00',
+    });
+    const junto = r.datos.reservada_junto_con as { fecha?: unknown };
+    expect(typeof junto.fecha).toBe('string');
+    expect(r.datos.nota).toMatch(/que sigue activa y NO se cancela con esta/);
+    expect(r.datos.nota).toMatch(/con su propia confirmación/);
+    expect(r.resumen).toBe(
+      `propuesta ${m.ctx.propuesta!.ref}: cancelar cita 44 (reservada con la de Tratamiento de parafina, que sigue)`,
+    );
+  });
+
+  it('sin otra cita, preparar_cancelacion no dice nada más', async () => {
+    const m = conCitas();
+    const r = await m.servicio.ejecutar(
+      'preparar_cancelacion',
+      { cita: 'c1' },
+      m.turno(1),
+    );
+    expect(r.datos.reservada_junto_con).toBeUndefined();
+    expect(r.datos.nota).toBe(
+      'Pregúntale si confirma la cancelación y espera su respuesta: NO llames a confirmar en esta misma respuesta.',
+    );
+  });
+
+  it('confirmar cancela solo esa: la otra sigue en la lista y vuelve para decirlo', async () => {
+    const m = conCitas();
+    await m.servicio.ejecutar(
+      'preparar_cancelacion',
+      { cita: 'c1' },
+      m.turno(1),
+    );
+    m.reservas.cancelar.mockResolvedValue({ ok: true });
+    m.reservas.reservadasJunto.mockResolvedValue([45]);
+    m.perfil.proximasCitas.mockResolvedValue([parafina]);
+
+    const r = await m.servicio.ejecutar(
+      'confirmar',
+      { propuesta: m.ctx.propuesta!.ref },
+      m.turno(2),
+    );
+
+    expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+    expect(m.reservas.cancelar).toHaveBeenCalledWith(
+      expect.objectContaining({ citaId: 44 }),
+    );
+    /* Solo sale de la lista la cancelada: la otra se puede cancelar luego. */
+    expect(m.ctx.citas).toEqual([
+      { ref: 'c2', id: 45, resumen: 'Tratamiento de parafina' },
+    ]);
+    expect(r.sigueReservada).toEqual({
+      ref: 'c2',
+      servicio: 'Tratamiento de parafina',
+      dia: '2099-11-27',
+      hora: '17:00',
+    });
+    expect(r.datos.sigue_reservada).toMatchObject({ ref: 'c2', hora: '17:00' });
+    expect(r.datos.nota).toMatch(/sigue activa: NO se ha cancelado/);
+    expect(r.resumen).toBe(
+      'cita 44 cancelada · sigue la de Tratamiento de parafina (2099-11-27 17:00)',
+    );
+  });
+
+  it('si no se puede mirar la otra, la cancelación sale igual', async () => {
+    const m = conCitas();
+    await m.servicio.ejecutar(
+      'preparar_cancelacion',
+      { cita: 'c1' },
+      m.turno(1),
+    );
+    m.reservas.cancelar.mockResolvedValue({ ok: true });
+    m.reservas.reservadasJunto.mockRejectedValue(new Error('sin conexión'));
+
+    const r = await m.servicio.ejecutar(
+      'confirmar',
+      { propuesta: m.ctx.propuesta!.ref },
+      m.turno(2),
+    );
+
+    expect(r.datos.ok).toBe(true);
+    expect(r.sigueReservada).toBeNull();
+    expect(r.resumen).toBe('cita 44 cancelada');
+  });
+});
+
+describe('HerramientasService · un Confirmar repetido en modo prueba', () => {
+  it('la nota dice que fue una prueba', async () => {
+    const { servicio, ctx, turno } = montar();
+    const hecha = (prueba: boolean) => {
+      ctx.propuesta = null;
+      ctx.ultimaEjecutada = {
+        ref: 'p4',
+        tipo: 'RESERVA',
+        turno: 2,
+        tarjeta: {
+          tipo: 'confirmada',
+          citas: [],
+          sede: 'Estudio Aura',
+          direccion: null,
+          fecha: 'viernes 27 de noviembre',
+          total: '25 €',
+          pago: 'Pagas en el local',
+          recordatorio: null,
+          prueba,
+          avisos: [],
+        },
+      };
+    };
+    hecha(true);
+    const prueba = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p4' },
+      turno(3),
+    );
+    expect(prueba.datos.ya_hecha).toBe(true);
+    expect(prueba.datos.nota).toMatch(
+      /en MODO PRUEBA: no se creó ni se canceló ninguna cita de verdad/,
+    );
+    hecha(false);
+    const real = await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p4' },
+      turno(3),
+    );
+    expect(real.datos.nota).toBe(
+      'Ya se hizo en un mensaje anterior y no se ha repetido. Díselo en una frase.',
+    );
+  });
+});
+
+describe('HerramientasService · el botón de sus reservas no promete un cambio', () => {
+  it('«Cambiar cita a las 12» se cambia por el texto de siempre (es y en)', async () => {
+    const { servicio, turno } = montar();
+    const es = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'mis_reservas', texto_boton: 'Cambiar cita a las 12' },
+      turno(1),
+    );
+    expect(es.tarjetas[0]).toMatchObject({
+      tipo: 'accion',
+      texto: 'Ver mis reservas',
+    });
+    expect(es.resumen).toBe(
+      'abrir mis_reservas (sin el texto «Cambiar cita a las 12»)',
+    );
+
+    const en = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'mis_reservas', texto_boton: 'Reschedule to 12:00' },
+      turno(1, { idioma: 'en' }),
+    );
+    expect(en.tarjetas[0]).toMatchObject({ texto: 'See my bookings' });
+  });
+
+  it('un texto que no promete nada, o un cambio en el perfil, se queda', async () => {
+    const { servicio, turno } = montar();
+    const reservas = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'mis_reservas', texto_boton: 'Ver mi cita del viernes' },
+      turno(1),
+    );
+    expect(reservas.tarjetas[0]).toMatchObject({
+      texto: 'Ver mi cita del viernes',
+    });
+    const perfil = await servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'perfil', texto_boton: 'Cambiar mi foto' },
+      turno(1),
+    );
+    expect(perfil.tarjetas[0]).toMatchObject({ texto: 'Cambiar mi foto' });
+  });
+});
+
+describe('HerramientasService · buscar_servicios: lo que no hay y lo que no salió antes', () => {
+  const opcion = {
+    sedeId: 6,
+    sede: 'Demo Playa',
+    empresa: 'Bookmy Free Demo',
+    direccion: 'Avenida Antonio Machado 20, Benalmadena',
+    ciudad: 'Benalmadena',
+    enCiudad: false,
+    distanciaKm: null,
+    imagen: null,
+    valoracion: null,
+    servicioId: 191,
+    servicio: 'Corte de pelo',
+    descripcion: null,
+    categoria: null,
+    tarifa: { importe: 18, duracion: 30, moneda: 'EUR' },
+    variasTarifas: false,
+  };
+  const vacia = {
+    opciones: [],
+    sedesPorNombre: [],
+    ciudadSinResultados: false,
+  };
+  const categorias = ['Barbería', 'Manicura', 'Peluquería'];
+
+  it('sin resultados: lo que hay hoy en Bookmy y nada que no exista', async () => {
+    const { servicio, catalogo, turno } = montar();
+    catalogo.buscarServicios.mockResolvedValue(vacia);
+    const t = turno(1, { categorias, busquedasVacias: [] });
+
+    const r = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'peluquería canina' },
+      t,
+    );
+
+    expect(r.datos.nota).toMatch(
+      /todavía no hay «peluquería canina» en Bookmy \(no «en este momento»\)/,
+    );
+    expect(r.datos.nota).toMatch(
+      /Lo que hay hoy son estas categorías: Barbería, Manicura, Peluquería\./,
+    );
+    expect(r.datos.nota).toMatch(/ni «algo para tu mascota»/);
+    expect(t.busquedasVacias).toEqual(['peluquería canina']);
+
+    const otra = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'veterinario' },
+      t,
+    );
+    expect(otra.datos.nota).toMatch(
+      /Antes, en esta misma respuesta, tampoco salió nada con «peluquería canina»\./,
+    );
+    /* Lo que pidió primero es lo que no hay. */
+    expect(otra.datos.nota).toMatch(
+      /todavía no hay «peluquería canina» en Bookmy/,
+    );
+  });
+
+  it('con resultados después de una búsqueda vacía, la nota pide decir antes que lo pedido no está', async () => {
+    const { servicio, catalogo, turno } = montar();
+    const t = turno(1, { categorias, busquedasVacias: [] });
+    catalogo.buscarServicios.mockResolvedValueOnce(vacia);
+    await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'peluquería canina' },
+      t,
+    );
+    catalogo.buscarServicios.mockResolvedValueOnce({
+      ...vacia,
+      opciones: [opcion],
+    });
+
+    const r = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'peluquería' },
+      t,
+    );
+
+    expect(r.datos.nota).toMatch(
+      /^En esta misma respuesta, «peluquería canina» no dio ningún resultado: estas opciones son de «peluquería»\. Si no son lo que pidió, empieza diciéndole con claridad que no hay «peluquería canina» en Bookmy/,
+    );
+  });
+
+  it('un negocio nombrado: su teléfono, horario y dirección con ver_sede, y sin en_la_ciudad_pedida', async () => {
+    const { servicio, catalogo, turno } = montar();
+    catalogo.buscarServicios.mockResolvedValue({
+      opciones: [opcion],
+      sedesPorNombre: [
+        {
+          sedeId: 6,
+          sede: 'Demo Playa',
+          empresa: 'Bookmy Free Demo',
+          direccion: null,
+        },
+      ],
+      ciudadSinResultados: false,
+      negocioNombrado: { servicio: null },
+    });
+
+    const r = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'Demo Playa', ciudad: 'Demo Playa' },
+      turno(1),
+    );
+
+    expect(r.datos.nota).toMatch(
+      /Si pregunta su teléfono, su horario o su dirección, llama a ver_sede con su sede_id y contesta con lo que devuelva/,
+    );
+    const [primera] = r.datos.opciones as Array<Record<string, unknown>>;
+    expect(primera).not.toHaveProperty('en_la_ciudad_pedida');
+
+    /* Sin negocio nombrado y con ciudad, sí va. */
+    catalogo.buscarServicios.mockResolvedValue({
+      ...vacia,
+      opciones: [opcion],
+    });
+    const conCiudad = await servicio.ejecutar(
+      'buscar_servicios',
+      { texto: 'corte de pelo', ciudad: 'Málaga' },
+      turno(1),
+    );
+    expect(
+      (conCiudad.datos.opciones as Array<Record<string, unknown>>)[0],
+    ).toHaveProperty('en_la_ciudad_pedida', false);
   });
 });

@@ -6,6 +6,16 @@ import { CreateAppointmentDto } from '../../data/appointment/dto/create-appointm
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import { PropuestaGuardada, TramoGuardado } from '../asistente-bookmy.tipos';
 import { momentoRecordatorio } from '../logica/recordatorio';
+import { ESTADOS_ANULADOS } from './perfil.service';
+
+/**
+ * Las dos citas de una reserva con extra se crean en el mismo confirmar,
+ * una detrás de otra: sus filas de asistente_reservas salen con segundos
+ * de diferencia. Con este margen sobra.
+ */
+const MISMA_RESERVA_MS = 2 * 60_000;
+/** El extra empieza justo al acabar (más el tiempo de limpieza, si lo hay). */
+const HUECO_ENTRE_CITAS_MS = 2 * 60 * 60_000;
 
 /** Mensaje legible de un error de Nest (o de cualquier otro). */
 export function mensajeDeError(e: unknown): string {
@@ -113,6 +123,74 @@ export class ReservasAsistenteService {
       }
     }
     return resultado;
+  }
+
+  /**
+   * Las citas todavía activas que se reservaron junto con esta: el servicio
+   * y el extra que el asistente reservó en el mismo «sí» son dos citas
+   * (no hay un enlace entre ellas). Se reconocen por su fila en
+   * asistente_reservas: misma conversación y mismo usuario, una principal
+   * y otra extra creadas a la vez, en la misma sede, con el mismo
+   * profesional y una justo detrás de la otra. Ninguna si la cita no la
+   * reservó el asistente.
+   */
+  async reservadasJunto(citaId: number, userId: number): Promise<number[]> {
+    const propia = await this.prisma.asistenteReserva.findUnique({
+      where: { appointmentId: citaId },
+      select: {
+        conversacionId: true,
+        userId: true,
+        esExtra: true,
+        createdAt: true,
+        appointment: {
+          select: {
+            sedeId: true,
+            profesionalId: true,
+            horaInicio: true,
+            horaFin: true,
+          },
+        },
+      },
+    });
+    if (!propia?.conversacionId || propia.userId !== userId) return [];
+    const creada = propia.createdAt.getTime();
+    const otras = await this.prisma.asistenteReserva.findMany({
+      where: {
+        conversacionId: propia.conversacionId,
+        userId,
+        esExtra: !propia.esExtra,
+        appointmentId: { not: citaId },
+        createdAt: {
+          gte: new Date(creada - MISMA_RESERVA_MS),
+          lte: new Date(creada + MISMA_RESERVA_MS),
+        },
+        appointment: {
+          is: {
+            estado: { notIn: ESTADOS_ANULADOS },
+            sedeId: propia.appointment.sedeId,
+            profesionalId: propia.appointment.profesionalId,
+          },
+        },
+      },
+      select: {
+        appointmentId: true,
+        appointment: { select: { horaInicio: true, horaFin: true } },
+      },
+    });
+    /* La principal acaba y el extra empieza justo después. */
+    const separacion = (o: (typeof otras)[number]) => {
+      const [antes, despues] = propia.esExtra
+        ? [o.appointment, propia.appointment]
+        : [propia.appointment, o.appointment];
+      return despues.horaInicio.getTime() - antes.horaFin.getTime();
+    };
+    const pegada = otras
+      .filter((o) => {
+        const ms = separacion(o);
+        return ms >= 0 && ms <= HUECO_ENTRE_CITAS_MS;
+      })
+      .sort((a, b) => separacion(a) - separacion(b))[0];
+    return pegada ? [pegada.appointmentId] : [];
   }
 
   async cancelar(params: { citaId: number; sesion: AuthenticatedUser; modoPrueba: boolean }): Promise<{ ok: boolean; motivo?: string }> {

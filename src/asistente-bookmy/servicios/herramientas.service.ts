@@ -34,10 +34,12 @@ import { normalizarClave } from '../logica/horario';
 import { siguienteRef } from '../logica/memoria';
 import {
   diaEnZona,
+  diaNombrado,
   esDiaValido,
   hhmm,
   horaLocalAInstante,
   minutosDeHHmm,
+  resolverFecha,
   sumarDias,
 } from '../logica/tiempo';
 import { AgendaAsistenteService } from './agenda.service';
@@ -68,6 +70,17 @@ export interface TurnoHerramientas {
   /** hueco que tocó en la tarjeta en este turno (h1, h2…), si tocó uno */
   huecoElegido?: string | null;
   /**
+   * Lo que escribió la persona en este turno (null si tocó una tarjeta):
+   * buscar_huecos mira el día que nombra.
+   */
+  mensaje?: string | null;
+  /** buscar_huecos ya miró en este turno el día que nombró: puede mirar otros */
+  diaDelMensajeBuscado?: boolean;
+  /** las categorías que hay hoy en Bookmy (las mismas que lleva el prompt) */
+  categorias?: string[];
+  /** lo que buscó en este turno sin ningún resultado */
+  busquedasVacias?: string[];
+  /**
    * El servidor le ha pedido al modelo que corrija un texto sin respaldo.
    * Desde ahí, confirmar no se ejecuta (salvo el botón Confirmar): una
    * corrección nunca reserva ni cancela sin el «sí» de la persona.
@@ -84,6 +97,21 @@ export interface ResultadoHerramienta {
   /** una línea para la auditoría del panel */
   resumen: string;
   citasCreadas?: number;
+  /**
+   * Se canceló una cita reservada junto con otra que sigue activa: el
+   * turno lo dice al final del texto y ofrece cancelarla también.
+   */
+  sigueReservada?: CitaQueSigue | null;
+}
+
+/** La otra cita de una reserva con extra, que no se canceló. */
+export interface CitaQueSigue {
+  /** c1, c2… si está en la lista de sus citas */
+  ref: string | null;
+  servicio: string;
+  /** YYYY-MM-DD y HH:mm, en la hora del negocio */
+  dia: string;
+  hora: string;
 }
 
 const num = (v: unknown): number | null => {
@@ -112,6 +140,16 @@ const TEXTO_BOTON: Record<Idioma, Record<PantallaApp, string>> = {
     metodos_pago: 'My payment methods',
   },
 };
+
+/**
+ * Un texto de botón de citas que promete cambiar algo («Cambiar cita a
+ * las 12», «Reschedule»). El botón solo abre la pantalla: con ese texto se
+ * usa el de siempre. Se mira sin tildes y en minúsculas. En el perfil o
+ * los métodos de pago, «Cambiar…» sí es lo que se hace allí.
+ */
+const PROMETE_UN_CAMBIO =
+  /\b(cambi\w*|mover|mueve\w*|muevo|reprogram\w*|aplaz\w*|modific\w*|change\w*|move|moving|reschedul\w*|modif\w*)\b/;
+const PANTALLAS_DE_CITAS: PantallaApp[] = ['reserva', 'sede', 'mis_reservas'];
 
 /**
  * Lo que el botón de reserva no puede llevar a la app: el extra (la app
@@ -374,7 +412,12 @@ export class HerramientasService {
         sede: o.sede,
         negocio: o.empresa,
         ciudad: o.ciudad,
-        ...(ciudad ? { en_la_ciudad_pedida: o.enCiudad } : {}),
+        /* Con un negocio nombrado, la ciudad no filtra (y puede ser su
+           nombre puesto en la ciudad): «false» se leería como «no está
+           donde lo pides». */
+        ...(ciudad && !r.negocioNombrado
+          ? { en_la_ciudad_pedida: o.enCiudad }
+          : {}),
         distancia:
           o.distanciaKm != null
             ? distanciaLegible(o.distanciaKm, t.idioma)
@@ -401,8 +444,14 @@ export class HerramientasService {
               noEncontrado: !!r.negocioNombrado.noEncontrado,
             }
           : null,
+        vaciasAntes: t.busquedasVacias ?? [],
+        categorias: t.categorias ?? [],
       }),
     };
+    /* Para la búsqueda siguiente de este turno: lo que no dio nada. */
+    if (r.opciones.length === 0) {
+      t.busquedasVacias = [...(t.busquedasVacias ?? []), texto];
+    }
 
     const tarjetas: Tarjeta[] = r.opciones.length
       ? [
@@ -507,13 +556,36 @@ export class HerramientasService {
     const profesionalId = num(args.profesional_id);
     const habitual = t.ctx.perfil?.profesionalHabitual;
 
+    /* El día lo pone la persona. Si su mensaje nombra uno solo y el modelo
+       pide otro (casi siempre «por la mañana» leído como «mañana»), se
+       busca el suyo y se le dice al modelo. */
+    const fechaDada = str(args.fecha, 40);
+    let fecha = fechaDada;
+    let fechaCorregida: string | null = null;
+    const delMensaje = await this.diaDelMensaje(sedeId, t);
+    if (delMensaje) {
+      const { hoy, dia } = delMensaje;
+      const pedida = fechaDada ? resolverFecha(fechaDada, hoy) : hoy;
+      if (pedida !== dia) {
+        fecha = dia;
+        fechaCorregida =
+          `Pediste ${fechaDada ? `«${fechaDada}»` : 'hoy'}${pedida && pedida !== fechaDada ? ` (${pedida})` : ''}, ` +
+          `pero su mensaje nombra ${fechaRelativa(dia, hoy, 'es')} (${dia}): se ha buscado ese día. ` +
+          '«Por la mañana» o «por la tarde» dicen la franja, no el día. Contesta con este día.';
+      }
+    }
+    /* Para la auditoría: lo que pidió el modelo y lo que se buscó. */
+    const pedidoTexto = (usada: string | null) =>
+      `fecha «${fechaDada ?? '—'}» → ${usada ?? '?'}${fechaCorregida ? ' (el día de su mensaje)' : ''}, ` +
+      `sede ${sedeId}, servicio ${servicioId}${extraId ? ` + ${extraId}` : ''}, profesional ${profesionalId ?? '—'}`;
+
     const r = await this.agenda.buscarHuecos({
       sedeId,
       servicioId,
       extraServicioId: extraId && extraId !== servicioId ? extraId : null,
       profesionalId,
       profesionalPreferidoId: habitual && habitual.sedeId === sedeId ? habitual.id : null,
-      fecha: str(args.fecha, 40),
+      fecha,
       soloEseDia: args.solo_ese_dia === true,
       horaPreferida: str(args.hora_preferida, 5),
       franja: str(args.franja, 10),
@@ -521,11 +593,18 @@ export class HerramientasService {
       idioma: t.idioma,
       maximo: 4,
     });
-    if (!r.ok) return error(r.motivo);
+    if (!r.ok)
+      return error(r.motivo, `huecos: ${r.motivo} · ${pedidoTexto(fecha)}`);
 
+    /* El día de su mensaje ya está mirado: desde aquí puede buscar otros. */
+    if (delMensaje && r.diaPedido === delMensaje.dia)
+      t.diaDelMensajeBuscado = true;
     t.ctx.ultimaSede = { id: r.sede.id, nombre: r.sede.nombre };
     t.ctx.ultimoServicio = { id: r.servicio.id, nombre: r.servicio.nombre };
     const hoy = diaEnZona(new Date(), r.zona);
+    const correccion = fechaCorregida
+      ? { fecha_corregida: fechaCorregida }
+      : {};
 
     if (!r.dia || r.huecos.length === 0) {
       t.ctx.huecos = [];
@@ -533,13 +612,15 @@ export class HerramientasService {
       return {
         datos: {
           huecos: [],
+          dia_pedido: r.diaPedido,
+          ...correccion,
           nota:
             args.solo_ese_dia === true
               ? `No queda ningún hueco ${fechaRelativa(r.diaPedido, hoy, t.idioma)} para ${r.servicio.nombre} en ${r.sede.nombre}. Ofrece mirar otro día.`
               : `No hay huecos para ${r.servicio.nombre} en ${r.sede.nombre} entre ${r.diaPedido} y ${hasta}${args.franja ? ' en esa franja' : ''}. Ofrece otra franja, otro profesional u otro negocio.`,
         },
         tarjetas: [],
-        resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre}: ninguno`,
+        resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre}: ninguno · ${pedidoTexto(r.diaPedido)}`,
       };
     }
 
@@ -579,6 +660,8 @@ export class HerramientasService {
         servicio: servicioTexto,
         dia: r.dia,
         dia_texto: diaTexto,
+        dia_pedido: r.diaPedido,
+        ...correccion,
         dia_pedido_sin_hueco: r.dia !== r.diaPedido ? r.diaPedido : null,
         huecos: guardados.map((h) => ({ ref: h.ref, hora: h.hora, profesional: h.profesional, profesional_id: h.profesionalId })),
         mas_huecos_ese_dia: Math.max(0, r.libresEseDia - guardados.length),
@@ -602,8 +685,25 @@ export class HerramientasService {
           })),
         },
       ],
-      resumen: `huecos ${servicioTexto} en ${r.sede.nombre} ${r.dia}: ${guardados.map((h) => h.hora).join(', ')}`,
+      resumen: `huecos ${servicioTexto} en ${r.sede.nombre} ${r.dia}: ${guardados.map((h) => h.hora).join(', ')} · ${pedidoTexto(r.diaPedido)}`,
     };
+  }
+
+  /**
+   * El día que nombra lo que escribió en este turno, si nombra uno solo y
+   * aún no se ha mirado. Con «hoy» de la sede, como la agenda.
+   */
+  private async diaDelMensaje(
+    sedeId: number,
+    t: TurnoHerramientas,
+  ): Promise<{ hoy: string; dia: string } | null> {
+    if (!t.mensaje || t.diaDelMensajeBuscado) return null;
+    /* Primero con la zona del usuario: casi ningún mensaje nombra un día,
+       y así no se pregunta la zona de la sede. */
+    if (!diaNombrado(t.mensaje, diaEnZona(new Date(), t.zona))) return null;
+    const hoy = diaEnZona(new Date(), await this.agenda.zonaDeSede(sedeId));
+    const dia = diaNombrado(t.mensaje, hoy);
+    return dia ? { hoy, dia } : null;
   }
 
   /**
@@ -1227,7 +1327,9 @@ export class HerramientasService {
             ya_hecha: true,
             tipo: hecha.tipo === 'RESERVA' ? 'reserva' : 'cancelacion',
             prueba: hecha.tarjeta.prueba,
-            nota: 'Ya se hizo en un mensaje anterior y no se ha repetido. Díselo en una frase.',
+            nota: hecha.tarjeta.prueba
+              ? 'Ya se hizo en un mensaje anterior, en MODO PRUEBA: no se creó ni se canceló ninguna cita de verdad. No se ha repetido. Díselo en una frase y di que fue una prueba.'
+              : 'Ya se hizo en un mensaje anterior y no se ha repetido. Díselo en una frase.',
           },
           tarjetas: [hecha.tarjeta],
           resumen: `confirmar ${ref}: ya estaba hecha, no se repite`,
@@ -1253,7 +1355,10 @@ export class HerramientasService {
        turno se corte después, la misma referencia no vuelve a reservar
        ni a cancelar. Si no se puede guardar, no se ejecuta. */
     t.ctx.propuesta = null;
-    if (p.tipo === 'CANCELACION') t.ctx.citas = [];
+    /* Solo sale de la lista la cita que se cancela: las demás (la otra de
+       una reserva con extra, por ejemplo) se pueden cancelar después. */
+    if (p.tipo === 'CANCELACION')
+      t.ctx.citas = t.ctx.citas.filter((c) => c.id !== p.citaId);
     else t.ctx.huecos = [];
     await t.guardarContexto();
 
@@ -1271,19 +1376,36 @@ export class HerramientasService {
         prueba: t.modoPrueba,
       };
       await this.recordarEjecutada(t, p, cancelada);
+      /* La otra cita de la misma reserva sigue: el turno lo dice al final
+         del texto y ofrece cancelarla (con su propio «sí»). */
+      const sigue = await this.otraCitaDeLaReserva(p.citaId!, t);
+      const nota = [
+        t.modoPrueba
+          ? 'MODO PRUEBA: no se ha cancelado nada de verdad. Dilo.'
+          : null,
+        sigue
+          ? `La cita de ${sigue.servicio} que se reservó con esta sigue activa: NO se ha cancelado. El sistema lo dice al final de tu respuesta y ofrece cancelarla. Tú confirma solo esta cancelación, en una frase, y no preguntes nada más.`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' ');
       return {
         datos: {
           ok: true,
           cancelada: p.cita,
           prueba: t.modoPrueba,
-          ...(t.modoPrueba
-            ? { nota: 'MODO PRUEBA: no se ha cancelado nada de verdad. Dilo.' }
+          ...(sigue
+            ? { sigue_reservada: this.citaParaElModelo(sigue, t) }
             : {}),
+          ...(nota ? { nota } : {}),
         },
         tarjetas: [cancelada],
-        resumen: t.modoPrueba
-          ? `cancelación simulada de la cita ${p.citaId} (prueba)`
-          : `cita ${p.citaId} cancelada`,
+        resumen: `${
+          t.modoPrueba
+            ? `cancelación simulada de la cita ${p.citaId} (prueba)`
+            : `cita ${p.citaId} cancelada`
+        }${sigue ? ` · sigue la de ${sigue.servicio} (${sigue.dia} ${sigue.hora})` : ''}`,
+        sigueReservada: sigue,
       };
     }
 
@@ -1446,14 +1568,71 @@ export class HerramientasService {
       cita: { servicio: cita.servicio, sede: cita.sede, fecha: cita.fecha, hora: cita.hora, profesional: cita.profesional },
     };
     t.ctx.propuesta = propuesta;
+    /* El servicio y su extra son dos citas: cancelar una no cancela la otra. */
+    const junto = await this.otraCitaDeLaReserva(cita.id, t, actuales);
     return {
       datos: {
         propuesta: propuesta.ref,
         cita: propuesta.cita,
-        nota: 'Pregúntale si confirma la cancelación y espera su respuesta: NO llames a confirmar en esta misma respuesta.',
+        ...(junto
+          ? { reservada_junto_con: this.citaParaElModelo(junto, t) }
+          : {}),
+        nota: [
+          'Pregúntale si confirma la cancelación y espera su respuesta: NO llames a confirmar en esta misma respuesta.',
+          junto
+            ? `Esta cita se reservó junto con la de ${junto.servicio} (en reservada_junto_con), que sigue activa y NO se cancela con esta. Díselo al preguntarle, y ofrécele cancelar también esa después, con su propia confirmación.`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' '),
       },
       tarjetas: [{ tipo: 'cancelacion', propuesta: propuesta.ref, cita: propuesta.cita!, prueba: t.modoPrueba }],
-      resumen: `propuesta ${propuesta.ref}: cancelar cita ${cita.id}`,
+      resumen: `propuesta ${propuesta.ref}: cancelar cita ${cita.id}${junto ? ` (reservada con la de ${junto.servicio}, que sigue)` : ''}`,
+    };
+  }
+
+  /**
+   * La otra cita de una reserva con extra (el servicio y su extra son dos
+   * citas), si sigue activa. Si no se puede mirar, ninguna: es un aviso,
+   * no frena la cancelación.
+   */
+  private async otraCitaDeLaReserva(
+    citaId: number,
+    t: TurnoHerramientas,
+    actuales?: Awaited<ReturnType<PerfilClienteService['proximasCitas']>>,
+  ): Promise<CitaQueSigue | null> {
+    try {
+      const [otraId] = await this.reservas.reservadasJunto(
+        citaId,
+        t.sesion.userId,
+      );
+      if (!otraId) return null;
+      const lista =
+        actuales ??
+        (await this.perfil.proximasCitas(t.sesion.userId, t.idioma, t.zona));
+      const otra = lista.find((c) => c.id === otraId);
+      if (!otra) return null;
+      return {
+        ref: t.ctx.citas.find((c) => c.id === otraId)?.ref ?? null,
+        servicio: otra.servicio,
+        dia: otra.dia,
+        hora: otra.hora,
+      };
+    } catch (e) {
+      this.logger.warn(
+        `No se pudo mirar la otra cita de la reserva de ${citaId}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return null;
+    }
+  }
+
+  /** La otra cita, como la lee el modelo. */
+  private citaParaElModelo(c: CitaQueSigue, t: TurnoHerramientas) {
+    return {
+      ref: c.ref,
+      servicio: c.servicio,
+      fecha: fechaRelativa(c.dia, diaEnZona(new Date(), t.zona), t.idioma),
+      hora: c.hora,
     };
   }
 
@@ -1864,9 +2043,16 @@ export class HerramientasService {
     descartado?: string[];
   }): ResultadoHerramienta {
     const coletilla = b.falta ? coletillaReserva(b.falta, b.idioma) : '';
+    /* El botón solo abre una pantalla: un texto de citas que promete un
+       cambio («Cambiar cita a las 12») no se usa. */
+    const prometeUnCambio =
+      !!b.textoBoton &&
+      PANTALLAS_DE_CITAS.includes(b.pantalla) &&
+      PROMETE_UN_CAMBIO.test(normalizarClave(b.textoBoton));
+    const textoBoton = prometeUnCambio ? null : b.textoBoton;
     const tarjeta: TarjetaAccion = {
       tipo: 'accion',
-      texto: `${recortar(b.textoBoton ?? TEXTO_BOTON[b.idioma][b.pantalla], 40)}${coletilla}`,
+      texto: `${recortar(textoBoton ?? TEXTO_BOTON[b.idioma][b.pantalla], 40)}${coletilla}`,
       pantalla: b.pantalla,
       params: b.params,
     };
@@ -1900,7 +2086,7 @@ export class HerramientasService {
         nota,
       },
       tarjetas: [tarjeta],
-      resumen: `abrir ${b.pantalla}${aviso ? ' (con aviso)' : ''}`,
+      resumen: `abrir ${b.pantalla}${aviso ? ' (con aviso)' : ''}${prometeUnCambio ? ` (sin el texto «${b.textoBoton}»)` : ''}`,
     };
   }
 }
@@ -1920,18 +2106,69 @@ function notaDeBusqueda(b: {
     /** lo que pidió no sale: las opciones son su carta entera */
     noEncontrado?: boolean;
   } | null;
+  /** lo que ya se buscó en este turno sin ningún resultado */
+  vaciasAntes?: string[];
+  /** las categorías que hay hoy en Bookmy */
+  categorias?: string[];
 }): string {
+  const nota = notaDeLaBusqueda(b);
+  const antes = (b.vaciasAntes ?? []).filter((x) => x !== b.texto);
+  const pedido = antes.map((x) => `«${x}»`).join(' ni ');
+  /* Lo que pidió no salió y esto es otra cosa: que lo diga primero. */
+  if (b.hay && antes.length > 0) {
+    return `En esta misma respuesta, ${pedido} no dio ningún resultado: estas opciones son de «${b.texto}». Si no son lo que pidió, empieza diciéndole con claridad que no hay ${pedido} en Bookmy y luego ofrécele esto como lo más parecido (si solo cambiaste de idioma o de forma de decirlo, no hace falta). ${nota}`;
+  }
+  if (!b.hay && !b.negocio && !b.ciudadSinResultados) {
+    const tampoco = antes.length
+      ? ` Antes, en esta misma respuesta, tampoco salió nada con ${pedido}.`
+      : '';
+    return `${nota}${tampoco} ${queHayHoy(antes[0] ?? b.texto, b.categorias ?? [])}`;
+  }
+  return nota;
+}
+
+/** Máximo de categorías que se nombran en una nota. */
+const MAX_CATEGORIAS_NOTA = 12;
+
+/**
+ * Lo que hay hoy en Bookmy, para que diga que no hay lo que pidió sin
+ * ofrecer cosas que no existen («algo para tu mascota»).
+ */
+function queHayHoy(texto: string, categorias: string[]): string {
+  const lista = categorias.slice(0, MAX_CATEGORIAS_NOTA).join(', ');
+  return lista
+    ? `Si con otra palabra tampoco sale, dile con claridad que todavía no hay «${texto}» en Bookmy (no «en este momento»). Lo que hay hoy son estas categorías: ${lista}. Ofrécele algo de ellas si encaja y nada que no esté ahí (ni «algo para tu mascota» ni servicios parecidos que no existan).`
+    : `Si con otra palabra tampoco sale, dile con claridad que todavía no hay «${texto}» en Bookmy (no «en este momento») y no le ofrezcas nada relacionado que no te haya dado una herramienta.`;
+}
+
+/** La nota de una búsqueda sola (sin lo que pasó antes en el turno). */
+function notaDeLaBusqueda(b: {
+  hay: boolean;
+  ciudad: string | null;
+  ciudadSinResultados: boolean;
+  fueraDeLaCiudad: boolean;
+  conUbicacion: boolean;
+  texto: string;
+  negocio?: {
+    nombres: string;
+    servicio: string | null;
+    noEncontrado?: boolean;
+  } | null;
+}): string {
+  /* Ni la tarjeta ni negocios_por_nombre traen el teléfono ni el horario. */
+  const verSede =
+    'Si pregunta su teléfono, su horario o su dirección, llama a ver_sede con su sede_id y contesta con lo que devuelva: aquí no vienen.';
   if (b.negocio) {
     const { nombres, servicio } = b.negocio;
     if (!b.hay) {
       return servicio
         ? `${nombres} no tiene «${servicio}» en Bookmy. Díselo y ofrécele ver su carta con ver_sede o buscarlo en otro negocio.`
-        : `${nombres} no tiene ahora servicios que se puedan reservar en Bookmy. Díselo.`;
+        : `${nombres} no tiene ahora servicios que se puedan reservar en Bookmy. Díselo. ${verSede}`;
     }
     if (b.negocio.noEncontrado && servicio) {
-      return `«${servicio}» no sale en la carta de ${nombres} (puede que no lo tengan o que se llame de otra forma). La tarjeta enseña su carta entera: díselo con claridad, sin presentarla como si fuera lo que pidió, y pregúntale qué le interesa. Si buscaba otra cosa (el horario, la dirección), usa ver_sede.`;
+      return `«${servicio}» no sale en la carta de ${nombres} (puede que no lo tengan o que se llame de otra forma). La tarjeta enseña su carta entera: díselo con claridad, sin presentarla como si fuera lo que pidió, y pregúntale qué le interesa. Si buscaba otra cosa (el teléfono, el horario, la dirección), usa ver_sede.`;
     }
-    return `Son solo de ${nombres}, el negocio que ha nombrado${servicio ? ` (lo que coincide con «${servicio}»)` : ' (su carta)'}. Enseñadas en una tarjeta. Nómbralo tal cual y pregunta cuál le encaja.`;
+    return `Son solo de ${nombres}, el negocio que ha nombrado${servicio ? ` (lo que coincide con «${servicio}»)` : ' (su carta)'}. Enseñadas en una tarjeta. Nómbralo tal cual y pregunta cuál le encaja. ${verSede}`;
   }
   if (!b.hay) {
     if (b.ciudadSinResultados) {
