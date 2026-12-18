@@ -566,30 +566,69 @@ export function pideAnadir(
 
 type TipoPropuesta = PropuestaGuardada['tipo'];
 
-/** Un «sí» a secas, en español o en inglés. */
+/**
+ * Un «sí» explícito, o dar paso a hacerlo («adelante», «go ahead»). Con
+ * esto (o con un verbo de confirmar) el mensaje puede llevar además
+ * cortesía: «Sí, gracias», «Adelante, perfecto».
+ */
+const SI_EXPLICITO = new Set(['si', 'yes', 'yep', 'yeah', 'adelante', 'hazlo']);
+/** …o en varias palabras. */
+const SI_EXPLICITO_EN_VARIAS = [
+  ['claro', 'que', 'si'],
+  ['por', 'supuesto'],
+  ['of', 'course'],
+  ['go', 'ahead'],
+  ['do', 'it'],
+];
+/**
+ * Un «sí» a secas que no es explícito: vale solo, o con otro «sí», pero no
+ * con cortesía. «Ok, gracias» o «Vale, perfecto» pueden ser despedirse.
+ */
 const SI_A_SECAS = new Set([
-  'si',
   'vale',
   'ok',
   'okay',
   'okey',
   'dale',
   'claro',
-  'perfecto',
-  'adelante',
-  'hazlo',
-  'yes',
-  'yep',
   'sure',
 ]);
-/** …o en varias palabras. */
-const SI_EN_VARIAS = [
-  ['de', 'acuerdo'],
-  ['claro', 'que', 'si'],
-  ['go', 'ahead'],
-  ['do', 'it'],
+const SI_A_SECAS_EN_VARIAS = [['de', 'acuerdo']];
+/**
+ * Cortesía o acuerdo: solo junto a un «sí» explícito o a un verbo de
+ * confirmar («Sí, gracias», «Sí, me va bien», «Yes, that works»). Solos
+ * («Gracias», «Perfecto», «Sounds good») no son un «sí».
+ */
+const CORTESIA = [
+  ['muchisimas', 'gracias'],
+  ['muchas', 'gracias'],
+  ['mil', 'gracias'],
+  ['gracias'],
+  ['perfecto'],
+  ['perfecta'],
+  ['genial'],
+  ['estupendo'],
+  ['me', 'va', 'bien'],
+  ['me', 'viene', 'bien'],
+  ['me', 'parece', 'bien'],
+  ['esta', 'bien'],
+  ['muy', 'bien'],
+  ['correcto'],
+  ['eso', 'es'],
+  ['asi', 'es'],
+  ['thank', 'you'],
+  ['thanks', 'a', 'lot'],
+  ['many', 'thanks'],
+  ['thanks'],
+  ['perfect'],
+  ['great'],
+  ['sounds', 'good'],
+  ['that', 'works'],
+  ['works', 'for', 'me'],
+  ['thats', 'fine'],
+  ['correct'],
 ];
-/** Lo único que puede ir con el «sí»: «por favor» y lo que une. */
+/** Lo que puede ir con cualquier «sí»: «por favor» y lo que une. */
 const CON_EL_SI = [
   ['por', 'favor'],
   ['porfa'],
@@ -598,6 +637,8 @@ const CON_EL_SI = [
   ['y'],
   ['and'],
 ];
+/** Lo que puede ir delante del verbo: «I confirm», «quiero reservarlo». */
+const ANTES_DEL_VERBO = new Set(['i', 'quiero']);
 /**
  * Una conjunción al final («Sí, y», «Vale, pero», «Yes, and»): el mensaje
  * se quedó a medias y no es un «sí» a secas.
@@ -608,6 +649,8 @@ const CONFIRMAR = new Set([
   'confirmo',
   'confirma',
   'confirmar',
+  'confirmarla',
+  'confirmarlo',
   'confirmado',
   'confirmada',
   'confirmala',
@@ -625,6 +668,9 @@ const VERBOS_DE: Record<TipoPropuesta, Set<string>> = {
     'reservalo',
     'reservamela',
     'reservamelo',
+    'reservar',
+    'reservarla',
+    'reservarlo',
     'book',
   ]),
   CANCELACION: new Set([
@@ -633,9 +679,15 @@ const VERBOS_DE: Record<TipoPropuesta, Set<string>> = {
     'cancelalo',
     'cancelamela',
     'cancelamelo',
+    'cancelar',
+    'cancelarla',
+    'cancelarlo',
     'anula',
     'anulala',
     'anulalo',
+    'anular',
+    'anularla',
+    'anularlo',
     'cancel',
   ]),
 };
@@ -684,16 +736,22 @@ const DELANTE = new Set([
 ]);
 
 /**
- * ¿Dice que sí a la propuesta, sin nada más? Un «sí» a secas (sí, vale,
- * ok, dale, claro, perfecto, de acuerdo, adelante, hazlo, yes, yep, sure,
- * go ahead, do it), si quiere con «por favor», o confirmar lo que es de
- * esa propuesta: «confirmo», «resérvala» o «confirmo la reserva» a una
- * reserva; «cancélala» o «confirmo la cancelación» a una cancelación.
- * Con cualquier otra cosa (un día, una hora, otra persona, «pero», «no»,
- * una pregunta) no, y tampoco con «gracias»: «ok, gracias» puede ser
- * despedirse. Ni si acaba en «y», «o», «pero», «and», «or» o «but» («Sí,
- * y»): se envió a medias. Entonces decide el modelo, que tiene que
- * preguntar.
+ * ¿Dice que sí a la propuesta, sin nada más? Vale:
+ *  · un «sí» explícito (sí, claro que sí, por supuesto, yes, yep, yeah,
+ *    of course) o dar paso a hacerlo (adelante, hazlo, go ahead, do it);
+ *  · confirmar lo que es de esa propuesta: «confirmo», «resérvala»,
+ *    «quiero reservarlo» o «confirmo la reserva» a una reserva;
+ *    «cancélala», «cancelar» o «confirmo la cancelación» a una
+ *    cancelación;
+ *  · un «sí» a secas que no es explícito (vale, ok, dale, claro, de
+ *    acuerdo, sure), solo o con los de arriba.
+ * Con un «sí» explícito o un verbo de confirmar, puede llevar además
+ * cortesía o acuerdo: «Sí, gracias», «Sí, me va bien», «Yes, that works».
+ * Sin ellos no: «ok, gracias», «Perfecto» o «Sounds good» pueden ser
+ * despedirse. Todo puede ir con «por favor». Con cualquier otra cosa (un
+ * día, una hora, otra persona, «pero», «no», una pregunta) no, ni si acaba
+ * en «y», «o», «pero», «and», «or» o «but» («Sí, y»): se envió a medias.
+ * Entonces decide el modelo, que tiene que preguntar.
  */
 export function esSoloUnSi(texto: string, tipo: TipoPropuesta): boolean {
   const t = normalizar(texto);
@@ -704,29 +762,49 @@ export function esSoloUnSi(texto: string, tipo: TipoPropuesta): boolean {
   if (A_MEDIAS.has(p[p.length - 1])) return false;
   const empiezaAqui = (frase: string[], i: number) =>
     frase.every((palabra, k) => p[i + k] === palabra);
+  const frase = (frases: string[][], i: number) =>
+    frases.find((f) => empiezaAqui(f, i));
+  /* dice: algún «sí»; explicito: un «sí» explícito o un verbo de
+     confirmar; cortes: cortesía, que solo vale con lo explícito */
   let dice = false;
+  let explicito = false;
+  let cortes = false;
   for (let i = 0; i < p.length; i++) {
-    const varias = SI_EN_VARIAS.find((f) => empiezaAqui(f, i));
+    const varias =
+      frase(SI_EXPLICITO_EN_VARIAS, i) ?? frase(SI_A_SECAS_EN_VARIAS, i);
     if (varias) {
       dice = true;
+      if (SI_EXPLICITO_EN_VARIAS.includes(varias)) explicito = true;
       i += varias.length - 1;
       continue;
     }
-    const acompana = CON_EL_SI.find((f) => empiezaAqui(f, i));
+    const cortesia = frase(CORTESIA, i);
+    if (cortesia) {
+      cortes = true;
+      i += cortesia.length - 1;
+      continue;
+    }
+    const acompana = frase(CON_EL_SI, i);
     if (acompana) {
       i += acompana.length - 1;
       continue;
     }
-    if (SI_A_SECAS.has(p[i]) || /^si+$/.test(p[i])) {
+    if (SI_EXPLICITO.has(p[i]) || /^si+$/.test(p[i])) {
+      dice = true;
+      explicito = true;
+      continue;
+    }
+    if (SI_A_SECAS.has(p[i])) {
       dice = true;
       continue;
     }
-    /* «I confirm» */
-    if (p[i] === 'i') i += 1;
+    /* «I confirm», «quiero reservarlo» */
+    if (ANTES_DEL_VERBO.has(p[i])) i += 1;
     const verbo = p[i] ?? '';
     const confirma = CONFIRMAR.has(verbo);
     if (!confirma && !VERBOS_DE[tipo].has(verbo)) return false;
     dice = true;
+    explicito = true;
     /* Si dice qué confirma, tiene que ser lo de esta propuesta. */
     let j = i + 1;
     if (DELANTE.has(p[j] ?? '')) j += 1;
@@ -736,7 +814,7 @@ export function esSoloUnSi(texto: string, tipo: TipoPropuesta): boolean {
       i = j;
     }
   }
-  return dice;
+  return dice && (explicito || !cortes);
 }
 
 /* ── ¿La respuesta de antes solo pedía confirmar? ─────────── */
@@ -2003,12 +2081,19 @@ export function herramientaObligada(p: {
     const laEnseno = tarjetas.some(
       (t) => t?.tipo === suTarjeta && t?.propuesta === propuesta.ref,
     );
-    /* Cualquier otra tarjeta (un extra, huecos, opciones, sus citas, otra
+    /* Cualquier otra tarjeta (un extra, huecos, opciones, otra
        propuesta…) da algo más a lo que decir que sí. «Cliente habitual»
-       solo informa. */
+       solo informa, y la lista de sus citas junto a la cancelación
+       también: de ahí sale la cita que se cancela («Cancela mi manicura
+       del lunes» obliga a mis_citas, y en el mismo turno se prepara la
+       cancelación). Lo que diga la respuesta de otra cita lo mira
+       pideSoloConfirmar con sus citas. */
+    const soloInforma = (tipo: unknown) =>
+      tipo === 'cliente' ||
+      (tipo === 'citas' && propuesta.tipo === 'CANCELACION');
     const otraEleccion = tarjetas.some(
       (t) =>
-        t?.tipo !== 'cliente' &&
+        !soloInforma(t?.tipo) &&
         !(t?.tipo === suTarjeta && t?.propuesta === propuesta.ref),
     );
     if (

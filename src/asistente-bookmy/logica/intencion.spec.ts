@@ -446,14 +446,12 @@ describe('esSoloUnSi', () => {
     ['¿Sí?', 'RESERVA'],
     ['No', 'RESERVA'],
     ['vale no', 'RESERVA'],
-    /* dar las gracias puede ser despedirse */
+    /* dar las gracias sin un «sí» explícito puede ser despedirse */
     ['Gracias', 'RESERVA'],
-    ['Sí, gracias', 'RESERVA'],
     ['Thanks', 'RESERVA'],
     ['ok, gracias', 'RESERVA'],
     ['Vale, gracias', 'RESERVA'],
     ['Ok thanks', 'RESERVA'],
-    ['Claro que sí, muchas gracias', 'RESERVA'],
     ['Muy bien, gracias', 'RESERVA'],
     ['Perfecto, gracias', 'RESERVA'],
     ['Vale, gracias, mejor la mantengo', 'CANCELACION'],
@@ -475,7 +473,6 @@ describe('esSoloUnSi', () => {
     '¡Sí!',
     'Ok ok',
     'okey',
-    'Perfecto',
     'Adelante',
     'Sure',
     'Go ahead',
@@ -561,6 +558,128 @@ describe('esSoloUnSi', () => {
   ])('«%s» no es un «sí» claro', (texto) => {
     expect(esSoloUnSi(texto, 'RESERVA')).toBe(false);
     expect(esSoloUnSi(texto, 'CANCELACION')).toBe(false);
+  });
+
+  /* Ronda 8, R7-PUERTA-SI-CLARO: con la puerta de confirmar, un «sí» que
+     esto no reconoce no reserva ni cancela nunca por escrito. Un «sí»
+     explícito o un verbo de confirmar puede llevar cortesía; sin ellos, la
+     cortesía sola puede ser despedirse. */
+  it.each([
+    'Sí, gracias',
+    'Sí, muchas gracias',
+    'Sí, por favor',
+    'Sí, perfecto',
+    'Sí, genial',
+    'Sí, me va bien',
+    'Sí, me viene bien',
+    'Sí, de acuerdo',
+    'Sí, adelante',
+    'Sí, confírmala',
+    'Sí, sí',
+    'Claro que sí',
+    'Claro que sí, muchas gracias',
+    'Por supuesto',
+    'Sí, está bien',
+    'Genial, sí',
+    'Perfecto, sí',
+    'Adelante, gracias',
+    'Sí, quiero confirmarla',
+    'Yes, thanks',
+    'Yes please',
+    'Yes, that works',
+    'Yes, go ahead',
+    'Yes, thank you',
+    'Of course',
+    'Yeah, sounds good',
+  ])('ronda 8: «%s» es un «sí» claro a las dos', (texto) => {
+    expect(esSoloUnSi(texto, 'RESERVA')).toBe(true);
+    expect(esSoloUnSi(texto, 'CANCELACION')).toBe(true);
+  });
+
+  it.each([
+    ['Sí, quiero reservarlo', 'RESERVA'],
+    ['Sí, resérvala', 'RESERVA'],
+    ['Sí, reservar', 'RESERVA'],
+    ['Yes, book it', 'RESERVA'],
+    ['Sí, cancélala', 'CANCELACION'],
+    ['Sí, cancelar', 'CANCELACION'],
+    ['Sí, quiero cancelarla', 'CANCELACION'],
+    ['Cancelar', 'CANCELACION'],
+    ['Sí, anular', 'CANCELACION'],
+    ['Yes, cancel it', 'CANCELACION'],
+    ['Sí, cancélala, gracias', 'CANCELACION'],
+  ] as const)(
+    'ronda 8: «%s» es un «sí» claro solo a su propuesta (%s)',
+    (texto, tipo) => {
+      expect(esSoloUnSi(texto, tipo)).toBe(true);
+      expect(
+        esSoloUnSi(texto, tipo === 'RESERVA' ? 'CANCELACION' : 'RESERVA'),
+      ).toBe(false);
+    },
+  );
+
+  it.each([
+    /* sin un «sí» explícito ni un verbo de confirmar */
+    'ok, gracias',
+    'vale, gracias',
+    'gracias',
+    'perfecto',
+    'Perfecto',
+    'genial',
+    'ok thanks',
+    'thanks',
+    'sounds good',
+    'perfect',
+    'Vale, perfecto',
+    'Ok perfecto',
+    'Dale, gracias',
+    'Claro, gracias',
+    'De acuerdo, gracias',
+    'Sure, thanks',
+    'Está bien',
+    /* un «sí» con algo más */
+    'Sí, pero a las 11',
+    'Sí, con Marco',
+    'Sí, el lunes',
+    'Sí, y la manicura?',
+    'Sí, ¿cuánto cuesta?',
+    'Sí, gracias, pero mejor el lunes',
+    'No, gracias',
+    'Sí, no',
+    'Sí, quiero',
+    'Sí, cancelar la de mañana',
+    /* a medias */
+    'Sí, y',
+    'Sí, gracias y',
+  ])('ronda 8: «%s» no es un «sí» claro', (texto) => {
+    expect(esSoloUnSi(texto, 'RESERVA')).toBe(false);
+    expect(esSoloUnSi(texto, 'CANCELACION')).toBe(false);
+  });
+
+  /* Las respuestas reales de la base de datos de desarrollo justo después
+     de una tarjeta de resumen o de cancelación (las de «sí» y las de no). */
+  it.each([
+    ['Sí, cancelar', 'CANCELACION', true],
+    ['Sí, cancélala', 'CANCELACION', true],
+    ['Confirmo', 'RESERVA', true],
+    ['Confirmar', 'CANCELACION', true],
+    ['Sí, confírmala', 'CANCELACION', true],
+    ['perfecto, adelante', 'RESERVA', true],
+    ['Yes, cancel', 'CANCELACION', true],
+    ['I confirm', 'RESERVA', true],
+    ['ok, gracias', 'RESERVA', false],
+    ['ok thanks', 'RESERVA', false],
+    ['ok thanks', 'CANCELACION', false],
+    ['vale, lo pienso', 'RESERVA', false],
+    ['Vale, ¿y el lunes?', 'RESERVA', false],
+    ['Yes, but at 12', 'RESERVA', false],
+    ['Sí, pero con Marco', 'RESERVA', false],
+    ['Sí, pero a las 16:00', 'RESERVA', false],
+    ['Espera, mejor déjala', 'CANCELACION', false],
+    ['No, déjala como está de momento.', 'CANCELACION', false],
+    ['¿Ya está confirmada?', 'RESERVA', false],
+  ] as const)('ronda 8, respuesta real: «%s» (%s) → %s', (texto, tipo, si) => {
+    expect(esSoloUnSi(texto, tipo)).toBe(si);
   });
 });
 
@@ -858,6 +977,54 @@ describe('herramientaObligada', () => {
       obligada('Sí', { ahora: Date.parse('2026-12-17T11:00:00Z') }),
     ).toBeNull();
     expect(obligada('Sí', { anterior: null })).toBeNull();
+  });
+
+  /* Ronda 8, R7-PUERTA-SI-CLARO: «Cancela mi manicura del lunes» obliga a
+     mis_citas, y en el mismo turno se prepara la cancelación: la respuesta
+     lleva sus citas y la cancelación. La lista solo informa. */
+  it('confirmar: la lista de sus citas junto a la cancelación solo informa', () => {
+    const ctx = conPropuesta('CANCELACION');
+    const conSusCitas = {
+      texto: '¿Confirmas la cancelación?',
+      tarjetas: [{ tipo: 'citas' }, { tipo: 'cancelacion', propuesta: 'p4' }],
+    };
+    for (const si of [
+      'Sí, cancélala',
+      'Sí',
+      'Sí, cancelar',
+      'Yes',
+      'Confirmo',
+      'Sí, gracias',
+    ]) {
+      expect([si, obligada(si, { ctx, anterior: conSusCitas })]).toEqual([
+        si,
+        'confirmar',
+      ]);
+    }
+    for (const no of ['ok, gracias', 'ok thanks', 'Gracias', 'Sí, pero']) {
+      expect([no, obligada(no, { ctx, anterior: conSusCitas })]).toEqual([
+        no,
+        null,
+      ]);
+    }
+    /* con algo más que elegir al lado, o junto al resumen de una reserva, no */
+    expect(
+      obligada('Sí', {
+        ctx,
+        anterior: {
+          ...conSusCitas,
+          tarjetas: [...conSusCitas.tarjetas, { tipo: 'huecos' }],
+        },
+      }),
+    ).toBeNull();
+    expect(
+      obligada('Sí', {
+        anterior: {
+          ...resumen,
+          tarjetas: [{ tipo: 'citas' }, ...resumen.tarjetas],
+        },
+      }),
+    ).toBeNull();
   });
 
   /* Lo que probó la revisión: con el resumen a la vista, solo un «sí» a
