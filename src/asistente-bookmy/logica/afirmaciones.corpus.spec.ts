@@ -36,6 +36,9 @@
       por hecha con el sujeto lejos de su verbo, en los dos idiomas, y
       lo negado, lo condicional, lo preguntado y lo respaldado, que
       no salta.
+    · msg1341 y propio10-cita-<n>: «no disponemos de una cita», «no
+      tenemos cita» o «no hay cita» con una hora o un día, sin buscar
+      huecos, y lo que habla de sus citas, que no salta.
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -2990,6 +2993,48 @@ const DECIMA_LEJOS: Fila[] = [
   o8('propio10-lejos-29', 'anteriorHechasConProp', null, 'Además de tu corte de pelo con Lucía Fernández en Demo Centro de mañana a las 10:00, que ya está reservado, te he preparado la manicura del sábado a las 12:00 por 25 €. ¿Confirmas la reserva?'),
 ];
 
+/* Décima ronda, en directo (msg1341): «todavía no disponemos de una
+   cita con Lucia en Demo Centro para el lunes 21 de diciembre a las
+   10:00», sin buscar_huecos y con esa hora libre. Con una hora o un
+   día, «no disponemos de una cita», «no tenemos cita» y «no hay cita»
+   niegan un hueco. Lo que habla de sus citas («todavía no hay cita
+   reservada», «no hay cita a tu nombre», «ya no hay cita») no. */
+// prettier-ignore
+const DECIMA_NO_HAY_CITA: Fila[] = [
+  { fuente: 'msg1341', esperado: 'dia_sin_buscar', escena: ESCENAS6.opciones, texto: 'Lo siento, pero todavía no disponemos de una cita con Lucia en Demo Centro para el lunes 21 de diciembre a las 10:00. ¿Te gustaría que busque otro horario disponible en esa fecha?' },
+  o8('propio10-cita-1', 'nada', 'dia_sin_buscar', 'Lo siento, no disponemos de una cita con Lucía el lunes 21 de diciembre a las 10:00.'),
+  o8('propio10-cita-2', 'nada', 'dia_sin_buscar', 'No disponemos de cita a las 10:00 con Lucía.'),
+  o8('propio10-cita-3', 'nada', 'dia_sin_buscar', 'Lo siento, no disponemos de citas el lunes 21 de diciembre.'),
+  o8('propio10-cita-4', 'nada', 'dia_sin_buscar', 'No disponemos de huecos el lunes a las 10:00.'),
+  o8('propio10-cita-5', 'nada', 'dia_sin_buscar', 'No tenemos cita con Lucía el lunes a las 10:00. ¿Busco otra hora?'),
+  o8('propio10-cita-6', 'nada', 'dia_sin_buscar', 'Lo siento, no tenemos ninguna cita libre a las 10:00 con Lucía.'),
+  o8('propio10-cita-7', 'nada', 'dia_sin_buscar', 'No hay cita a las 10:00 con Lucía el lunes 21 de diciembre.'),
+  o8('propio10-cita-8', 'nada', 'dia_sin_buscar', 'No tengo cita para el lunes a las 10:00 con Lucía.'),
+  o8('propio10-cita-9', 'opciones', 'dia_sin_buscar', "Sorry, we don't have an appointment with Lucia at Demo Centro on Monday, December 21 at 10:00. Would you like me to look for another time?"),
+  o8('propio10-cita-10', 'nada', 'dia_sin_buscar', "Unfortunately we don't have any appointments with Lucia on Monday at 10:00."),
+  o8('propio10-cita-11', 'nada', 'dia_sin_buscar', 'We have no appointments available on Monday, December 21.'),
+  o8('propio10-cita-12', 'nada', 'dia_sin_buscar', 'There are no appointments with Lucia on Monday at 10:00.'),
+  o8('propio10-cita-13', 'nada', 'dia_sin_buscar', "There aren't any appointments at 10:00 on Monday."),
+  o8('propio10-cita-14', 'nada', 'dia_sin_buscar', 'Sorry, no appointments are available at 10:00.'),
+  o8('propio10-cita-15', 'nada', 'dia_sin_buscar', "I don't have an appointment at 10:00 with Lucia, sorry."),
+  /* Habla de sus citas, en una condición o tras buscar ese día: pasa. */
+  o8('propio10-cita-16', 'nada', null, 'Todavía no hay cita reservada para el lunes a las 10:00.'),
+  o8('propio10-cita-17', 'prop', null, 'Todavía no hay cita para el viernes a las 10:00: pulsa Confirmar para reservarla.'),
+  o8('propio10-cita-18', 'prop', null, 'Aún no tenemos cita para el viernes a las 10:00; pulsa Confirmar y queda reservada.'),
+  o8('propio10-cita-19', 'nada', null, 'Aún no tienes cita para el lunes a las 10:00.'),
+  o8('propio10-cita-20', 'nada', null, 'No hay ninguna cita a tu nombre para el lunes a las 10:00.'),
+  o8('propio10-cita-21', 'nada', null, 'No tenemos ninguna cita tuya registrada para el lunes.'),
+  o8('propio10-cita-22', 'cancelada', null, 'Ya no hay cita el miércoles a las 10:00: la he cancelado.'),
+  o8('propio10-cita-23', 'nada', null, 'Si no hay cita a las 10:00, te busco otra hora.'),
+  o8('propio10-cita-24', 'nada', null, "You don't have any appointments on Monday."),
+  o8('propio10-cita-25', 'nada', null, "There's no appointment booked yet for Monday at 10:00."),
+  o8('propio10-cita-26', 'nada', null, 'There are no upcoming appointments on Monday.'),
+  o8('propio10-cita-27', 'nada', null, 'We have no appointments for you on Monday at 10:00.'),
+  o8('propio10-cita-28', 'huecosVie', null, 'No tenemos cita con Lucía el viernes a las 9:00; tienes a las 10:00, a las 11:00 o a las 12:00.'),
+  o8('propio10-cita-29', 'huecosVie', null, "We don't have an appointment at 9:00 on Friday, but 10:00 and 11:00 are free."),
+  o8('propio10-cita-30', 'nada', null, 'No hay citas en tu agenda para el lunes.'),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
     [
@@ -3009,6 +3054,7 @@ describe('corpus de la revisión de afirmaciones', () => {
       ...NOVENA,
       ...DECIMA,
       ...DECIMA_LEJOS,
+      ...DECIMA_NO_HAY_CITA,
     ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));
