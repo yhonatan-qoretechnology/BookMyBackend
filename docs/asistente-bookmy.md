@@ -491,9 +491,11 @@ corte», «are both booked», «have both been cancelled», «they are both
 confirmed», «both appointments have been booked», «ambas citas ya están
 reservadas» o «los dos servicios quedan confirmados», y sin verbo al
 empezar la frase («Both booked.», «Listo, ambas reservadas para
-mañana»), salvo «Both booked for Friday, then?» seguido de «pulsa
-Confirmar». Cualquier otra coletilla («…, right?», «…, correct?», «…, de
-acuerdo?») o un adiós detrás («See you then!») sigue afirmando.
+mañana»), salvo «Both booked for Friday, then?» con una propuesta viva y
+seguido de «pulsa Confirmar» o «tap Confirm». Cualquier otra coletilla
+(«…, right?», «…, correct?», «…, de acuerdo?»), un adiós detrás («See you
+then!») o un «confirm» que no pide el botón («We'll confirm by email», «No
+hace falta confirmar nada más») sigue afirmando.
 «Booked up» y «booked solid» dicen que no hay hueco, no que esté
 reservado. «They're both booked», «both are already booked», «both of
 them are booked», «están las dos reservadas» o «ambas reservadas» solo
@@ -1024,8 +1026,8 @@ citas que tiene y lo cancelado antes aparte (`canceladasAntes`), con lo
 de esas citas («Tu masaje del lunes a las 14:00 ya está cancelado»). Los
 textos fijos tampoco niegan lo de antes.
 
-Un corpus de 1.649 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
-y lo que no. 1.573 pasan por la revisión, cada uno en su escena: frases de la
+Un corpus de 1.656 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
+y lo que no. 1.580 pasan por la revisión, cada uno en su escena: frases de la
 revisión, de chats reales, del encargo, de la cuarta, la quinta y la sexta
 ronda (su set y sus sondas), los textos reales que trajo la quinta (#17,
 #367, #371, #777, #149, #699 y #363, con y sin su tarjeta), sus horas con
@@ -1044,7 +1046,8 @@ el set de «los dos» de la novena ronda (`rev10-ambos-1` a
 `propio10-ocupado-…`), el set de la revisión de la 10c (`rev10c-F…`)
 con casos propios (`propio10e-…`) y el de la revisión de la 10d y la 10e
 (`rev10d-…`, `rev10e-…`) con casos propios (`propio10f-…`), y el de la
-revisión de la 10f (`rev10f-…`) con casos propios (`propio10g-…`).
+revisión de la 10f (`rev10f-…`) con casos propios (`propio10g-…`), y el de
+la revisión de la 10g (`rev10g-…`).
 Otros
 27 son tablas aparte: si el texto ya dice que la otra cita sigue
 (`yaDiceQueSigue`) y el idioma escrito de un mensaje. Y 49 fijan el texto
@@ -1720,8 +1723,14 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   de «los dos»: «I've set it up with Lucía and Paula. Both are booked for
   Friday morning!» pasa por el «morning». Una pregunta con «los dos» sin
   verbo («Both booked for Friday?», «Ambas reservadas con Lucía y Paula
-  para el viernes?») salta, salvo «…, then?» con «pulsa Confirmar» detrás:
-  si era una pregunta de verdad, el texto fijo enseña lo preparado. Con los dos nombres seguidos de «:» o
+  para el viernes?») salta, salvo «…, then?» con una propuesta viva y
+  «pulsa Confirmar» detrás: si era una pregunta de verdad, el texto fijo
+  enseña lo preparado. Siguen sin verse tres formas de «los dos» sin verbo:
+  con «¿» al empezar la frase («¿Ambas reservadas para el viernes, verdad?
+  ¡Nos vemos!»), tras un comienzo que la revisión no conoce («Yes, both
+  booked for Friday.», «Sí, ambas reservadas…», «All set, both booked…») y
+  con una coma justo detrás («Both booked, then?»). Con verbo («both are
+  booked») sí saltan. Con los dos nombres seguidos de «:» o
   sin palabra de ocupado («Ana is busy and so is Marta; both are booked
   until ten…»), el texto fijo enseña lo preparado aunque la frase fuera
   verdad. Y tras buscar sin nada preparado, la oferta que nombra el
@@ -2143,7 +2152,7 @@ o la cancelación dada por hecha con el sujeto lejos de su verbo, una cita
 negada sin buscar, «los dos» con algo preparado, con o sin buscar, «no
 available slots» sin buscar, «no hay citas el martes salvo que alguien
 cancele», el horario con días y «no hay nada el martes» con sus citas, y
-el corpus de 1.649 casos), la búsqueda
+el corpus de 1.656 casos), la búsqueda
 (ciudad sin tildes, cercanía con más de
 40 sedes, orden con la distancia que se ve, servicios sede a sede, un
 negocio por su nombre,
