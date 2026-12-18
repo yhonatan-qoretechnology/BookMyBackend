@@ -330,6 +330,12 @@ const CON_SU_NEGACION = new Set<RegExp>();
  * pregunta para confirmarla, hablan de la propuesta.
  */
 const DESCRIPTIVAS = new Set<RegExp>();
+/**
+ * «Están las dos reservadas», «they're both booked»: con sus citas de
+ * sujeto dicen que reservó; con dos horas o dos personas, que no hay
+ * hueco (ver losDosSinSerSusCitas).
+ */
+const DE_LOS_DOS = new Set<RegExp>();
 
 const marcar = (conjunto: Set<RegExp>, patron: RegExp): RegExp => {
   conjunto.add(patron);
@@ -465,9 +471,15 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     ),
     /* Los dos a la vez: «están los dos reservados», «ambas quedan
        confirmadas», «tanto el corte como la manicura están reservados». */
-    /\b(estan|quedan|han quedado|siguen)\s+(ya\s+)?(los dos|las dos|ambos|ambas)\s+(ya\s+)?(confirmad|reservad|agendad)[ao]s\b/,
-    new RegExp(
-      String.raw`\b(los dos|las dos|ambos|ambas)\s+(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
+    marcar(
+      DE_LOS_DOS,
+      /\b(estan|quedan|han quedado|siguen)\s+(ya\s+)?(los dos|las dos|ambos|ambas)\s+(ya\s+)?(confirmad|reservad|agendad)[ao]s\b/,
+    ),
+    marcar(
+      DE_LOS_DOS,
+      new RegExp(
+        String.raw`\b(los dos|las dos|ambos|ambas)\s+(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
+      ),
     ),
     new RegExp(
       String.raw`\btanto\s+${ENTRE}como\s+${ENTRE}(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
@@ -498,11 +510,17 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     ),
     /* Los dos a la vez: «they are both confirmed», «both appointments
        have been booked» (no «they're both booked up»: no tienen hueco). */
-    new RegExp(
-      String.raw`\b(they\s+(are|were|have)|theyre|theyve)\s+(now\s+)?both\s+(been\s+)?(confirmed|booked|scheduled|reserved)\b(?!\s+(up|solid|out)\b)`,
+    marcar(
+      DE_LOS_DOS,
+      new RegExp(
+        String.raw`\b(they\s+(are|were|have)|theyre|theyve)\s+(now\s+)?both\s+(been\s+)?(confirmed|booked|scheduled|reserved)\b(?!\s+(up|solid|out)\b)`,
+      ),
     ),
-    new RegExp(
-      String.raw`\bboth\s+((of\s+)?(them|your|the|these)\s+)?((appointments?|bookings?|reservations?|services?|${UN_SERVICIO})\s+)?(are|were|(have|ve)\s+${ADVERBIO_EN}been)\s+${ADVERBIO_EN}(confirmed|booked|scheduled|reserved)\b(?!\s+(up|solid|out)\b)`,
+    marcar(
+      DE_LOS_DOS,
+      new RegExp(
+        String.raw`\bboth\s+((of\s+)?(them|your|the|these)\s+)?((appointments?|bookings?|reservations?|services?|${UN_SERVICIO})\s+)?(are|were|(have|ve)\s+${ADVERBIO_EN}been)\s+${ADVERBIO_EN}(confirmed|booked|scheduled|reserved)\b(?!\s+(up|solid|out)\b)`,
+      ),
     ),
     /\byou(re| are)\s+(all\s+)?(booked|set|scheduled|confirmed|good to go|locked in)\b/,
     /\byou(re| are) in\s*(!|$)/,
@@ -1392,6 +1410,40 @@ interface Encontrada {
 }
 
 /** Lo que afirma el texto (sin mirar si es verdad), en su orden. */
+/* ── «They're both booked»: ¿sus citas, o dos horas o dos personas? ──
+   Con sus citas o sus servicios de sujeto («los dos», «your haircut
+   and manicure… both») dicen que reservó. Con dos horas o dos
+   profesionales («I checked 10:00 and 10:30, but they're both booked»,
+   «Lucía y Paula están las dos reservadas a esa hora») dicen que no hay
+   hueco. El sujeto se busca antes en su frase y luego en la de antes.
+   Sin ninguno, una disculpa o una alternativa en su frase o en la
+   siguiente («Unfortunately both of them are booked», «Shall I look at
+   another day?») dice que no hay sitio; si no, cuenta. */
+const DE_SUS_CITAS_O_SERVICIOS = new RegExp(
+  String.raw`\b(tus?|your|citas?|appointments?|reservas?|bookings?|reservations?|servicios?|services?|${UN_SERVICIO})\b`,
+);
+const HORAS_O_PERSONAS =
+  /\b\d{1,2}:\d{2}\b|\b(horas?|times?|slots?|huecos?|profesionales|estilistas?|stylists?|peluquer[oa]s?)\b/;
+const SIN_SITIO =
+  /\b(lo siento|lamentablemente|desafortunadamente|por desgracia|sorry|unfortunately|afraid|a esa hora|at that time|tiene hueco|tienen hueco|hay hueco|are free|is free|free times|otro dia|otra hora|another day|another time|other times|how about|te va bien a las|te viene bien a las|shall i (check|look)|should i (check|look)|miro por la|miro otro|busco otro|busco otra)\b|\bwould\s+\d{1,2}(:\d{2})?\s+work\b/;
+
+function losDosSinSerSusCitas(
+  t: string,
+  frases: Frase[],
+  m: Coincidencia,
+): boolean {
+  const k = numeroDeFrase(frases, m.indice);
+  const frase = frases[k] ?? SIN_FRASE;
+  const antes = t.slice(frase.inicio, m.indice);
+  if (DE_SUS_CITAS_O_SERVICIOS.test(antes)) return false;
+  if (HORAS_O_PERSONAS.test(antes)) return true;
+  const previa = frases[k - 1]?.texto ?? '';
+  if (DE_SUS_CITAS_O_SERVICIOS.test(previa)) return false;
+  if (HORAS_O_PERSONAS.test(previa)) return true;
+  const siguiente = frases[k + 1]?.texto ?? '';
+  return SIN_SITIO.test(frase.texto) || SIN_SITIO.test(siguiente);
+}
+
 function encontradas(t: string, frases: Frase[]): Encontrada[] {
   const lista: Encontrada[] = [];
   /* Una de cada tipo por frase. */
@@ -1450,6 +1502,9 @@ function encontradas(t: string, frases: Frase[]): Encontrada[] {
         }
         if (DE_ACCION.has(tipo) && accionSinAfirmar(m.indice)) continue;
         if (PRETERITOS.has(patron) && enSubjuntivo(m.indice)) continue;
+        if (DE_LOS_DOS.has(patron) && losDosSinSerSusCitas(t, frases, m)) {
+          continue;
+        }
         /* «tienes tu corte»: solo con un día o una hora en su frase. */
         if (
           DESCRIPTIVAS.has(patron) &&

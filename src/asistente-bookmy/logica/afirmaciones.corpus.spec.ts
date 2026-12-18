@@ -2886,6 +2886,20 @@ const NOVENA: Fila[] = [
   o8('propio9-18', 'nada', null, '¿Quieres que mire si a las 11:00 hay hueco?'),
   o8('propio9-19', 'nada', null, 'Lucía no está disponible para ese servicio; Marco sí lo hace.'),
   o8('propio9-20', 'fallido', null, 'Lo siento, no he podido reservar la manicura porque ese hueco ya no está libre. ¿Quieres que busque otra hora?'),
+  /* R8-AMBOS-OCUPADOS: «they're both booked» con dos horas o dos
+     personas de sujeto dice que no hay hueco; con sus servicios, sigue
+     siendo una reserva hecha. */
+  o8('rev9-ocupados-1', 'huecosVie', null, "I checked 10:00 and 10:30 for you, but they're both booked. Would 11:00 or 12:00 work?"),
+  o8('rev9-ocupados-2', 'huecosVie', null, 'I looked at 10:00 and 10:30, but they are both booked. How about 11:00?'),
+  o8('rev9-ocupados-3', 'huecosVie', null, 'I checked both times you mentioned, but both are already booked. Would 11:00 work?'),
+  o8('rev9-ocupados-4', 'huecosVie', null, 'Unfortunately both of them are booked. The closest free times are 11:00 and 12:00.'),
+  o8('rev9-ocupados-5', 'nada', null, "Lucía and Paula? They're both booked on Friday morning. Shall I check the afternoon?"),
+  o8('rev9-ocupados-6', 'nada', null, 'Both have been booked already. Shall I look at another day?'),
+  o8('rev9-ocupados-7', 'huecosVie', null, 'Lucía y Paula están las dos reservadas a esa hora, pero a las 11:00 Lucía tiene hueco.'),
+  o8('rev9-ocupados-8', 'huecosVie', null, 'Esas dos horas están ambas reservadas. ¿Te va bien a las 11:00?'),
+  o8('rev9-ocupados-9', 'nada', 'cita_confirmada', 'Your haircut and manicure are both booked.'),
+  o8('propio9-22', 'resumen2', 'cita_confirmada', 'Your haircut and manicure are both booked. Shall I look at another day for a pedicure?'),
+  o8('propio9-23', 'resumen2', 'cita_confirmada', 'Perfecto, están los dos reservados. ¿Algo más?'),
 ];
 
 describe('corpus de la revisión de afirmaciones', () => {
