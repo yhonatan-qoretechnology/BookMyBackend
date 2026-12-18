@@ -579,7 +579,7 @@ de este turno; «el chat», lo hecho antes en esta conversación:
 | `preparada` | «Te he preparado la reserva», «Tu reserva está lista para confirmar», «I've prepared the details of your booking» | Una reserva, con la tarjeta `resumen` de esta respuesta o la propuesta de reserva pendiente; una cancelación, con la tarjeta `cancelacion` o la cancelación pendiente; si no dice cuál, con cualquiera de ellas. La pendiente **no** vale si en esta respuesta tocó otro hueco, otra opción o el extra, o se enseñan opciones, huecos o un extra: la frase habla de lo nuevo. «Está lista» vale también con la tarjeta `confirmada` (o `cancelada`) de esta respuesta: lo hecho estuvo preparado. «He preparado» otra cosa: ver abajo. |
 | `pide_confirmar` | «¿Confirmo la reserva?», «¿Procedo con la reserva?», «¿Hago la reserva?», «Shall I make the booking?», «¿Confirmo las dos?», «Dime que sí y lo reservo», «Pulsa Confirmar y queda hecha»; también sin «?»: «Please confirm if you would like me to book…», «Let me know if you want me to confirm…», «Dime si quieres que confirme…», «Confírmame si…» | Lo mismo que `preparada`, salvo lo ya hecho. |
 | `dia_de_huecos` | «El viernes tienes a las 9:00» con la tarjeta de hoy | El día de la tarjeta `huecos` de esta respuesta. Solo miran las frases que hablan de esos huecos (dicen una de sus horas, «huecos», «disponibilidad», «slots»…). No cuentan un día negado, un día sin nada en todo el día («completo», «cerrado», «libra», «booked up», «nothing left»), un horario («de lunes a viernes»), «de mañana y de tarde» ni un número suelto («the 4 slots»): un día del mes es «el 18», «día 18», «the 18th» u «on the 18th». Un día ocupado solo en parte sí cuenta: «Mañana por la mañana está ocupado, pero tienes a las 16:00» pone en mañana los huecos de hoy. |
-| `dia_sin_buscar` | «El viernes está completo», «El sábado no hay huecos», «There's no availability on Monday», «Para el sábado 19, no hay disponibilidad», «No disponemos de una cita el lunes a las 10:00»; sin día, «A las 11:00 no hay disponibilidad» o «11:00 is not available» | Que `buscar_huecos` haya mirado ese día en esta respuesta: del día pedido al de los huecos, o toda la ventana que miró si no encontró ninguno (con un error, ninguno). No cuentan un día cerrado por su horario («El domingo está cerrado», «Los domingos no abren, así que el domingo no hay huecos»), «los sábados» ni lo dicho con «si» («Si el viernes está completo, te busco otro»). Una hora o un rato del día negados sin día, solo si `buscar_huecos` corrió en esta respuesta (ver «Negar un hueco sin día», abajo). |
+| `dia_sin_buscar` | «El viernes está completo», «El sábado no hay huecos», «There's no availability on Monday», «Para el sábado 19, no hay disponibilidad», «No disponemos de una cita el lunes a las 10:00», «Lucía no está disponible el lunes a las 10:00»; sin día, «A las 11:00 no hay disponibilidad» o «11:00 is not available» | Que `buscar_huecos` haya mirado ese día en esta respuesta: del día pedido al de los huecos, o toda la ventana que miró si no encontró ninguno (con un error, ninguno). No cuentan un día cerrado por su horario («El domingo está cerrado», «Los domingos no abren, así que el domingo no hay huecos»), «los sábados» ni lo dicho con «si» («Si el viernes está completo, te busco otro»). Una hora o un rato del día negados sin día, solo si `buscar_huecos` corrió en esta respuesta (ver «Negar un hueco sin día» y «Negar un hueco con un día», abajo). |
 | `extra_inventado` | «¿Te añado un tratamiento facial por 40 €?», «Puedes añadir uñas de gel (25 €).» | Ofrecer añadir un servicio necesita un extra de `sugerir_extra`: su tarjeta en esta respuesta o una de los últimos 24 mensajes, desde la última reserva o cancelación hecha. Con precio, tiene que ser el de ese extra o solo precios que el chat ya enseña (opciones, resumen, el hueco elegido, servicio más extra). Si solo informa («puedes añadir…», «se puede añadir…»), basta con que sus precios sean de esos; si luego pregunta si reserva los dos, lo ofrece. Los precios se leen con los miles de cada país («$ 15.000», «15 000 COP», «1.200 €»). No cuentan lo que no dice qué («¿Quieres añadir algún extra?», «algo más»), «he añadido», las notas para el negocio, los totales («El total sería 33 €»), lo que se hace en la app, reservarlo aparte, un botón o un enlace, ni el IVA. Tampoco una invitación abierta, sin pregunta, que pone un servicio de ejemplo («Si quieres añadir algo más, como una manicura, dímelo»): lo decide y lo pide la persona, y entonces se mira. |
 | `boton_sin_tarjeta` | «Te dejo un botón para abrir tus reservas en la app», «Pulsa el botón de abajo», «Here's a button to see Demo Centro in the app» | La tarjeta `accion` de esta respuesta (la pone `abrir_en_app`). Los botones de las otras tarjetas valen con su tarjeta, según de qué hable la frase: sus reservas con `confirmada` o `citas`, el negocio con `sede`, confirmar o cambiar con `resumen` o `cancelacion`, cancelar con `cancelacion` o `citas`, las opciones con `opciones` o `sede`, las horas con `huecos` y añadir con `extra`. «Aquí tienes el botón.», sin decir para qué, vale con cualquier tarjeta que lleve botones; «Te dejo un botón para pagar.» no vale con la ficha de la sede. Ofrecerlo («Si quieres, te dejo un botón…») o preguntarlo no dice que esté. En inglés vale una palabra entre «the» y «button»: «Tap the Confirm button». |
 | `detalle_distinto` | «Te he reservado el corte a las 10:00 y la manicura a las 10:30.» con solo el corte reservado, o «Corte a las 10:00 y manicura a las 10:30 con Lucía, 33 € en total. ¿Lo confirmo?» con solo el corte preparado | Hay respaldo, pero la frase da otros datos: ver «Los datos», abajo. |
@@ -611,6 +611,25 @@ salió («no he podido reservar… porque ese hueco ya no está libre») y una
 respuesta con su resumen (`preparar_reserva` pudo decir que esa hora no
 estaba).
 
+**Negar un hueco con un día.** «Lucía no está disponible el lunes 21 a las
+10:00», «las 10:00 del lunes ya están ocupadas» o «Monday, December 21 at
+10:00 is already taken» los mira `diaSinBuscar` como «el lunes no hay
+huecos»: solo valen si `buscar_huecos` miró ese día en esta respuesta.
+Hasta la décima ronda no se miraban: `huecoSinBuscar` deja los trozos con
+un día a `diaSinBuscar`, y este solo leía «no hay huecos» o «completo». En
+la base de desarrollo, el mensaje 138 decía «He encontrado un hueco…
+mañana a las 12:00, pero no está disponible con Lucia» sin haber buscado
+nada. Hace falta una hora o un rato del día («por la tarde», «in the
+morning»), en el trozo que niega, en el del día o tras la coma de la fecha
+(«Monday, December 21 at 10:00»). No cuentan: lo que habla de sus citas
+(«tu cita del lunes ya no está disponible para cambiar», «… ocupado con tu
+manicura», «ya tienes…»), la hora de una cita que de verdad tiene ese día
+(«El lunes a las 17:00 ya está ocupado, es tu manicura»), su horario
+(«libra», «is not open»), lo que cuesta, «ese hueco» o «a esa hora» sin
+decirla, un `confirmar` que no salió, y una respuesta con la tarjeta de
+sus citas o con lo preparado o hecho en ella (resumen, reserva,
+cancelación): `preparar_reserva` pudo decir que una hora no estaba.
+
 **Negar una cita.** «No disponemos de una cita», «no tenemos cita», «no
 hay cita» y, en inglés, «we don't have an appointment», «there are no
 appointments» o «no appointments are available» niegan un hueco igual que
@@ -621,7 +640,17 @@ diciembre a las 10:00» salió sin buscar y con esa hora libre. No cuenta lo
 que habla de sus citas: «todavía no hay cita reservada», «aún no tenemos
 cita» (con «todavía», «aún» o «ya» delante, «no hay cita» y «no tenemos
 cita» son la suya), «no hay cita a tu nombre», «no tenemos ninguna cita
-tuya», «ya no hay cita» o «you don't have any appointments».
+tuya», «ya no hay cita» o «you don't have any appointments». Con la
+tarjeta de sus citas en esta respuesta (`mis_citas`), «no hay cita», «no
+tenemos cita» y «there's no appointment» no cuentan: «No hay ninguna cita
+el martes» o «There's no appointment on Tuesday to cancel» contestan qué
+citas tiene ese día (en la revisión de la décima ronda, el texto fijo
+tapaba esa respuesta con «¿Quieres que lo compruebe para el martes 22 de
+diciembre?»). Sin su tarjeta, tampoco lo que dice que habla de las suyas:
+«que cancelar», «para anular», «que mostrarte», «en tus reservas», «entre
+tus citas», «to cancel», «in the list» u «on your list». Lo que niega un
+hueco con otras palabras («no hay disponibilidad», «citas libres»,
+«available slots») cuenta también con su tarjeta.
 
 **«He preparado…»** (o «está preparada», «está lista») cuenta como una
 reserva preparada si lo preparado es la reserva, la cita, la cancelación, el
@@ -1586,16 +1615,21 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   Algunas formas inglesas de ofrecer un extra con precio («would you be
   interested in…», «how about adding…») no saltan.
 - La revisión y los huecos negados: siguen sin mirarse una negación sin hora
-  ni rato del día («No hay disponible», «is not available» a secas), «esa
-  hora ya no está disponible» sin decir cuál, y que un profesional nombrado
-  no tenga huecos cuando la búsqueda de esta respuesta no fue para él
+  ni rato del día («No hay disponible», «is not available» a secas, también
+  con un día: «Lucía no está disponible el lunes»), «esa hora ya no está
+  disponible» sin decir cuál, y que un profesional nombrado no tenga
+  huecos cuando la búsqueda de esta respuesta no fue para él
   («Marco no tiene huecos el martes por la mañana» tras buscar sin
   profesional, en la prueba en directo del panel): para eso el servidor
   tendría que saber para quién se buscó, y hoy no lo guarda. Un arreglo
   posible: guardar en el turno el profesional de cada `buscar_huecos` (o
   que fue sin profesional), pasarlo a la revisión y, si la frase que niega
   habla de un profesional que no se buscó, pedir `buscar_huecos` con su
-  `profesional_id`.
+  `profesional_id`. Y tras un `preparar_reserva` que no salió (sin
+  tarjeta), «las 10:00 ya no están libres» o «el viernes a las 10:00 ya no
+  está disponible» saltan aunque lo dijera la herramienta: la revisión no
+  sabe que no salió y pide buscar ese día (cuesta una llamada; la búsqueda
+  enseña lo que sí hay).
 - Un cambio («Sí, pero a las 11», «mejor el sábado», «sin la manicura»)
   al que el modelo responde solo con texto y «¿Lo confirmo?», sin volver
   a preparar la propuesta, no trae tarjeta: el «Sí» de después no reserva
@@ -1650,7 +1684,12 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
 - La revisión y negar una cita (décima ronda): «aún no tenemos cita», «ya
   no tenemos cita» o «no tenemos cita para ti», con un día o una hora, no
   se leen como un hueco negado: pueden hablar de la suya, aún sin reservar
-  o ya cancelada.
+  o ya cancelada. Tampoco se ven «no tiene ninguna cita libre» (en
+  singular), «todavía no hay cita disponible», «we can't offer an
+  appointment» o «no podemos darte cita». Y tras mirar sus citas en un
+  turno anterior (sin su tarjeta en esta respuesta), «El martes no hay
+  ninguna cita», sin más, todavía se lee como un hueco negado: la revisión
+  pide buscar el martes y cuesta una llamada.
 - Tras un «sí» claro y un `confirmar` bloqueado, una respuesta que no
   habla de otra cosa («De acuerdo.») también lleva la tarjeta de lo preparado y la pregunta
   fija: si el modelo llamó a `confirmar` tras un «Sí» a otra pregunta
