@@ -132,6 +132,13 @@ const error = (mensaje: string, resumen = mensaje): ResultadoHerramienta => ({ d
  */
 const DICE_POR_LA_MANANA =
   /\b(?:la|las|esta|una|toda|cada|media) mananas?\b|\bmornings?\b/;
+/** ¿La fecha del modelo es «mañana» o «tomorrow», tal cual? */
+const diceManana = (fecha: string) =>
+  /^(?:manana|tomorrow)$/.test(
+    normalizarClave(fecha)
+      .replace(/[^a-z]+/g, ' ')
+      .trim(),
+  );
 
 const PANTALLAS: PantallaApp[] = ['reserva', 'sede', 'mis_reservas', 'perfil', 'notificaciones', 'metodos_pago'];
 const TEXTO_BOTON: Record<Idioma, Record<PantallaApp, string>> = {
@@ -575,9 +582,10 @@ export class HerramientasService {
 
     /* El día lo pone la persona, pero solo se corrige el error de siempre:
        su mensaje nombra un día «por la mañana» («el lunes por la mañana»,
-       «Monday morning») y el modelo pide mañana o ningún día. Si pide
-       otro día, lo ha calculado él («antes del viernes», «adelántala un
-       día»): se deja. */
+       «Monday morning») y el modelo escribe «mañana» o «tomorrow» tal cual,
+       o ningún día. Si pide otro día, aunque caiga mañana, lo ha calculado
+       él («Mi boda es el sábado, ¿me haces las uñas antes?» → «viernes»):
+       se deja. */
     const fechaDada = str(args.fecha, 40);
     let fecha = fechaDada;
     let fechaCorregida: string | null = null;
@@ -586,7 +594,7 @@ export class HerramientasService {
     if (delMensaje) {
       const { hoy, dia } = delMensaje;
       const pedida = fechaDada ? resolverFecha(fechaDada, hoy) : hoy;
-      const leyoManana = !fechaDada || pedida === sumarDias(hoy, 1);
+      const leyoManana = !fechaDada || diceManana(fechaDada);
       if (pedida !== dia && leyoManana) {
         fecha = dia;
         fechaCorregida =

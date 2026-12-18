@@ -218,4 +218,114 @@ describe('diaNombrado', () => {
   ])('«%s» → ninguno', (texto) => {
     expect(diaNombrado(texto, hoy)).toBeNull();
   });
+
+  /* La segunda revisión: la franja del día que pide se corrige aunque la
+     frase diga algo más (por qué, con quién, a qué hora)… */
+  it.each([
+    [
+      'El lunes por la mañana después de dejar a los niños en el cole',
+      '2026-12-21',
+    ],
+    [
+      'Solo puedo el lunes por la mañana porque trabajo por la tarde',
+      '2026-12-21',
+    ],
+    ['Can I get a haircut by Lucía on Monday morning?', '2026-12-21'],
+    ['I would like a haircut from Lucía on Monday morning', '2026-12-21'],
+    [
+      'I can only do Monday morning because I work in the afternoon',
+      '2026-12-21',
+    ],
+    ['Monday morning as I work in the afternoon', '2026-12-21'],
+    ['Quiero un corte el lunes por la mañana', '2026-12-21'],
+    ['Monday morning please', '2026-12-21'],
+    [
+      'Quiero el corte el lunes por la mañana, que el martes trabajo',
+      '2026-12-21',
+    ],
+    [
+      'Quiero el corte el lunes por la mañana que el martes trabajo',
+      '2026-12-21',
+    ],
+    ['Para el lunes por la mañana, que tengo una boda el martes', '2026-12-21'],
+    ['El lunes por la mañana, que por la tarde me viene fatal', '2026-12-21'],
+    ['el lunes por la mañana si es posible, no tengo prisa', '2026-12-21'],
+    ['I am busy on Monday, Tuesday morning then', '2026-12-22'],
+    [
+      'Quiero un corte el lunes por la mañana y después una manicura',
+      '2026-12-21',
+    ],
+    [
+      'Quiero un corte el lunes por la mañana, y después una manicura',
+      '2026-12-21',
+    ],
+    ['Would Monday morning work?', '2026-12-21'],
+    [
+      'Quiero adelantar mi cita del miércoles al lunes por la mañana',
+      '2026-12-21',
+    ],
+    ['Esta tarde no puedo, el lunes por la mañana sí', '2026-12-21'],
+    ['Quiero un corte con Lucía el lunes por la mañana', '2026-12-21'],
+    ['Quiero el mismo corte que antes, el lunes por la mañana', '2026-12-21'],
+    [
+      'Mi cita del miércoles, ¿la puedes pasar al jueves por la mañana?',
+      '2026-12-17',
+    ],
+    ['Tengo una boda el sábado, mejor el viernes por la mañana', '2026-12-18'],
+    ['Hoy no, mañana por la mañana', '2026-12-18'],
+    /* un límite de hora sigue sin ser un límite del día */
+    ['El viernes por la mañana a las 10:30', '2026-12-18'],
+    ['El viernes por la mañana antes de las 11', '2026-12-18'],
+    ['El lunes por la mañana, antes de las 11', '2026-12-21'],
+    ['El lunes por la mañana después de las 10', '2026-12-21'],
+    ['El lunes por la mañana a partir de las 10', '2026-12-21'],
+    ['El lunes por la mañana desde las 10', '2026-12-21'],
+    ['El lunes por la mañana hasta las 12', '2026-12-21'],
+    ['Monday morning before 11', '2026-12-21'],
+    ['Monday morning after 10', '2026-12-21'],
+    ['Monday morning from 9 to 11', '2026-12-21'],
+    ['Monday morning until noon', '2026-12-21'],
+    ['Quiero cita el lunes por la mañana, a partir de las 10', '2026-12-21'],
+    [
+      'Quiero cita el lunes por la mañana, pero después de las 10',
+      '2026-12-21',
+    ],
+    [
+      'Quiero un corte el lunes por la mañana, después del trabajo no puedo',
+      '2026-12-21',
+    ],
+  ])('«%s» → %s', (texto, dia) => {
+    expect(diaNombrado(texto, hoy)).toBe(dia);
+  });
+
+  /* …pero no el día que quiere evitar: lo que ya tiene ese día (su cita,
+     su boda, un viaje, una operación), un límite sin día («antes»,
+     «earlier», «adelantar») en cualquier frase, u otro día a elegir. */
+  it.each([
+    'Mi boda es el sábado por la mañana, ¿me puedes hacer las uñas antes?',
+    'Mi cita es el lunes por la mañana, ¿tienes algo antes?',
+    'Mi cita es el lunes por la mañana. ¿Me la puedes adelantar?',
+    'My appointment is on Monday morning. Can you find me something earlier?',
+    'El lunes por la mañana me voy de viaje, ¿qué tienes antes?',
+    'Me operan el lunes por la mañana, ¿tienes algo antes?',
+    'El lunes por la mañana es mi boda, quiero el peinado el día antes',
+    '¿Tienes algo esta mañana o el lunes?',
+    'Mi cita es el lunes por la mañana',
+    'My appointment is on Monday morning',
+    'Me operan el lunes por la mañana',
+    'Me voy de viaje el lunes por la mañana',
+    'Mi boda es el sábado por la mañana',
+    'My flight is on Monday morning',
+    'Antes del viernes, por la mañana',
+    'Por la mañana, hasta el lunes',
+    'A partir del lunes por la mañana',
+    'by Friday morning',
+    'El lunes o el martes por la mañana',
+    'El lunes por la mañana desde casa no puedo llamar, mejor por aquí',
+    'El lunes por la mañana o más tarde',
+    'Quiero cita el lunes por la mañana, ¿o algo después?',
+    'Quiero cita el lunes por la mañana antes de mi boda',
+  ])('«%s» → ninguno', (texto) => {
+    expect(diaNombrado(texto, hoy)).toBeNull();
+  });
 });

@@ -1684,6 +1684,90 @@ describe('HerramientasService · buscar_huecos busca el día que nombró', () =>
     expect(r.datos.fecha_corregida).toBeUndefined();
   });
 
+  /* T3-por-la-manana-perdido: lo que dice además (por qué, con quién, a
+     qué hora) no quita la corrección. */
+  it.each([
+    [
+      'El lunes por la mañana después de dejar a los niños en el cole',
+      'mañana',
+    ],
+    ['Solo puedo el lunes por la mañana porque trabajo por la tarde', 'mañana'],
+    ['Quiero un corte el lunes por la mañana, que el martes trabajo', 'mañana'],
+    ['Can I get a haircut by Lucía on Monday morning?', 'tomorrow'],
+    ['I would like a haircut from Lucía on Monday morning', 'tomorrow'],
+    [
+      'I can only do Monday morning because I work in the afternoon',
+      'tomorrow',
+    ],
+    ['Monday morning please', 'tomorrow'],
+  ])('«%s» con «%s» del modelo: busca el lunes', async (mensaje, fecha) => {
+    const m = conAgenda();
+    const r = await buscar(m, fecha, mensaje);
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fecha: '2026-12-21' }),
+    );
+    expect(r.datos.dia_pedido).toBe('2026-12-21');
+    expect(r.datos.fecha_corregida).toMatch(
+      new RegExp(
+        `^Pediste «${fecha}» \\(2026-12-18\\), pero su mensaje nombra el lunes 21 \\(2026-12-21\\)`,
+      ),
+    );
+  });
+
+  /* T3-dia-excluido-en-otra-frase: el día que quiere evitar no se busca,
+     vaya en la frase que vaya; y un día que el modelo calculó (aunque
+     caiga mañana) se deja. */
+  it.each([
+    [
+      'Mi boda es el sábado por la mañana, ¿me puedes hacer las uñas antes?',
+      'mañana',
+    ],
+    [
+      'Mi boda es el sábado por la mañana, ¿me puedes hacer las uñas antes?',
+      'viernes',
+    ],
+    ['Mi cita es el lunes por la mañana, ¿tienes algo antes?', 'mañana'],
+    ['Mi cita es el lunes por la mañana. ¿Me la puedes adelantar?', 'mañana'],
+    [
+      'My appointment is on Monday morning. Can you find me something earlier?',
+      'tomorrow',
+    ],
+    ['El lunes por la mañana me voy de viaje, ¿qué tienes antes?', 'mañana'],
+    ['Me operan el lunes por la mañana, ¿tienes algo antes?', 'mañana'],
+    [
+      'El lunes por la mañana es mi boda, quiero el peinado el día antes',
+      'mañana',
+    ],
+    [
+      'El lunes por la mañana es mi boda, quiero el peinado el día antes',
+      'domingo',
+    ],
+    ['¿Tienes algo esta mañana o el lunes?', 'mañana'],
+    ['Quiero cita el lunes por la mañana', 'viernes'],
+    ['Quiero cita el lunes por la mañana', '2026-12-18'],
+  ])('«%s» con «%s» del modelo: no se corrige', async (mensaje, fecha) => {
+    const m = conAgenda();
+    const r = await buscar(m, fecha, mensaje);
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fecha }),
+    );
+    expect(r.datos.fecha_corregida).toBeUndefined();
+  });
+
+  it('sin fecha del modelo, el día que quiere evitar tampoco se busca', async () => {
+    for (const mensaje of [
+      'Mi boda es el sábado por la mañana, ¿me puedes hacer las uñas antes?',
+      'Me operan el lunes por la mañana, ¿tienes algo antes?',
+    ]) {
+      const m = conAgenda();
+      const r = await buscar(m, null, mensaje);
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fecha: null }),
+      );
+      expect(r.datos.fecha_corregida).toBeUndefined();
+    }
+  });
+
   it('el resumen lleva lo que pidió el modelo también sin huecos o con un error', async () => {
     const m = conAgenda();
     m.agenda.buscarHuecos.mockResolvedValueOnce({

@@ -300,7 +300,7 @@ const ANTES_DE_LA_FRANJA = new Set([
 
 /**
  * Una de estas en la misma frase niega el día o dice que no le va («el
- * lunes no puedo», «el lunes me viene fatal», «el martes trabajo»).
+ * lunes no puedo», «el lunes me viene fatal»).
  */
 const NIEGA = new Set([
   'no',
@@ -315,12 +315,8 @@ const NIEGA = new Set([
   'mal',
   'fatal',
   'peor',
-  'ocupado',
-  'ocupada',
   'complicado',
   'complicada',
-  'trabajo',
-  'curro',
   'not',
   'never',
   'cant',
@@ -335,18 +331,82 @@ const NIEGA = new Set([
   'impossible',
   'bad',
   'worse',
-  'busy',
   'terrible',
   'horrible',
-  'work',
-  'working',
 ]);
 
 /**
- * Con una de estas en la frase, el día no es el que busca sino un límite
- * («antes del viernes», «hasta el lunes», «a partir del lunes», «by
- * Friday», «las uñas antes»). Los límites de hora («antes de las 11»)
- * se quitan antes: esos no tocan el día.
+ * Trabajar o estar ocupado quita el día del que habla: el más cercano
+ * («Busca el lunes, que el martes trabajo»). Si lo más cercano es una
+ * franja suelta («porque trabajo por la tarde», «as I work in the
+ * afternoon»), habla de esa franja y no quita ningún día.
+ */
+const OCUPADO = new Set([
+  'trabajo',
+  'trabajando',
+  'curro',
+  'currando',
+  'ocupado',
+  'ocupada',
+  'ocupados',
+  'ocupadas',
+  'liado',
+  'liada',
+  'busy',
+]);
+/**
+ * «Work» solo cuenta con quien trabaja delante («I work», «I'm working»,
+ * «at work»): en «Would Monday morning work?» quiere decir que le va.
+ */
+const TRABAJA = new Set(['work', 'working']);
+const QUIEN_TRABAJA = new Set([
+  'i',
+  'we',
+  'im',
+  'were',
+  'am',
+  'are',
+  'be',
+  'have',
+  'has',
+  'got',
+  'at',
+  'from',
+]);
+/** Las franjas: van con un día («el lunes por la mañana») o sueltas. */
+const FRANJA = new Set([
+  'manana',
+  'mananas',
+  'tarde',
+  'tardes',
+  'noche',
+  'noches',
+  'mediodia',
+  'morning',
+  'mornings',
+  'afternoon',
+  'afternoons',
+  'evening',
+  'evenings',
+  'night',
+  'nights',
+]);
+/** «Esta mañana», «this afternoon»: hoy, dicho con su franja. */
+const FRANJA_DE_HOY = new Set([
+  'manana',
+  'tarde',
+  'noche',
+  'morning',
+  'afternoon',
+  'evening',
+  'night',
+]);
+
+/**
+ * Un límite. Con un día detrás («antes del viernes», «hasta el lunes», «a
+ * partir del lunes», «by Friday», «from Monday») ese día no es el que
+ * busca. Sin día detrás, «hasta», «desde», «by» o «from» no son un límite
+ * del día: «by Lucía», «from Lucía», «desde casa».
  */
 const LIMITE = new Set([
   'antes',
@@ -360,15 +420,100 @@ const LIMITE = new Set([
   'till',
   'by',
   'from',
+  'earlier',
+  'later',
+  'sooner',
 ]);
+/**
+ * …pero estas, sin un día detrás, piden otro día que no nombra («¿tienes
+ * algo antes?», «something earlier», «el día antes»): entonces no se
+ * corrige nada en todo el mensaje.
+ */
+const LIMITE_SIN_DIA = new Set([
+  'antes',
+  'despues',
+  'before',
+  'after',
+  'earlier',
+  'later',
+  'sooner',
+]);
+/** Adelantar o retrasar sin decir a qué día («¿me la puedes adelantar?»): igual. */
+const MUEVE = /^(?:adelant|retras|atras)/;
+/** Lo que puede ir entre el límite y su día («antes del próximo lunes»). */
+const ANTES_DEL_DIA = new Set([
+  'de',
+  'del',
+  'el',
+  'la',
+  'al',
+  'a',
+  'que',
+  'este',
+  'esta',
+  'proximo',
+  'proxima',
+  'the',
+  'this',
+  'next',
+  'coming',
+  'on',
+  'of',
+  'than',
+]);
+/**
+ * «Antes» o «después» que solo ordenan lo que pide («y después una
+ * manicura», «justo antes un lavado») o comparan («como antes»): no son un
+ * límite.
+ */
+const ORDENA_DELANTE = new Set([
+  'y',
+  'e',
+  'justo',
+  'luego',
+  'inmediatamente',
+  'como',
+  'que',
+  'and',
+  'right',
+  'just',
+  'straight',
+  'immediately',
+  'then',
+  'than',
+  'as',
+]);
+const ORDENA_DETRAS = new Set([
+  'un',
+  'una',
+  'unos',
+  'unas',
+  'otro',
+  'otra',
+  'a',
+  'an',
+]);
+/** Esto no es un límite aunque lo parezca: se quita antes de mirar. */
+const NO_ES_LIMITE =
+  /\b(?:lo|cuanto)\s+(?:mas\s+)?antes(?:\s+posible)?\b|\bantes\s+que\s+nada\b|\bas\s+soon\s+as\s+(?:possible|you\s+can)\b|\basap\b/g;
+/** «Más tarde», «más pronto»: pide otro momento que no nombra. */
+const MAS_TARDE = /\bmas\s+(?:tarde|pronto|temprano)\b/;
 
-/** Un límite de hora, con su hora: «antes de las 11», «after 5pm», «antes de comer». */
+/**
+ * Un límite de hora: «antes de las 11», «after 5pm», «antes de comer»,
+ * «después del trabajo», «después de dejar a los niños», «after dropping
+ * the kids». No toca el día y se quita antes de mirar.
+ */
 const LIMITE_DE_HORA = new RegExp(
   [
     String.raw`\b(?:antes|despues|a\s+partir|desde|hasta)\s+(?:de\s+)?(?:las?\s+)?\d{1,2}(?:[:.h]\d{2})?\s*(?:h|am|pm)?\b`,
-    String.raw`\b(?:antes|despues|a\s+partir|desde|hasta)\s+(?:del?\s+)?(?:la\s+)?(?:mediodia|comer|comida|cenar|cena|almorzar|almuerzo)\b`,
+    String.raw`\b(?:antes|despues|a\s+partir|desde|hasta)\s+(?:del?\s+)?(?:la\s+|el\s+|mi\s+)?(?:mediodia|comer|comida|cenar|cena|almorzar|almuerzo|desayunar|desayuno|merendar|merienda|siesta|trabajo|trabajar|curro|currar|cole|colegio|clase|clases|escuela|instituto|uni|universidad|facultad|oficina|gimnasio|gym|entreno|entrenar|turno)\b`,
+    /* «antes de que cierren», «después de dejar a los niños» */
+    String.raw`\b(?:antes|despues)\s+de\s+(?:que\b|[a-z]+(?:ar|er|ir)(?:l[oa]s?|les?|me|te|se|nos)?\b)`,
     String.raw`\b(?:before|after|until|till|from|by)\s+\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|h)?\b`,
-    String.raw`\b(?:before|after|until|till|by)\s+(?:noon|midday|lunch|dinner)\b`,
+    String.raw`\b(?:before|after|until|till|by)\s+(?:noon|midday|lunch|dinner|breakfast|work|school|class|classes|college|uni|the\s+gym|gym|my\s+shift|practice|training)\b`,
+    /* «after dropping the kids», «after I finish» */
+    String.raw`\b(?:before|after)\s+(?:i|we|you|he|she|they|[a-z]+ing)\b`,
   ].join('|'),
   'g',
 );
@@ -383,6 +528,21 @@ const YA_TIENE =
 /** …salvo que lo tenga libre («tengo libre el lunes», «I have time on Monday»). */
 const LO_TIENE_LIBRE =
   /\b(?:libre|libres|disponible|disponibles|tiempo|hueco|huecos|sitio|free|available|time|opening|openings)\b/;
+/**
+ * El día de otra cosa suya: un evento («mi boda es el sábado», «me voy de
+ * viaje el lunes», «me operan el lunes», «my flight is on Monday») o su
+ * cita («mi cita es el lunes», «my appointment is on Monday»).
+ */
+const EVENTO = new RegExp(
+  [
+    String.raw`\b(?:boda|bodas|viaje|vuelo|operacion|cirugia|intervencion|examen|entrevista|cumpleanos|cumple|fiesta|evento|comunion|bautizo|graduacion|reunion|juicio|funeral|entierro|vacaciones|concierto|wedding|trip|flight|surgery|operation|exam|interview|birthday|party|event|graduation|meeting|holiday|holidays|vacation)\b`,
+    String.raw`\b(?:me\s+operan|me\s+opero|me\s+caso|nos\s+casamos|me\s+marcho|me\s+mudo|viajo|im\s+(?:flying|leaving|travell?ing|getting\s+married)|i\s+(?:fly|leave|travel)|(?:having|have)\s+surgery|get(?:ting)?\s+married)\b`,
+    /* «me voy el lunes», no «me voy a cortar el pelo el lunes» */
+    String.raw`\b(?:me|nos)\s+(?:voy|vamos)\b(?!\s+a\s+[a-z]+(?:ar|er|ir)\b)`,
+  ].join('|'),
+);
+const ES_SU_CITA =
+  /\b(?:mi|mis|tu|tus|su|sus|la|el|my|our|your|the)\s+(?:cita|citas|reserva|reservas|appointment|appointments|booking|bookings|reservation|reservations)\s+(?:es|son|sera|seran|esta|estan|era|eran|is|are|was|were|will)\b/;
 
 /** Una cita o una reserva: la que ya tiene, si va con «mi», «la… del»… */
 const CITA_O_RESERVA = new Set([
@@ -429,20 +589,17 @@ const ARTICULO_DEL_DIA = new Set([
   'coming',
 ]);
 
-/** ¿La frase entera no busca su día? Lo niega, es un límite o ya tiene algo. */
+/**
+ * ¿La frase no busca su día? Lo niega o no le va, ya tiene algo ese día,
+ * o es el día de un evento o de una cita suya.
+ */
 function fraseQueNoBusca(palabras: string[]): boolean {
   const frase = palabras.join(' ');
-  /* «the day after tomorrow» es un día, no un límite */
-  const limite = (p: string, i: number) =>
-    LIMITE.has(p) &&
-    !(
-      p === 'after' &&
-      palabras[i - 1] === 'day' &&
-      palabras[i + 1] === 'tomorrow'
-    );
   return (
-    palabras.some((p, i) => NIEGA.has(p) || limite(p, i)) ||
-    (YA_TIENE.test(frase) && !LO_TIENE_LIBRE.test(frase))
+    palabras.some((p) => NIEGA.has(p)) ||
+    (YA_TIENE.test(frase) && !LO_TIENE_LIBRE.test(frase)) ||
+    EVENTO.test(frase) ||
+    ES_SU_CITA.test(frase)
   );
 }
 
@@ -479,6 +636,8 @@ function esDeOtraCita(
 interface DiaDeLaFrase {
   dia: string;
   pos: number;
+  /** «esta mañana», «tonight»: hoy, dicho solo con la franja */
+  franja?: boolean;
 }
 
 /** Los días que nombra una frase (sin signos), o null si alguno no está claro. */
@@ -499,6 +658,11 @@ function diasDeLaFrase(palabras: string[], hoy: string): DiaDeLaFrase[] | null {
     ) {
       apunta(sumarDias(hoy, 2), i);
       i += 2;
+    } else if ((p === 'esta' || p === 'this') && FRANJA_DE_HOY.has(despues)) {
+      dias.push({ dia: hoy, pos: i, franja: true });
+      i += 1;
+    } else if (p === 'tonight') {
+      dias.push({ dia: hoy, pos: i, franja: true });
     } else if (p === 'hoy' || p === 'today') {
       apunta(hoy, i);
     } else if (p === 'tomorrow') {
@@ -533,17 +697,99 @@ function diasDeLaFrase(palabras: string[], hoy: string): DiaDeLaFrase[] | null {
 }
 
 /**
+ * ¿Hay un límite en la frase? 'del-dia' si va con uno de sus días
+ * («antes del viernes»): esa frase no busca su día. 'sin-dia' si pide otro
+ * día que no nombra («¿tienes algo antes?», «¿me la puedes adelantar?»):
+ * entonces no se corrige nada en todo el mensaje.
+ */
+function limiteDeLaFrase(
+  palabras: string[],
+  dias: DiaDeLaFrase[],
+): 'del-dia' | 'sin-dia' | null {
+  const empiezaUnDia = new Set(dias.map((d) => d.pos));
+  let delDia = false;
+  for (let i = 0; i < palabras.length; i++) {
+    const p = palabras[i];
+    if (MUEVE.test(p)) {
+      /* «adelántala al lunes» dice adónde va; «adelántala» sola, no */
+      if (!dias.some((d) => d.pos > i)) return 'sin-dia';
+      continue;
+    }
+    if (!LIMITE.has(p)) continue;
+    /* «the day after tomorrow» es un día, no un límite */
+    if (
+      p === 'after' &&
+      palabras[i - 1] === 'day' &&
+      palabras[i + 1] === 'tomorrow'
+    ) {
+      continue;
+    }
+    let j = i + 1;
+    while (j < palabras.length && ANTES_DEL_DIA.has(palabras[j])) j++;
+    if (empiezaUnDia.has(j)) {
+      delDia = true;
+    } else if (
+      LIMITE_SIN_DIA.has(p) &&
+      !ORDENA_DELANTE.has(palabras[i - 1] ?? '') &&
+      !ORDENA_DETRAS.has(palabras[i + 1] ?? '')
+    ) {
+      return 'sin-dia';
+    }
+  }
+  return delDia ? 'del-dia' : null;
+}
+
+/**
+ * Los días (por su posición) que quita «trabajo», «ocupado» o «busy»: el
+ * más cercano, salvo que una franja suelta esté más cerca («trabajo por la
+ * tarde» habla de la tarde).
+ */
+function diasOcupados(palabras: string[], dias: DiaDeLaFrase[]): Set<number> {
+  const fuera = new Set<number>();
+  if (dias.length === 0) return fuera;
+  /* Una franja va con su día si el día está justo antes («el lunes por la
+     mañana», «Monday morning»); «mañana» sin «la» delante es el día. */
+  const sueltas = palabras.flatMap((p, i) => {
+    if (!FRANJA.has(p)) return [];
+    if (
+      /^mananas?$/.test(p) &&
+      !ANTES_DE_LA_FRANJA.has(palabras[i - 1] ?? '')
+    ) {
+      return [];
+    }
+    return dias.some((d) => d.pos < i && i - d.pos <= 4) ? [] : [i];
+  });
+  palabras.forEach((p, i) => {
+    const ocupado =
+      OCUPADO.has(p) ||
+      (TRABAJA.has(p) && QUIEN_TRABAJA.has(palabras[i - 1] ?? ''));
+    if (!ocupado) return;
+    const lejos = (pos: number) => Math.abs(pos - i);
+    const cercano = dias.reduce((a, b) =>
+      lejos(b.pos) < lejos(a.pos) ? b : a,
+    );
+    if (sueltas.some((f) => lejos(f) < lejos(cercano.pos))) return;
+    fuera.add(cercano.pos);
+  });
+  return fuera;
+}
+
+/**
  * El único día que la persona nombra en su mensaje, contando desde `hoy`:
  * «el miércoles por la tarde», «mañana por la mañana», «Monday morning»,
  * «el día 18». «Por la mañana», «de la tarde» o «this morning» son la
  * franja, no un día. No cuenta el día que no busca: uno negado o que no
- * le va («el lunes no puedo», «el lunes me viene fatal»), un límite
- * («antes del viernes», «hasta el lunes», «after Monday»), algo que ya
- * tiene («ya tengo cita el lunes», «tengo una boda el sábado») o el día
- * de una cita suya («mi cita del miércoles», «quiero cambiar la del
- * lunes»). Si nombra dos días distintos, ninguno, o algo que no está
- * claro (un mes, «la semana que viene», «los lunes»), null: entonces
- * no se corrige nada.
+ * le va («el lunes no puedo», «el lunes me viene fatal», «que el martes
+ * trabajo»), un límite («antes del viernes», «hasta el lunes», «after
+ * Monday»), algo que ya tiene («ya tengo cita el lunes», «tengo una boda
+ * el sábado»), el día de un evento o de una cita suya («mi boda es el
+ * sábado», «me operan el lunes», «mi cita es el lunes», «mi cita del
+ * miércoles», «quiero cambiar la del lunes»). Cada frase va por su lado,
+ * también tras «porque» o «because». Null si nombra dos días distintos,
+ * ninguno, algo que no está claro (un mes, «la semana que viene», «los
+ * lunes») o, en cualquier frase, un límite sin día («¿tienes algo
+ * antes?», «something earlier», «¿me la puedes adelantar?»): entonces no
+ * se corrige nada.
  */
 export function diaNombrado(
   texto: string | null | undefined,
@@ -554,6 +800,7 @@ export function diaNombrado(
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase()
     .replace(/[’'`´]/g, '')
+    .replace(NO_ES_LIMITE, ' ')
     /* Un límite de hora no es un límite del día: «el viernes antes de
        las 11» busca el viernes. */
     .replace(LIMITE_DE_HORA, ' ')
@@ -564,20 +811,29 @@ export function diaNombrado(
       ' ',
     )
     .replace(/\b\d{1,2}\s*(?:am|pm|h)\b/g, ' ');
-  if (!t.trim() || DIA_DUDOSO.test(t)) return null;
-  const nombrados = new Set<string>();
+  if (!t.trim() || DIA_DUDOSO.test(t) || MAS_TARDE.test(t)) return null;
+  /* cada día, y si solo se dijo como «esta mañana» */
+  const nombrados = new Map<string, boolean>();
   /* Cada frase por su lado: «no» niega el día de su frase, no el de la otra. */
   for (const frase of t.split(
-    /[.,;:!?¿¡()\n]+|\s(?:pero|but|aunque|although|sino)\s/,
+    /[.,;:!?¿¡()\n]+|\s(?:pero|but|aunque|although|sino|porque|because|ya que)\s/,
   )) {
     const palabras = frase.split(/[^a-z0-9]+/).filter(Boolean);
     const dias = diasDeLaFrase(palabras, hoy);
     if (dias === null) return null;
-    if (dias.length === 0 || fraseQueNoBusca(palabras)) continue;
+    const limite = limiteDeLaFrase(palabras, dias);
+    if (limite === 'sin-dia') return null;
+    if (dias.length === 0 || limite === 'del-dia') continue;
+    if (fraseQueNoBusca(palabras)) continue;
+    const ocupados = diasOcupados(palabras, dias);
     const cambia = CAMBIA.test(palabras.join(' '));
-    for (const { dia, pos } of dias) {
-      if (!esDeOtraCita(palabras, pos, cambia)) nombrados.add(dia);
+    for (const { dia, pos, franja } of dias) {
+      if (ocupados.has(pos) || esDeOtraCita(palabras, pos, cambia)) continue;
+      nombrados.set(dia, (nombrados.get(dia) ?? true) && !!franja);
     }
   }
-  return nombrados.size === 1 ? [...nombrados][0] : null;
+  if (nombrados.size !== 1) return null;
+  const [[dia, soloConLaFranja]] = [...nombrados];
+  /* «this morning» sola no nombra un día (y con otro día ya eran dos) */
+  return soloConLaFranja ? null : dia;
 }
