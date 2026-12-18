@@ -51,9 +51,11 @@ import {
   diaDeFecha,
   diceQueEsPrueba,
   importesEn,
+  normalizarTexto,
   notaDeRevision,
   precioDeTotal,
   Respaldo,
+  serviciosEn,
   textoSinRespaldo,
 } from './logica/afirmaciones';
 import {
@@ -61,6 +63,7 @@ import {
   Idioma,
   idiomaClaro,
   idiomaDelTexto,
+  pareceDeOtroIdioma,
   pareceEnPortugues,
   textoPlano,
 } from './logica/formato';
@@ -271,6 +274,11 @@ export function respaldoDelTurno(
     sigueReservada?: CitaQueSigue | null;
     /** las tarjetas de lo reservado y lo cancelado en turnos anteriores, en orden */
     hechasAntes?: Array<TarjetaConfirmada | TarjetaCancelada>;
+    /**
+     * el día (YYYY-MM-DD) en que se miraron sus citas por última vez: la
+     * memoria las guarda con «hoy» o «mañana» de ese día
+     */
+    diaDeSusCitas?: string | null;
   } = {},
   ahora = Date.now(),
 ): Respaldo {
@@ -303,15 +311,40 @@ export function respaldoDelTurno(
       .flatMap((t) => importesEn(t.precio)),
     ...(turno.extrasPendientes ?? []),
   ];
-  /* Lo de antes, si un confirmar no salió ahora, tampoco respalda nada. */
+  const deAntes = lasHechas(
+    Array.isArray(turno.hechasAntes) ? turno.hechasAntes : [],
+    hoy,
+    canceladaAhora,
+  );
+  /* Lo de antes, si un confirmar no salió ahora, no respalda una frase
+     sin datos («¡Reservado!» puede ser lo que no salió): solo la que
+     nombra una de esas citas (van en conocidas y en canceladasAntes). */
   const hechas = turno.confirmarSinExito
     ? { reservas: [], cancelaciones: [] }
-    : lasHechas(
-        Array.isArray(turno.hechasAntes) ? turno.hechasAntes : [],
-        hoy,
-        canceladaAhora,
-      );
+    : deAntes;
+  const ultima = turno.confirmarSinExito
+    ? datosDeTarjeta(ctx.ultimaEjecutada?.tarjeta, hoy, false)
+    : null;
+  const nombradas = (
+    lista: DatosDeReserva[],
+    tipo: 'RESERVA' | 'CANCELACION',
+  ) =>
+    ultima &&
+    ctx.ultimaEjecutada?.tipo === tipo &&
+    !lista.some((d) => mismaCita(d, ultima))
+      ? [...lista, ultima]
+      : lista;
   const sedes = sedesDelChat(tarjetas, ctx);
+  const conocidas = citasConocidas(
+    citas,
+    ctx,
+    turno.sigueReservada ?? null,
+    [canceladaAhora, ...deAntes.cancelaciones],
+    hoy,
+    sedes,
+    /* Si se miraron en esta respuesta, la memoria es de hoy. */
+    citas.length > 0 ? hoy : (turno.diaDeSusCitas ?? hoy),
+  );
   /* «mañana» en una tarjeta de otro turno puede ser otro día: sin día. */
   const anteriorDeAhora =
     !!ejecutada &&
@@ -350,16 +383,19 @@ export function respaldoDelTurno(
           citaDeLaMemoria(ctx, p.citaId, hoy, sedes))
         : null,
     cancelada: canceladaAhora,
-    conocidas: citasConocidas(
-      citas,
-      ctx,
-      turno.sigueReservada ?? null,
-      [canceladaAhora, ...hechas.cancelaciones],
-      hoy,
-      sedes,
-    ),
+    conocidas: turno.confirmarSinExito
+      ? [
+          ...conocidas,
+          ...nombradas(deAntes.reservas, 'RESERVA').filter(
+            (d) => !conocidas.some((c) => mismaCita(c, d)),
+          ),
+        ]
+      : conocidas,
     reservasHechas: hechas.reservas,
     cancelacionesHechas: hechas.cancelaciones,
+    ...(turno.confirmarSinExito
+      ? { canceladasAntes: nombradas(deAntes.cancelaciones, 'CANCELACION') }
+      : {}),
     /* Aunque ahora no respalde nada: los textos fijos no lo niegan. */
     hechoEnElChat: hechoEnElChat(ctx, turno.hechasAntes),
     sedes,
@@ -596,6 +632,8 @@ function citasConocidas(
   canceladas: Array<DatosDeReserva | null>,
   hoy: string,
   sedes: string[],
+  /* el día en que se guardó la memoria: su «mañana» es desde ese día */
+  diaDeLaMemoria: string,
 ): DatosDeReserva[] {
   const deTarjetas = tarjetas.flatMap((t) =>
     (Array.isArray(t.citas) ? t.citas : []).flatMap((c) => {
@@ -604,7 +642,7 @@ function citasConocidas(
     }),
   );
   const deMemoria = (Array.isArray(ctx.citas) ? ctx.citas : []).flatMap((c) => {
-    const datos = datosDeCitaGuardada(c?.resumen, hoy, sedes);
+    const datos = datosDeCitaGuardada(c?.resumen, diaDeLaMemoria, sedes);
     return datos ? [datos] : [];
   });
   const deSigue: DatosDeReserva[] =
@@ -676,6 +714,28 @@ function hechoEnElChat(
   );
   if (ctx.ultimaEjecutada?.tipo) tipos.push(ctx.ultimaEjecutada.tipo);
   return [...new Set(tipos)];
+}
+
+/**
+ * El día (YYYY-MM-DD, en su huso) del último mensaje que enseñó sus citas:
+ * la memoria del chat las guarda con «hoy» o «mañana» de ese día. Si
+ * no se sabe, null (se leen desde hoy).
+ */
+export function diaDeSusCitas(
+  mensajes: Array<{ rol: string; tarjetas?: unknown; createdAt?: unknown }>,
+  zona: string,
+): string | null {
+  for (let i = mensajes.length - 1; i >= 0; i--) {
+    const m = mensajes[i];
+    if (m.rol !== 'assistant' || !Array.isArray(m.tarjetas)) continue;
+    const tarjetas = m.tarjetas as Array<{ tipo?: unknown }>;
+    if (!tarjetas.some((t) => t?.tipo === 'citas')) continue;
+    const cuando = m.createdAt;
+    return cuando instanceof Date && !Number.isNaN(cuando.getTime())
+      ? diaEnZona(cuando, zona)
+      : null;
+  }
+  return null;
 }
 
 /**
@@ -858,14 +918,17 @@ export function notaDeIdiomaSinClaro(idioma: Idioma): string {
 
 /**
  * ¿Está escrito en otro idioma, ni español ni inglés? Con letras de otra
- * escritura (ruso, árabe, chino…), en portugués (comparte tantas palabras
- * con el español que contarlas no basta: «Olá, quero marcar um corte»), o
- * con cinco palabras o más y menos de una de cada cuatro conocidas
- * («Bonjour, je voudrais un rendez-vous demain»). Un «ok», un «10:30» o
- * un nombre suelto, no.
+ * escritura (ruso, árabe, chino…), con palabras que solo son del
+ * portugués, el francés, el italiano, el alemán o el neerlandés (comparten
+ * tantas con el español que contarlas no basta: «Olá, quero marcar um
+ * corte», «Je voudrais un rendez-vous de coiffure»), o con cinco palabras
+ * o más, menos de una de cada cuatro conocidas y ninguna que diga si es
+ * español o inglés. Un «ok», un «10:30» o un nombre suelto, no; tampoco
+ * una lista de servicios o de marcas en español o en inglés («Quiero
+ * balayage, keratina y botox capilar»).
  */
 export function enOtroIdioma(texto: string | null | undefined): boolean {
-  if (pareceEnPortugues(texto)) return true;
+  if (pareceEnPortugues(texto) || pareceDeOtroIdioma(texto)) return true;
   const limpio = (texto ?? '')
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
@@ -876,7 +939,10 @@ export function enOtroIdioma(texto: string | null | undefined): boolean {
   const palabras = limpio.split(/[^a-z]+/).filter((p) => p.length >= 2);
   if (palabras.length < 5) return false;
   const conocidas = palabras.filter((p) => idiomaDelTexto(p) !== null).length;
-  return conocidas * 4 < palabras.length;
+  if (conocidas * 4 >= palabras.length) return false;
+  /* Pocas conocidas, pero las que hay dicen qué idioma es (el resto son
+     nombres de servicios o de marcas): no es otro. */
+  return idiomaDelTexto(texto) === null;
 }
 
 /**
@@ -905,11 +971,23 @@ export function notaDeIdiomaDelTurno(p: {
   return notaDeIdiomaSinClaro(p.conversacion);
 }
 
+/** «Sigue» dicho de cualquier forma, sobre una cita (no «todavía hay huecos» ni «if you still want»). */
+const DICE_QUE_SIGUE =
+  /\b(sigue|seguira|siguen|sigues teniendo|continua|continuan|continuara|se mantiene|mantiene|mantienes|mantenemos|mantengo|en pie|(?:todavia|aun) (?:(?:la|lo) (?:tienes|tiene|mantienes|conservas)|tienes (?:tu|tus|la|las|el|los)|esta|estan|queda|quedan|sigue|siguen)|(?:te espera|te esperamos|la tienes|la mantienes) igualmente|conservas|se queda|sin cambios|intact[ao]|como estaba|como antes|no la he tocado|no lo he tocado|no se ha tocado|still (?:on|booked|scheduled|reserved|active|confirmed|stands|standing|there|in place|valid|happening|going ahead|set|have|has|got)|(?:is|are|remains?|stays?) still|remains?|stays|is kept|kept|you keep|unchanged|untouched|as before|as it was|in place)\b/;
+/** Que se canceló (no «¿quieres que la cancele?» ni «puedo cancelarla»). */
+const DICE_QUE_SE_CANCELO =
+  /\b(cancelad[ao]s?|anulad[ao]s?|(?:he|hemos|has|ha|han|se ha|se han) (?:cancelado|anulado)|se (?:cancelo|anulo)|(?<!\bque (?:te |se |la |lo |le )*)cancele|cancelled|canceled|removed|deleted)\b/;
+/** Lo que separa dos afirmaciones de una frase: «…cancelado, pero la manicura sigue». */
+const OTRA_AFIRMACION =
+  /;|¿|¡|\b(?:pero|aunque|mientras que|but|although|while)\b/;
+
 /**
- * ¿Dice ya el texto que la otra cita sigue? Su hora y «sigue» dicho de
- * cualquier forma («continúa reservada», «la mantienes», «sigue en pie»,
- * «todavía está reservada», «te espera igualmente», «no la he tocado»,
- * «is still on», «remains booked»). Entonces solo falta ofrecer
+ * ¿Dice ya el texto que la otra cita sigue? Su hora o su servicio y
+ * «sigue» dicho de cualquier forma («continúa reservada», «la mantienes»,
+ * «sigue en pie», «todavía está reservada», «no la he tocado», «is still
+ * on», «remains booked»), en la misma frase y sin decir en ella que se
+ * canceló: «He cancelado el corte y la manicura de las 10:30. Todavía
+ * puedes reservar otra» no lo dice. Entonces solo falta ofrecer
  * cancelarla, si no lo ofrece ya.
  */
 export function yaDiceQueSigue(
@@ -918,11 +996,22 @@ export function yaDiceQueSigue(
 ): { sigue: boolean; ofrece: boolean } {
   const t = normalizarClave(texto);
   const sinCero = cita.hora.replace(/^0/, '');
-  const conHora = new RegExp(`(^|[^0-9])(${cita.hora}|${sinCero})\\b`).test(t);
-  const sigue =
-    conHora &&
-    /\b(sigue|seguira|siguen|sigues teniendo|continua|continuan|continuara|se mantiene|mantiene|mantienes|mantenemos|mantengo|en pie|todavia|aun (?:esta|la tienes|tienes)|igualmente|conservas|se queda|sin cambios|intact[ao]|como estaba|como antes|no la he tocado|no lo he tocado|no se ha tocado|still|remains?|stays|is kept|kept|you keep|unchanged|untouched|as before|as it was|in place)\b/.test(
-      t,
+  const suHora = new RegExp(`(^|[^0-9])(${cita.hora}|${sinCero})\\b`);
+  const servicio = normalizarTexto(
+    typeof cita.servicio === 'string' ? cita.servicio : '',
+  );
+  const tipos = serviciosEn(servicio);
+  const suServicio = (frase: string) =>
+    (!!servicio && frase.includes(servicio)) ||
+    serviciosEn(normalizarTexto(frase)).some((s) => tipos.includes(s));
+  const sigue = t
+    .split(/(?<=[.!?])\s+|\n+/)
+    .flatMap((frase) => frase.split(OTRA_AFIRMACION))
+    .some(
+      (trozo) =>
+        (suHora.test(trozo) || suServicio(trozo)) &&
+        DICE_QUE_SIGUE.test(trozo) &&
+        !DICE_QUE_SE_CANCELO.test(trozo),
     );
   const ofrece =
     /\b(si quieres|quieres que|te la cancelo|la cancelo|cancelo tambien|if you want|want me to|would you like|shall i|i can cancel)\b/.test(
@@ -950,6 +1039,13 @@ export const CONFIRMAR_REPETIDO = 'repetido: no cuenta para el tope del día';
 /** ¿Hizo algo un confirmar? (su tarjeta de reserva o de cancelación) */
 const confirmarHizoAlgo = (tarjetas: Tarjeta[]) =>
   tarjetas.some((x) => x.tipo === 'confirmada' || x.tipo === 'cancelada');
+
+/** ¿Dice ya el texto que algo no se pudo hacer? («no he podido», «couldn't») */
+export function diceQueNoSalio(texto: string): boolean {
+  return /\b(no (he|hemos|se ha) podido|no (pude|pudimos|se pudo)|no (fue|ha sido) posible|couldnt|could not|wasnt able|was not able|werent able|unable to)\b/.test(
+    normalizarTexto(texto),
+  );
+}
 
 /**
  * Texto de un turno cortado por tiempo. Encima de una reserva o una
@@ -1439,7 +1535,7 @@ export class AsistenteBookmyService {
         where: { conversacionId: conv.id, id: { lt: mensajeUsuario.id } },
         orderBy: { id: 'desc' },
         take: 24,
-        select: { rol: true, texto: true, tarjetas: true },
+        select: { rol: true, texto: true, tarjetas: true, createdAt: true },
       })
     ).reverse();
     const historial = recortarHistorial(
@@ -1590,6 +1686,8 @@ export class AsistenteBookmyService {
       sigueReservada,
       /* lo reservado y cancelado en turnos anteriores, con sus datos */
       hechasAntes: hechasEnMensajes(anteriores),
+      /* el día en que se miraron sus citas: la memoria dice «mañana» desde ese día */
+      diaDeSusCitas: diaDeSusCitas(anteriores, perfil.zona),
     };
 
     try {
@@ -1678,7 +1776,16 @@ export class AsistenteBookmyService {
           ) {
             args = { ...args, pedido: pedidoEscrito };
           }
-          const res = await this.herramientas.ejecutar(llamada.function.name, args, turnoHerramientas);
+          /* La propuesta antes de llamar: si confirmar la gasta sin hacer
+             nada (no salió o caducó), es un fallo de verdad; si sigue ahí
+             (bloqueado en la revisión o en el mismo turno), sigue
+             pendiente y no hay nada que avisar. */
+          const propuestaAntes = ctx.propuesta;
+          const res = await this.herramientas.ejecutar(
+            llamada.function.name,
+            args,
+            turnoHerramientas,
+          );
           if (res.sigueReservada) {
             sigueReservada = res.sigueReservada;
             enEsteTurno.sigueReservada = res.sigueReservada;
@@ -1688,6 +1795,9 @@ export class AsistenteBookmyService {
             !confirmarHizoAlgo(res.tarjetas)
           ) {
             enEsteTurno.confirmarSinExito = true;
+            if (propuestaAntes && !ctx.propuesta) {
+              confirmarFallido ??= propuestaAntes.tipo;
+            }
           }
           if (llamada.function.name === 'buscar_huecos') {
             if (typeof res.datos.dia === 'string') {
@@ -1744,12 +1854,18 @@ export class AsistenteBookmyService {
         });
         /* En el idioma en que iba el texto (el de la conversación). Con
            el texto: si solo sobra la frase de un botón, se quita esa. */
-        textoLimpio = textoSinRespaldo(
+        const idiomaTexto = idiomaDelTexto(textoLimpio) ?? idioma;
+        const fijo = textoSinRespaldo(
           sinRespaldo,
           respaldo,
-          idiomaDelTexto(textoLimpio) ?? idioma,
+          idiomaTexto,
           textoLimpio,
         );
+        /* Un confirmar que no salió en este turno: el aviso no se pierde. */
+        textoLimpio =
+          confirmarFallido && !diceQueNoSalio(fijo)
+            ? `${textoConfirmarFallido(confirmarFallido, idiomaTexto)} ${fijo}`
+            : fijo;
       }
     }
 

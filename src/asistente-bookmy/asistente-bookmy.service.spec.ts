@@ -15,7 +15,9 @@ import { Prisma, Role } from '@prisma/client';
 import {
   AsistenteBookmyService,
   CONFIRMAR_REPETIDO,
+  diaDeSusCitas,
   diasBuscados,
+  diceQueNoSalio,
   enOtroIdioma,
   extrasPendientes,
   hechasEnMensajes,
@@ -46,7 +48,7 @@ import {
   textoTurnoLargo,
   textoYaHecha,
 } from './asistente-bookmy.prompt';
-import { diceQueEsPrueba } from './logica/afirmaciones';
+import { afirmacionSinRespaldo, diceQueEsPrueba } from './logica/afirmaciones';
 import { contextoVacio, leerContexto } from './logica/memoria';
 import { fechaRelativa, idiomaClaro } from './logica/formato';
 import { diaEnZona } from './logica/tiempo';
@@ -910,9 +912,135 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     const r = await servicio.chat(CLIENTE, confirmar);
 
     expect(r.mensaje.texto).not.toMatch(/está confirmada/);
+    /* El texto fijo no pierde el aviso de que el Confirmar no salió. */
     expect(r.mensaje.texto).toBe(
-      'Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?',
+      `${textoConfirmarFallido('RESERVA', 'es')} Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?`,
     );
+  });
+
+  /* Que no salga: el hueco se ocupó justo antes. */
+  const sinHueco = {
+    creadas: [],
+    fallidas: [
+      { tramo, motivo: 'El profesional ya tiene una cita en ese horario' },
+    ],
+    recordatorio: null,
+  };
+
+  it('si el modelo llama a confirmar y no sale, el texto fijo lleva el aviso', async () => {
+    const { servicio, reservas, anthropic } = conPropuesta();
+    reservas.reservar.mockResolvedValue(sinHueco);
+    anthropic.chat
+      .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+      .mockResolvedValueOnce(
+        final('¡Listo! Tu cita está confirmada para el viernes.'),
+      )
+      .mockResolvedValueOnce(
+        final('¡Listo! Tu cita está confirmada para el viernes.'),
+      );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Sí',
+      conversacionId: 'conv-1',
+    });
+
+    expect(reservas.reservar).toHaveBeenCalledTimes(1);
+    expect(anthropic.chat).toHaveBeenCalledTimes(3);
+    expect(r.mensaje.texto).toBe(
+      `${textoConfirmarFallido('RESERVA', 'es')} Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?`,
+    );
+  });
+
+  it('si lo que queda del texto ya dice que no se pudo, el aviso no se repite', async () => {
+    const { servicio, reservas, anthropic } = conPropuesta();
+    reservas.reservar.mockResolvedValue(sinHueco);
+    /* Sobra solo la frase del botón: lo demás se queda, y ya lo dice. */
+    const dicho =
+      'No he podido reservar la manicura porque ese hueco ya no está libre. Te dejo un botón para ver tus reservas en la app.';
+    anthropic.chat
+      .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+      .mockResolvedValueOnce(final(dicho))
+      .mockResolvedValueOnce(final(dicho));
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Sí',
+      conversacionId: 'conv-1',
+    });
+
+    expect(r.mensaje.texto).toBe(
+      'No he podido reservar la manicura porque ese hueco ya no está libre.',
+    );
+  });
+
+  it('un confirmar bloqueado no es un fallo: la propuesta sigue y no hay aviso', async () => {
+    /* La propuesta es de este mismo turno: confirmar no se deja. */
+    const { servicio, reservas, anthropic } = conPropuesta({ turnos: 2 });
+    anthropic.chat
+      .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+      .mockResolvedValueOnce(
+        final('¡Listo! Te he reservado la manicura del viernes.'),
+      )
+      .mockResolvedValueOnce(
+        final('¡Listo! Te he reservado la manicura del viernes.'),
+      );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Vale',
+      conversacionId: 'conv-1',
+    });
+
+    expect(reservas.reservar).not.toHaveBeenCalled();
+    expect(r.mensaje.texto).toBe(
+      'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.',
+    );
+  });
+
+  it('si confirmar no sale, la reserva de antes nombrada sigue respaldada', async () => {
+    const { servicio, reservas, anthropic, prisma, fila } = conPropuesta();
+    const corte: TarjetaConfirmada = {
+      tipo: 'confirmada',
+      citas: [
+        {
+          id: 400,
+          servicio: 'Corte de pelo',
+          profesional: 'Andrea',
+          hora: '10:00',
+        },
+      ],
+      sede: 'Estudio Aura',
+      direccion: null,
+      fecha: 'lunes 21 de diciembre',
+      total: '18 €',
+      pago: 'En el local',
+      recordatorio: null,
+      prueba: false,
+      avisos: [],
+    };
+    const ctx = leerContexto(fila.contexto);
+    ctx.ultimaEjecutada = {
+      ref: 'p1',
+      tipo: 'RESERVA',
+      turno: 2,
+      tarjeta: corte,
+    };
+    fila.contexto = copia(ctx);
+    prisma.asistenteMensaje.findMany.mockResolvedValue([
+      { rol: 'assistant', texto: '¡Reservado!', tarjetas: [corte] },
+    ]);
+    reservas.reservar.mockResolvedValue(sinHueco);
+    const dicho =
+      'Lo siento, no he podido reservar la manicura porque ese hueco ya no está libre. Tu corte del lunes 21 de diciembre a las 10:00 sigue reservado. ¿Busco otra hora para la manicura?';
+    anthropic.chat
+      .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+      .mockResolvedValueOnce(final(dicho));
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Sí',
+      conversacionId: 'conv-1',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    expect(r.mensaje.texto).toBe(dicho);
   });
 
   it('si inventa que ya reservó, la revisión no puede confirmar: nada se reserva sin su «sí»', async () => {
@@ -2847,6 +2975,109 @@ describe('respaldoDelTurno · cancelaciones, sus citas y lo hecho antes', () => 
     expect(sinExito.cancelacionesHechas).toEqual([]);
     /* Pero los textos fijos no dicen que aún no se ha hecho nada. */
     expect(sinExito.hechoEnElChat).toEqual(['RESERVA', 'CANCELACION']);
+    /* Lo de antes sí respalda la frase que lo nombra: la manicura que
+       queda va con las citas que conoce y el corte, con las canceladas. */
+    expect(sinExito.conocidas).toContainEqual(enteras?.[2]);
+    expect(sinExito.canceladasAntes).toEqual([datosDelCorte]);
+    expect(
+      afirmacionSinRespaldo(
+        'No he podido reservar el masaje. Tu manicura del miércoles 23 a las 11:00 sigue reservada.',
+        sinExito,
+      ),
+    ).toBeNull();
+    expect(
+      afirmacionSinRespaldo(
+        'Tu corte del miércoles 23 a las 10:30 ya está cancelado.',
+        sinExito,
+      ),
+    ).toBeNull();
+    /* Una frase sin datos puede ser lo que no salió: no la respalda. */
+    expect(
+      afirmacionSinRespaldo('¡Listo, tu cita está confirmada!', sinExito)?.tipo,
+    ).toBe('cita_confirmada');
+    /* Sin confirmar que falle, nada de eso: lo de antes ya respalda. */
+    expect(
+      respaldoDelTurno([], contextoVacio(), { hechasAntes: [dos] }, AHORA)
+        .canceladasAntes,
+    ).toBeUndefined();
+  });
+
+  it('tras un confirmar que no sale, la última hecha también cuenta, aunque no esté en el historial', () => {
+    const ctx = contextoVacio();
+    ctx.ultimaEjecutada = {
+      ref: 'p5',
+      tipo: 'CANCELACION',
+      turno: 2,
+      tarjeta: cancelada,
+    };
+    expect(
+      respaldoDelTurno([], ctx, { confirmarSinExito: true }, AHORA)
+        .canceladasAntes,
+    ).toEqual([{ ...datosDelCorte, dia: '2026-12-23' }]);
+  });
+
+  it('la memoria de sus citas se lee desde el día en que las miró', () => {
+    const ctx = contextoVacio();
+    ctx.citas = [
+      enMemoria(
+        870,
+        'Corte de pelo en Estudio Aura, mañana a las 10:00 con Lucía',
+      ),
+    ];
+    /* Las miró ayer (día 15): su «mañana» es hoy, el 16. */
+    const deAyer = respaldoDelTurno(
+      [],
+      ctx,
+      { zona: 'Europe/Madrid', diaDeSusCitas: '2026-12-15' },
+      AHORA,
+    );
+    expect(deAyer.conocidas?.[0]?.dia).toBe('2026-12-16');
+    expect(
+      afirmacionSinRespaldo(
+        'Recuerda que tu corte de hoy a las 10:00 en Estudio Aura sigue reservado.',
+        deAyer,
+      ),
+    ).toBeNull();
+    expect(
+      afirmacionSinRespaldo(
+        'Recuerda que tu corte de mañana a las 10:00 en Estudio Aura sigue reservado.',
+        deAyer,
+      )?.tipo,
+    ).toBe('cita_confirmada');
+    /* Sin saber cuándo las miró, desde hoy, como antes. */
+    expect(
+      respaldoDelTurno([], ctx, { zona: 'Europe/Madrid' }, AHORA).conocidas?.[0]
+        ?.dia,
+    ).toBe('2026-12-17');
+  });
+
+  it('diaDeSusCitas: el día, en su huso, del último mensaje que enseñó sus citas', () => {
+    const citas = [{ tipo: 'citas', citas: [] }];
+    const mensajes = [
+      {
+        rol: 'assistant',
+        tarjetas: citas,
+        createdAt: new Date('2026-12-16T23:30:00Z'),
+      },
+      {
+        rol: 'user',
+        tarjetas: null,
+        createdAt: new Date('2026-12-17T09:00:00Z'),
+      },
+      {
+        rol: 'assistant',
+        tarjetas: [tarjetaHuecos],
+        createdAt: new Date('2026-12-17T09:01:00Z'),
+      },
+    ];
+    /* 23:30 en UTC: ya es el 17 en Madrid y aún el 16 en Bogotá. */
+    expect(diaDeSusCitas(mensajes, 'Europe/Madrid')).toBe('2026-12-17');
+    expect(diaDeSusCitas(mensajes, 'America/Bogota')).toBe('2026-12-16');
+    expect(diaDeSusCitas(mensajes.slice(1), 'Europe/Madrid')).toBeNull();
+    /* Sin la hora del mensaje, no se sabe. */
+    expect(
+      diaDeSusCitas([{ rol: 'assistant', tarjetas: citas }], 'Europe/Madrid'),
+    ).toBeNull();
   });
 
   it('«mañana» en una tarjeta de otro turno no dice qué día es; en la de esta respuesta, sí', () => {
@@ -3509,6 +3740,36 @@ describe('AsistenteBookmyService · el idioma de la conversación', () => {
     ).toBe(notaDeIdiomaDeToque('en'));
   });
 
+  /* Revisión de la quinta ronda: la regla de una de cada cuatro no quita
+     el idioma que se ve claro; otro idioma necesita sus propias palabras. */
+  it('una petición en español o en inglés hecha de nombres de servicios o de marcas no es otro idioma', () => {
+    for (const t of [
+      'Quiero balayage, keratina y botox capilar',
+      'Lash lifting y tinte de pestañas',
+      'Gel nails, lash lift and brow lamination',
+      'Balayage y keratina en Glow Marbella',
+    ]) {
+      expect([t, enOtroIdioma(t)]).toEqual([t, false]);
+    }
+    const t = 'Quiero balayage, keratina y botox capilar';
+    expect(
+      notaDeIdiomaDelTurno({
+        escrito: enOtroIdioma(t) ? null : idiomaClaro(t),
+        toque: false,
+        conversacion: 'en',
+        texto: t,
+      }),
+    ).toBe(notaDeIdioma('es'));
+    /* Con palabras que solo son de otro idioma, sí lo es. */
+    for (const otro of [
+      'Je voudrais un rendez-vous de coiffure demain matin',
+      'Ciao, vorrei prenotare un taglio di capelli per domani',
+      'Hallo, ich möchte morgen einen Haarschnitt buchen',
+    ]) {
+      expect([otro, enOtroIdioma(otro)]).toEqual([otro, true]);
+    }
+  });
+
   it('en el chat, un mensaje en francés no lleva nota de idioma ni cambia el idioma guardado', async () => {
     const { servicio, prisma, anthropic, fila } = montar();
     prisma.asistenteMensaje.findMany.mockResolvedValue(historialEnIngles);
@@ -3857,12 +4118,69 @@ describe('AsistenteBookmyService · cancelar una cita reservada con su extra', (
     ]) {
       expect(yaDiceQueSigue(dicho, sigue).sigue).toBe(true);
     }
-    /* «sigue» sin la hora (o la hora de la cancelada) no basta. */
+    /* Su servicio también la nombra. */
     expect(yaDiceQueSigue('Tu manicura sigue reservada.', sigue).sigue).toBe(
-      false,
+      true,
     );
+    expect(
+      yaDiceQueSigue(
+        'He cancelado tu corte, pero la manicura sigue reservada.',
+        sigue,
+      ).sigue,
+    ).toBe(true);
+    /* «sigue» sin su hora ni su servicio (o con la hora de la cancelada) no basta. */
+    expect(yaDiceQueSigue('Tu cita sigue reservada.', sigue).sigue).toBe(false);
     expect(yaDiceQueSigue('Cancelada la de las 10:30.', sigue).sigue).toBe(
       false,
     );
+  });
+
+  /* Revisión de la quinta ronda (R5-05): «sigue» cuenta en la misma frase
+     que su hora o su servicio y sin decir en ella que se canceló. */
+  it('yaDiceQueSigue no cuenta un «todavía» de otra frase ni una frase que la da por cancelada', () => {
+    for (const dicho of [
+      'He cancelado tu corte de las 10:30 y la manicura de las 11:30. Todavía puedes reservar otra cita cuando quieras.',
+      'He cancelado tu corte de las 10:30 y la manicura de las 11:30. Tus demás citas quedan sin cambios.',
+      'He cancelado tu corte. ¿Quieres otra hora? Todavía hay huecos, por ejemplo a las 11:30.',
+      'He cancelado tu corte. Si quieres, te busco otra hora: aún tienes tiempo, mañana hay hueco a las 11:30.',
+      'Your haircut has been cancelled. If you still want to book something at 11:30, tell me.',
+      'He cancelado tu corte. La manicura de las 11:30 no sigue: también se ha cancelado.',
+    ]) {
+      expect([dicho, yaDiceQueSigue(dicho, sigue).sigue]).toEqual([
+        dicho,
+        false,
+      ]);
+    }
+    /* Lo que sí lo dice, también con una pregunta detrás. */
+    expect(
+      yaDiceQueSigue(
+        'La manicura de las 11:30 sigue reservada, ¿quieres que te la cancele también?',
+        sigue,
+      ),
+    ).toEqual({ sigue: true, ofrece: true });
+    expect(
+      yaDiceQueSigue('Aún tienes la manicura de las 11:30.', sigue).sigue,
+    ).toBe(true);
+  });
+});
+
+describe('diceQueNoSalio', () => {
+  it('reconoce que el texto ya dice que algo no se pudo hacer', () => {
+    for (const t of [
+      'No he podido reservar la manicura.',
+      'No se pudo cancelar la cita.',
+      'No fue posible reservarla.',
+      "Sorry, I couldn't book it.",
+      'I was unable to cancel your appointment.',
+    ]) {
+      expect([t, diceQueNoSalio(t)]).toEqual([t, true]);
+    }
+    for (const t of [
+      'Para no decirte nada equivocado, prefiero comprobarlo.',
+      'Si quieres, te busco otra hora.',
+      'Could you tell me what time suits you?',
+    ]) {
+      expect([t, diceQueNoSalio(t)]).toEqual([t, false]);
+    }
   });
 });
