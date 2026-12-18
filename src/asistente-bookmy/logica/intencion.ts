@@ -1865,7 +1865,8 @@ const esDiaOMes = (p: string) => DIA_DE_LA_SEMANA.has(p) || MES.has(p);
 
 /**
  * Las palabras que explica la propuesta: servicios (también en el otro
- * idioma), profesionales, sede, dirección, día y el nombre de la persona.
+ * idioma), profesionales, sede, dirección y día. El nombre de la persona
+ * no: solo vale cuando se le habla a ella (sinSuNombre).
  */
 function palabrasDeLaPropuesta(
   propuesta: PropuestaGuardada,
@@ -1879,7 +1880,6 @@ function palabrasDeLaPropuesta(
     propuesta.cita?.sede,
     propuesta.cita?.profesional,
     propuesta.cita?.fecha,
-    datos.nombre,
   ];
   const hoy = esDiaValido(datos.hoy) ? datos.hoy : null;
   const dia = diaDeLaPropuesta(propuesta, hoy);
@@ -1936,6 +1936,50 @@ function palabrasDeOtros(
         !suyas.has(p),
     ),
   );
+}
+
+/** Lo que se dice antes de hablarle por su nombre: «¡Perfecto, Ana!». */
+const SALUDO_O_EXCLAMACION = String.raw`(?:hola|hey|hi|hello|perfecto|perfecta|perfect|genial|great|vale|ok|okay|claro|listo|lista|estupendo|bueno|bien|muy bien|de acuerdo|gracias|thanks|thank you|sure|done|good|nice|alright)`;
+
+/**
+ * El texto sin el nombre de la persona cuando se le habla a ella: al
+ * empezar el texto o una frase, seguido de coma («Ana, ¿te la reservo?»),
+ * tras una exclamación («¡Perfecto, Ana!») o al final de la pregunta
+ * («¿Te la reservo, Ana?»). Dicho de otra forma («tu cita con Ana», «with
+ * Ana», «de Ana», «para Ana») se queda: es otra persona, y la respuesta
+ * no solo pide confirmar. Si su nombre es también el de una profesional
+ * de otra cita o de los huecos que no es de la propuesta, nunca se quita.
+ */
+function sinSuNombre(
+  texto: string,
+  propuesta: PropuestaGuardada,
+  datos: DatosDeLaPregunta,
+): string {
+  const nombre = (datos.nombre ?? '').trim().split(/\s+/)[0] ?? '';
+  const clave = normalizarClave(nombre);
+  if (clave.length < 2 || !/^[a-z]+$/.test(clave)) return texto;
+  const suyas = palabrasDeLaPropuesta(propuesta, datos);
+  if (
+    !suyas.has(clave) &&
+    (datos.conocidos ?? []).some((c) => palabrasDe(c).includes(clave))
+  ) {
+    return texto;
+  }
+  const escapar = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const n = `(?:${escapar(nombre)}|${escapar(clave)})`;
+  return texto
+    .replace(new RegExp(`(^|[.!?¿¡\\n]\\s*)${n}\\s*,\\s*`, 'giu'), '$1')
+    .replace(
+      new RegExp(
+        `(\\b${SALUDO_O_EXCLAMACION}\\s*,?\\s+)${n}(?![\\p{L}\\p{N}])\\s*(?=[!.,?]|$)`,
+        'giu',
+      ),
+      '$1',
+    )
+    .replace(
+      new RegExp(`\\s*,\\s*${n}(?![\\p{L}\\p{N}])\\s*(?=[?!.]|$)`, 'giu'),
+      '',
+    );
 }
 
 /** ¿Sale la palabra (o su plural)? */
@@ -2070,13 +2114,14 @@ export function pideSoloConfirmar(
   propuesta: PropuestaGuardada,
   datos: DatosDeLaPregunta = {},
 ): boolean {
-  const t = normalizarRespuesta(texto ?? '');
+  const original = sinSuNombre(texto ?? '', propuesta, datos);
+  const t = normalizarRespuesta(original);
   const preguntas = (t.match(/[^.!?\n]+[.!?]*/g) ?? []).filter(
     (f) => /\?/.test(/[.!?]*$/.exec(f)?.[0] ?? '') && /[a-z0-9]/.test(f),
   );
   if (preguntas.length !== 1) return false;
   const suyas = palabrasDeLaPropuesta(propuesta, datos);
-  if (nombraAlgoMas(t, texto ?? '', propuesta, datos, suyas)) return false;
+  if (nombraAlgoMas(t, original, propuesta, datos, suyas)) return false;
   return preguntaSoloConfirma(preguntas[0], propuesta, suyas);
 }
 
@@ -2305,15 +2350,15 @@ export function vuelveAPedirElSi(p: {
   ) {
     return false;
   }
-  const original = p.texto ?? '';
-  const t = sinFormasDelSi(normalizarRespuesta(original));
-  if (PARA_LUEGO.test(t)) return false;
-  if (!p.confirmarBloqueado && !PIDE_EL_SI.test(t)) return false;
   const datos: DatosDeLaPregunta = {
     hoy: hoyDelCliente(p.ctx, p.ahora),
     nombre: p.ctx.perfil?.nombre,
     conocidos: lugaresYNombres(p.ctx),
   };
+  const original = sinSuNombre(p.texto ?? '', propuesta, datos);
+  const t = sinFormasDelSi(normalizarRespuesta(original));
+  if (PARA_LUEGO.test(t)) return false;
+  if (!p.confirmarBloqueado && !PIDE_EL_SI.test(t)) return false;
   const suyas = palabrasDeLaPropuesta(propuesta, datos);
   return !nombraAlgoMas(
     t,

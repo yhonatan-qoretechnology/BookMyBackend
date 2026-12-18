@@ -5880,6 +5880,78 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
       );
     });
 
+    /* Ronda 9 (R8-NOMBRE-DEL-CLIENTE-CANCELA-OTRA): la persona se llama
+       Ana, y tiene el corte con Lucía y una manicura con Ana. Pide
+       cancelar «mi cita con Ana» y el modelo prepara el corte por error.
+       «Tu cita con Ana» es otra persona: un «Sí» no cancela nada. Con
+       la profesional del corte, sí. */
+    it.each([
+      ['¿Confirmas la cancelación de tu cita con Ana?', false],
+      ['¿Confirmas la cancelación de tu cita con Lucía?', true],
+    ])(
+      'la persona se llama Ana: «%s» y «Sí» (cancela: %s)',
+      async (pregunta, cancela) => {
+        const m = conConfirmarDeVerdad('conSusCitas', true);
+        const perfilAna: PerfilCliente = {
+          ...perfilMarta,
+          nombre: 'Ana',
+          calculadoEn: new Date().toISOString(),
+        };
+        const ctx = leerContexto(m.fila.contexto);
+        ctx.perfil = perfilAna;
+        ctx.citas = [
+          ctx.citas[0],
+          {
+            ...ctx.citas[1],
+            resumen:
+              'Manicura semipermanente en Demo Playa, el miércoles 23 a las 10:30 con Ana',
+          },
+        ];
+        m.fila.contexto = copia(ctx);
+        m.perfilService.calcularPerfil.mockResolvedValue(perfilAna);
+        m.openai.chat
+          .mockResolvedValueOnce(pide('mis_citas'))
+          .mockResolvedValueOnce(pide('preparar_cancelacion', { cita: 'c1' }))
+          .mockResolvedValue(dice(pregunta));
+        await m.servicio.chat(CLIENTE, {
+          texto: 'Cancela mi cita con Ana',
+          conversacionId: 'conv-1',
+        });
+        const primera = (m.creados as MensajeGuardado[])
+          .filter((c) => c.rol === 'assistant')
+          .at(-1)!;
+        expect(primera.texto).toBe(pregunta);
+        expect(tipos(primera.tarjetas as Tarjeta[]).sort()).toEqual([
+          'cancelacion',
+          'citas',
+        ]);
+        m.openai.chat.mockReset();
+        m.openai.chat
+          .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+          .mockResolvedValue(dice('De acuerdo.'));
+        const r = await m.servicio.chat(CLIENTE, {
+          texto: 'Sí',
+          conversacionId: 'conv-1',
+        });
+        expect(m.reservas.reservar).not.toHaveBeenCalled();
+        if (cancela) {
+          expect(
+            llamadaAlModelo(m.openai.chat, 0).opciones.herramientaObligatoria,
+          ).toBe('confirmar');
+          expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+          const [[cancelada]] = m.reservas.cancelar.mock.calls as unknown[][];
+          expect(cancelada).toMatchObject({ citaId: 55 });
+          return;
+        }
+        expect(
+          llamadaAlModelo(m.openai.chat, 0).opciones.herramientaObligatoria,
+        ).toBeUndefined();
+        expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        expect(tipos(r.mensaje.tarjetas)).not.toContain('cancelada');
+        expect(leerContexto(m.fila.contexto).propuesta?.ref).toBe('p4');
+      },
+    );
+
     /* Ronda 9: tras un «no-sí», confirmar se bloquea y el modelo vuelve a
        pedir el «sí» solo con texto, sin la tarjeta (en el chat de verdad,
        #1202-#1208 y #1230-#1235). La respuesta guardada es la pregunta

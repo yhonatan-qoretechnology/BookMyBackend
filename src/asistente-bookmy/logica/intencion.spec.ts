@@ -2185,3 +2185,64 @@ describe('pideSoloConfirmar · con cortesía', () => {
     expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
   });
 });
+
+/* Ronda 9 (R8-NOMBRE-DEL-CLIENTE-CANCELA-OTRA): el nombre de la persona
+   solo es de la propuesta cuando se le habla a ella. «Tu cita con Ana»
+   es otra persona, aunque ella también se llame Ana. */
+describe('pideSoloConfirmar · el nombre de la persona', () => {
+  const ANA = { hoy: '2026-12-17', nombre: 'Ana' };
+  /* sus citas: el corte con Lucía Fernández y la manicura con Ana */
+  const ANA_CON_CITAS = {
+    ...ANA,
+    conocidos: [
+      'Corte de pelo en Demo Centro, el miércoles 23 a las 10:00 con Lucía Fernández',
+      'Manicura semipermanente en Demo Centro, el miércoles 23 a las 10:30 con Ana',
+    ],
+  };
+
+  it.each([
+    'Ana, ¿te la reservo?',
+    '¡Perfecto, Ana! ¿Te la reservo?',
+    'Genial, Ana. ¿Lo confirmo?',
+    '¿Te la reservo, Ana?',
+    '¿Lo confirmo, ana?',
+  ])('se le habla a ella: «%s» cuenta', (texto) => {
+    expect(pideSoloConfirmar(texto, RESERVA, ANA)).toBe(true);
+  });
+
+  it.each([
+    '¿Te la reservo con Ana?',
+    '¿Lo confirmo para Ana?',
+    'Shall I book it with Ana?',
+    '¿Confirmo la cita de Ana?',
+  ])('es otra persona: «%s» no cuenta', (texto) => {
+    expect(pideSoloConfirmar(texto, RESERVA, ANA)).toBe(false);
+  });
+
+  it.each([
+    '¿Confirmas la cancelación de tu cita con Ana?',
+    'He preparado la cancelación de tu cita con Ana. ¿La cancelo?',
+    '¿Cancelo tu cita de Ana?',
+  ])('cancelación: «%s» no cuenta si la cita es con Lucía', (texto) => {
+    expect(pideSoloConfirmar(texto, CANCELACION, ANA)).toBe(false);
+    expect(pideSoloConfirmar(texto, CANCELACION, ANA_CON_CITAS)).toBe(false);
+  });
+
+  it('si también es el nombre de la profesional de otra cita, ni hablándole a ella cuenta', () => {
+    expect(
+      pideSoloConfirmar('¿La cancelo, Ana?', CANCELACION, ANA_CON_CITAS),
+    ).toBe(false);
+    expect(pideSoloConfirmar('¿La cancelo, Ana?', CANCELACION, ANA)).toBe(true);
+  });
+
+  it('la profesional de la propuesta se puede nombrar aunque se llame como ella', () => {
+    const conLucia = { hoy: '2026-12-17', nombre: 'Lucía' };
+    expect(
+      pideSoloConfirmar(
+        '¿Confirmas la cancelación de tu cita con Lucía Fernández?',
+        CANCELACION,
+        conLucia,
+      ),
+    ).toBe(true);
+  });
+});
