@@ -111,6 +111,8 @@ export interface Afirmacion {
   fuente?: 'propuesta' | 'confirmada' | 'cancelacion' | 'cancelada';
   /** dia_sin_buscar: el día (YYYY-MM-DD) que no se buscó, si se sabe */
   dia?: string;
+  /** dia_sin_buscar: la hora (HH:mm) que dijo sin hueco sin haber buscado, si la dijo */
+  hora?: string;
   /**
    * reserva_cambiada: de los dos pasos de un cambio (reservar la nueva y
    * cancelar la de antes), el único que se ha hecho en este chat.
@@ -3103,6 +3105,95 @@ function diaSinBuscar(
   return undefined;
 }
 
+/* ── «A las 11:00 no hay disponibilidad», ¿lo ha buscado? ─────
+   Lo mismo sin día: «a las 11:00 no hay disponibilidad», «esa hora ya
+   no está disponible», «11:00 is taken». Solo lo respalda buscar_huecos
+   en esta respuesta. Los huecos de la memoria no: son como mucho cuatro,
+   repartidos por el día, y la hora que pide puede estar libre entre
+   ellos (en directo, «a las 11:00 no hay» y a las 11:00 había hueco).
+   Con un día lo mira diaSinBuscar. Lo que no habla de horas («ese
+   servicio no está disponible en esa sede») o de él («no puedo») no
+   es un hueco. */
+
+/** Niega un hueco con otras palabras que NO_HAY_HUECOS. */
+const NIEGA_UN_HUECO = new RegExp(
+  [
+    String.raw`\bno\s+(esta|estan|estaba|estaban|queda|quedan|sale|salen)\s+(ya\s+)?(disponibles?|libres?)\b`,
+    String.raw`\b(esta|estan|estaba|estaban)\s+(ya\s+)?(ocupad[oa]s?|cogid[oa]s?)\b`,
+    String.raw`\bno\s+(queda|quedan)\s+(ya\s+)?(ningun[oa]?|nada|libres?|disponibles?)\b`,
+    String.raw`\b(is|are|was|were)\s+(not|no longer)\s+(available|free|open)\b`,
+    String.raw`\b(isnt|arent|wasnt|werent)\s+(available|free|open)\b`,
+    String.raw`\b(is|are|was|were)\s+(already\s+)?taken\b(?!\s+care\b)`,
+    String.raw`\b(has|have)\s+no\s+(free\s+time|availability|free\s+slots|slots|openings)\b`,
+    String.raw`\bno\s+(free\s+)?(times?|slots?)\s+(available|free|left)\b`,
+  ].join('|'),
+);
+/**
+ * «No he podido reservar la manicura porque ese hueco ya no está libre»:
+ * lo dice el confirmar (o el preparar) que no salió, no una búsqueda.
+ */
+const NO_SALIO =
+  /\bno\s+((lo|la|te\s+lo|te\s+la)\s+)?(he|hemos|ha)\s+podido\s+(reservar|confirmar|preparar|guardar|cambiar)|\b(couldnt|could not|wasnt able to|was not able to|werent able to|were not able to|unable to)\s+(book|confirm|reserve|prepare)\b/;
+/** «Ese hueco», «esa hora», «that slot»: el de la herramienta. */
+const ESE_HUECO = /\b(ese|esa|este|esta|that|this)\s+(hueco|hora|slot|time)\b/;
+/**
+ * Lo que cuesta cancelar («no tiene coste hasta 24 horas antes») o un
+ * hueco que aún no ha elegido («no tengo acceso a un hueco»): no niega
+ * ningún hueco.
+ */
+const NO_ES_UN_HUECO =
+  /\b(coste|costo|cargo|gratis|penalizacion|antelacion|acceso|cost|fee|charge|notice|access)\b/;
+/**
+ * Habla de un hueco: una hora, un rato del día o un hueco. «No hay
+ * disponibilidad para pedicura en Demo Centro» sola no: suele contar que
+ * buscar_servicios no encontró ese servicio allí.
+ */
+const DE_UN_HUECO =
+  /\b(huecos?|horas? libres?|horas?|horarios?|turnos?|slots?|openings?|times?|manana|tarde|morning|afternoon|evening)\b/;
+
+/**
+ * La hora (o '' si no la dice) de un hueco que el texto niega sin haber
+ * buscado nada en esta respuesta; undefined si no niega ninguno así.
+ */
+function huecoSinBuscar(
+  t: string,
+  r: Respaldo,
+  b: { dias: string[]; hoy: string },
+): string | undefined {
+  /* Un confirmar que no salió en esta respuesta (entonces llegan las
+     cancelaciones de antes aparte) o el preparar_reserva de su resumen
+     («las 9:00 no estaban libres, así que te he preparado las 10:00»)
+     pueden decir que una hora ya no está. */
+  if (b.dias.length > 0 || r.canceladasAntes || r.tarjetas.has('resumen')) {
+    return undefined;
+  }
+  for (const { texto: frase } of frasesDe(t)) {
+    /* Cierra o libra: lo dice su horario, no una búsqueda. */
+    if (POR_SU_HORARIO.test(frase) || NO_SALIO.test(frase)) continue;
+    const trozos = trozosDe(frase);
+    for (let k = 0; k < trozos.length; k++) {
+      const trozo = trozos[k];
+      const niega =
+        NO_HAY_HUECOS.test(trozo) ||
+        NIEGA_UN_HUECO.test(trozo) ||
+        (ESTA_COMPLETO.test(trozo) && !NO_ES_EL_DIA.test(trozo));
+      if (!niega || SI_O_CUANDO.test(trozo) || NO_ES_UN_HUECO.test(trozo)) {
+        continue;
+      }
+      /* Con un día lo mira diaSinBuscar (en su trozo o en el de antes). */
+      if (diasNombrados(trozo).length > 0) continue;
+      if (k > 0 && diasNombrados(trozos[k - 1]).length > 0) continue;
+      const horas = horasEn(trozo);
+      if (horas.length === 0 && !DE_UN_HUECO.test(trozo)) continue;
+      /* «Ese hueco ya está ocupado», sin hora: el que una herramienta
+         acaba de rechazar, no uno que diga él. */
+      if (horas.length === 0 && ESE_HUECO.test(trozo)) continue;
+      return horas[0] ?? '';
+    }
+  }
+  return undefined;
+}
+
 /* ── Un extra que nadie ha ofrecido ───────────────────────────
    Ofrecer añadir un servicio («¿te añado una manicura justo después?»,
    «¿te reservo también…?», «would you also like…») solo vale si una
@@ -3445,6 +3536,10 @@ export function afirmacionSinRespaldo(
     if (dia !== undefined) {
       return { tipo: 'dia_sin_buscar', sobre: null, ...(dia ? { dia } : {}) };
     }
+    const hora = huecoSinBuscar(t, r, r.busqueda);
+    if (hora !== undefined) {
+      return { tipo: 'dia_sin_buscar', sobre: null, ...(hora ? { hora } : {}) };
+    }
   }
   if (extraSinOfrecer(t, r)) {
     return { tipo: 'extra_inventado', sobre: null };
@@ -3711,6 +3806,11 @@ export function notaDeRevision(
       return `${inicio} daba datos (servicio, día u hora) que no son los de la cita preparada para cancelar.${loDeVerdad(r.cancelacion)} Usa solo esos. Si quiere cancelar otra, llama a mis_citas y a preparar_cancelacion con la suya; hasta entonces no la des por preparada. ${sinConfirmar}`;
     }
     return `${inicio} daba datos (servicio, día, hora, sede o importe) que no son los de la propuesta preparada.${loDeVerdad(r.propuesta)} Usa solo esos. Si quiere otro servicio, otro día u otra hora, llama a sugerir_extra o a buscar_huecos y después a preparar_reserva; hasta entonces no lo des por preparado. ${sinConfirmar}`;
+  }
+  if (a.tipo === 'dia_sin_buscar' && !a.dia) {
+    const hora = a.hora ? `a las ${a.hora} ` : '';
+    const preferida = a.hora ? ` y la hora ${a.hora} como preferida` : '';
+    return `${inicio} decía que ${hora}no hay hueco, pero en esta respuesta no has buscado huecos. Los huecos de antes son solo unos pocos del día: no dicen que el resto esté ocupado. Llama a buscar_huecos con ese día${preferida} y di solo lo que salga; si no lo buscas, no digas que no hay. ${sinConfirmar}`;
   }
   if (a.tipo === 'dia_sin_buscar') {
     const dia = a.dia ? `el ${fechaLarga(a.dia, 'es')} (${a.dia})` : 'ese día';
@@ -4136,6 +4236,16 @@ function textoSinTarjeta(
   const cancelacion = a.sobre === 'CANCELACION';
 
   /* Sin negar ni afirmar que haya huecos: se ofrece mirarlo. */
+  if (a.tipo === 'dia_sin_buscar' && !a.dia) {
+    if (a.hora) {
+      return en
+        ? `So I don't tell you anything wrong, I'd rather check first. Shall I see if ${a.hora} is free?`
+        : `Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que mire si hay hueco a las ${a.hora}?`;
+    }
+    return en
+      ? "So I don't tell you anything wrong, I'd rather check first. Shall I look at which times are free?"
+      : 'Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que mire qué huecos hay?';
+  }
   if (a.tipo === 'dia_sin_buscar') {
     const dia = a.dia ? fechaLarga(a.dia, idioma) : null;
     return en

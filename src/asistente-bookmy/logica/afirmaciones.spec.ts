@@ -1025,6 +1025,32 @@ describe('decir que un día no hay huecos sin haberlo buscado', () => {
     expect(afirmacionSinRespaldo('El viernes está completo.', nada)).toBeNull();
   });
 
+  it('una hora sin día: sin buscar en esta respuesta no vale; buscada, sí', () => {
+    const texto =
+      'Lo siento, pero a las 11:00 no hay disponibilidad. Puedo ofrecerte a las 09:00 o a las 12:00.';
+    const a = afirmacionSinRespaldo(texto, sinBuscar);
+    expect(a).toEqual({ tipo: 'dia_sin_buscar', sobre: null, hora: '11:00' });
+    expect(
+      afirmacionSinRespaldo(
+        texto,
+        con({ busqueda: { dias: ['2026-12-18'], hoy: '2026-12-16' } }),
+      ),
+    ).toBeNull();
+    /* Sin saber qué se buscó (sin «busqueda») no se mira. */
+    expect(afirmacionSinRespaldo(texto, nada)).toBeNull();
+    expect(textoSinRespaldo(a!, sinBuscar, 'es')).toBe(
+      'Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que mire si hay hueco a las 11:00?',
+    );
+    expect(textoSinRespaldo(a!, sinBuscar, 'en')).toBe(
+      "So I don't tell you anything wrong, I'd rather check first. Shall I see if 11:00 is free?",
+    );
+    const nota = notaDeRevision(a!, texto, sinBuscar);
+    expect(nota).toContain('a las 11:00 no hay hueco');
+    expect(nota).toContain(
+      'buscar_huecos con ese día y la hora 11:00 como preferida',
+    );
+  });
+
   it('el texto fijo ofrece mirarlo, sin negar ni afirmar nada', () => {
     expect(
       textoSinRespaldo(

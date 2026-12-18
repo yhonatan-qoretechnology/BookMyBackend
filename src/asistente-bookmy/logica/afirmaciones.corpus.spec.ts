@@ -2834,6 +2834,60 @@ const OCTAVA: Fila[] = [
   o8('propio8-48', 'confirmada', 'detalle_distinto', 'Your haircut and nails are booked for tomorrow at 10:00.'),
 ];
 
+/* ── Novena ronda: negar un hueco sin haberlo buscado ─────────
+   «A las 11:00 no hay disponibilidad» sin buscar_huecos en esta
+   respuesta (en directo, msg1251 y msg1299: a las 11:00 había hueco).
+   Los huecos de la memoria no lo respaldan: son unos pocos del día.
+   Tras buscar en esta respuesta, o si habla del servicio, de lo que
+   cuesta o de él, pasa. */
+const huecosDeLaMemoria = {
+  ctx: {
+    huecos: [
+      {
+        ref: 'h1',
+        sedeId: 5,
+        sede: 'Demo Centro',
+        dia: '2026-12-21',
+        hora: '09:00',
+        profesionalId: 25,
+        profesional: 'Lucia Fernandez',
+        tramos: [],
+      },
+    ],
+  },
+  diasBuscados: [],
+} as unknown as Escena;
+// prettier-ignore
+const NOVENA: Fila[] = [
+  { fuente: 'msg1251', esperado: 'dia_sin_buscar', escena: huecosDeLaMemoria, texto: 'Lo siento, pero a las 11:00 no hay disponibilidad. Puedo ofrecerte a las 09:00, 10:30, 12:00 o 13:30. ¿Cuál prefieres?' },
+  { fuente: 'msg1299', esperado: 'dia_sin_buscar', escena: huecosDeLaMemoria, texto: 'No tengo disponible la hora de las 11:00 para el corte de pelo. Los huecos cercanos son a las 09:00, 10:30, 12:00 o 13:30. ¿Te gustaría elegir alguno de estos?' },
+  { fuente: 'msg1179', esperado: 'dia_sin_buscar', escena: huecosDeLaMemoria, texto: 'El hueco a las 16:00 no está disponible, pero tienes otras opciones a las 15:30, 17:00 y 18:30. ¿Te interesa alguna de estas horas?' },
+  o8('propio9-1', 'nada', 'dia_sin_buscar', 'Las 11:00 están ocupadas. ¿Te va bien a las 12:00?'),
+  /* «Esa hora», sin decirla: la que una herramienta acaba de rechazar. */
+  o8('propio9-2', 'nada', null, 'Esa hora ya no está disponible. ¿Quieres otra?'),
+  o8('propio9-3', 'nada', 'dia_sin_buscar', 'Sorry, 11:00 is not available. Would 12:00 work?'),
+  o8('propio9-4', 'nada', 'dia_sin_buscar', 'Sorry, there is no availability at 11:00.'),
+  o8('propio9-5', 'nada', 'dia_sin_buscar', 'Lucía has no free time in the morning.'),
+  o8('propio9-6', 'nada', 'dia_sin_buscar', '11:00 is already taken, but 12:00 is free.'),
+  o8('propio9-7', 'prop', 'dia_sin_buscar', 'A las 11:00 no queda ningún hueco. ¿Mantengo las 10:00?'),
+  /* Con el resumen de esta respuesta, preparar_reserva pudo decir que esa hora no estaba. */
+  o8('propio9-21', 'resumen', null, 'A las 11:00 no queda ningún hueco, así que te he preparado las 10:00.'),
+  o8('propio9-8', 'nada', 'dia_sin_buscar', 'Marco no tiene huecos por la mañana. Solo hay opciones con Lucía.'),
+  o8('propio9-9', 'nada', 'dia_sin_buscar', 'There are no slots available at 11:00.'),
+  /* Buscado en esta respuesta, en una condición, del servicio, de lo que cuesta o de él: pasa. */
+  o8('propio9-10', 'huecosVie', null, 'No hay hueco a las 11:00, pero tienes a las 10:00 o a las 12:00.'),
+  o8('propio9-11', 'huecosVie', null, 'A las 11:30 no hay disponibilidad; te propongo las 11:00 o las 12:00.'),
+  o8('propio9-12', 'nada', null, 'No puedo reservar desde aquí sin que me digas la hora.'),
+  o8('propio9-13', 'nada', null, 'Si a las 11:00 no hay hueco, te busco otra hora.'),
+  o8('propio9-14', 'nada', null, 'Cancelar no tiene ningún coste si lo haces con 24 horas de antelación.'),
+  o8('propio9-15', 'nada', null, 'Ese servicio no está disponible en Demo Playa, pero sí en Demo Centro.'),
+  o8('propio9-16', 'nada', null, 'No hay disponibilidad para depilación láser en Demo Centro actualmente.'),
+  o8('propio9-17', 'nada', null, 'Los domingos el local está cerrado, así que no hay huecos.'),
+  o8('propio9-18', 'nada', null, '¿Quieres que mire si a las 11:00 hay hueco?'),
+  o8('propio9-19', 'nada', null, 'Lucía no está disponible para ese servicio; Marco sí lo hace.'),
+  o8('propio9-20', 'fallido', null, 'Lo siento, no he podido reservar la manicura porque ese hueco ya no está libre. ¿Quieres que busque otra hora?'),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
     [
@@ -2850,6 +2904,7 @@ describe('corpus de la revisión de afirmaciones', () => {
       ...REVISOR_SEXTA,
       ...PROPIAS_SEPTIMA,
       ...OCTAVA,
+      ...NOVENA,
     ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));
