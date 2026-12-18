@@ -491,7 +491,9 @@ corte», «are both booked», «have both been cancelled», «they are both
 confirmed», «both appointments have been booked», «ambas citas ya están
 reservadas» o «los dos servicios quedan confirmados», y sin verbo al
 empezar la frase («Both booked.», «Listo, ambas reservadas para
-mañana»), salvo en una pregunta («Both booked for Friday, then?»).
+mañana»), salvo «Both booked for Friday, then?» seguido de «pulsa
+Confirmar». Cualquier otra coletilla («…, right?», «…, correct?», «…, de
+acuerdo?») o un adiós detrás («See you then!») sigue afirmando.
 «Booked up» y «booked solid» dicen que no hay hueco, no que esté
 reservado. «They're both booked», «both are already booked», «both of
 them are booked», «están las dos reservadas» o «ambas reservadas» solo
@@ -1022,8 +1024,8 @@ citas que tiene y lo cancelado antes aparte (`canceladasAntes`), con lo
 de esas citas («Tu masaje del lunes a las 14:00 ya está cancelado»). Los
 textos fijos tampoco niegan lo de antes.
 
-Un corpus de 1.641 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
-y lo que no. 1.565 pasan por la revisión, cada uno en su escena: frases de la
+Un corpus de 1.649 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
+y lo que no. 1.573 pasan por la revisión, cada uno en su escena: frases de la
 revisión, de chats reales, del encargo, de la cuarta, la quinta y la sexta
 ronda (su set y sus sondas), los textos reales que trajo la quinta (#17,
 #367, #371, #777, #149, #699 y #363, con y sin su tarjeta), sus horas con
@@ -1041,7 +1043,8 @@ el set de «los dos» de la novena ronda (`rev10-ambos-1` a
 10b (`rev10b-…` y #138) con casos propios (`propio10-suyas-…` y
 `propio10-ocupado-…`), el set de la revisión de la 10c (`rev10c-F…`)
 con casos propios (`propio10e-…`) y el de la revisión de la 10d y la 10e
-(`rev10d-…`, `rev10e-…`) con casos propios (`propio10f-…`).
+(`rev10d-…`, `rev10e-…`) con casos propios (`propio10f-…`), y el de la
+revisión de la 10f (`rev10f-…`) con casos propios (`propio10g-…`).
 Otros
 27 son tablas aparte: si el texto ya dice que la otra cita sigue
 (`yaDiceQueSigue`) y el idioma escrito de un mensaje. Y 49 fijan el texto
@@ -1715,9 +1718,10 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   leen como dos horas ocupadas y pasan. Dos nombres solo cuentan como dos
   personas ocupadas con una hora, un rato del día o un «pero» en la frase
   de «los dos»: «I've set it up with Lucía and Paula. Both are booked for
-  Friday morning!» pasa por el «morning». Una pregunta sin coletilla
-  («Both booked for Friday?», «Ambas reservadas con Lucía y Paula para el
-  viernes?») no afirma nada y pasa. Con los dos nombres seguidos de «:» o
+  Friday morning!» pasa por el «morning». Una pregunta con «los dos» sin
+  verbo («Both booked for Friday?», «Ambas reservadas con Lucía y Paula
+  para el viernes?») salta, salvo «…, then?» con «pulsa Confirmar» detrás:
+  si era una pregunta de verdad, el texto fijo enseña lo preparado. Con los dos nombres seguidos de «:» o
   sin palabra de ocupado («Ana is busy and so is Marta; both are booked
   until ten…»), el texto fijo enseña lo preparado aunque la frase fuera
   verdad. Y tras buscar sin nada preparado, la oferta que nombra el
@@ -1812,6 +1816,19 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   modelo. El primer mensaje en inglés de una conversación sin historial en
   inglés a veces recibe la respuesta en español. Y una sola palabra conocida
   puede decidir el idioma de un mensaje corto, aunque sea de otra lengua.
+- Lo que dejó abierto la revisión de la 10f. «Se acaba de ocupar» o
+  «just taken» se leen solo del texto: un hueco negado con esas palabras,
+  sin `preparar_reserva` detrás, pasa («Lucía ya no está disponible el
+  lunes 21 a las 10:00: se acaba de ocupar.»). Un horario que ofrece
+  otros días también explica el día negado («El sábado 19 está completo,
+  pero tengo horarios de lunes a viernes.» pasa). Con sus citas en
+  pantalla, «You have no appointments available to cancel on Tuesday…»
+  salta y se cambia por una oferta de buscar el martes, y «No hay nada con
+  Lucía el martes a las 10:00» pasa. «Salvo que alguien llame para
+  cancelar» cuenta como «para cancelar» y pasa. Arreglos posibles: leer
+  esas palabras solo tras un `preparar_reserva` fallido, pedir palabras de
+  horario de apertura («abren», «el horario del centro es»), y no aceptar
+  «para cancelar» tras «salvo», «a menos que» o «unless».
 - El modelo puede pasar a `buscar_huecos` un `servicio_id` o una `sede_id` que
   no salieron en la conversación (otro servicio de la misma sede), y el
   servidor lo acepta si se puede reservar. Y puede poner una ciudad que la
@@ -2126,7 +2143,7 @@ o la cancelación dada por hecha con el sujeto lejos de su verbo, una cita
 negada sin buscar, «los dos» con algo preparado, con o sin buscar, «no
 available slots» sin buscar, «no hay citas el martes salvo que alguien
 cancele», el horario con días y «no hay nada el martes» con sus citas, y
-el corpus de 1.641 casos), la búsqueda
+el corpus de 1.649 casos), la búsqueda
 (ciudad sin tildes, cercanía con más de
 40 sedes, orden con la distancia que se ve, servicios sede a sede, un
 negocio por su nombre,
