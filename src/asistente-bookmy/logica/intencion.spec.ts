@@ -448,6 +448,7 @@ describe('esSoloUnSi', () => {
     ['vale no', 'RESERVA'],
     /* dar las gracias puede ser despedirse */
     ['Gracias', 'RESERVA'],
+    ['Sí, gracias', 'RESERVA'],
     ['Thanks', 'RESERVA'],
     ['ok, gracias', 'RESERVA'],
     ['Vale, gracias', 'RESERVA'],
@@ -512,6 +513,38 @@ describe('esSoloUnSi', () => {
     expect(
       esSoloUnSi(texto, tipo === 'RESERVA' ? 'CANCELACION' : 'RESERVA'),
     ).toBe(false);
+  });
+
+  /* Ronda 7: una conjunción al final es un mensaje a medias */
+  it.each([
+    'Sí, y',
+    'Sí y',
+    'ok y',
+    'Vale, y',
+    'Vale, y...',
+    'Sí, e',
+    'Sí, o',
+    'vale u',
+    'Sí, pero',
+    'Yes, and',
+    'Yes and',
+    'ok or',
+    'Yes, but',
+    'Confirmo la reserva y',
+  ])('«%s» acaba en una conjunción: no es un «sí» a secas', (texto) => {
+    expect(esSoloUnSi(texto, 'RESERVA')).toBe(false);
+    expect(esSoloUnSi(texto, 'CANCELACION')).toBe(false);
+  });
+
+  it.each([
+    'Sí',
+    'Sí, por favor',
+    'Vale, y adelante',
+    'Sí y por favor',
+    'Yes and go ahead',
+  ])('«%s» sigue siendo un «sí»', (texto) => {
+    expect(esSoloUnSi(texto, 'RESERVA')).toBe(true);
+    expect(esSoloUnSi(texto, 'CANCELACION')).toBe(true);
   });
 
   it.each([
@@ -694,6 +727,35 @@ describe('pideSoloConfirmar', () => {
     expect(pideSoloConfirmar('¿Lo dejo reservado?', RESERVA, DATOS)).toBe(
       false,
     );
+  });
+
+  it('la hora de acabar (10:30) solo vale dicha como el final', () => {
+    /* el corte va de 10:00 a 10:30 */
+    for (const texto of [
+      '¿Te reservo el corte de mañana a las 10:30 con Lucía?',
+      '¿Te reservo el corte de mañana a las 10:30?',
+      'Shall I book your haircut tomorrow at 10:30?',
+    ]) {
+      expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
+    }
+    for (const texto of [
+      '¿Te reservo el corte de mañana a las 10:00 con Lucía?',
+      '¿Te reservo el corte de mañana de 10:00 a 10:30 con Lucía?',
+      'El corte empieza a las 10:00 y termina a las 10:30. ¿Lo confirmo?',
+    ]) {
+      expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(true);
+    }
+  });
+
+  it('otra hora u otro día dicho sin nombrarlo → no', () => {
+    for (const texto of [
+      'Lucía tiene libre media hora antes. ¿Te lo reservo?',
+      'Al día siguiente hay hueco a la misma hora. ¿Te lo reservo?',
+      'She is free half an hour earlier. Shall I book it?',
+      'The next day she is free at the same time. Shall I book it?',
+    ]) {
+      expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
+    }
   });
 });
 
@@ -1400,6 +1462,235 @@ describe('herramientaObligada', () => {
       expect(siA(manicura, texto, {}, Date.parse('2026-12-15T20:00:00Z'))).toBe(
         'confirmar',
       );
+    });
+
+    /* Ronda 7, CONFIRMAR-hora-de-fin: el corte va de 10:00 a 10:30. La hora
+       de acabar solo vale dicha como el final; tras «a las» o «at» es la
+       hora que se reserva, y un «sí» ahí es a otra hora. */
+    const DOS_SERVICIOS: PropuestaGuardada = {
+      ...RESERVA_CON_DIRECCION,
+      tramos: [
+        tramo('Corte de pelo'),
+        {
+          ...tramo('Manicura semipermanente'),
+          inicio: '2026-12-18T09:30:00.000Z',
+          fin: '2026-12-18T10:15:00.000Z',
+          duracion: 45,
+        },
+      ],
+    };
+
+    it.each([
+      [
+        RESERVA_CON_DIRECCION,
+        '¿Te reservo el corte de mañana a las 10:30 con Lucía?',
+      ],
+      [RESERVA_CON_DIRECCION, '¿Confirmo tu corte de mañana a las 10:30?'],
+      [RESERVA_CON_DIRECCION, '¿Lo reservo para mañana a las 10:30?'],
+      [RESERVA_CON_DIRECCION, '¿Te parece bien mañana a las 10:30 con Lucía?'],
+      [RESERVA_CON_DIRECCION, 'Shall I book your haircut tomorrow at 10:30?'],
+      [
+        RESERVA_CON_DIRECCION,
+        '¿Quieres que te reserve el corte con Lucía mañana a las 10:30?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Perfecto, Marta. ¿Te reservo el corte de mañana a las 10:30 con Lucía en Demo Playa?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana con Lucía. ¿Te lo reservo a las 10:30?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Te lo reservo a las 10:30?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'He preparado el corte para mañana a las 10:30 con Lucía. ¿Lo confirmo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte con Lucía para mañana a las 10:30. ¿Lo confirmo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        "I've prepared your haircut with Lucía tomorrow. Shall I book it for 10:30?",
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. Lucía tiene libre a las 10:30. ¿Te lo reservo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana a las 10:00 con Lucía, aunque a las 10:30 te lo puede hacer igual. ¿Te lo reservo?',
+      ],
+      [RESERVA_CON_DIRECCION, 'Lucía tiene libre a las 10:30. ¿Te lo reservo?'],
+      [
+        RESERVA_CON_DIRECCION,
+        '¿Te reservo el corte de mañana a las 11:00 con Lucía?',
+      ],
+      /* un final que no es el suyo */
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana de 10:30 a 11:00 con Lucía. ¿Te lo reservo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana a las 10:00 con Lucía; termina a las 11:00. ¿Te lo reservo?',
+      ],
+      /* con dos servicios, la hora en que acaba la manicura */
+      [
+        DOS_SERVICIOS,
+        '¿Te reservo el corte y la manicura de mañana a las 11:15?',
+      ],
+      [DOS_SERVICIOS, '¿Te reservo la manicura de mañana a las 11:15?'],
+      [
+        DOS_SERVICIOS,
+        'Te he preparado el corte y la manicura de mañana con Lucía. ¿Te lo reservo a las 11:15?',
+      ],
+      [
+        DOS_SERVICIOS,
+        'Te he preparado el corte y la manicura de mañana a las 11:15 con Lucía. ¿Lo confirmo?',
+      ],
+    ])(
+      'la hora de acabar como la que se reserva: «Sí» a «%s» → nada',
+      (propuesta, texto) => {
+        expect(siA(propuesta, texto)).toBeNull();
+      },
+    );
+
+    it.each([
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Te lo reservo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana con Lucía. ¿Te lo reservo a las 10:00?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado la reserva. El corte empieza a las 10:00 y termina a las 10:30. ¿La confirmo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        '¿Te reservo el corte de mañana de 10:00 a 10:30 con Lucía?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana (10:00-10:30) con Lucía. ¿Te lo reservo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana a las 10:00 con Lucía, hasta las 10:30. ¿Te lo reservo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana a las 10:00 con Lucía; acaba a las 10:30. ¿Te lo reservo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        'Te he preparado el corte de mañana entre las 10:00 y las 10:30 con Lucía. ¿Te lo reservo?',
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        "I've prepared your haircut with Lucía tomorrow from 10:00 to 10:30. Shall I book it?",
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        "I've prepared your haircut with Lucía tomorrow at 10:00. It ends at 10:30. Shall I book it?",
+      ],
+      [
+        RESERVA_CON_DIRECCION,
+        "I've prepared your haircut with Lucía tomorrow at 10:00, until 10:30. Shall I book it?",
+      ],
+      /* la hora de empezar del segundo servicio es suya */
+      [
+        DOS_SERVICIOS,
+        '¿Te reservo el corte a las 10:00 y la manicura a las 10:30?',
+      ],
+      [
+        DOS_SERVICIOS,
+        'Te he preparado el corte de 10:00 a 10:30 y la manicura de 10:30 a 11:15 con Lucía, mañana. ¿Te lo reservo?',
+      ],
+    ])(
+      'la hora de acabar dicha como el final: «Sí» a «%s» → confirmar',
+      (propuesta, texto) => {
+        expect(siA(propuesta, texto)).toBe('confirmar');
+      },
+    );
+
+    /* Ronda 7, CONFIRMAR-alternativa-relativa: otra hora u otro día dicho
+       sin nombrarlo, en otra frase. */
+    const P = 'Te he preparado el corte de mañana a las 10:00 con Lucía. ';
+    const PE = "I've prepared your haircut with Lucía tomorrow at 10:00. ";
+    const LUCIA_Y_ANA: Partial<ContextoConversacion> = {
+      huecos: [
+        hueco('10:00'),
+        {
+          ...hueco('12:00'),
+          profesionalId: 11,
+          profesional: 'Ana',
+          tramos: [tramo('Corte de pelo', 'Ana')],
+        },
+      ],
+      ultimaSede: { id: 6, nombre: 'Demo Playa' },
+      ultimoServicio: { id: 191, nombre: 'Corte de pelo' },
+    };
+    it.each([
+      `${P}Lucía tiene libre media hora antes. ¿Te lo reservo?`,
+      `${P}Lucía tiene libre una hora después. ¿Te lo reservo?`,
+      `${P}Al día siguiente Lucía tiene hueco a la misma hora. ¿Te lo reservo?`,
+      `${P}El día siguiente Lucía tiene libre a la misma hora. ¿Te lo reservo?`,
+      `${P}Ana puede atenderte un poco después. ¿Te lo reservo?`,
+      `${P}Hay otro hueco media hora antes. ¿Te lo reservo?`,
+      `${P}Lucía también tiene libre media hora antes. ¿Te lo reservo?`,
+      `${P}Lucía tiene libre un poco más tarde. ¿Te lo reservo?`,
+      `${P}Más tarde hay más huecos. ¿Te lo reservo?`,
+      `${P}Dentro de dos días Lucía tiene la misma hora libre. ¿Te lo reservo?`,
+      `${P}Lucía tiene libre 15 minutos más tarde. ¿Te lo reservo?`,
+      `${P}Lucía tiene hueco el día anterior. ¿Te lo reservo?`,
+      `${PE}She is free half an hour earlier. Shall I book it?`,
+      `${PE}She has a slot an hour later. Shall I book it?`,
+      `${PE}The next day she is free at the same time. Shall I book it?`,
+      `${PE}Ana can see you a bit earlier. Shall I book it?`,
+      `${PE}Ana can see you later in the day. Shall I book it?`,
+      `${PE}She is also free the day after. Shall I book it?`,
+      `${PE}She could do it sooner. Shall I book it?`,
+      `${PE}She is free in two days at the same time. Shall I book it?`,
+    ])('una alternativa en palabras relativas: «Sí» a «%s» → nada', (texto) => {
+      expect(siA(RESERVA_CON_DIRECCION, texto)).toBeNull();
+      expect(siA(RESERVA_CON_DIRECCION, texto, LUCIA_Y_ANA)).toBeNull();
+    });
+
+    it.each([
+      `${P}¿Te lo reservo?`,
+      `${PE}Shall I book it?`,
+      /* «as soon as» no es «sooner»; «la siguiente reserva» no es otro día */
+      `${PE}As soon as you say yes, it is booked. Shall I book it?`,
+      'He preparado la siguiente reserva: corte de pelo con Lucía en Demo Playa, mañana a las 10:00 por 18 €. ¿Confirmas la reserva?',
+    ])('sin otro momento: «Sí» a «%s» → confirmar', (texto) => {
+      expect(siA(RESERVA_CON_DIRECCION, texto)).toBe('confirmar');
+      expect(siA(RESERVA_CON_DIRECCION, texto, LUCIA_Y_ANA)).toBe('confirmar');
+    });
+
+    it('«Sí, y» se quedó a medias: no obliga; «Sí» sí', () => {
+      const texto = `${P}¿Te lo reservo?`;
+      const responde = (si: string) =>
+        herramientaObligada({
+          texto: si,
+          toque: false,
+          ctx: conDatos(RESERVA_CON_DIRECCION),
+          anterior: { texto, tarjetas: [{ tipo: 'resumen', propuesta: 'p4' }] },
+          mensajeAnterior: null,
+          ahora: AHORA,
+        });
+      for (const si of ['Sí, y', 'ok y', 'Vale, y', 'Yes, and', 'Sí, pero']) {
+        expect(responde(si)).toBeNull();
+      }
+      expect(responde('Sí')).toBe('confirmar');
+      expect(responde('Vale, y adelante')).toBe('confirmar');
     });
   });
 

@@ -598,6 +598,11 @@ const CON_EL_SI = [
   ['y'],
   ['and'],
 ];
+/**
+ * Una conjunción al final («Sí, y», «Vale, pero», «Yes, and»): el mensaje
+ * se quedó a medias y no es un «sí» a secas.
+ */
+const A_MEDIAS = new Set(['y', 'e', 'o', 'u', 'pero', 'and', 'or', 'but']);
 /** Confirmar sin decir qué: vale para las dos («confirmo», «confírmala»). */
 const CONFIRMAR = new Set([
   'confirmo',
@@ -686,13 +691,17 @@ const DELANTE = new Set([
  * reserva; «cancélala» o «confirmo la cancelación» a una cancelación.
  * Con cualquier otra cosa (un día, una hora, otra persona, «pero», «no»,
  * una pregunta) no, y tampoco con «gracias»: «ok, gracias» puede ser
- * despedirse. Entonces decide el modelo, que tiene que preguntar.
+ * despedirse. Ni si acaba en «y», «o», «pero», «and», «or» o «but» («Sí,
+ * y»): se envió a medias. Entonces decide el modelo, que tiene que
+ * preguntar.
  */
 export function esSoloUnSi(texto: string, tipo: TipoPropuesta): boolean {
   const t = normalizar(texto);
   if (!t || /[?¿]/.test(t)) return false;
   const p = t.split(/[^a-z0-9]+/).filter(Boolean);
   if (p.length === 0 || p.length > 8) return false;
+  /* «Sí, y», «ok y», «Yes, and»: se envió a medias, falta lo que venía */
+  if (A_MEDIAS.has(p[p.length - 1])) return false;
   const empiezaAqui = (frase: string[], i: number) =>
     frase.every((palabra, k) => p[i + k] === palabra);
   let dice = false;
@@ -1522,31 +1531,131 @@ function minutosDe(hhmm: string | null | undefined): number | null {
 }
 
 /**
- * Las horas de la propuesta, en minutos: la de empezar y, en una reserva,
- * la de empezar y acabar cada servicio («el corte a las 10:00 y la
- * manicura a las 10:30»). La primera es la de empezar.
+ * Las horas de la propuesta, en minutos, de empezar (`inicio`) o de acabar
+ * (`fin`) cada servicio de una reserva. Las de empezar llevan además la de
+ * la propuesta, que va la primera.
  */
-function horasDeLaPropuesta(propuesta: PropuestaGuardada): number[] {
+function horasDeLosTramos(
+  propuesta: PropuestaGuardada,
+  cual: 'inicio' | 'fin',
+): number[] {
   const base = minutosDe(propuesta.hora ?? propuesta.cita?.hora);
   if (base === null) return [];
-  const horas = new Set([base]);
+  const horas = new Set<number>(cual === 'inicio' ? [base] : []);
   const tramos =
     propuesta.tipo === 'RESERVA' && Array.isArray(propuesta.tramos)
       ? propuesta.tramos
       : [];
   const empieza = Date.parse(tramos[0]?.inicio ?? '');
   for (const tramo of tramos) {
-    for (const instante of [tramo?.inicio, tramo?.fin]) {
-      const hhmm = minutosDe(instante);
-      const ms = Date.parse(instante ?? '');
-      if (hhmm !== null) horas.add(hhmm);
-      else if (Number.isFinite(ms) && Number.isFinite(empieza)) {
-        horas.add((base + Math.round((ms - empieza) / 60_000)) % 1440);
-      }
+    const instante = tramo?.[cual];
+    const hhmm = minutosDe(instante);
+    const ms = Date.parse(instante ?? '');
+    if (hhmm !== null) horas.add(hhmm);
+    else if (Number.isFinite(ms) && Number.isFinite(empieza)) {
+      const minutos = base + Math.round((ms - empieza) / 60_000);
+      horas.add(((minutos % 1440) + 1440) % 1440);
     }
   }
   return [...horas];
 }
+
+/**
+ * Las horas de la propuesta, en minutos: la de empezar y la de empezar
+ * cada servicio («el corte a las 10:00 y la manicura a las 10:30»). La
+ * primera es la de empezar. La de acabar no es una de ellas: «¿Te reservo
+ * el corte a las 10:30?» pide otra hora aunque el corte acabe a las 10:30.
+ */
+function horasDeLaPropuesta(propuesta: PropuestaGuardada): number[] {
+  return horasDeLosTramos(propuesta, 'inicio');
+}
+
+/**
+ * Una hora suelta, para leerla dicha como el final de algo: «10:30»,
+ * «10», «10:30 am», «diez y media», «ten thirty». No «24 horas» ni «2
+ * personas».
+ */
+const UNA_HORA =
+  String.raw`(?:\d{1,2}(?::\d{2})?(?:\s*(?:am|pm|h|hrs?)\b)?(?!\s*(?:horas?|minutos?|mins?|dias?|semanas?|meses|personas?|euros?|hours?|minutes?|days?|weeks?|months?|people|persons?)\b)` +
+  String.raw`|(?:${HORA_EN_LETRA})\b(?:\s+y\s+(?:media|cuarto)\b)?` +
+  String.raw`|(?:${HOUR_IN_WORDS})\b(?:\s+(?:thirty|fifteen|forty[\s-]*five)\b)?(?:\s*(?:am|pm)\b)?)`;
+/** «termina a las 10:30», «hasta las 10:30», «until 10:30», «ends at 10:30». */
+const HORA_DE_ACABAR = new RegExp(
+  [
+    String.raw`\b(?:termin|acab|finaliz)\w*\s+(?:a|sobre|hacia)\s+las?\s+(${UNA_HORA})`,
+    String.raw`\b(?:ends?|ending|finish\w*|done|over)\s+(?:at|by|around)\s+(${UNA_HORA})`,
+    String.raw`\b(?:hasta|until|till|til)\s+(?:las?\s+)?(${UNA_HORA})`,
+  ].join('|'),
+  'g',
+);
+/**
+ * «de 10:00 a 10:30», «entre las 10:00 y las 10:30», «from 10:00 to
+ * 10:30», «10:00-10:30»: la primera es la de empezar y se queda; la
+ * segunda es la de acabar.
+ */
+const DE_UNA_HORA_A_OTRA = new RegExp(
+  [
+    String.raw`(\b(?:de|desde|from)\s+(?:las?\s+)?${UNA_HORA}\s*(?:a|hasta|to|until|till|-|–|—)\s*)(?:las?\s+)?(${UNA_HORA})`,
+    String.raw`(\b(?:entre|between)\s+(?:las?\s+)?${UNA_HORA}\s*(?:y|and|-|–|—)\s*)(?:las?\s+)?(${UNA_HORA})`,
+    String.raw`(\b\d{1,2}:\d{2}(?:\s*(?:am|pm|h)\b)?\s*[-–—]\s*)(\d{1,2}:\d{2}(?:\s*(?:am|pm|h)\b)?)`,
+  ].join('|'),
+  'g',
+);
+
+/**
+ * Las horas dichas como el final de algo («termina a las 10:30», «de 10:00
+ * a 10:30», «until 10:30»), y el texto sin ellas. Solo así cuenta la hora
+ * de acabar de un servicio; tras «a las» o «at» es la hora que se reserva.
+ */
+function horasDeAcabar(texto: string): { horas: HoraDicha[]; resto: string } {
+  const horas: HoraDicha[] = [];
+  const lee = (hora: string) => {
+    const dichas = horasDe(`las ${hora}`).horas;
+    horas.push(...(dichas.length > 0 ? dichas : horasDe(`at ${hora}`).horas));
+  };
+  const resto = texto
+    .replace(
+      DE_UNA_HORA_A_OTRA,
+      (
+        _,
+        d1?: string,
+        h1?: string,
+        d2?: string,
+        h2?: string,
+        d3?: string,
+        h3?: string,
+      ) => {
+        lee(h1 ?? h2 ?? h3 ?? '');
+        return `${d1 ?? d2 ?? d3 ?? ''} `;
+      },
+    )
+    .replace(HORA_DE_ACABAR, (_, h1?: string, h2?: string, h3?: string) => {
+      lee(h1 ?? h2 ?? h3 ?? '');
+      return ' ';
+    });
+  return { horas, resto };
+}
+
+/**
+ * Otra hora u otro día dicho sin nombrarlo: «media hora antes», «una hora
+ * después», «un poco más tarde», «al día siguiente», «dentro de dos días»,
+ * «earlier», «later», «the next day», «half an hour earlier». Una
+ * alternativa dicha así también es algo más a lo que decir que sí. «As
+ * soon as» no («sooner» sí).
+ */
+const OTRO_MOMENTO = new RegExp(
+  [
+    String.raw`\b(?:horas?|minutos?|mins?|dias?|semanas?|rato)\s+(?:antes|despues|mas\s+tarde|mas\s+temprano|mas\s+pronto)\b`,
+    String.raw`\b(?:poco|poquito|algo)\s+(?:antes|despues)\b`,
+    String.raw`\bmas\s+(?:tarde|temprano|pronto)\b`,
+    String.raw`\bdias?\s+(?:siguientes?|anterior(?:es)?|de\s+antes|de\s+despues|antes|despues)\b`,
+    String.raw`\bdentro\s+de\s+(?:[a-z0-9]+\s+){0,2}(?:horas?|minutos?|dias?|semanas?)\b`,
+    String.raw`\b(?:earlier|later|sooner)\b`,
+    String.raw`\bthe\s+(?:next|following|previous|other)\s+day\b|\bthe\s+day\s+(?:after|before)\b|\bnext\s+day\b`,
+    String.raw`\b(?:hours?|minutes?|mins?|days?|weeks?)\s+(?:before|after)\b`,
+    String.raw`\bin\s+(?:a|an|one|two|three|four|five|a\s+couple\s+of|a\s+few|\d+)\s+(?:hours?|days?|weeks?)\b`,
+  ].join('|'),
+);
 
 /** ¿Es una de las horas de la propuesta? «A las 4» vale por las 16:00. */
 const esSuHora = (h: HoraDicha, suyas: number[]) =>
@@ -1646,10 +1755,12 @@ const sale = (p: string, palabras: ReadonlySet<string>) =>
 
 /**
  * ¿Nombra la respuesta algo que no es de la propuesta, en cualquiera de
- * sus frases? Otra hora, otra franja, otro día, otra opción o condición,
- * otra cita, otra persona, otro servicio, o una sede, servicio o
- * profesional de la conversación (o un nombre con mayúscula) que la
- * propuesta no lleva. Entonces el «sí» puede ir a eso.
+ * sus frases? Otra hora (también la de acabar dicha como la que se
+ * reserva, o una dicha sin nombrarla: «media hora antes», «earlier»), otra
+ * franja, otro día (también «al día siguiente», «the next day»), otra
+ * opción o condición, otra cita, otra persona, otro servicio, o una sede,
+ * servicio o profesional de la conversación (o un nombre con mayúscula)
+ * que la propuesta no lleva. Entonces el «sí» puede ir a eso.
  */
 function nombraAlgoMas(
   t: string,
@@ -1659,12 +1770,19 @@ function nombraAlgoMas(
   suyas: ReadonlySet<string>,
 ): boolean {
   const horasSuyas = horasDeLaPropuesta(propuesta);
-  const { horas, resto: sinHoras } = horasDe(t);
+  /* La hora de acabar solo vale dicha como el final («termina a las
+     10:30», «de 10:00 a 10:30»); las demás son horas de empezar. */
+  const acaba = horasDeAcabar(t);
+  const finesSuyos = horasDeLosTramos(propuesta, 'fin');
+  if (acaba.horas.some((h) => !esSuHora(h, finesSuyos))) return true;
+  const { horas, resto: sinHoras } = horasDe(acaba.resto);
   if (horas.some((h) => !esSuHora(h, horasSuyas))) return true;
   const hoy = esDiaValido(datos.hoy) ? datos.hoy : null;
   const suDia = diaDeLaPropuesta(propuesta, hoy);
   const { dias, resto } = diasDe(sinHoras);
   if (dias.some((d) => !esSuDia(d, suDia, hoy))) return true;
+  /* «media hora antes», «al día siguiente», «earlier»: otra hora u otro día */
+  if (OTRO_MOMENTO.test(resto)) return true;
   const palabras = resto.split(/[^a-z0-9]+/).filter(Boolean);
   /* «por la tarde», «evening»: tiene que caer ahí la hora de empezar */
   const empieza = horasSuyas[0] ?? null;
