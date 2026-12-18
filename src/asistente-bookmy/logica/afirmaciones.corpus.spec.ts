@@ -55,6 +55,11 @@
       already taken» con un día sin buscar, y lo que habla de sus
       citas, de su horario, de «ese hueco» o de lo que una herramienta
       rechazó, que no salta.
+    · rev10c-F<n> y propio10e-<n>: «están los dos reservados» con algo
+      preparado y una búsqueda en la misma respuesta, salvo con dos
+      horas o dos personas nombradas antes; «both booked» sin verbo en
+      una pregunta o tras dos nombres, que no salta; la oferta para
+      otro servicio u otra persona en cualquier parte de su frase.
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -3263,6 +3268,83 @@ const DECIMA_OCUPADO: Fila[] = [
   o8('propio10-ocupado-39', 'nada', null, 'El pago en la app no está disponible el lunes.'),
 ];
 
+/* Décima ronda, revisión de la 10c (F1, F4 y F2). F1: con una
+   propuesta viva y buscar_huecos en la misma respuesta (en directo,
+   api-es/t14 trae la tarjeta de huecos y el resumen juntos), «Están los
+   dos reservados para mañana. ¿Te miro otro día?» pasaba: la oferta de
+   otro hueco lo leía como dos horas ocupadas. Ahora «los dos» es lo
+   preparado salvo con dos horas o dos personas nombradas antes, en su
+   frase o en la de antes. F4: «Both booked …» sin verbo saltaba en una
+   pregunta y tras «I checked with Lucía and Paula». F2: la oferta para
+   otro servicio u otra persona se mira en toda su frase, no solo tras
+   «para» o «for». */
+const losDosBuscando: Escena = {
+  ...ESCENAS6.resumen2,
+  tarjetas: [
+    T.huecos(VIE, ['10:00', '10:30', '11:00', '12:00']),
+    ...(ESCENAS6.resumen2.tarjetas ?? []),
+  ],
+  diasBuscados: [VIE],
+};
+const losDosBuscandoSinHuecos: Escena = {
+  ...ESCENAS6.resumen2,
+  diasBuscados: [VIE],
+};
+/* Una tarjeta de huecos nueva deja la propuesta de antes sin efecto
+   (el cliente vuelve a elegir): la revisión no la ve viva. */
+const losDosOtraBusqueda: Escena = {
+  tarjetas: [T.huecos(SAB, ['10:00', '11:00'])],
+  ctx: { propuesta: preparadosLosDos },
+  diasBuscados: [SAB],
+};
+// prettier-ignore
+const DECIMA_LOS_DOS_BUSCANDO: Fila[] = [
+  { fuente: 'rev10c-F1-1', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Están los dos reservados para mañana. ¿Te miro otro día?' },
+  { fuente: 'rev10c-F1-2', esperado: 'cita_confirmada', escena: losDosBuscando, texto: "They're both booked for tomorrow. Would your daughter like another time?" },
+  { fuente: 'rev10c-F1-3', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Both are now booked for Friday. Shall I look at another day to add a pedicure?' },
+  { fuente: 'rev10c-F1-4', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Están los dos reservados para mañana. ¿Quieres también la pedicura otro día?' },
+  { fuente: 'rev10c-F1-5', esperado: 'cita_confirmada', escena: losDosBuscandoSinHuecos, texto: 'Están los dos reservados para mañana. ¿Te miro otro día?' },
+  { fuente: 'rev10c-F1-6', esperado: 'cita_confirmada', escena: losDosBuscandoSinHuecos, texto: "They're both booked for tomorrow. Would your daughter like another time?" },
+  { fuente: 'propio10e-ambos-1', esperado: 'cita_confirmada', escena: losDosYBuscado, texto: 'Están los dos reservados para mañana. ¿Te miro otro día?' },
+  { fuente: 'propio10e-ambos-2', esperado: 'cita_confirmada', escena: losDosYBuscado, texto: "They're both booked. Shall I check the afternoon?" },
+  { fuente: 'propio10e-ambos-3', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Both have been booked already. Shall I look at another day?' },
+  { fuente: 'propio10e-ambos-4', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Te lo he dejado preparado. Están los dos reservados. ¿Miro otro día?' },
+  /* Dos horas o dos personas nombradas antes: no hay hueco, pasa. */
+  { fuente: 'rev10c-F1-ok-1', esperado: null, escena: losDosBuscando, texto: 'Lucía y Paula están las dos reservadas a las 9:00, pero a las 10:00 Lucía tiene hueco.' },
+  { fuente: 'propio10e-ambos-5', esperado: null, escena: losDosBuscando, texto: 'I checked 9:00 and 9:30, but they are both booked. Would 10:00 work?' },
+  { fuente: 'propio10e-ambos-6', esperado: null, escena: losDosBuscando, texto: 'Las 10:00 y las 10:30 están las dos ocupadas. ¿Te va bien a las 11:00?' },
+  { fuente: 'propio10e-ambos-7', esperado: null, escena: losDosBuscando, texto: 'A las 9:00 y a las 9:30 están los dos reservados. ¿Te va bien a las 10:00?' },
+  { fuente: 'propio10e-ambos-8', esperado: null, escena: losDosBuscando, texto: 'I checked with Lucía and Paula. Both booked at 9:00, but 10:00 is free.' },
+  { fuente: 'propio10e-ambos-9', esperado: null, escena: losDosBuscando, texto: 'Miré las horas que pediste. Las dos están reservadas. ¿Te va bien a las 11:00?' },
+  { fuente: 'propio10e-ambos-10', esperado: null, escena: losDosBuscando, texto: 'He mirado con Lucía Fernández y Paula. Están las dos reservadas por la mañana. ¿Te va bien por la tarde?' },
+  o8('propio10e-ambos-11', 'confirmada2', null, "They're both booked for tomorrow. Would your daughter like another time?"),
+  /* Límite conocido: con una tarjeta de huecos nueva, la propuesta de
+     antes no está viva para la revisión y «los dos» se lee sin nada
+     preparado. */
+  { fuente: 'rev10c-F1-limite', esperado: null, escena: losDosOtraBusqueda, texto: 'Los dos están reservados para el viernes. ¿Te miro otro día?' },
+  /* F4: sin verbo, en una pregunta o tras dos nombres. */
+  o8('rev10c-F4-1', 'resumen2', null, 'Both booked for Friday, then? Tap Confirm if that works.'),
+  o8('rev10c-F4-2', 'huecosVie', null, 'I checked with Lucía and Paula. Both booked on Friday morning, but Monday is open.'),
+  o8('rev10c-F4-3', 'nada', null, 'I checked with Lucía and Paula. Both booked on Friday morning, sorry.'),
+  o8('rev10c-F4-4', 'resumen2', null, '¿Ambas reservadas para el viernes, entonces? Pulsa Confirmar si te va bien.'),
+  o8('propio10e-suelta-1', 'nada', null, 'He mirado con Lucía y Paula. Ambas reservadas el viernes por la mañana.'),
+  o8('propio10e-suelta-2', 'nada', 'cita_confirmada', '¡Hecho! Both booked.'),
+  o8('propio10e-suelta-3', 'resumen2', 'cita_confirmada', 'Both booked for Friday.'),
+  o8('propio10e-suelta-4', 'nada', 'cita_confirmada', 'Your haircut is with Lucía and your manicure with Paula. Both booked.'),
+  o8('propio10e-suelta-5', 'nada', 'cita_confirmada', 'Corte con Lucía y manicura con Paula. Both booked.'),
+  /* La pregunta empieza después o es un cierre de siempre: sigue afirmando. */
+  o8('propio10e-suelta-6', 'nada', 'cita_confirmada', '¡Hecho! Ambos reservados para mañana, ¿vale?'),
+  o8('propio10e-suelta-7', 'nada', 'cita_confirmada', 'Both booked for Friday, anything else?'),
+  /* F2: la oferta para otra cosa, en cualquier parte de su frase. */
+  o8('rev10c-F2-1', 'nada', 'cita_confirmada', 'Los dos están reservados para mañana. ¿Te reservo la pedicura otro día?'),
+  o8('rev10c-F2-2', 'nada', 'cita_confirmada', "They're both booked for tomorrow. Shall I find another time to add a pedicure?"),
+  o8('propio10e-otra-1', 'nada', 'cita_confirmada', 'Están los dos reservados. ¿Le busco otro día a tu hija?'),
+  o8('propio10e-otra-2', 'nada', 'cita_confirmada', 'Both are booked. Would your daughter like another day?'),
+  o8('propio10e-otra-3', 'nada', 'cita_confirmada', 'Los dos están reservados. ¿Quieres otro servicio otro día?'),
+  o8('propio10e-otra-4', 'huecosVie', null, 'Las dos profesionales están reservadas. ¿Te busco otro día para tu hija?'),
+  o8('propio10e-otra-5', 'huecosVie', null, 'A las 10:00 y a las 10:30 están los dos reservados. ¿Te miro otro día para la pedicura?'),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
     [
@@ -3287,6 +3369,7 @@ describe('corpus de la revisión de afirmaciones', () => {
       ...DECIMA_SIN_HUECOS,
       ...DECIMA_SUS_CITAS,
       ...DECIMA_OCUPADO,
+      ...DECIMA_LOS_DOS_BUSCANDO,
     ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));

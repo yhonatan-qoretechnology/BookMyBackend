@@ -416,6 +416,14 @@ const DESCRIPTIVAS = new Set<RegExp>();
  * hueco (ver losDosSinSerSusCitas).
  */
 const DE_LOS_DOS = new Set<RegExp>();
+/**
+ * «Los dos» sin verbo, al empezar la frase: «Both booked.», «Listo,
+ * ambas reservadas para mañana». En una pregunta («Both booked for
+ * Friday, then?») no afirma nada (ver losDosEnSuPregunta).
+ */
+const LOS_DOS_SIN_VERBO = new RegExp(
+  String.raw`${TRAS_PAUSA}(both|los dos|las dos|ambos|ambas)\s+((now|already|ya)\s+)?(booked|confirmed|scheduled|reserved|(confirmad|reservad|agendad)[ao]s)${SUELTA}`,
+);
 
 const marcar = (conjunto: Set<RegExp>, patron: RegExp): RegExp => {
   conjunto.add(patron);
@@ -575,12 +583,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     ),
     /* Sin verbo, al empezar la frase: «Both booked.», «Listo, ambas
        reservadas para mañana». */
-    marcar(
-      DE_LOS_DOS,
-      new RegExp(
-        String.raw`${TRAS_PAUSA}(both|los dos|las dos|ambos|ambas)\s+((now|already|ya)\s+)?(booked|confirmed|scheduled|reserved|(confirmad|reservad|agendad)[ao]s)${SUELTA}`,
-      ),
-    ),
+    marcar(DE_LOS_DOS, LOS_DOS_SIN_VERBO),
     new RegExp(
       String.raw`\btanto\s+${ENTRE}como\s+${ENTRE}(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
     ),
@@ -1534,14 +1537,25 @@ interface Encontrada {
    la pedicura?», «another time for your daughter?»): lo que da por
    reservado sigue siendo lo suyo.
    Y con una propuesta de reserva viva (su resumen en esta respuesta o la
-   pendiente) sin buscar huecos en esta respuesta, «los dos» es siempre lo
-   preparado: sin buscar no sabe qué horas están ocupadas (ver
-   propuestaSinBuscar). */
+   pendiente), «los dos» es lo preparado. Sin buscar huecos en esta
+   respuesta, siempre: sin buscar no sabe qué horas están ocupadas.
+   Buscando, salvo con dos horas o dos personas nombradas antes, en su
+   frase o en la de antes: la oferta de otro hueco ya no cuenta (ver
+   losDosConPropuesta). */
 const DE_SUS_CITAS_O_SERVICIOS = new RegExp(
   String.raw`\b(tus?|your|citas?|appointments?|reservas?|bookings?|reservations?|servicios?|services?|${UN_SERVICIO})\b`,
 );
 const HORAS_O_PERSONAS =
   /\b\d{1,2}:\d{2}\b|\b(horas?|times?|slots?|huecos?|profesionales|estilistas?|stylists?|peluquer[oa]s?)\b/;
+/**
+ * Dos personas por su nombre: «con Lucía y Paula», «with Lucía Fernández
+ * and Paula», o los dos nombres solos delante («Lucía y Paula están las
+ * dos reservadas», «Lucía and Paula?»).
+ */
+const DOS_NOMBRES =
+  /\b(?:con|with)\s+[a-z]+(?:\s+[a-z]+)?\s+(?:y|e|and)\s+[a-z]+\b|(?:^|[,:;¿])\s*[a-z]+\s+(?:y|e|and)\s+[a-z]+[\s?]*$/;
+const horasOPersonas = (x: string): boolean =>
+  HORAS_O_PERSONAS.test(x) || DOS_NOMBRES.test(x);
 const YA_HECHO =
   /\b(done|listo|lista|listos|listas|hecho|hecha|hechos|great news|buenas noticias|perfect|perfecto|perfecta|all set)\b/;
 /** «¡Reservados!» suelto antes de la afirmación. */
@@ -1559,30 +1573,38 @@ const CIERRE_DE_SIEMPRE =
   /\b(algo mas|anything else|something else|recordatorio|reminder|para la proxima|proxima (vez|visita|cita)|next (time|visit|appointment))\b/;
 /** Lo que va tras un «pero» ya habla de otra cosa. */
 const CONTRASTE = /\b(?:pero|but|aunque|although|however|sin embargo)\b/;
-/** Para qué o para quién es la oferta: las palabras tras «para» o «for». */
-const PARA_QUE = /\b(?:para|for)\s+((?:[a-z0-9]+\s+){0,2}[a-z0-9]+)/g;
-/** «Para tu hija», «for someone else»: otra persona. */
+/** «Tu hija», «someone else»: otra persona, en cualquier parte de la oferta. */
 const OTRA_PERSONA =
-  /^(?:(?:tu|tus|su|sus|your|their)\s+(?:hij[oa]s?|madre|padre|mama|papa|pareja|marido|espos[oa]|mujer|novi[oa]|amig[oa]s?|herman[oa]s?|abuel[oa]s?|niet[oa]s?|sobrin[oa]s?|prim[oa]s?|companer[oa]s?|daughters?|sons?|kids?|children|mother|mom|mum|father|dad|parents?|partner|husband|wife|boyfriend|girlfriend|friends?|sisters?|brothers?|grandmother|grandfather|grandma|grandpa|niece|nephew|cousin|colleague)|otra persona|otras personas|alguien mas|someone else|somebody else|another person|other people)\b/;
-/** «Para otro servicio», «for another treatment». */
+  /\b(?:(?:tu|tus|su|sus|your|their)\s+(?:hij[oa]s?|madre|padre|mama|papa|pareja|marido|espos[oa]|mujer|novi[oa]|amig[oa]s?|herman[oa]s?|abuel[oa]s?|niet[oa]s?|sobrin[oa]s?|prim[oa]s?|companer[oa]s?|daughters?|sons?|kids?|children|mother|mom|mum|father|dad|parents?|partner|husband|wife|boyfriend|girlfriend|friends?|sisters?|brothers?|grandmother|grandfather|grandma|grandpa|niece|nephew|cousin|colleague)|otra persona|otras personas|alguien mas|someone else|somebody else|another person|other people)\b/;
+/** «Otro servicio», «another treatment». */
 const OTRO_SERVICIO =
-  /^(?:otros?|otras?|another|other)\s+(?:servicios?|services?|tratamientos?|treatments?)\b/;
+  /\b(?:otros?|otras?|another|other)\s+(?:servicios?|services?|tratamientos?|treatments?)\b/;
 
 /**
  * ¿Es la oferta para otro servicio (uno que no sale en `antes`, lo dicho
- * justo antes de la afirmación) o para otra persona? Entonces no dice que
- * «los dos» fueran dos horas ocupadas.
+ * justo antes de la afirmación) o para otra persona? Se mira toda la
+ * frase de la oferta, no solo tras «para» o «for»: «¿Te reservo la
+ * pedicura otro día?», «Would your daughter like another time?».
+ * Entonces no dice que «los dos» fueran dos horas ocupadas.
  */
 function paraOtraCosa(frase: string, antes: string): boolean {
-  for (const m of frase.matchAll(PARA_QUE)) {
-    const que = m[1];
-    if (OTRA_PERSONA.test(que) || OTRO_SERVICIO.test(que)) return true;
-    const servicios = serviciosEn(que);
-    if (servicios.length === 0) continue;
-    const nombrados = serviciosEn(antes);
-    if (servicios.some((s) => !nombrados.includes(s))) return true;
-  }
-  return false;
+  if (OTRA_PERSONA.test(frase) || OTRO_SERVICIO.test(frase)) return true;
+  const servicios = serviciosEn(frase);
+  if (servicios.length === 0) return false;
+  const nombrados = serviciosEn(antes);
+  return servicios.some((s) => !nombrados.includes(s));
+}
+
+/**
+ * ¿Pregunta «los dos» sin verbo? Sí si su frase acaba en «?»: «Both
+ * booked for Friday, then?». No si la pregunta empieza después («Ambas
+ * reservadas para mañana, ¿vale?») o es un cierre de siempre («…,
+ * anything else?»): eso sigue afirmando.
+ */
+function losDosEnSuPregunta(t: string, frase: Frase, m: Coincidencia): boolean {
+  if (!esPregunta(frase.texto)) return false;
+  const detras = t.slice(m.indice + m.texto.length, frase.fin);
+  return !detras.includes('¿') && !CIERRE_DE_SIEMPRE.test(detras);
 }
 
 const ofreceOtroHueco = (frase: string, antes: string): boolean =>
@@ -1593,21 +1615,27 @@ const ofreceOtroHueco = (frase: string, antes: string): boolean =>
   !paraOtraCosa(frase, antes);
 
 /**
- * Una propuesta de reserva viva (su resumen en esta respuesta o la
- * pendiente) y ningún buscar_huecos en esta respuesta: «Están los dos
- * reservados» con el corte y la manicura preparados es una reserva que no
- * se ha hecho, aunque luego ofrezca otro hueco.
+ * Con una propuesta de reserva viva (su resumen en esta respuesta o la
+ * pendiente), «Están los dos reservados» con el corte y la manicura
+ * preparados es una reserva que no se ha hecho, aunque luego ofrezca otro
+ * hueco. 'sin_buscar': ningún buscar_huecos en esta respuesta, cuenta
+ * siempre. 'buscando': buscó, y cuenta salvo con dos horas o dos personas
+ * nombradas antes (en directo, api-es/t14 trae la tarjeta de huecos y el
+ * resumen en la misma respuesta).
  */
-function propuestaSinBuscar(r: Respaldo): boolean {
-  const conPropuesta = r.tarjetas.has('resumen') || r.pendiente === 'RESERVA';
+type LosDosConPropuesta = 'sin_buscar' | 'buscando' | null;
+
+function losDosConPropuesta(r: Respaldo): LosDosConPropuesta {
+  if (!r.tarjetas.has('resumen') && r.pendiente !== 'RESERVA') return null;
   const busco = r.tarjetas.has('huecos') || (r.busqueda?.dias.length ?? 0) > 0;
-  return conPropuesta && !busco;
+  return busco ? 'buscando' : 'sin_buscar';
 }
 
 function losDosSinSerSusCitas(
   t: string,
   frases: Frase[],
   m: Coincidencia,
+  conPropuesta: boolean,
 ): boolean {
   const k = numeroDeFrase(frases, m.indice);
   const frase = frases[k] ?? SIN_FRASE;
@@ -1625,9 +1653,12 @@ function losDosSinSerSusCitas(
   }
   const antes = t.slice(frase.inicio, m.indice);
   if (DE_SUS_CITAS_O_SERVICIOS.test(antes)) return false;
-  if (HORAS_O_PERSONAS.test(antes)) return true;
+  if (horasOPersonas(antes)) return true;
   if (DE_SUS_CITAS_O_SERVICIOS.test(previa)) return false;
-  if (HORAS_O_PERSONAS.test(previa)) return true;
+  if (horasOPersonas(previa)) return true;
+  /* Con lo preparado, «los dos» es lo preparado: lo que ofrezca después
+     no cambia de qué habla. */
+  if (conPropuesta) return false;
   if (/\b(ya|already)\b/.test(t.slice(frase.inicio, fin))) return false;
   const siguiente = frases[k + 1]?.texto ?? '';
   /* Lo dicho justo antes, para ver si el servicio de la oferta ya salió
@@ -1640,13 +1671,13 @@ function losDosSinSerSusCitas(
 
 /**
  * Lo que afirma el texto (sin mirar si es verdad), en su orden. Con una
- * propuesta sin buscar (ver propuestaSinBuscar), «los dos están
- * reservados» cuenta siempre.
+ * propuesta viva (ver losDosConPropuesta), «los dos están reservados» es
+ * lo preparado.
  */
 function encontradas(
   t: string,
   frases: Frase[],
-  conPropuestaSinBuscar = false,
+  propuesta: LosDosConPropuesta = null,
 ): Encontrada[] {
   const lista: Encontrada[] = [];
   /* Una de cada tipo por frase. */
@@ -1706,9 +1737,15 @@ function encontradas(
         if (DE_ACCION.has(tipo) && accionSinAfirmar(m.indice)) continue;
         if (PRETERITOS.has(patron) && enSubjuntivo(m.indice)) continue;
         if (
+          patron === LOS_DOS_SIN_VERBO &&
+          losDosEnSuPregunta(t, fraseDe(frases, m.indice), m)
+        ) {
+          continue;
+        }
+        if (
           DE_LOS_DOS.has(patron) &&
-          !conPropuestaSinBuscar &&
-          losDosSinSerSusCitas(t, frases, m)
+          propuesta !== 'sin_buscar' &&
+          losDosSinSerSusCitas(t, frases, m, propuesta === 'buscando')
         ) {
           continue;
         }
@@ -2686,7 +2723,7 @@ function contextoDe(t: string, frases: Frase[], r: Respaldo): Contexto {
     t,
     frases,
     r,
-    lista: encontradas(t, frases, propuestaSinBuscar(r)),
+    lista: encontradas(t, frases, losDosConPropuesta(r)),
     hoy: r.hoy ?? r.busqueda?.hoy ?? r.huecos?.hoy ?? null,
     sedes,
     conocidas,
