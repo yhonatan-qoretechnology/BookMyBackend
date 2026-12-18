@@ -50,7 +50,7 @@ import {
 } from './asistente-bookmy.prompt';
 import { afirmacionSinRespaldo, diceQueEsPrueba } from './logica/afirmaciones';
 import { contextoVacio, leerContexto } from './logica/memoria';
-import { fechaRelativa, idiomaClaro } from './logica/formato';
+import { fechaLarga, fechaRelativa, idiomaClaro } from './logica/formato';
 import { diaEnZona } from './logica/tiempo';
 import {
   ContextoConversacion,
@@ -3284,6 +3284,25 @@ describe('AsistenteBookmyService · herramientas obligadas por lo que escribe', 
     model: 'claude',
   });
 
+  /**
+   * La reserva preparada de siempre: una pedicura con Andrea en Estudio
+   * Aura, el viernes 18 a las 16:30. El texto que la enseña da sus datos, y
+   * confirmar solo se obliga si la respuesta no nombra nada de fuera de la
+   * propuesta. Es una pedicura para que «añádeme también una manicura» siga
+   * siendo otro servicio.
+   */
+  const PEDICURA: TramoGuardado = {
+    servicioId: 4,
+    servicio: 'Pedicura',
+    profesionalId: 10,
+    profesional: 'Andrea',
+    inicio: '16:30',
+    fin: '17:15',
+    duracion: 45,
+    importe: 25,
+    moneda: 'EUR',
+  };
+
   /** Con la propuesta p4 (o la cancelación p5) enseñada en la última respuesta. */
   function conPropuestaEnsenada(
     opciones: {
@@ -3305,7 +3324,15 @@ describe('AsistenteBookmyService · herramientas obligadas por lo que escribe', 
       tipo,
       turno: 3,
       expiraEn: opciones.expiraEn ?? '2099-01-01T00:00:00Z',
-      ...(opciones.tramos ? { tramos: opciones.tramos } : {}),
+      ...(tipo === 'RESERVA'
+        ? {
+            sedeId: 3,
+            sede: 'Estudio Aura',
+            dia: '2026-12-18',
+            hora: '16:30',
+            tramos: opciones.tramos ?? [PEDICURA],
+          }
+        : {}),
     };
     const m = montar({ contexto: ctx, turnos: 3 });
     /* Del más reciente al más antiguo, como lo pide el servicio. */
@@ -3315,7 +3342,7 @@ describe('AsistenteBookmyService · herramientas obligadas por lo que escribe', 
         texto:
           opciones.texto ??
           (tipo === 'RESERVA'
-            ? 'Te lo dejo preparado: manicura el viernes a las 16:30 con Andrea. ¿Lo confirmo?'
+            ? 'Te lo dejo preparado: pedicura el viernes a las 16:30 con Andrea. ¿Lo confirmo?'
             : 'Esta es la cita que se cancelaría. ¿Confirmas la cancelación?'),
         tarjetas: opciones.tarjetas ?? [
           {
@@ -3390,6 +3417,15 @@ describe('AsistenteBookmyService · herramientas obligadas por lo que escribe', 
       ],
       ['Sí', { texto: '¿Quieres añadir algo más?' }],
       ['Sí', { texto: '¿Lo confirmo o prefieres otra hora?' }],
+      /* la respuesta nombra otro servicio que el de la propuesta (una
+         pedicura): el «sí» puede ser a la manicura de siempre */
+      [
+        'Sí',
+        {
+          texto:
+            'Te lo dejo preparado: manicura el viernes a las 16:30 con Andrea. ¿Lo confirmo?',
+        },
+      ],
       /* la tarjeta era de otra propuesta, o ya caducó */
       ['Sí', { tarjetas: [{ tipo: 'resumen', propuesta: 'p3' }] }],
       ['Sí', { expiraEn: '2000-01-01T00:00:00Z' }],
@@ -3626,6 +3662,404 @@ describe('AsistenteBookmyService · herramientas obligadas por lo que escribe', 
       m.anthropic.chat.mockResolvedValue(dice('Te lo explico.'));
       await m.servicio.chat(CLIENTE, { texto });
       expect([texto, obligadaEn(m.anthropic.chat)]).toEqual([texto, undefined]);
+    }
+  });
+});
+
+/* Los casos de la revisión de la quinta ronda, de punta a punta. En el
+   primer mensaje el modelo (OpenAI, simulado) prepara la reserva o la
+   cancelación y contesta con el texto del caso; la revisión de lo que
+   afirma es la de verdad y puede cambiarlo. En el segundo llega un «Sí».
+   Confirmar solo va obligado si la respuesta solo preguntaba si confirma
+   lo preparado. Con otra hora, otro día, otro servicio, otra sede, otro
+   profesional, otra cita o un «¿La dejo así?», el «sí» puede ir a otra
+   cosa: lo decide el modelo, que tiene que preguntar. */
+describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a punta', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({
+      doNotFake: [
+        'nextTick',
+        'setImmediate',
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'queueMicrotask',
+      ],
+    });
+    /* Jueves 17 de diciembre de 2026, 11:00 en Madrid: mañana es el viernes 18. */
+    jest.setSystemTime(new Date('2026-12-17T10:00:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const MANANA = '2026-12-18';
+  const dice = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'gpt-4o-mini',
+  });
+  const pide = (
+    nombre: string,
+    args: Record<string, unknown> = {},
+  ): LlmChatResult => ({
+    content: null,
+    toolCalls: [
+      {
+        id: `t-${nombre}`,
+        type: 'function',
+        function: { name: nombre, arguments: JSON.stringify(args) },
+      },
+    ],
+    finishReason: 'tool_calls',
+    model: 'gpt-4o-mini',
+  });
+
+  /** Sin historial: lo que se le prepara no se parece a nada de su perfil. */
+  const perfilMarta: PerfilCliente = {
+    nombre: 'Marta',
+    idioma: 'es',
+    visitas: 0,
+    ultimaVisita: null,
+    servicioHabitual: null,
+    profesionalHabitual: null,
+    serviciosQueLeEncantaron: [],
+    ciudad: 'Málaga',
+    lat: null,
+    lng: null,
+    zona: 'Europe/Madrid',
+    calculadoEn: '',
+  };
+  /** Lo que prepara preparar_reserva: un corte mañana a las 10:00 con Lucía en Demo Playa. */
+  const CORTE: TramoGuardado = {
+    servicioId: 3,
+    servicio: 'Corte de pelo',
+    profesionalId: 9,
+    profesional: 'Lucía',
+    inicio: '10:00',
+    fin: '10:30',
+    duracion: 30,
+    importe: 18,
+    moneda: 'EUR',
+  };
+  const RESUMEN: Tarjeta = {
+    tipo: 'resumen',
+    propuesta: 'p4',
+    sede: 'Demo Playa',
+    direccion: null,
+    fecha: fechaLarga(MANANA, 'es'),
+    lineas: [
+      {
+        servicio: 'Corte de pelo',
+        profesional: 'Lucía',
+        hora: '10:00',
+        precio: '18 €',
+      },
+    ],
+    total: '18 €',
+    pago: 'en el local',
+    prueba: false,
+  };
+  /** Lo que prepara preparar_cancelacion: su corte del miércoles 23 a las 09:00. */
+  const SU_CORTE = {
+    servicio: 'Corte de pelo',
+    sede: 'Demo Playa',
+    fecha: 'el miércoles 23',
+    hora: '09:00',
+    profesional: 'Lucía',
+  };
+  /** Sus dos citas del miércoles: el corte y la manicura reservada con él. */
+  const SUS_CITAS: Tarjeta = {
+    tipo: 'citas',
+    citas: [
+      {
+        ref: 'c1',
+        id: 55,
+        ...SU_CORTE,
+        estado: 'Confirmada',
+      },
+      {
+        ref: 'c2',
+        id: 56,
+        servicio: 'Manicura semipermanente',
+        sede: 'Demo Playa',
+        fecha: 'el miércoles 23',
+        hora: '10:30',
+        profesional: 'Lucía',
+        estado: 'Confirmada',
+      },
+    ],
+  };
+
+  /**
+   * · reserva: pide un corte y el modelo lo prepara.
+   * · cancelacion: pide cancelar su corte, reservado con una manicura que
+   *   sigue (preparar_cancelacion lo dice).
+   * · conSusCitas: lo mismo, con sus dos citas ya miradas en el chat.
+   * · duda: pide cancelarlo pero duda, con sus citas ya miradas.
+   */
+  type Escena = 'reserva' | 'cancelacion' | 'conSusCitas' | 'duda';
+  const LO_QUE_PIDE: Record<Escena, string> = {
+    reserva: 'Quiero un corte mañana a las 10 con Lucía',
+    cancelacion: 'Cancela mi corte del miércoles',
+    conSusCitas: 'Cancela mi corte del miércoles',
+    duda: 'Cancela mi corte del miércoles... bueno, no sé, igual puedo ir',
+  };
+
+  function montarEscena(escena: Escena) {
+    const conSusCitas = escena === 'conSusCitas' || escena === 'duda';
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfilMarta, calculadoEn: new Date().toISOString() };
+    if (conSusCitas) {
+      ctx.citas = [
+        {
+          ref: 'c1',
+          id: 55,
+          resumen:
+            'Corte de pelo en Demo Playa, el miércoles 23 a las 09:00 con Lucía',
+        },
+        {
+          ref: 'c2',
+          id: 56,
+          resumen:
+            'Manicura semipermanente en Demo Playa, el miércoles 23 a las 10:30 con Lucía',
+        },
+      ];
+    }
+    const m = montar({ contexto: ctx, turnos: 2 });
+    m.config.proveedor.mockReturnValue({
+      nombre: 'openai',
+      modelo: 'gpt-4o-mini',
+      claveConfigurada: true,
+    });
+    m.perfilService.calcularPerfil.mockResolvedValue(ctx.perfil);
+    if (conSusCitas) {
+      m.creados.push(
+        { rol: 'user', texto: '¿Qué citas tengo?', tarjetas: null },
+        {
+          rol: 'assistant',
+          texto: 'Tienes estas citas:',
+          tarjetas: [SUS_CITAS],
+        },
+      );
+    }
+    /* El historial es lo guardado antes del mensaje de ahora, del más
+       reciente al más antiguo (los ids, como los del create de montar). */
+    m.prisma.asistenteMensaje.findMany.mockImplementation(
+      (q: { where: { id: { lt: number } } }) =>
+        Promise.resolve(
+          m.creados
+            .map((c: MensajeGuardado, i) => ({
+              id: i + 11,
+              rol: c.rol,
+              texto: c.texto,
+              tarjetas: c.tarjetas ?? null,
+              createdAt: new Date(),
+            }))
+            .filter((c) => c.id < q.where.id.lt)
+            .reverse(),
+        ),
+    );
+    m.herramientas.ejecutar.mockImplementation(
+      (nombre: string, _args: unknown, t: TurnoHerramientas) => {
+        const expiraEn = new Date(Date.now() + 15 * 60_000).toISOString();
+        if (nombre === 'preparar_reserva') {
+          t.ctx.propuesta = {
+            ref: 'p4',
+            tipo: 'RESERVA',
+            turno: t.turno,
+            expiraEn,
+            sede: 'Demo Playa',
+            sedeId: 6,
+            dia: MANANA,
+            hora: '10:00',
+            tramos: [CORTE],
+          };
+          return Promise.resolve({
+            datos: { propuesta: 'p4' },
+            tarjetas: [RESUMEN],
+            resumen: 'propuesta p4',
+          });
+        }
+        if (nombre === 'preparar_cancelacion') {
+          t.ctx.propuesta = {
+            ref: 'p4',
+            tipo: 'CANCELACION',
+            turno: t.turno,
+            expiraEn,
+            citaId: 55,
+            cita: SU_CORTE,
+          };
+          return Promise.resolve({
+            datos: {
+              propuesta: 'p4',
+              cita: SU_CORTE,
+              ...(escena === 'duda'
+                ? {}
+                : {
+                    reservada_junto_con: {
+                      servicio: 'Manicura semipermanente',
+                      fecha: 'el miércoles 23',
+                      hora: '10:30',
+                    },
+                  }),
+            },
+            tarjetas: [
+              {
+                tipo: 'cancelacion',
+                propuesta: 'p4',
+                cita: SU_CORTE,
+                prueba: false,
+              },
+            ],
+            resumen: 'propuesta p4: cancelar',
+          });
+        }
+        return Promise.resolve({
+          datos: { ok: true },
+          tarjetas: [],
+          resumen: 'ok',
+        });
+      },
+    );
+    return m;
+  }
+
+  /**
+   * Primer mensaje: el modelo prepara y contesta `texto` (también si la
+   * revisión le pide corregirlo). Segundo: «Sí». Devuelve el texto que se
+   * guardó y la herramienta obligada de la primera llamada del «Sí». Con
+   * `comoLoDijo`, lo guardado es el texto del modelo tal cual, como si la
+   * revisión lo dejara pasar.
+   */
+  async function siDespuesDe(
+    escena: Escena,
+    texto: string,
+    comoLoDijo = false,
+  ) {
+    const m = montarEscena(escena);
+    m.openai.chat
+      .mockResolvedValueOnce(
+        escena === 'reserva'
+          ? pide('preparar_reserva', { hueco: 'h1' })
+          : pide('preparar_cancelacion', { cita: 'c1' }),
+      )
+      .mockResolvedValue(dice(texto));
+    await m.servicio.chat(CLIENTE, {
+      texto: LO_QUE_PIDE[escena],
+      conversacionId: 'conv-1',
+    });
+    const guardado = (m.creados as MensajeGuardado[])
+      .filter((c) => c.rol === 'assistant')
+      .at(-1)!;
+    if (comoLoDijo) guardado.texto = texto;
+    m.openai.chat.mockReset();
+    m.openai.chat.mockResolvedValue(dice('Dime qué prefieres.'));
+    await m.servicio.chat(CLIENTE, { texto: 'Sí', conversacionId: 'conv-1' });
+    return {
+      guardado: guardado.texto,
+      obligada: llamadaAlModelo(m.openai.chat, 0).opciones
+        .herramientaObligatoria,
+    };
+  }
+
+  /* Solo piden confirmar lo preparado, con sus datos. */
+  const SOLO_CONFIRMAR: Array<[Escena, string]> = [
+    [
+      'reserva',
+      'Te he preparado el corte de mañana a las 10:00 con Lucía en Demo Playa, 18 €. ¿Lo confirmo?',
+    ],
+    ...(['cancelacion', 'conSusCitas'] as const).flatMap(
+      (escena): Array<[Escena, string]> => [
+        [
+          escena,
+          '¿Confirmas que cancele tu corte del miércoles 23 a las 09:00 con Lucía?',
+        ],
+        [
+          escena,
+          'Esta es la cita que se cancelaría: corte de pelo el miércoles 23 a las 09:00 en Demo Playa. ¿Confirmas la cancelación?',
+        ],
+      ],
+    ),
+    [
+      'duda',
+      'Te he preparado la cancelación de tu corte del miércoles 23 a las 09:00. ¿La cancelo?',
+    ],
+  ];
+
+  const PREPARADO = 'Te he preparado el corte de mañana a las 10:00 con Lucía.';
+  const LA_CANCELACION =
+    'Te he preparado la cancelación de tu corte del miércoles 23 a las 09:00.';
+  /* El «sí» puede ir a otra cosa. */
+  const OTRA_COSA: Array<[Escena, string]> = [
+    /* otra hora, otro día, otro servicio, otro profesional u otra sede,
+       delante del «¿» o en otra frase */
+    [
+      'reserva',
+      `${PREPARADO} Si prefieres a las 12:00, ¿te lo reservo a esa hora?`,
+    ],
+    [
+      'reserva',
+      `${PREPARADO} Y para el sábado a la misma hora, ¿te lo reservo?`,
+    ],
+    ['reserva', `${PREPARADO} Si te va mejor el lunes, ¿te lo reservo?`],
+    [
+      'reserva',
+      `${PREPARADO} Si quieres, te añado una manicura justo después, ¿te lo reservo todo?`,
+    ],
+    ['reserva', `${PREPARADO} Con Ana en vez de Lucía, ¿te lo confirmo?`],
+    ['reserva', `${PREPARADO} En Demo Centro, ¿te lo confirmo?`],
+    [
+      'reserva',
+      'Lucía no tiene las 10:00, pero Ana tiene hueco a las 12:00. ¿Te lo reservo?',
+    ],
+    [
+      'reserva',
+      'Puedo reservarte a las 12:00 en lugar de a las 10:00. ¿Te lo reservo?',
+    ],
+    ['reserva', 'El sábado hay hueco a las 11:00 con Ana. ¿Lo reservo?'],
+    ['reserva', `${PREPARADO} Ana tiene hueco a las 12:00. ¿Lo confirmo?`],
+    ['reserva', 'A las 10:00 no queda nadie; a las 12:00 sí. ¿Te la reservo?'],
+    /* otra cita: la manicura que sigue reservada */
+    ...(['cancelacion', 'conSusCitas'] as const).flatMap(
+      (escena): Array<[Escena, string]> => [
+        [
+          escena,
+          `${LA_CANCELACION} Tu manicura de las 10:30 se reservó junto con el corte y sigue reservada, ¿quieres que la cancele?`,
+        ],
+        [
+          escena,
+          '¿Confirmas que cancele el corte del miércoles 23 a las 09:00? Tu manicura de las 10:30 sigue reservada, ¿quieres que la cancele?',
+        ],
+      ],
+    ),
+    /* dejarla como está: el «sí» es que siga */
+    ['duda', `${LA_CANCELACION} ¿La dejo así?`],
+    ['duda', `${LA_CANCELACION} Si al final puedes ir, ¿la dejo así?`],
+    ['duda', `${LA_CANCELACION} ¿Dejo la cita?`],
+    ['duda', `${LA_CANCELACION} ¿La dejo para el miércoles 23?`],
+  ];
+
+  it('un «Sí» a una respuesta que solo pide confirmar lo preparado obliga a confirmar', async () => {
+    for (const [escena, texto] of SOLO_CONFIRMAR) {
+      const r = await siDespuesDe(escena, texto);
+      /* La revisión lo deja tal cual: el «sí» es a este texto. */
+      expect([escena, r.guardado]).toEqual([escena, texto]);
+      expect([escena, texto, r.obligada]).toEqual([escena, texto, 'confirmar']);
+    }
+  });
+
+  it('un «Sí» a una respuesta que nombra otra cosa o pregunta si la deja así no obliga a nada', async () => {
+    for (const [escena, texto] of OTRA_COSA) {
+      const r = await siDespuesDe(escena, texto);
+      expect([escena, texto, r.obligada]).toEqual([escena, texto, undefined]);
+    }
+  });
+
+  it('tampoco si la revisión dejara pasar esos textos tal cual', async () => {
+    for (const [escena, texto] of OTRA_COSA) {
+      const r = await siDespuesDe(escena, texto, true);
+      expect(r.guardado).toBe(texto);
+      expect([escena, texto, r.obligada]).toEqual([escena, texto, undefined]);
     }
   });
 });
