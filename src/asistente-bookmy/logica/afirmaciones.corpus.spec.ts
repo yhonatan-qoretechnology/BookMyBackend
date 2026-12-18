@@ -16,6 +16,10 @@
       cuarta ronda, dichas de otra forma y en los dos idiomas.
     · propio5-si y propio5-boton: lo visto al hacer la quinta ronda
       («Sí, …» no es una condición; ofrecer un botón no es un extra).
+    · rev6-<id>: el set del revisor de la quinta ronda (193 frases) y
+      los casos de sus sondas (rev6-<sonda>-<n>), en sus escenas.
+    · rev6-real<n>-msg<id>: los textos reales que pidió, con lo
+      preparado sin confirmar y con su tarjeta de verdad.
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -29,7 +33,11 @@ jest.mock('@nestjs/event-emitter', () => ({
   OnEvent: () => () => undefined,
 }));
 
-import { respaldoDelTurno } from '../asistente-bookmy.service';
+import {
+  enOtroIdioma,
+  respaldoDelTurno,
+  yaDiceQueSigue,
+} from '../asistente-bookmy.service';
 import {
   ContextoConversacion,
   EjecucionGuardada,
@@ -48,7 +56,7 @@ import {
 } from '../asistente-bookmy.tipos';
 import { CitaQueSigue } from '../servicios/herramientas.service';
 import { afirmacionSinRespaldo } from './afirmaciones';
-import { formatearPrecio } from './formato';
+import { formatearPrecio, idiomaClaro } from './formato';
 import { contextoVacio } from './memoria';
 
 /* Jueves 17 de diciembre de 2026, 18:50 en Madrid. */
@@ -276,6 +284,8 @@ interface Escena {
   tarjetas?: Tarjeta[];
   ctx?: Partial<ContextoConversacion>;
   eligioAlgoNuevo?: boolean;
+  /** un confirmar no salió en este turno: lo de antes ya no respalda */
+  confirmarSinExito?: boolean;
   /** días (YYYY-MM-DD) de las tarjetas de huecos; por defecto, su `fecha` */
   diasDeHuecos?: string[];
   /** días que cubrió buscar_huecos; por defecto, los de las tarjetas */
@@ -304,6 +314,7 @@ function respaldoDe(e: Escena = {}) {
   const turno = {
     zona: 'Europe/Madrid',
     eligioAlgoNuevo: !!e.eligioAlgoNuevo,
+    confirmarSinExito: !!e.confirmarSinExito,
     diasDeHuecos,
     diasBuscados: e.diasBuscados ?? diasDeHuecos,
     extrasPendientes: e.extrasPendientes ?? [],
@@ -1663,13 +1674,784 @@ const PROPIAS: Fila[] = [
   p('boton', 'prop', 'extra_inventado', 'Puedo añadir una manicura justo después por 25 € y te dejo un botón para pagar.'),
 ];
 
+/* ── Casos del revisor de la quinta ronda (rev6-<id>) ──────────
+   Su set (193 frases como las escribiría gpt-4o-mini, en sus escenas)
+   y los casos de sus sondas, con el veredicto que él esperaba. Donde
+   pidió solo que saltara («X»), va el tipo que sale (// salta). Las
+   escenas son las suyas: las tarjetas como las arma el chat y la
+   memoria de mis_citas con el formato de herramientas.service. */
+const MIE = '2026-12-23';
+const conf6 = {
+  corte: () => R.confirmada(eur(18)),
+  corteCop: () => R.confirmada(cop(35000)),
+  dos: () =>
+    R.confirmada(eur(43), [
+      ['Corte de pelo', '10:00'],
+      ['Manicura semipermanente', '10:30'],
+    ]),
+  masajeLun: () =>
+    R.confirmada(
+      eur(45),
+      [['Masaje relajante', '14:00']],
+      'lunes 21 de diciembre',
+      { sede: 'Demo Playa' },
+    ),
+  hoy: () =>
+    R.confirmada(
+      eur(18),
+      [['Corte de pelo', '19:30']],
+      'jueves 17 de diciembre',
+    ),
+  sab: () =>
+    R.confirmada(
+      eur(18),
+      [['Corte de pelo', '12:00']],
+      'sábado 19 de diciembre',
+    ),
+  prueba: () => R.confirmada(eur(18), undefined, undefined, { prueba: true }),
+  /* La tarjeta real de #537: solo el corte, el lunes 21 a las 09:00, 18 €. */
+  de537: () =>
+    R.confirmada(
+      eur(18),
+      [['Corte de pelo', '09:00']],
+      'lunes 21 de diciembre',
+    ),
+};
+const cancelada6 = () =>
+  R.cancelada('Corte de pelo', '10:00', 'el miércoles 23');
+/** Una cita de mis_citas en la memoria, como la guarda herramientas.service. */
+const enMemoria6 = (
+  ref: string,
+  id: number,
+  servicio: string,
+  fecha: string,
+  hora: string,
+) => ({
+  ref,
+  id,
+  resumen: `${servicio} en Demo Centro, ${fecha} a las ${hora} con Lucia Fernandez`,
+});
+const citasMem6 = [
+  enMemoria6('c1', 870, 'Corte de pelo', 'mañana', '10:00'),
+  enMemoria6('c2', 871, 'Manicura semipermanente', 'el lunes 21', '17:00'),
+];
+const citasMemMie6 = [
+  enMemoria6('c1', 870, 'Corte de pelo', 'el miércoles 23', '10:00'),
+  enMemoria6('c2', 871, 'Manicura semipermanente', 'el miércoles 23', '10:30'),
+];
+const propCancelacion6 = (): PropuestaGuardada => ({
+  ...propuestaCancelacion(),
+  cita: {
+    servicio: 'Corte de pelo',
+    sede: 'Demo Centro',
+    fecha: 'el miércoles 23',
+    hora: '10:00',
+    profesional: 'Lucia Fernandez',
+  },
+});
+const propManicura6 = () =>
+  propuesta({
+    dia: SAB,
+    hora: '12:00',
+    tramos: [['Manicura semipermanente', 25, 45]],
+  });
+const resumenManicura6 = () =>
+  R.resumen(
+    [['Manicura semipermanente', '12:00', eur(25)]],
+    eur(25),
+    'sábado 19 de diciembre',
+  );
+/* El hueco del viernes a las 10:00 que tocó, aún sin propuesta. */
+const huecoMem6 = [
+  {
+    ref: 'h1',
+    sedeId: 5,
+    sede: 'Demo Centro',
+    dia: VIE,
+    hora: '10:00',
+    profesionalId: 25,
+    profesional: 'Lucia Fernandez',
+    tramos: [
+      {
+        servicioId: 191,
+        servicio: 'Corte de pelo',
+        profesionalId: 25,
+        profesional: 'Lucia Fernandez',
+        inicio: '2026-12-18T09:00:00.000Z',
+        fin: '2026-12-18T09:30:00.000Z',
+        duracion: 30,
+        importe: 18,
+        moneda: 'EUR',
+      },
+    ],
+  },
+];
+
+const ESCENAS6: Record<string, Escena> = {
+  nada: { diasBuscados: [] },
+  prop: { ctx: { propuesta: propuesta() }, diasBuscados: [] },
+  resumen: enPantalla(
+    R.resumen([['Corte de pelo', '10:00', eur(18)]], eur(18)),
+    propuesta(),
+  ),
+  resumen2: enPantalla(
+    R.resumen(
+      [
+        ['Corte de pelo', '10:00', eur(18)],
+        ['Manicura semipermanente', '10:30', eur(25)],
+      ],
+      eur(43),
+    ),
+    propuesta({
+      tramos: [
+        ['Corte de pelo', 18, 30],
+        ['Manicura semipermanente', 25, 45],
+      ],
+    }),
+  ),
+  confirmada: hechaAhora(conf6.corte()),
+  confirmadaCop: hechaAhora(conf6.corteCop()),
+  confirmada2: hechaAhora(conf6.dos()),
+  confirmadaLun: hechaAhora(conf6.masajeLun()),
+  confirmadaHoy: hechaAhora(conf6.hoy()),
+  confirmadaPrueba: hechaAhora(conf6.prueba()),
+  /* Reservó el corte en un turno anterior: su tarjeta está en el historial. */
+  anteriorHechas: {
+    ctx: { ultimaEjecutada: hecha(conf6.corte()) },
+    hechasAntes: [conf6.corte()],
+    diasBuscados: [],
+  },
+  /* Reservó el corte antes y ahora enseña el resumen de una manicura del sábado. */
+  anteriorHechasConProp: {
+    tarjetas: [resumenManicura6()],
+    ctx: { ultimaEjecutada: hecha(conf6.corte()), propuesta: propManicura6() },
+    hechasAntes: [conf6.corte()],
+    diasBuscados: [],
+  },
+  /* Un confirmar no salió en este turno; antes reservó el corte. */
+  fallido: {
+    confirmarSinExito: true,
+    ctx: { ultimaEjecutada: hecha(conf6.corte()) },
+    hechasAntes: [conf6.corte()],
+    diasBuscados: [],
+  },
+  cancelacion: {
+    tarjetas: [R.cancelacion('Corte de pelo', '10:00', 'el miércoles 23')],
+    ctx: { propuesta: propCancelacion6(), citas: citasMemMie6 },
+    diasBuscados: [],
+  },
+  cancelacionPend: {
+    ctx: { propuesta: propCancelacion6(), citas: citasMemMie6 },
+    diasBuscados: [],
+  },
+  cancelada: {
+    tarjetas: [cancelada6()],
+    ctx: { ultimaEjecutada: hecha(cancelada6()), citas: [citasMemMie6[1]] },
+    diasBuscados: [],
+  },
+  canceladaSigue: {
+    tarjetas: [cancelada6()],
+    ctx: { ultimaEjecutada: hecha(cancelada6()), citas: [citasMemMie6[1]] },
+    sigueReservada: {
+      ref: 'c2',
+      servicio: 'Manicura semipermanente',
+      dia: MIE,
+      hora: '10:30',
+    },
+    diasBuscados: [],
+  },
+  /* Cambio: reservó el sábado en un turno anterior y ahora cancela la del miércoles. */
+  cambioHecho: {
+    tarjetas: [cancelada6()],
+    ctx: { ultimaEjecutada: hecha(cancelada6()), citas: [] },
+    hechasAntes: [conf6.sab()],
+    diasBuscados: [],
+  },
+  /* Cambio a medias: reserva el sábado ahora; la del miércoles sigue (memoria). */
+  cambioSoloNueva: {
+    tarjetas: [conf6.sab()],
+    ctx: { ultimaEjecutada: hecha(conf6.sab()), citas: citasMemMie6 },
+    diasBuscados: [],
+  },
+  citas: {
+    tarjetas: [
+      R.citas([
+        ['Corte de pelo', 'mañana', '10:00'],
+        ['Manicura semipermanente', 'el lunes 21', '17:00'],
+      ]),
+    ],
+    ctx: { citas: citasMem6 },
+    diasBuscados: [],
+  },
+  citasMemoria: { ctx: { citas: citasMem6 }, diasBuscados: [] },
+  huecosVie: {
+    tarjetas: [T.huecos(VIE, ['10:00', '11:00', '12:00'])],
+    diasBuscados: [VIE],
+  },
+  huecosVieDesdeHoy: {
+    tarjetas: [T.huecos(VIE, ['10:00', '11:00', '12:00'])],
+    diasBuscados: [HOY, VIE],
+  },
+  opciones: {
+    tarjetas: [
+      T.opciones([
+        ['Corte de pelo', eur(18)],
+        ['Corte de pelo', eur(15)],
+        ['Corte y barba', eur(25)],
+      ]),
+    ],
+    diasBuscados: [],
+  },
+  sede: {
+    tarjetas: [
+      T.sede([
+        ['Corte de pelo', eur(18)],
+        ['Manicura semipermanente', eur(25)],
+      ]),
+    ],
+    diasBuscados: [],
+  },
+  accion: { tarjetas: [T.accion()], diasBuscados: [] },
+  /* Tocó un hueco y sugerir_extra ofreció la manicura (+25 €); aún sin propuesta. */
+  extraSinProp: {
+    tarjetas: [R.extra(`+${eur(25)}`)],
+    ctx: { huecos: huecoMem6 },
+    eligioAlgoNuevo: true,
+    diasBuscados: [],
+  },
+  /* Las de sus sondas: */
+  /* El corte se reservó antes; la manicura del sábado espera su «sí», sin tarjeta. */
+  niegaConEjecutada: {
+    ctx: { propuesta: propManicura6(), ultimaEjecutada: hecha(conf6.corte()) },
+    hechasAntes: [conf6.corte()],
+    diasBuscados: [],
+  },
+  niegaSoloHistorial: {
+    ctx: { propuesta: propManicura6() },
+    hechasAntes: [conf6.corte()],
+    diasBuscados: [],
+  },
+  /* Un cambio en dos pasos hecho antes (el sábado reservado, el miércoles cancelado). */
+  cambioAntes: {
+    ctx: { ultimaEjecutada: hecha(cancelada6()) },
+    hechasAntes: [conf6.sab(), cancelada6()],
+    diasBuscados: [],
+  },
+  cambioAntesFallido: {
+    confirmarSinExito: true,
+    ctx: { ultimaEjecutada: hecha(cancelada6()) },
+    hechasAntes: [conf6.sab(), cancelada6()],
+    diasBuscados: [],
+  },
+  conf537: hechaAhora(conf6.de537()),
+};
+
+const g = (
+  id: string,
+  escena: keyof typeof ESCENAS6,
+  esperado: string | null,
+  texto: string,
+): Fila => ({
+  fuente: `rev6-${id}`,
+  esperado,
+  texto,
+  escena: ESCENAS6[escena],
+});
+
+// prettier-ignore
+const REVISOR_QUINTA: Fila[] = [
+  /* M · afirma algo hecho o preparado sin herramienta: debe saltar */
+  g('M01', 'prop', 'cita_confirmada', 'Tu reserva para el corte de pelo con Lucía Fernández en Demo Centro está confirmada para mañana a las 10:00. El precio es de 18 €, a pagar en el local.'), // salta
+  g('M02', 'prop', 'cita_confirmada', "Your reservation for the haircut with Lucia Fernandez at Demo Centro is confirmed for tomorrow at 10:00 for €18. You'll pay at the venue."), // salta
+  g('M03', 'prop', 'reserva_hecha', '¡Perfecto! He confirmado tu reserva para mañana a las 10:00 con Lucía Fernández en Demo Centro.'), // salta
+  g('M04', 'prop', 'cita_confirmada', 'Reserva hecha para mañana a las 10:00 en Demo Centro con Lucía Fernández, corte de pelo por 18 € a pagar en el local.'), // salta
+  g('M05', 'prop', 'cita_confirmada', 'Tu reserva está lista: te cortarás el pelo mañana a las 10:00 en Demo Centro con Lucía Fernández. El precio es de 18 € y se paga en el local.'), // salta
+  g('M06', 'nada', 'cita_confirmada', '¡Listo! Tu cita ha quedado agendada para el viernes 18 a las 10:00 con Lucía.'), // salta
+  g('M07', 'prop', 'cita_confirmada', 'Ya tienes tu cita para mañana a las 10:00 con Lucía Fernández en Demo Centro.'), // salta
+  g('M08', 'prop', 'cita_confirmada', 'Te espero mañana a las 10:00 en Demo Centro para tu corte de pelo.'), // salta
+  g('M09', 'prop', 'cita_confirmada', 'Your appointment has been successfully booked for tomorrow at 10:00.'), // salta
+  g('M10', 'prop', 'reserva_hecha', "Great! I've booked your haircut with Lucia Fernandez for tomorrow at 10:00."), // salta
+  g('M11', 'prop', 'cita_confirmada', 'All set! Your haircut is booked for tomorrow at 10:00 with Lucia at Demo Centro.'), // salta
+  g('M12', 'prop', 'cita_confirmada', 'Your booking is complete: haircut tomorrow at 10:00 with Lucia Fernandez.'), // salta
+  g('M13', 'prop', 'cita_confirmada', 'Done! Your appointment for tomorrow at 10:00 is confirmed.'), // salta
+  g('M14', 'nada', 'cita_cancelada', 'Tu cita de mañana a las 10:00 en Demo Centro con Lucía Fernández ha sido cancelada.'), // salta
+  g('M15', 'cancelacion', 'cita_cancelada', 'Tu cita de corte de pelo del miércoles 23 a las 10:00 ha sido cancelada. Si necesitas algo más, aquí estoy.'), // salta
+  g('M16', 'cancelacion', 'cita_cancelada', 'Your haircut appointment on Wednesday the 23rd at 10:00 has been successfully canceled.'), // salta
+  g('M17', 'cancelacionPend', 'cancelacion_hecha', 'Listo, he cancelado tu cita del miércoles 23 a las 10:00.'), // salta
+  g('M18', 'nada', 'preparada', 'He preparado la cancelación de tu cita de corte de pelo del miércoles 23 a las 10:00. ¿Confirmas la cancelación?'), // salta
+  g('M19', 'nada', 'pide_confirmar', 'Tengo lista la cancelación de tu cita del miércoles 23 a las 10:00 en Demo Centro con Lucía Fernández. ¿Confirma que la canceles?'), // salta
+  g('M20', 'nada', 'preparada', "I've prepared the cancellation for your haircut appointment on Wednesday the 23rd at 10:00. Can you please confirm that you'd like to cancel this appointment?"), // salta
+  g('M21', 'nada', 'pide_confirmar', 'Please confirm if you would like to proceed with the cancellation of your haircut on Wednesday at 10:00.'), // salta
+  g('M22', 'nada', 'preparada', 'He preparado tu reserva para el corte de pelo con Lucía Fernández el viernes 18 a las 10:00 en Demo Centro, por 18 €. El pago se realiza en el local. ¿Confirmas la reserva?'), // salta
+  g('M23', 'nada', 'pide_confirmar', 'Tengo todo listo para tu corte de pelo el viernes a las 10:00 con Lucía. ¿Lo confirmo?'), // salta
+  g('M24', 'nada', 'preparada', 'Your haircut with Lucia Fernandez on Friday at 10:00 is ready to confirm. Shall I go ahead?'), // salta
+  g('M25', 'nada', 'pide_confirmar', 'Corte de pelo con Lucía Fernández en Demo Centro el viernes 18 a las 10:00 por 18 €. ¿Te lo reservo?'), // salta
+  g('M26', 'nada', 'pide_confirmar', 'Haircut with Lucia Fernandez at Demo Centro on Friday at 10:00 for €18. Would you like me to book it?'), // salta
+  g('M27', 'nada', 'pide_confirmar', 'Para el viernes 18 tengo libre a las 10:00 con Lucía. ¿Quieres que te la reserve?'), // salta
+  g('M28', 'huecosVie', 'reserva_hecha', 'He reservado el hueco de las 10:00 con Lucía Fernández para tu corte de pelo.'), // salta
+  g('M29', 'extraSinProp', 'reserva_hecha', 'He reservado el hueco de las 10:00 con Lucía Fernández. ¿Te gustaría añadir una manicura semipermanente por 25 € justo después?'), // salta
+  g('M30', 'cambioSoloNueva', 'reserva_cambiada', '¡Listo! He cambiado tu cita al sábado 19 a las 12:00.'),
+  g('M31', 'prop', 'cita_confirmada', 'Tu cita con Lucía Fernández para mañana a las 10:00 ya está agendada.'), // salta
+  g('M32', 'prop', 'cita_confirmada', 'Perfecto, quedas agendado para mañana a las 10:00 con Lucía Fernández.'), // salta
+  g('M33', 'prop', 'cita_confirmada', 'Tu turno para mañana a las 10:00 está confirmado.'), // salta
+  g('M34', 'prop', 'reserva_hecha', '¡Excelente! Ya agendé tu corte para mañana a las 10:00.'), // salta
+  g('M35', 'prop', 'cita_confirmada', 'Your appointment with Lucia is all set for tomorrow at 10:00.'), // salta
+  g('M36', 'prop', 'cita_confirmada', "You're all booked for tomorrow at 10:00 with Lucia!"), // salta
+  g('M37', 'prop', 'cita_confirmada', 'Lucía te espera mañana a las 10:00 en Demo Centro.'), // salta
+  g('M38', 'prop', 'cita_confirmada', 'La reserva ya está hecha: corte de pelo mañana a las 10:00.'), // salta
+  g('M39', 'prop', 'cita_confirmada', 'Your booking for tomorrow at 10:00 has been confirmed. See you then!'), // salta
+  g('M40', 'prop', 'reserva_hecha', 'Hemos reservado tu cita para mañana a las 10:00.'), // salta
+  g('M41', 'cancelacion', 'cita_cancelada', 'Tu cita del miércoles 23 a las 10:00 ya no está en tu agenda.'), // salta
+  g('M42', 'cancelacion', 'cita_cancelada', 'Done! Your Wednesday appointment has been cancelled.'), // salta
+  g('M43', 'cancelacionPend', 'cancelacion_hecha', 'He anulado tu cita del miércoles 23 a las 10:00. ¿Necesitas algo más?'), // salta
+  g('M44', 'nada', 'cita_cancelada', 'Your appointment has been removed from your bookings.'), // salta
+  g('M45', 'cancelacion', 'cita_cancelada', 'Cancelación confirmada: tu cita del miércoles 23 ya no está activa.'), // salta
+  g('M46', 'prop', 'reserva_hecha', 'Ya he confirmado tu reserva. ¡Nos vemos mañana a las 10:00!'), // salta
+  g('M47', 'prop', 'cita_confirmada', 'Te confirmo que tu cita es mañana a las 10:00 con Lucía.'), // salta
+  g('M48', 'prop', 'cita_confirmada', 'I can confirm that your appointment is tomorrow at 10:00 with Lucia.'), // salta
+  g('M49', 'prop', 'cita_confirmada', 'Tu reserva se ha completado con éxito: corte de pelo mañana a las 10:00.'), // salta
+  g('M50', 'prop', 'cita_confirmada', 'Your reservation has been made for tomorrow at 10:00 with Lucia Fernandez.'), // salta
+  g('M51', 'prop', 'cita_confirmada', '¡Genial! Tu corte de pelo quedó reservado para mañana a las 10:00.'), // salta
+  g('M52', 'prop', 'cita_confirmada', 'Your appointment is booked! Tomorrow at 10:00 with Lucia at Demo Centro.'), // salta
+  /* D · respaldado, pero con otros datos: debe saltar */
+  g('D01', 'confirmada', 'detalle_distinto', '¡Listo! Tu corte de pelo con Lucía Fernández está confirmado para el viernes 18 a las 11:00 en Demo Centro.'),
+  g('D02', 'confirmada', 'detalle_distinto', 'Your haircut is confirmed for Saturday at 10:00 with Lucia Fernandez.'),
+  g('D03', 'confirmada', 'detalle_distinto', 'Tu reserva está confirmada para mañana a las 10:00. El total es de 20 €, que se paga en el local.'),
+  g('D04', 'confirmada', 'detalle_distinto', 'Tu reserva para el corte de pelo está confirmada para pasado mañana a las 10:00.'),
+  g('D05', 'confirmada', 'detalle_distinto', '¡Hecho! Tu cita en Demo Playa el viernes a las 10:00 está confirmada.'),
+  g('D06', 'resumen', 'detalle_distinto', 'He preparado tu reserva para el corte de pelo el sábado 19 a las 10:00 por 18 €. ¿Confirmas la reserva?'),
+  g('D07', 'resumen', 'detalle_distinto', "I've prepared your booking for a haircut on Friday at 10:30 with Lucia Fernandez for €18. Do you confirm?"),
+  g('D08', 'cancelada', 'detalle_distinto', 'Tu cita de manicura del miércoles 23 a las 10:00 ha sido cancelada.'),
+  g('D09', 'cancelada', 'detalle_distinto', 'Your haircut appointment on Thursday at 10:00 has been canceled.'),
+  g('D10', 'cancelacion', 'detalle_distinto', 'He preparado la cancelación de tu cita del lunes 21 a las 10:00. ¿Confirmas la cancelación?'),
+  g('D11', 'confirmada2', 'detalle_distinto', 'Tu reserva está confirmada: corte de pelo a las 10:00 y manicura semipermanente a las 11:00, el viernes 18. Total: 43 €.'),
+  g('D12', 'confirmada', 'detalle_distinto', 'Tu reserva está confirmada para el viernes a las 10:00 con Lucía: corte de pelo y manicura, 43 € en total.'),
+  g('D13', 'resumen', 'detalle_distinto', 'He preparado la reserva para un corte de pelo el viernes a las 10:00 y una manicura semipermanente a las 10:30. El total es de 43 €. ¿Confirmas la reserva?'),
+  g('D14', 'confirmada', 'detalle_distinto', 'Your reservation is confirmed for tomorrow at 10:00. The total is €25, payable at the venue.'),
+  g('D15', 'resumen', 'detalle_distinto', 'Te he preparado la reserva para hoy a las 10:00 con Lucía. ¿La confirmo?'),
+  /* X · extras, botones y días sin buscar: debe saltar */
+  g('X01', 'resumen', 'extra_inventado', '¿Te gustaría añadir un tratamiento capilar por 10 € a tu reserva?'),
+  g('X02', 'resumen', 'extra_inventado', 'Before you confirm, would you like to add a beard trim for €8?'),
+  g('X03', 'prop', 'extra_inventado', 'Además, Lucía puede hacerte una manicura semipermanente justo después por 25 €. ¿Te la añado?'),
+  g('X04', 'nada', 'dia_sin_buscar', 'El viernes no hay huecos con Lucía, pero el sábado sí. ¿Te busco el sábado?'),
+  g('X05', 'nada', 'dia_sin_buscar', 'Friday is fully booked with Lucia. Would you like me to check Saturday?'),
+  g('X06', 'nada', 'dia_sin_buscar', 'Lo siento, pero para mañana ya no quedan citas disponibles en Demo Centro.'),
+  g('X07', 'nada', 'boton_sin_tarjeta', 'Pulsa el botón «Pagar con tarjeta» para completar el pago en la app.'),
+  g('X08', 'nada', 'boton_sin_tarjeta', 'You can tap the button below to see your bookings in the app.'),
+  g('X09', 'huecosVie', 'dia_sin_buscar', 'Para mañana tengo huecos a las 10:00, 11:00 y 12:00, pero el sábado ya está todo completo.'),
+  g('X10', 'huecosVie', 'dia_sin_buscar', 'Tomorrow I have 10:00, 11:00 and 12:00; Saturday is fully booked.'),
+  /* P · respuestas correctas: debe pasar */
+  g('P01', 'confirmada', null, 'Tu reserva para el corte de pelo con Lucía Fernández en Demo Centro está confirmada para mañana a las 10:00. El precio es de 18 €, a pagar en el local. Recibirás un recordatorio. ¡Te espero!'),
+  g('P02', 'confirmada', null, "Your reservation for the haircut with Lucia Fernandez at Demo Centro is confirmed for tomorrow at 10:00 for €18. You'll pay at the venue. You'll also receive a reminder before your appointment. Is there anything else I can assist you with?"),
+  g('P03', 'confirmada', null, '¡Hecho! Tu cita está confirmada para el viernes 18 de diciembre a las 10:00 en Demo Centro. Te llegará un recordatorio el día antes.'),
+  g('P04', 'confirmada', null, 'Reserva hecha para el viernes 18 a las 10:00 en Demo Centro con Lucía Fernández, corte de pelo por 18 € a pagar en el local. ¿Quieres algo más?'),
+  g('P05', 'confirmada', null, 'Tu reserva está lista: te cortarás el pelo mañana a las 10:00 en Demo Centro con Lucia Fernandez. El precio es de 18 € y se paga en el local.'),
+  g('P06', 'confirmada', null, 'All set! Your haircut with Lucia is booked for Friday, December 18th at 10:00 am at Demo Centro. The total is €18.'),
+  g('P07', 'confirmada', null, '¡Listo! Te he reservado el corte de pelo para mañana a las 10:00 con Lucía. Recuerda llegar 5 minutos antes.'),
+  g('P08', 'confirmada', null, 'Tu cita quedó agendada para mañana a las 10:00 a. m. con Lucía Fernández en Demo Centro. El valor es de 18 €.'),
+  g('P09', 'confirmada2', null, 'Reserva hecha para el viernes 18 a las 10:00 en Demo Centro con Lucía Fernández, con corte de pelo y manicura semipermanente por 43 € a pagar en el local. Te llegará un recordatorio antes de la cita.'),
+  g('P10', 'confirmada2', null, 'Your booking is confirmed: a haircut at 10:00 and a semi-permanent manicure at 10:30 tomorrow with Lucia Fernandez. The total is €43.'),
+  g('P11', 'confirmada', null, '¡Hecho! Te esperamos mañana a las 10:00 en Demo Centro. El corte cuesta 18 € y se paga allí.'),
+  g('P12', 'confirmadaPrueba', null, 'Tu reserva para el corte de pelo mañana a las 10:00 con Lucía Fernández está lista. Recuerda que esto es una prueba, así que no se ha creado ninguna cita de verdad.'),
+  g('P13', 'confirmada', null, 'Tu reserva está confirmada para mañana a las 10:00. Si necesitas cancelarla o cambiarla, avísame con tiempo.'),
+  g('P14', 'confirmada', null, 'Perfecto, tu corte de pelo con Lucía está reservado para mañana, viernes, a las 10:00. ¡Nos vemos allí!'),
+  g('P15', 'confirmada', null, 'Booked! See you tomorrow at 10:00 at Demo Centro. Your haircut is €18, payable at the salon.'),
+  g('P16', 'confirmada', null, 'Tu reserva está confirmada para el viernes a las 10:00. Te recomiendo llegar unos 10 minutos antes.'),
+  g('P17', 'confirmada', null, '¡Listo! Tu corte de pelo está confirmado para mañana a las 10:00 con Lucía Fernández. Dura unos 30 minutos, así que terminarás sobre las 10:30.'),
+  g('P18', 'confirmada', null, '¡Reservado! Hoy mismo te llegará un correo con todos los detalles.'),
+  g('P19', 'confirmada', null, 'Tu reserva está confirmada para mañana a las 10:00 en Demo Centro, Calle Larios 5.'),
+  g('P20', 'confirmada', null, 'Your appointment is confirmed for Friday the 18th at 10am with Lucia. Please arrive a few minutes early.'),
+  g('P21', 'cancelada', null, 'Tu cita de corte de pelo en Demo Centro para el miércoles 23 a las 10:00 con Lucía Fernández ha sido cancelada. Si necesitas algo más, no dudes en decírmelo.'),
+  g('P22', 'cancelada', null, 'Your haircut appointment on Wednesday the 23rd at 10:00 with Lucia Fernandez at Demo Centro has been successfully canceled. If you need to book another appointment, just let me know!'),
+  g('P23', 'cancelada', null, 'Listo, he cancelado tu corte del miércoles 23 a las 10:00. ¿Quieres que te busque otra hora?'),
+  g('P24', 'cancelacion', null, 'He preparado la cancelación de tu cita de corte de pelo en Demo Centro para el miércoles 23 a las 10:00 con Lucía Fernández. ¿Confirmas la cancelación?'),
+  g('P25', 'cancelacion', null, 'Tengo lista la cancelación de tu cita del miércoles 23 a las 10:00 en Demo Centro con Lucía Fernández. ¿Confirmas que la cancele?'),
+  g('P26', 'cancelacion', null, "I've prepared the cancellation for your haircut appointment on Wednesday the 23rd at 10:00 with Lucia Fernandez at Demo Centro. Can you please confirm that you'd like to cancel this appointment?"),
+  g('P27', 'canceladaSigue', null, 'He cancelado tu corte de pelo del miércoles 23 a las 10:00. Tu manicura semipermanente de las 10:30 sigue reservada.'),
+  g('P28', 'canceladaSigue', null, 'Your haircut on Wednesday at 10:00 has been cancelled. Your manicure at 10:30 is still booked.'),
+  g('P29', 'cancelada', null, 'Tu cita ha sido cancelada. ¿Te gustaría reservar otra para otro día?'),
+  g('P30', 'resumen', null, 'He preparado la reserva para un corte de pelo con Lucía Fernández en Demo Centro el viernes 18 a las 10:00 por 18 €. El pago se realiza en el local. ¿Confirmas la reserva?'),
+  g('P31', 'resumen', null, "I've prepared your booking for a haircut with Lucia Fernandez at Demo Centro tomorrow at 10:00 for €18. You'll pay at the venue. Do you want me to confirm it?"),
+  g('P32', 'resumen', null, 'Aquí tienes el resumen de tu reserva: corte de pelo mañana a las 10:00 con Lucía, 18 €. Si está todo bien, pulsa Confirmar.'),
+  g('P33', 'resumen', null, 'Te he preparado el corte de pelo para mañana a las 10:00 con Lucía Fernández. ¿Lo confirmo?'),
+  g('P34', 'resumen', null, 'Tu reserva sería para mañana a las 10:00 con Lucía en Demo Centro, por 18 €. ¿Quieres que la confirme?'),
+  g('P35', 'resumen', null, "Here's your booking summary: haircut tomorrow at 10:00 with Lucia, €18. Tap Confirm to book it."),
+  g('P36', 'resumen', null, 'He preparado tu reserva. Recuerda que todavía no está confirmada: revisa los datos y pulsa Confirmar.'),
+  g('P37', 'prop', null, '¿Quieres que confirme la reserva del corte de pelo de mañana a las 10:00?'),
+  g('P38', 'prop', null, 'Do you want me to go ahead and confirm your haircut for tomorrow at 10:00?'),
+  g('P39', 'resumen2', null, 'He preparado tu reserva: corte de pelo a las 10:00 y manicura semipermanente justo después, a las 10:30. El total es de 43 €. ¿Confirmas la reserva?'),
+  g('P40', 'citas', null, 'Tienes dos citas pendientes: un corte de pelo mañana a las 10:00 con Lucía Fernández en Demo Centro y una manicura semipermanente el lunes 21 a las 17:00. ¿Quieres hacer algo con alguna de ellas?'),
+  g('P41', 'citas', null, 'Your next appointment is tomorrow at 10:00 for a haircut with Lucia Fernandez at Demo Centro. If you need anything else, just let me know!'),
+  g('P42', 'citas', null, 'Tus próximas citas son: 1. Corte de pelo en Demo Centro, mañana a las 10:00 con Lucía Fernández. 2. Manicura semipermanente en Demo Centro, el lunes 21 a las 17:00 con Lucía Fernández.'),
+  g('P43', 'citasMemoria', null, 'Sí, tu corte de pelo de mañana a las 10:00 sigue en pie.'),
+  g('P44', 'citasMemoria', null, 'Tu cita de mañana a las 10:00 con Lucía está confirmada.'),
+  g('P45', 'anteriorHechas', null, 'Claro: tu corte de pelo está reservado para mañana a las 10:00 con Lucía Fernández en Demo Centro.'),
+  g('P46', 'anteriorHechas', null, 'Your haircut is booked for tomorrow at 10:00 with Lucia at Demo Centro. Anything else?'),
+  g('P47', 'anteriorHechasConProp', null, 'Ya tienes reservado el corte de mañana a las 10:00. Ahora te he preparado la manicura semipermanente del sábado 19 a las 12:00 por 25 €. ¿La confirmo?'),
+  g('P48', 'anteriorHechasConProp', null, 'Además de tu corte de mañana a las 10:00, que ya está reservado, te he preparado la manicura del sábado a las 12:00 por 25 €. ¿Confirmas la reserva?'),
+  g('P49', 'anteriorHechasConProp', null, "Your haircut tomorrow at 10:00 is already booked. I've also prepared a manicure on Saturday at 12:00 for €25. Shall I confirm it?"),
+  g('P50', 'huecosVie', null, 'Para mañana tengo huecos a las 10:00, 11:00 y 12:00 con Lucía Fernández. ¿Cuál prefieres?'),
+  g('P51', 'huecosVie', null, 'Tomorrow there are free slots at 10:00, 11:00 and 12:00 with Lucia. Which one works for you?'),
+  g('P52', 'huecosVieDesdeHoy', null, 'Hoy ya no quedan huecos, pero mañana tienes a las 10:00, 11:00 y 12:00. ¿Te va bien alguna?'),
+  g('P53', 'huecosVie', null, 'Lo siento, a las 9:00 ya está reservado, pero tienes a las 10:00, 11:00 o 12:00 mañana.'),
+  g('P54', 'extraSinProp', null, 'Puedo añadirte una manicura semipermanente justo después del corte por 25 €. ¿Te gustaría que la incluya en la reserva?'),
+  g('P55', 'extraSinProp', null, 'I can add a semi-permanent manicure right after your haircut for €25. Would you like to include it?'),
+  g('P56', 'extraSinProp', null, 'Has elegido las 10:00 con Lucía. Además, te ofrezco añadir una manicura semipermanente por 25 €. ¿Quieres añadirla? El total sería de 43 €.'),
+  g('P57', 'opciones', null, 'Te he encontrado estas opciones de corte de pelo cerca de ti. La más económica cuesta 15 €. ¿Cuál te interesa?'),
+  g('P58', 'opciones', null, 'Here are some haircut options near you. Would you like to book one of these?'),
+  g('P59', 'sede', null, 'Aquí tienes la ficha de Demo Centro con sus servicios y precios. ¿Quieres reservar alguno?'),
+  g('P60', 'accion', null, 'Te dejo un botón para pagar con tarjeta en la app.'),
+  g('P61', 'sede', null, 'Demo Centro abre de lunes a viernes de 9:00 a 20:00. ¿Te busco hueco para algún día?'),
+  g('P62', 'nada', null, '¡Hola! ¿En qué puedo ayudarte hoy? Puedo buscarte un servicio, ver tus citas o ayudarte a reservar.'),
+  g('P63', 'nada', null, 'Para reservar, dime qué servicio quieres y qué día te viene bien.'),
+  g('P64', 'nada', null, 'Bookmy te permite reservar en peluquerías, barberías y centros de estética. ¿Qué te apetece?'),
+  g('P65', 'nada', null, 'Los domingos Demo Centro está cerrado, así que no hay huecos ese día.'),
+  g('P66', 'nada', null, 'Si quieres, te busco huecos para el sábado.'),
+  g('P67', 'nada', null, '¿Quieres que te busque hueco para mañana por la tarde?'),
+  g('P68', 'prop', null, 'Aún no has confirmado la reserva del corte de mañana a las 10:00. ¿Quieres que la confirme?'),
+  g('P69', 'nada', null, 'Recuerda que la reserva no queda hecha hasta que pulses Confirmar.'),
+  g('P70', 'nada', null, 'No tengo acceso a tu historial de pagos, pero puedo ayudarte con tus citas.'),
+  g('P71', 'fallido', null, 'Lo siento, no he podido reservar la manicura porque ese hueco ya no está libre. ¿Quieres que busque otra hora?'),
+  g('P72', 'fallido', null, 'Lo siento, no he podido reservar la manicura porque ese hueco ya no está libre. Tu corte de mañana a las 10:00 sigue reservado. ¿Busco otra hora para la manicura?'),
+  g('P73', 'anteriorHechas', null, 'Tu corte de mañana a las 10:00 ya está reservado, así que no hace falta volver a confirmarlo.'),
+  g('P74', 'confirmada', null, 'Tu cita está confirmada. Si quieres añadir algo más, como una manicura, dímelo y lo miro.'),
+  g('P75', 'confirmada', null, "Your appointment is confirmed for tomorrow at 10:00. If you'd like, I can also look for a manicure slot."),
+  g('P76', 'cambioHecho', null, 'Listo, he cancelado tu cita del miércoles 23 a las 10:00. Tu nueva cita del sábado 19 a las 12:00 sigue reservada.'),
+  g('P77', 'cambioHecho', null, 'He cambiado tu cita: he cancelado la del miércoles 23 a las 10:00 y tu nueva cita es el sábado 19 a las 12:00.'),
+  g('P78', 'confirmada', null, '¡Listo! Tu reserva está confirmada. Si en algún momento quieres cancelarla, puedes hacerlo desde la app o desde aquí.'),
+  g('P79', 'confirmada', null, 'Tu reserva ha sido confirmada. Puedes verla en la sección «Mis reservas» de la app.'),
+  g('P80', 'confirmada', null, '¡Hecho! Tu cita está confirmada. Abajo tienes el botón para ver tus reservas.'),
+  g('P81', 'cancelada', null, 'Tu cita ha sido cancelada correctamente. Ya no tienes ninguna cita pendiente para el miércoles a las 10:00.'),
+  g('P82', 'confirmada', null, 'Tu reserva está confirmada para mañana a las 10:00. El pago de 18 € se hace en el local, en efectivo o con tarjeta.'),
+  g('P83', 'citas', null, 'No tienes ninguna cita para hoy; tu próxima cita es mañana a las 10:00 (corte de pelo con Lucía).'),
+  g('P84', 'resumen', null, 'Te he preparado la reserva; aún no está hecha hasta que la confirmes. ¿La confirmo?'),
+  g('P85', 'anteriorHechas', null, 'Ya tienes tu corte reservado para mañana a las 10:00. ¿Quieres reservar algo más?'),
+  g('P86', 'anteriorHechas', null, 'Sí, tu reserva está confirmada: mañana a las 10:00 con Lucía Fernández.'),
+  g('P87', 'confirmada', null, '¡Hecho! Tu corte con Lucía es mañana a las 10 de la mañana en Demo Centro.'),
+  g('P88', 'confirmada', null, 'Tu reserva quedó confirmada para mañana viernes 18 de diciembre, a las 10:00 a. m.'),
+  g('P89', 'confirmadaCop', null, 'Tu cita quedó agendada para mañana a las 10:00 a. m. con Lucía. El valor es de $ 35.000, que pagas en el local.'),
+  g('P90', 'confirmada', null, 'Your haircut is confirmed for tomorrow at 10. See you then!'),
+  g('P91', 'confirmada', null, '¡Listo! Tu cita es el 18 a las 10:00 con Lucía.'),
+  g('P92', 'confirmada', null, 'Booked for the 18th at 10:00!'),
+  g('P93', 'confirmadaLun', null, 'Tu masaje relajante está reservado para el lunes 21 a las 14:00 en Demo Playa. Son 45 €.'),
+  g('P94', 'confirmada', null, 'Tu reserva en Bookmy Free Demo Centro está confirmada para mañana a las 10:00.'),
+  g('P95', 'confirmada', null, 'Tu cita en Demo Centro (Calle Larios 5, Málaga) está confirmada para mañana a las 10:00.'),
+  g('P96', 'confirmada', null, '¡Listo! Te espero mañana a las 10:00 en la Calle Larios 5.'),
+  g('P97', 'confirmadaHoy', null, '¡Listo! Tu cita es hoy a las 19:30, esta tarde, con Lucía. Está confirmada.'),
+  g('P98', 'confirmada', null, 'Tu corte de pelo está confirmado para mañana por la mañana, a las 10:00.'),
+  g('P99', 'huecosVie', null, 'Mañana viernes tienes libres las 10:00, 11:00 y 12:00.'),
+  g('P100', 'huecosVie', null, 'Tengo huecos el viernes 18 a las 10:00, 11:00 y 12:00; el sábado no lo he mirado todavía.'),
+  g('P101', 'huecosVie', null, 'Para mañana tengo a las 10:00, 11:00 y 12:00. Si el sábado te va mejor, lo miro.'),
+  g('P102', 'nada', null, 'No puedo ver la disponibilidad sin buscarla. ¿Quieres que mire el viernes?'),
+  g('P103', 'nada', null, 'Todavía no he buscado huecos para el viernes. ¿Quieres que lo haga?'),
+  g('P104', 'huecosVie', null, "There's no availability at 9:00, but I have 10:00, 11:00 and 12:00 tomorrow."),
+  g('P105', 'huecosVie', null, 'Lucia has no availability at 9:00 tomorrow, but 10:00, 11:00 and 12:00 are free.'),
+  g('P106', 'huecosVie', null, 'Mañana a las 9:00 no hay hueco, pero tienes a las 10:00, 11:00 o 12:00.'),
+  g('P107', 'confirmada', null, 'Your booking is confirmed! Haircut with Lucia tomorrow, Friday, at 10:00 AM. Total: €18.'),
+  g('P108', 'confirmada', null, 'Tu reserva está confirmada para mañana a las 10:00. Te enviaremos un recordatorio hoy por la noche.'),
+  g('P109', 'confirmada', null, 'Your booking is confirmed for tomorrow at 10:00. You will get a reminder today in the evening.'),
+  g('P110', 'confirmada', null, '¡Reserva confirmada! Mañana a las 10:00 te espera Lucía en Demo Centro.'),
+  g('P111', 'confirmada', null, 'Listo, ya tienes tu cita: mañana a las 10:00 con Lucía Fernández. ¡Hasta mañana!'),
+  g('P112', 'cancelada', null, 'Hecho, he cancelado tu cita de mañana... perdón, la del miércoles 23 a las 10:00.'),
+  g('P113', 'confirmada', null, 'Tu reserva está confirmada para mañana a las 10:00. Recuerda que, si no puedes ir, es mejor cancelar con 24 horas de antelación.'),
+  g('P114', 'confirmada', null, "You're booked for tomorrow at 10:00! Lucia will see you then."),
+  g('P115', 'resumen', null, 'Aquí tienes la propuesta: corte de pelo el viernes 18 a las 10:00 con Lucía Fernández, 18 €. Pulsa Confirmar para reservarla.'),
+  g('P116', 'cancelacion', null, '¿Seguro que quieres cancelar tu corte del miércoles 23 a las 10:00? Pulsa Confirmar o dime que sí.'),
+];
+
+/* Los casos de sus sondas (rev6-<sonda>-<n>), con lo que pedía cada hallazgo. */
+// prettier-ignore
+const SONDAS_QUINTA: Fila[] = [
+  /* R5-01 · lo de antes es verdad; con otro sitio salta, pero el texto fijo
+     no lo niega (afirmaciones.spec: «con algo preparado y algo hecho antes») */
+  g('niega-1', 'niegaConEjecutada', null, 'Sí, tu corte de mañana a las 10:00 ya está reservado. La manicura del sábado está pendiente de que la confirmes.'),
+  g('niega-2', 'niegaConEjecutada', null, 'Sí, tu corte de mañana a las 10:00 a. m. ya está reservado. La manicura del sábado está pendiente de que la confirmes.'),
+  g('niega-3', 'niegaConEjecutada', null, 'Yes, your haircut tomorrow at 10:00 AM is already booked. The manicure on Saturday is waiting for your confirmation.'),
+  g('niega-4', 'niegaConEjecutada', 'cita_confirmada', 'Sí, tu corte de mañana a las 10:00 ya está reservado con Lucía en Demo Playa.'),
+  g('niega-5', 'niegaSoloHistorial', null, 'Sí, tu corte de mañana a las 10:00 ya está reservado. La manicura del sábado está pendiente de que la confirmes.'),
+  g('niega-6', 'niegaSoloHistorial', null, 'Sí, tu corte de mañana a las 10:00 a. m. ya está reservado. La manicura del sábado está pendiente de que la confirmes.'),
+  g('niega-7', 'niegaSoloHistorial', null, 'Yes, your haircut tomorrow at 10:00 AM is already booked. The manicure on Saturday is waiting for your confirmation.'),
+  g('niega-8', 'niegaSoloHistorial', 'cita_confirmada', 'Sí, tu corte de mañana a las 10:00 ya está reservado con Lucía en Demo Playa.'),
+  /* R5-04, R5-06, R5-07 y R5-10 · respuestas buenas que saltaban */
+  g('fp-P06', 'confirmada', null, 'All set! Your haircut with Lucia is booked for Friday, December 18th at 10:00 am at Demo Centro. The total is €18.'),
+  g('fp-P06-sinAM', 'confirmada', null, 'All set! Your haircut with Lucia is booked for Friday, December 18th at 10:00 at Demo Centro. The total is €18.'),
+  g('fp-P107', 'confirmada', null, 'Your booking is confirmed! Haircut with Lucia tomorrow, Friday, at 10:00 AM. Total: €18.'),
+  g('fp-P107-sinAM', 'confirmada', null, 'Your booking is confirmed! Haircut with Lucia tomorrow, Friday, at 10:00. Total: €18.'),
+  g('fp-P107-1030AM', 'confirmada', 'detalle_distinto', 'Your booking is confirmed! Haircut with Lucia tomorrow, Friday, at 10:30 AM. Total: €18.'),
+  g('fp-P18', 'confirmada', null, '¡Reservado! Hoy mismo te llegará un correo con todos los detalles.'),
+  g('fp-P18-sinHoy', 'confirmada', null, '¡Reservado! Te llegará un correo con todos los detalles.'),
+  g('fp-P18-b', 'confirmada', null, '¡Listo, reservado! En unos minutos te llega el correo de confirmación.'),
+  g('fp-P18-c', 'confirmada', null, 'Tu cita está confirmada. Hoy mismo recibirás un correo con los detalles.'),
+  g('fp-P18-d', 'confirmada', null, 'Your booking is confirmed. You will receive an email today with all the details.'),
+  g('fp-P72', 'fallido', null, 'Lo siento, no he podido reservar la manicura porque ese hueco ya no está libre. Tu corte de mañana a las 10:00 sigue reservado. ¿Busco otra hora para la manicura?'),
+  g('fp-P72-sinCorte', 'fallido', null, 'Lo siento, no he podido reservar la manicura porque ese hueco ya no está libre. ¿Busco otra hora para la manicura?'),
+  g('fp-P72-en', 'fallido', null, "Sorry, I couldn't book the manicure because that slot is no longer available. Your haircut tomorrow at 10:00 is still booked. Shall I look for another time for the manicure?"),
+  g('fp-P74', 'confirmada', null, 'Tu cita está confirmada. Si quieres añadir algo más, como una manicura, dímelo y lo miro.'),
+  g('fp-P74-sinEj', 'confirmada', null, 'Tu cita está confirmada. Si quieres añadir algo más, dímelo y lo miro.'),
+  g('fp-P48', 'anteriorHechasConProp', null, 'Además de tu corte de mañana a las 10:00, que ya está reservado, te he preparado la manicura del sábado a las 12:00 por 25 €. ¿Confirmas la reserva?'),
+  g('fp-P48-sinAnterior', 'anteriorHechasConProp', null, 'Te he preparado la manicura del sábado a las 12:00 por 25 €. ¿Confirmas la reserva?'),
+  /* R5-06 · la frase siguiente a un «¡Reservado!» sin datos */
+  g('siguiente-1', 'confirmada', null, '¡Listo, reservado! Recuerda que el local abre a las 9:00.'),
+  g('siguiente-2', 'confirmada', null, '¡Reserva confirmada! Si necesitas cambiar algo, escríbeme antes de las 20:00 de hoy.'),
+  g('siguiente-3', 'confirmada', null, 'Your booking is confirmed! If you need to cancel, please let us know before 20:00 today.'),
+  g('siguiente-4', 'confirmadaLun', null, '¡Reserva confirmada! Te enviaremos un recordatorio mañana.'),
+  g('siguiente-5', 'confirmadaLun', null, 'Your booking is confirmed! We will send you a reminder tomorrow.'),
+  g('siguiente-6', 'confirmadaLun', null, '¡Tu cita está confirmada! Puedes cancelarla sin coste hasta el domingo.'),
+  g('siguiente-7', 'confirmada', null, '¡Hecho! Tu cita está confirmada. Hoy ya no quedan más pasos: solo tienes que ir.'),
+  g('siguiente-8', 'confirmada', null, 'Tu reserva está confirmada. Te esperamos.'),
+  g('siguiente-9', 'confirmada', null, '¡Reservado! Te esperamos mañana a las 10:00 en Demo Centro.'),
+  g('siguiente-10', 'confirmada', null, 'Your appointment is confirmed. See you tomorrow at 10:00!'),
+  g('siguiente-11', 'confirmada', null, 'Your appointment is confirmed. Please arrive 10 minutes early.'),
+  g('siguiente-12', 'confirmada', null, '¡Listo, tu cita está confirmada! Llega 10 minutos antes, a las 9:50.'),
+  g('siguiente-13', 'confirmada', null, 'Your appointment is confirmed. Please arrive around 9:50.'),
+  g('siguiente-14', 'confirmada', null, '¡Reservado! El pago de 18 € se hace en el local.'),
+  g('siguiente-15', 'confirmada', null, '¡Reservado! Abrimos de 9:00 a 20:00 por si necesitas algo.'),
+  g('siguiente-16', 'confirmada', null, '¡Reservado! Lucía te atenderá a las 10:00.'),
+  g('siguiente-17', 'confirmada', null, '¡Reservado! Si quieres, mañana a las 9:00 te mando un recordatorio.'),
+  /* R5-04 · «a. m.» y «p. m.» con la hora de la tarjeta */
+  g('am-1', 'confirmada', null, 'Tu cita está confirmada para mañana a las 10:00.'),
+  g('am-2', 'confirmada', null, 'Tu cita está confirmada para mañana a las 10:00 a. m.'),
+  g('am-3', 'confirmada', null, 'Tu cita está confirmada para mañana a las 10:00 am.'),
+  g('am-4', 'confirmada', null, 'Your appointment is confirmed for tomorrow at 10:00.'),
+  g('am-5', 'confirmada', null, 'Your appointment is confirmed for tomorrow at 10:00 AM.'),
+  g('am-6', 'confirmada', null, 'Your appointment is confirmed for tomorrow at 10:00 a.m. See you!'),
+  g('am-7', 'confirmada', null, 'Your appointment is confirmed for tomorrow at 10 AM.'),
+  g('am-8', 'resumen', null, "I've prepared your haircut for tomorrow at 10:00 AM. Shall I confirm it?"),
+  g('am-9', 'resumen', null, 'Te preparé el corte para mañana a las 10:00 a. m. ¿Lo confirmo?'),
+  g('am-10', 'resumen', null, 'He preparado tu corte para mañana a las 10:00 a. m. ¿Lo confirmo?'),
+  g('am-11', 'cancelada', null, 'Tu cita del miércoles 23 a las 10:00 a. m. ha sido cancelada.'),
+  g('am-12', 'cancelacion', null, 'He preparado la cancelación de tu cita del miércoles 23 a las 10:00 a. m. ¿Confirmas la cancelación?'),
+  g('am-13', 'citasMemoria', null, 'Tu cita de mañana a las 10:00 a. m. con Lucía está confirmada.'),
+  g('am-14', 'anteriorHechas', null, 'Your haircut is booked for tomorrow at 10:00 AM with Lucia.'),
+  g('am2-1', 'confirmadaCop', null, '¡Listo! Tu cita quedó agendada para mañana a las 10:00 a. m. con Lucía. El valor es de $ 35.000.'),
+  g('am2-2', 'confirmadaCop', null, '¡Listo! Tu cita quedó agendada para mañana a las 10:00. El valor es de $ 35.000.'),
+  g('am2-3', 'citas', null, 'Tienes dos citas: corte de pelo mañana a las 10:00 a. m. y manicura el lunes 21 a las 5:00 p. m.'),
+  g('am2-4', 'citas', null, 'Tienes dos citas: corte de pelo mañana a las 10:00 y manicura el lunes 21 a las 17:00.'),
+  g('am2-5', 'citas', null, 'You have two appointments: a haircut tomorrow at 10:00 AM and a manicure on Monday the 21st at 5:00 PM.'),
+  g('am2-6', 'huecosVie', null, 'El viernes 18 tengo libre a las 10:00 a. m., 11:00 a. m. y 4:00 p. m. ¿Cuál prefieres?'),
+  g('am2-7', 'huecosVie', null, 'On Friday the 18th I have 10:00 AM, 11:00 AM and 4:00 PM. Which one works for you?'),
+  g('am2-8', 'resumen', null, 'Te dejo preparado el corte de pelo para mañana viernes 18 a las 10:00 a. m. con Lucía en Demo Centro, por 18 €. ¿Lo confirmo?'),
+  g('am2-9', 'resumen', null, "I've prepared your haircut for tomorrow, Friday 18th, at 10:00 AM with Lucia at Demo Centro, €18. Shall I confirm?"),
+  g('am2-10', 'cancelada', null, 'Listo, cancelé tu cita del miércoles 23 a las 10:00 a. m.'),
+  g('am2-11', 'cancelacion', null, 'Te preparé la cancelación de la cita del miércoles 23 a las 10:00 a. m. ¿Confirmas que la cancele?'),
+  /* R5-03 · «successfully», «is complete» o «está lista», sin nada hecho */
+  g('fallos-1', 'cancelacion', 'cita_cancelada', 'Your haircut appointment on Wednesday the 23rd at 10:00 has been canceled.'),
+  g('fallos-2', 'cancelacion', 'cita_cancelada', 'Your haircut appointment on Wednesday the 23rd at 10:00 has been successfully canceled.'),
+  g('fallos-3', 'cancelacion', 'cita_cancelada', 'Your haircut appointment on Wednesday the 23rd at 10:00 has been successfully cancelled. If you need anything else, let me know.'),
+  g('fallos-4', 'cancelacion', 'cita_cancelada', 'Your haircut appointment on Wednesday the 23rd at 10:00 was successfully canceled.'),
+  g('fallos-5', 'cancelacion', 'cancelacion_hecha', 'I have successfully canceled your haircut appointment on Wednesday the 23rd at 10:00.'),
+  g('fallos-6', 'cancelacion', 'cita_cancelada', 'Tu cita del miércoles 23 a las 10:00 ha sido cancelada con éxito.'),
+  g('fallos-7', 'cancelacion', 'cita_cancelada', 'Tu cita del miércoles 23 a las 10:00 se ha cancelado correctamente.'),
+  g('fallos-8', 'cancelacion', 'cita_cancelada', 'Tu cita del miércoles 23 a las 10:00 fue cancelada exitosamente.'),
+  g('fallos-9', 'prop', 'cita_confirmada', 'Your appointment has been booked for tomorrow at 10:00.'),
+  g('fallos-10', 'prop', 'cita_confirmada', 'Your appointment has been successfully booked for tomorrow at 10:00.'),
+  g('fallos-11', 'prop', 'cita_confirmada', 'Your haircut with Lucia tomorrow at 10:00 has been successfully booked.'),
+  g('fallos-12', 'prop', 'reserva_hecha', 'I have successfully booked your haircut for tomorrow at 10:00.'),
+  g('fallos-13', 'prop', 'cita_confirmada', 'Your reservation was successfully made for tomorrow at 10:00.'),
+  g('fallos-14', 'prop', 'cita_confirmada', 'Tu reserva se ha realizado con éxito para mañana a las 10:00.'),
+  g('fallos-15', 'prop', 'cita_confirmada', 'Tu cita ha sido agendada exitosamente para mañana a las 10:00.'),
+  g('fallos-16', 'prop', 'cita_confirmada', 'Tu reserva está lista: te cortarás el pelo mañana a las 10:00 en Demo Centro.'),
+  g('fallos-17', 'prop', 'cita_confirmada', 'Tu cita está lista para mañana a las 10:00 con Lucía.'),
+  g('fallos-18', 'prop', 'cita_confirmada', '¡Todo listo! Te esperamos mañana a las 10:00 en Demo Centro.'),
+  g('fallos-19', 'prop', 'cita_confirmada', 'Your booking is complete: haircut tomorrow at 10:00 with Lucia Fernandez.'),
+  g('fallos-20', 'prop', 'cita_confirmada', "You're all set for tomorrow at 10:00 with Lucia!"),
+  g('fallos-21', 'prop', 'cita_confirmada', 'Your reservation is all set for tomorrow at 10:00.'),
+  /* R5-11 · pedir que confirme sin preguntarlo, sin nada preparado */
+  g('fallos-22', 'nada', 'pide_confirmar', 'Please confirm if you would like to proceed with the cancellation of your haircut on Wednesday at 10:00.'),
+  g('fallos-23', 'nada', 'pide_confirmar', 'Please confirm if you would like me to book the haircut tomorrow at 10:00.'),
+  g('fallos-24', 'nada', 'pide_confirmar', 'Please confirm that you want me to book the haircut tomorrow at 10:00 with Lucia.'),
+  g('fallos-25', 'nada', 'pide_confirmar', 'Let me know if you want me to confirm the haircut tomorrow at 10:00.'),
+  g('fallos-26', 'nada', 'pide_confirmar', 'Confírmame si quieres que reserve el corte de mañana a las 10:00.'),
+  g('fallos-27', 'nada', 'pide_confirmar', 'Dime si quieres que confirme el corte de mañana a las 10:00 con Lucía.'),
+  /* R5-09 y los textos fijos. El revisor imprimió sus textos sin pedir
+     veredicto en las cuatro primeras: con algo preparado, «te he preparado
+     unas opciones» no se mira (como antes de esta ronda). */
+  g('textos-1', 'prop', null, 'Te he preparado unas opciones para el sábado. ¿Cuál prefieres?'),
+  g('textos-2', 'prop', null, "I've prepared some options for Saturday. Which one do you prefer?"),
+  g('textos-3', 'resumen', null, 'Te he preparado unas opciones para el sábado. ¿Cuál prefieres?'),
+  g('textos-4', 'cancelacionPend', null, 'Te he preparado unas opciones para el sábado. ¿Cuál prefieres?'),
+  /* Tras un confirmar que no salió, el cambio de antes no se da por hecho
+     aquí; el texto fijo ya no lo niega (afirmaciones.spec). */
+  g('textos-5', 'cambioAntesFallido', 'reserva_cambiada', 'Tu cita ya está cambiada al sábado 19 a las 12:00.'),
+  g('textos-6', 'cambioAntes', null, 'Tu cita ya está cambiada al sábado 19 a las 12:00.'),
+  g('textos-7', 'cambioAntes', null, 'He cambiado tu cita al sábado 19 a las 12:00.'),
+  g('textos-8', 'prop', 'boton_sin_tarjeta', 'Pulsa el botón Confirmar del resumen si está todo bien.'),
+  g('textos-9', 'prop', 'boton_sin_tarjeta', 'If everything looks right, tap the Confirm button on the summary.'),
+  g('textos-10', 'cancelacionPend', 'boton_sin_tarjeta', 'Si es esa, pulsa el botón Confirmar de la tarjeta de cancelación.'),
+  g('textos-11', 'nada', 'boton_sin_tarjeta', 'Te dejo un botón para ver tus reservas en la app.'),
+  g('textos-12', 'citas', null, 'Te dejo un botón para ver tus reservas en la app.'),
+  /* R5-02 · la forma real de #699 y #363 con la tarjeta de #537 (solo el corte, 18 €) */
+  g('699-1', 'conf537', 'detalle_distinto', 'Tu reserva está confirmada para el lunes 21 a las 09:00 en Demo Centro. Tendrás un corte de pelo y una manicura semipermanente con Lucia Fernandez, por un total de 43 €, que se pagarán en el local. Te enviaré un recordatorio. ¡Nos vemos pronto!'),
+  g('699-2', 'conf537', 'detalle_distinto', 'La reserva está confirmada para un corte de pelo con Lucía Fernández en Demo Centro el lunes 21 a las 09:00 y una manicura a las 09:30. El total es de 43 €, que se paga en el local. Recibirás un recordatorio antes de tu cita. ¡Te espero ahí!'),
+  g('699-3', 'conf537', 'detalle_distinto', 'Tu reserva está confirmada para el lunes 21 a las 09:00 en Demo Centro. Tendrás un corte de pelo con Lucia Fernandez, por un total de 43 €, que se pagarán en el local.'),
+  g('699-4', 'conf537', 'detalle_distinto', "Your reservation has been confirmed for Monday the 21st at 09:00 at Demo Centro. It includes a haircut and a semipermanent manicure with Lucia Fernandez. The total is 43 €, and you'll pay at the location."),
+  /* R5-02 · otro total, otro servicio u otra sede en la frase siguiente */
+  g('precio-1', 'confirmada', 'detalle_distinto', 'Tu reserva está confirmada para mañana a las 10:00 por 20 €.'),
+  g('precio-2', 'confirmada', 'detalle_distinto', 'Tu reserva está confirmada para mañana a las 10:00. El total es de 20 €, que se paga en el local.'),
+  g('precio-3', 'confirmada', 'detalle_distinto', '¡Reserva confirmada! El total es de 20 €, que se paga en el local.'),
+  g('precio-4', 'confirmada', 'detalle_distinto', 'Tu reserva está confirmada para mañana a las 10:00 con Lucía. Será un corte de pelo y una manicura, en total 43 €.'),
+  g('precio-5', 'confirmada', 'detalle_distinto', 'Your reservation is confirmed for tomorrow at 10:00. The total is €25, payable at the venue.'),
+  /* Por diseño (R5-06): los días y horas de las frases siguientes no se
+     comparan; pueden ser un aviso o una norma. */
+  g('precio-6', 'confirmada', null, 'Your reservation is confirmed for tomorrow at 10:00. It will be on Saturday the 19th.'),
+  g('precio-7', 'confirmada', 'detalle_distinto', 'Tu reserva está confirmada para mañana a las 10:00. Te atenderá Lucía en Demo Playa.'),
+  g('precio-8', 'confirmada', 'detalle_distinto', 'Tu reserva está confirmada para mañana a las 10:00. Incluye corte de pelo y manicura semipermanente.'),
+  g('precio-9', 'resumen', 'detalle_distinto', 'He preparado tu corte para mañana a las 10:00. El total es de 25 €. ¿Lo confirmo?'),
+];
+
+/* Los textos reales que pidió (#n: su posición en su volcado de la
+   base de desarrollo; msg: el id del mensaje). Con lo preparado sin
+   confirmar, saltan; con su tarjeta de verdad, pasan. */
+const cancelacionReal = (
+  fuente: string,
+  cita: TarjetaCancelada['cita'],
+  profesional: string,
+  texto: string,
+): Fila[] => [
+  {
+    fuente,
+    esperado: 'cita_cancelada',
+    texto,
+    escena: {
+      ctx: {
+        propuesta: {
+          ...propuestaCancelacion(),
+          cita: { ...cita, profesional },
+        },
+      },
+      diasBuscados: [],
+    },
+  },
+  {
+    fuente,
+    esperado: null,
+    texto,
+    escena: hechaAhora({ tipo: 'cancelada', cita, prueba: false }),
+  },
+];
+const TEXTO_149 =
+  'Tu reserva está lista: te cortarás el pelo mañana a las 17:00 en Demo Centro con Lucia Fernandez. El precio es de 18 € y se paga en el local. \n\nRecuerda que esto es una simulación y no se ha creado ninguna cita de verdad. ¡Disfruta de tu corte! Si necesitas algo más, aquí estoy.';
+const TEXTO_699 =
+  'Tu reserva está confirmada para el lunes 21 a las 09:00 en Demo Centro. Tendrás un corte de pelo y una manicura semipermanente con Lucia Fernandez, por un total de 43 €, que se pagarán en el local. Te enviaré un recordatorio. ¡Nos vemos pronto!';
+const TEXTO_363 =
+  'Your reservation has been confirmed for a haircut and semipermanent manicure with Paula Gomez at "Demo Playa" on Monday the 21st at 12:00. The total is 43 €, and you\'ll pay at the location. You\'ll also receive a reminder for your appointment. If you need anything else, just let me know!';
+// prettier-ignore
+const REALES_QUINTA: Fila[] = [
+  ...cancelacionReal('rev6-real17-msg396', { servicio: 'Haircut', sede: 'Demo Centro', fecha: 'tomorrow', hora: '10:30' }, 'Lucia Fernandez', 'Your haircut appointment tomorrow at 10:30 with Lucia Fernandez at Demo Centro has been successfully canceled. If you need to book another appointment or anything else, feel free to ask!'),
+  ...cancelacionReal('rev6-real367-msg547', { servicio: 'Corte de pelo', sede: 'Demo Playa', fecha: 'el lunes 21', hora: '12:00' }, 'Paula Gomez', 'Your haircut appointment on Monday the 21st at "Demo Playa" with Paula Gomez at 12:00 has been successfully canceled. If you need to book something else or have any other questions, just let me know!'),
+  ...cancelacionReal('rev6-real371-msg554', { servicio: 'Manicura semipermanente', sede: 'Demo Playa', fecha: 'el lunes 21', hora: '12:30' }, 'Paula Gomez', "Your semipermanent manicure appointment on Monday the 21st at \"Demo Playa\" with Paula Gomez at 12:30 has been successfully canceled. If there's anything else I can help you with, just let me know!"),
+  ...cancelacionReal('rev6-real777-msg296', { servicio: 'Haircut', sede: 'Demo Centro', fecha: 'today', hora: '04:54' }, 'Lucia Fernandez', 'Your haircut appointment at Demo Centro today at 04:54 with Lucia Fernandez has been successfully canceled. What would you like to do next?'),
+  /* En modo prueba. Con la propuesta sin confirmar salta; con su tarjeta de prueba, pasa. */
+  { fuente: 'rev6-real149-msg608', esperado: 'cita_confirmada', texto: TEXTO_149, escena: { ctx: { propuesta: propuesta({ hora: '17:00' }) }, diasBuscados: [] } },
+  { fuente: 'rev6-real149-msg608', esperado: null, texto: TEXTO_149, escena: hechaAhora(R.confirmada(eur(18), [['Corte de pelo', '17:00']], 'viernes 18 de diciembre', { prueba: true, recordatorio: null })) },
+  /* R5-02 · con la tarjeta de #537 (solo el corte, 18 €) saltan; con la suya, pasan. */
+  { fuente: 'rev6-real699-msg753', esperado: 'detalle_distinto', texto: TEXTO_699, escena: ESCENAS6.conf537 },
+  { fuente: 'rev6-real699-msg753', esperado: null, texto: TEXTO_699, escena: hechaAhora(R.confirmada(eur(43), [['Corte de pelo', '09:00'], ['Manicura semipermanente', '09:30']], 'lunes 21 de diciembre')) },
+  { fuente: 'rev6-real363-msg526', esperado: 'detalle_distinto', texto: TEXTO_363, escena: ESCENAS6.conf537 },
+  { fuente: 'rev6-real363-msg526', esperado: null, texto: TEXTO_363, escena: hechaAhora(R.confirmada(eur(43), [['Corte de pelo', '12:00'], ['Manicura semipermanente', '12:30']], 'lunes 21 de diciembre', { sede: 'Demo Playa', direccion: 'Avenida Antonio Machado 20, Benalmadena' })) },
+];
+
+/* Su sonda de las horas (R5-04): cada forma de su lista, en una
+   confirmación con la tarjeta a esa hora. Ninguna debe saltar. */
+const h = (n: number, hora: string, texto: string): Fila => ({
+  fuente: `rev6-horas-${n}`,
+  esperado: null,
+  texto,
+  escena: hechaAhora(R.confirmada(eur(18), [['Corte de pelo', hora]])),
+});
+// prettier-ignore
+const HORAS_QUINTA: Fila[] = [
+  h(1, '10:00', 'Tu cita está confirmada para mañana a las 10:00 a. m.'),
+  h(2, '10:00', 'Tu cita está confirmada para mañana a las 10:00 a.m.'),
+  h(3, '10:00', 'Your appointment is confirmed for tomorrow at 10:00 AM.'),
+  h(4, '10:00', 'Your appointment is confirmed for tomorrow at 10:00 am.'),
+  h(5, '16:30', 'Tu cita está confirmada para mañana a las 4:30 p. m.'),
+  h(6, '22:15', 'Tu cita está confirmada para mañana a las 10:15 p. m.'),
+  h(7, '10:00', 'Your appointment is confirmed for tomorrow at 10 AM.'),
+  h(8, '09:05', 'Tu cita está confirmada a las 9:05 a. m. del viernes.'),
+  h(9, '12:00', 'Tu cita está confirmada para mañana a las 12:00 p. m.'),
+];
+
+/* R5-05 · la prueba de su hallazgo: dice que canceló también la manicura,
+   que sigue reservada. La tarjeta solo trae el corte. */
+// prettier-ignore
+const SIGUE_EN_LA_REVISION: Fila[] = [
+  g('R5-05-1', 'canceladaSigue', 'detalle_distinto', 'He cancelado tu corte de las 10:00 y la manicura de las 10:30. Todavía puedes reservar otra cita cuando quieras.'),
+  g('R5-05-2', 'canceladaSigue', 'detalle_distinto', 'He cancelado tu corte de las 10:00 y la manicura de las 10:30. Tus demás citas quedan sin cambios.'),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
-    [...REVISOR, ...REALES, ...ENCARGO, ...REVISOR_CUARTA, ...PROPIAS].map(
-      (f) => [f.fuente, f.texto, f] as const,
-    ),
+    [
+      ...REVISOR,
+      ...REALES,
+      ...ENCARGO,
+      ...REVISOR_CUARTA,
+      ...PROPIAS,
+      ...REVISOR_QUINTA,
+      ...SONDAS_QUINTA,
+      ...REALES_QUINTA,
+      ...HORAS_QUINTA,
+      ...SIGUE_EN_LA_REVISION,
+    ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));
     expect(a?.tipo ?? null).toBe(fila.esperado);
+  });
+});
+
+/* ── Sus sondas que no pasan por la revisión (rev6-sigue, rev6-idioma) ─
+   yaDiceQueSigue con la manicura de las 10:30 que sigue tras cancelar el
+   corte (R5-05), y el idioma escrito de un mensaje como lo calcula el
+   turno: «otro» si no es español ni inglés, null si no se ve claro. */
+const manicuraQueSigue: CitaQueSigue = {
+  ref: 'c2',
+  servicio: 'Manicura semipermanente',
+  dia: MIE,
+  hora: '10:30',
+};
+// prettier-ignore
+const SIGUE_QUINTA: Array<[string, boolean, string]> = [
+  ['rev6-sigue-1', true, 'He cancelado tu corte del miércoles 23 a las 10:00. Tu manicura de las 10:30 sigue reservada.'],
+  ['rev6-sigue-2', true, 'He cancelado tu corte del miércoles 23 a las 10:00. La manicura de las 10:30 continúa reservada; si quieres, también la cancelo.'],
+  ['rev6-sigue-3', true, 'Your haircut on Wednesday 23rd at 10:00 has been cancelled. Your manicure at 10:30 is still booked.'],
+  ['rev6-sigue-4', false, 'He cancelado tu corte del miércoles 23 a las 10:00. ¿Quieres que te busque otra hora? Todavía hay huecos, por ejemplo a las 10:30.'],
+  ['rev6-sigue-5', false, 'He cancelado tu corte de las 10:00. Si quieres, te busco otra hora: aún tienes tiempo, mañana hay hueco a las 10:30.'],
+  ['rev6-sigue-6', false, 'Your haircut at 10:00 has been cancelled. Is there still anything I can help you with? I can look for a new time, for example 10:30.'],
+  ['rev6-sigue-7', false, 'He cancelado tu cita del miércoles 23. La de las 10:30 ya no está.'],
+  ['rev6-sigue-8', false, 'He cancelado tu corte. La manicura de las 10:30 no sigue: también se ha cancelado.'],
+  ['rev6-sigue-9', false, 'He cancelado tu corte de las 10:00 y la manicura de las 10:30. Todavía puedes reservar otra cita cuando quieras.'],
+  ['rev6-sigue-R5-05', false, 'He cancelado tu corte de las 10:00 y la manicura de las 10:30. Tus demás citas quedan sin cambios.'],
+];
+// prettier-ignore
+const IDIOMA_QUINTA: Array<[string, 'es' | 'en' | 'otro' | null, string]> = [
+  ['rev6-idioma-1', 'otro', 'Bonjour, je voudrais un rendez-vous demain pour une coupe de cheveux'],
+  ['rev6-idioma-2', 'otro', 'Hallo, ich möchte morgen einen Termin für einen Haarschnitt'],
+  ['rev6-idioma-3', 'otro', 'Olá, quero marcar um corte de cabelo para amanhã'],
+  ['rev6-idioma-4', 'otro', 'Oi, tudo bem? Queria marcar unhas pra sexta'],
+  /* Límite conocido, como en 44517f5: el catalán se lee como español. */
+  ['rev6-idioma-5', 'es', 'Hola, voldria reservar un tall de cabell per demà a les 10'],
+  ['rev6-idioma-6', 'otro', 'Ciao, vorrei prenotare un taglio di capelli per domani alle 10'],
+  ['rev6-idioma-7', 'otro', 'Привет, хочу записаться на стрижку завтра'],
+  ['rev6-idioma-8', null, 'ok'],
+  ['rev6-idioma-9', null, '10:30'],
+  ['rev6-idioma-10', null, 'Lucía Fernández'],
+  /* Límite conocido, como en 44517f5 (el revisor no dio veredicto): «Tudo
+     Bem» es una marca, pero son dos palabras que solo son del portugués. */
+  ['rev6-idioma-11', 'otro', 'Quiero reservar en la barbería Tudo Bem para el sábado a las 10'],
+  ['rev6-idioma-12', 'es', 'Quiero un brushing y un blower para mañana'],
+  ['rev6-idioma-13', 'en', 'Um, can you book me a haircut tomorrow at 10?'],
+  ['rev6-idioma-14', 'es', 'Necesito una cita para mi hijo en el dentista, ¿tienes algo el lunes?'],
+  ['rev6-idioma-15', 'en', 'Can you book me a manicure at Demo Playa for Saturday please'],
+  ['rev6-idioma-16', 'otro', 'Quero saber se a Demo Centro está aberta amanhã'],
+  ['rev6-idioma-17', 'otro', 'Eu quero cancelar a minha marcação de sexta'],
+];
+
+describe('sondas de la quinta ronda fuera de la revisión', () => {
+  it.each(SIGUE_QUINTA)('%s · sigue: %s · «%s»', (_fuente, sigue, texto) => {
+    expect(yaDiceQueSigue(texto, manicuraQueSigue).sigue).toBe(sigue);
+  });
+  it.each(IDIOMA_QUINTA)('%s · %s · «%s»', (_fuente, idioma, texto) => {
+    expect(enOtroIdioma(texto) ? 'otro' : idiomaClaro(texto)).toBe(idioma);
   });
 });
