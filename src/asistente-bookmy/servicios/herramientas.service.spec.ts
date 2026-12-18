@@ -1952,6 +1952,37 @@ describe('HerramientasService · buscar_huecos busca el día que nombró', () =>
       '2026-12-18',
       '2026-12-21',
     ],
+    /* Ronda 8, R7-DIA-PROPOSITO-COMPUESTO: de quién o de qué es el evento */
+    [
+      'I need a haircut on Monday morning for a job interview',
+      '2026-12-18',
+      '2026-12-21',
+    ],
+    [
+      "I need an updo on Saturday morning for my sister's wedding",
+      'tomorrow',
+      '2026-12-19',
+    ],
+    [
+      'Can I get my nails done Monday morning for a work meeting?',
+      '2026-12-18',
+      '2026-12-21',
+    ],
+    [
+      'Necesito las uñas el lunes por la mañana para una entrevista de trabajo',
+      '2026-12-18',
+      '2026-12-21',
+    ],
+    [
+      'Necesito las uñas el lunes por la mañana para una reunión de trabajo',
+      'mañana',
+      '2026-12-21',
+    ],
+    [
+      'Quiero un peinado el sábado por la mañana para la boda de mi hermana',
+      'mañana',
+      '2026-12-19',
+    ],
   ])(
     '«%s» con «%s» del modelo: busca el día de su mensaje',
     async (mensaje, fecha, dia) => {

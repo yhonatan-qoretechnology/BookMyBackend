@@ -671,43 +671,36 @@ const LE_PASA = new RegExp(
 );
 /** «para mi boda», «para la comunión de mi hija», «for my wedding»: para qué lo quiere. */
 const PARA = new Set(['para', 'for']);
-const DE_QUIEN = new Set([
-  'mi',
-  'mis',
-  'tu',
-  'su',
-  'sus',
-  'nuestra',
-  'nuestro',
-  'un',
-  'una',
-  'el',
-  'la',
-  'los',
-  'las',
-  'my',
-  'our',
-  'his',
-  'her',
-  'their',
-  'a',
-  'an',
-  'the',
-]);
+/**
+ * Cuántas palabras puede haber entre «para» y el evento: de quién o de qué
+ * es («para mi boda», «para ir a la boda», «for my sister's wedding», «for
+ * a job interview»).
+ */
+const HASTA_EL_PARA = 5;
 
 /**
  * ¿La frase dice que ese día es el de un evento? «Mi boda es el sábado»,
  * «tengo una boda el sábado», «la boda del sábado», «me operan el lunes».
  * Un evento que solo dice para qué lo quiere, sin un día detrás («el
- * sábado por la mañana para mi boda», «para la comunión de mi hija»), no:
- * ese día es el que busca.
+ * sábado por la mañana para mi boda», «para la comunión de mi hija», «for
+ * my sister's wedding», «for a job interview»), no: ese día es el que
+ * busca. Entre «para» y el evento puede ir de quién o de qué es, pero no
+ * un día.
  */
 function esDiaDeUnEvento(palabras: string[], dias: DiaDeLaFrase[]): boolean {
   if (LE_PASA.test(palabras.join(' '))) return true;
+  const esUnDia = (pos: number) => dias.some((d) => d.pos === pos);
   return palabras.some((p, i) => {
     if (!EVENTO.has(p)) return false;
     let j = i - 1;
-    while (j >= i - 2 && DE_QUIEN.has(palabras[j] ?? '')) j--;
+    while (
+      j > i - HASTA_EL_PARA &&
+      j > 0 &&
+      !PARA.has(palabras[j]) &&
+      !esUnDia(j)
+    ) {
+      j--;
+    }
     const soloParaQue =
       PARA.has(palabras[j] ?? '') && !dias.some((d) => d.pos > i);
     return !soloParaQue;
@@ -966,8 +959,12 @@ function diasOcupados(palabras: string[], dias: DiaDeLaFrase[]): Set<number> {
     return dias.some((d) => d.pos < i && i - d.pos <= 4) ? [] : [i];
   });
   palabras.forEach((p, i) => {
+    /* «una entrevista de trabajo», «la reunión de trabajo»: de qué es el
+       evento, no que ese día trabaje */
+    const deUnEvento =
+      palabras[i - 1] === 'de' && EVENTO.has(palabras[i - 2] ?? '');
     const ocupado =
-      OCUPADO.has(p) ||
+      (OCUPADO.has(p) && !deUnEvento) ||
       (TRABAJA.has(p) && QUIEN_TRABAJA.has(palabras[i - 1] ?? ''));
     if (!ocupado) return;
     const lejos = (pos: number) => Math.abs(pos - i);

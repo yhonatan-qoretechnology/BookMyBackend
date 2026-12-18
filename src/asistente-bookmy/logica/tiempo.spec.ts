@@ -385,4 +385,50 @@ describe('diaNombrado', () => {
   ])('«%s» → ninguno', (texto) => {
     expect(diaNombrado(texto, hoy)).toBeNull();
   });
+
+  /* Ronda 8, R7-DIA-PROPOSITO-COMPUESTO: entre «para» y el evento puede ir
+     de quién o de qué es, y «de trabajo» tras un evento no es que trabaje
+     ese día. */
+  it.each([
+    ['I need a haircut on Monday morning for a job interview', '2026-12-21'],
+    [
+      "I need an updo on Saturday morning for my sister's wedding",
+      '2026-12-19',
+    ],
+    ["Saturday morning please, for my best friend's wedding", '2026-12-19'],
+    [
+      'Can I get my nails done Monday morning for a work meeting?',
+      '2026-12-21',
+    ],
+    [
+      'Necesito las uñas el lunes por la mañana para una entrevista de trabajo',
+      '2026-12-21',
+    ],
+    [
+      'Necesito las uñas el lunes por la mañana para una reunión de trabajo',
+      '2026-12-21',
+    ],
+    [
+      'Quiero un peinado el sábado por la mañana para la boda de mi hermana',
+      '2026-12-19',
+    ],
+    ['Quiero cita el lunes por la mañana para ir a la boda', '2026-12-21'],
+    [
+      'Mi entrevista de trabajo es el lunes, quiero el corte el viernes por la mañana',
+      '2026-12-18',
+    ],
+    /* trabajar de verdad sigue quitando el día */
+    ['El lunes trabajo, mejor el martes por la mañana', '2026-12-22'],
+  ])('ronda 8: «%s» → %s', (texto, dia) => {
+    expect(diaNombrado(texto, hoy)).toBe(dia);
+  });
+
+  it.each([
+    'Tengo una entrevista de trabajo el lunes',
+    'I have a job interview on Monday',
+    "My sister's wedding is on Saturday",
+    'Necesito un peinado para la boda de mi hermana del sábado',
+  ])('ronda 8: «%s» → ninguno (es el día del evento)', (texto) => {
+    expect(diaNombrado(texto, hoy)).toBeNull();
+  });
 });
