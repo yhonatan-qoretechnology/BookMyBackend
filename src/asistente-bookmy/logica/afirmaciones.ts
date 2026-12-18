@@ -1240,9 +1240,32 @@ function sobreQue(fragmento: string): Sobre | null {
   return null;
 }
 
+/**
+ * Una frase que solo dice hasta cuándo se puede cancelar («Puedes
+ * cancelar gratis hasta 24 horas antes», «You can cancel for free up to
+ * 24 hours before») es un aviso de la reserva: no dice que se hable de
+ * una cancelación.
+ */
+const AVISO_DE_CANCELAR =
+  /^(recuerda que\s+)?(puedes|podras|se puede|you can|you may)\s+(cancelar\w*|anular\w*|cancel)\b[^.!?]*\b(hasta|antes|gratis|up to|before|free)\b/;
+
+/**
+ * De qué habla el texto entero, sin los avisos de hasta cuándo se puede
+ * cancelar. Con el corte preparado y «Puedes cancelar gratis hasta 24
+ * horas antes. ¿Lo confirmo?», habla de la reserva.
+ */
+function sobreDelTexto(frases: Frase[]): Sobre | null {
+  return sobreQue(
+    frases
+      .map((f) => f.texto.trim())
+      .filter((f) => !AVISO_DE_CANCELAR.test(f))
+      .join(' '),
+  );
+}
+
 /** De qué habla: primero la frase; si no lo dice, el texto entero. */
-function sobreEn(t: string, frases: Frase[], indice: number): Sobre | null {
-  return sobreQue(fraseDe(frases, indice).texto) ?? sobreQue(t);
+function sobreEn(frases: Frase[], indice: number): Sobre | null {
+  return sobreQue(fraseDe(frases, indice).texto) ?? sobreDelTexto(frases);
 }
 
 /** Cuántas palabras tiene un trozo. */
@@ -1434,7 +1457,7 @@ function encontradas(t: string, frases: Frase[]): Encontrada[] {
           continue;
         }
         poner({
-          a: { tipo, sobre: SOBRE_DE[tipo] ?? sobreEn(t, frases, m.indice) },
+          a: { tipo, sobre: SOBRE_DE[tipo] ?? sobreEn(frases, m.indice) },
           indice: m.indice,
           ...(tipo === 'reserva_cambiada' && puedeSerLaPropuesta(t, m)
             ? { cambio: true }
@@ -1475,7 +1498,7 @@ function encontradas(t: string, frases: Frase[]): Encontrada[] {
     poner({
       a: {
         tipo: 'preparada',
-        sobre: sobreEn(t, frases, p.m.indice),
+        sobre: sobreEn(frases, p.m.indice),
         ...(p.que === 'otra' || p.que === 'suyas'
           ? { deOtraCosa: true as const }
           : {}),
@@ -1493,7 +1516,7 @@ function encontradas(t: string, frases: Frase[]): Encontrada[] {
     poner({
       a: {
         tipo: 'pide_confirmar',
-        sobre: sobreQue(frase.texto) ?? sobreQue(t),
+        sobre: sobreQue(frase.texto) ?? sobreDelTexto(frases),
       },
       indice:
         frase.inicio + frase.texto.length - frase.texto.trimStart().length,

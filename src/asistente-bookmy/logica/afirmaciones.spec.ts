@@ -2760,3 +2760,42 @@ describe('lo hecho antes respalda solo sus servicios', () => {
     ).toBeNull();
   });
 });
+
+/* Ronda 8: con el corte preparado, «Puedes cancelar gratis hasta 24 horas
+   antes. ¿Lo confirmo?» se leía como pedir que confirme una cancelación
+   (la única palabra de qué habla era «cancelar»), y el texto fijo decía
+   «Aún no he preparado esa cancelación». El aviso de hasta cuándo se
+   puede cancelar no dice de qué habla el texto. */
+describe('un aviso de hasta cuándo se puede cancelar no es hablar de una cancelación', () => {
+  const conResumen = con({
+    tarjetas: new Set(['resumen']),
+    pendiente: 'RESERVA',
+    propuesta: corte,
+  });
+
+  it.each([
+    'Te he preparado el corte de mañana a las 10:00. Puedes cancelar gratis hasta 24 horas antes. ¿Lo confirmo?',
+    'Te he preparado el corte de mañana a las 10:00. Recuerda que puedes cancelarla hasta 24 horas antes. ¿Lo confirmo?',
+    "I've prepared your haircut tomorrow at 10:00. You can cancel for free up to 24 hours before. Shall I confirm it?",
+  ])('con el resumen en pantalla, «%s» pasa', (texto) => {
+    expect(afirmacionSinRespaldo(texto, conResumen)).toBeNull();
+  });
+
+  it('el aviso sigue sin respaldar nada: sin nada preparado, pedir que confirme salta', () => {
+    expect(
+      afirmacionSinRespaldo(
+        'Te he preparado el corte de mañana a las 10:00. Puedes cancelar gratis hasta 24 horas antes. ¿Lo confirmo?',
+        nada,
+      )?.tipo,
+    ).toBeDefined();
+  });
+
+  it('cancelar dicho como lo que va a hacer sigue siendo hablar de una cancelación', () => {
+    expect(
+      afirmacionSinRespaldo(
+        'Vas a cancelar tu corte del miércoles 23 a las 10:30. ¿Lo confirmo?',
+        conResumen,
+      ),
+    ).toMatchObject({ tipo: 'pide_confirmar', sobre: 'CANCELACION' });
+  });
+});
