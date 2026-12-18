@@ -1,24 +1,29 @@
 /* ============================================================
-   ¿Pregunta por sus propias citas?
+   La herramienta que la primera llamada usa sí o sí
    ------------------------------------------------------------
-   Si el mensaje pregunta claramente por SUS citas (cuándo es la
-   próxima, cuáles tiene, cancelar o cambiar una), la primera
-   llamada al modelo le obliga a usar mis_citas: así nunca contesta
-   «no tienes citas» de memoria. Patrones en español y en inglés,
-   sobre el texto en minúsculas y sin tildes. Ante la duda, no
-   obliga a nada (el modelo sigue teniendo la regla en el prompt).
-   «Reserva mi próxima cita» o «mi cita de siempre» piden reservar,
-   no mirar sus citas: ahí no se obliga. «Llévame a mis reservas» u
-   «open my bookings» piden ir a esa pantalla de la app (un botón),
-   no la lista en el chat: tampoco, salvo que además pregunte algo
-   de ellas o quiera cancelar o cambiar una.
+   Con un mensaje escrito (un toque ya dice lo que eligió), la
+   primera llamada al modelo puede llevar una herramienta obligada
+   (herramientaObligada). Patrones en español y en inglés, sobre el
+   texto en minúsculas y sin tildes.
 
-   Aquí también se decide si la primera llamada obliga a otra
-   herramienta: confirmar con un «sí» claro a una pregunta que solo
-   pedía confirmar la propuesta, y sugerir_extra si pide añadir un
-   servicio a la hora elegida (herramientaObligada). Obligar a
-   confirmar reserva o cancela sin que el modelo pueda preguntar: por
-   eso solo se hace cuando el «sí» no deja ninguna duda.
+   · confirmar: un «sí» a secas a una respuesta que enseñó la tarjeta
+     de la propuesta y solo preguntaba si la confirma, sin nombrar
+     nada que no sea de ella (pideSoloConfirmar). Así se reserva o se
+     cancela sin que el modelo pueda preguntar: ante la duda, aquí no
+     se obliga.
+   · sugerir_extra: pide añadir un servicio a la hora ya elegida, sin
+     otro día, otra sede, otro profesional ni otra persona
+     (pideAnadir).
+   · mis_citas: pregunta claramente por SUS citas (cuándo es la
+     próxima, cuáles tiene) o quiere cancelar o cambiar una
+     (pideSusCitas): así nunca contesta «no tienes citas» de memoria.
+     Aquí no se mira si lo niega: «No canceles mi cita» también
+     obliga, porque mis_citas solo las lee. «Reserva mi próxima cita»
+     o «mi cita de siempre» piden reservar, no mirar sus citas: ahí no
+     se obliga. «Llévame a mis reservas» u «open my bookings» piden ir
+     a esa pantalla de la app (un botón), no la lista en el chat:
+     tampoco, salvo que además pregunte algo de ellas o quiera
+     cancelar o cambiar una.
 ============================================================ */
 import {
   ContextoConversacion,
@@ -26,7 +31,14 @@ import {
 } from '../asistente-bookmy.tipos';
 import { fechaLarga, fechaRelativa } from './formato';
 import { normalizarClave } from './horario';
-import { diaEnZona, esDiaValido, zonaValida } from './tiempo';
+import {
+  DIA_DE_LA_SEMANA,
+  diaEnZona,
+  diaSemanaDeDia,
+  esDiaValido,
+  sumarDias,
+  zonaValida,
+} from './tiempo';
 
 const CITA = '(citas?|reservas?)';
 const APPOINTMENT = '(appointments?|bookings?|reservations?)';
@@ -209,7 +221,8 @@ const NO_ES_UN_SERVICIO = new Set([
 
 /**
  * Donde acaba el servicio pedido: «un corte de pelo | justo después»,
- * «un masaje | mejor el martes», «una manicura | a las 11».
+ * «una manicura | a las 11», «una manicura | el mismo día». «En» acaba
+ * solo delante de un sitio (EN_UN_SITIO).
  */
 const FIN_DEL_PEDIDO = new Set([
   'tambien',
@@ -219,6 +232,7 @@ const FIN_DEL_PEDIDO = new Set([
   'luego',
   'a',
   'al',
+  'el',
   'para',
   'por',
   'porfa',
@@ -238,6 +252,24 @@ const FIN_DEL_PEDIDO = new Set([
   'for',
   'at',
   'rather',
+]);
+
+/**
+ * Detrás de «en», lo que dice dónde («una manicura | en el mismo hueco»,
+ * «| en Demo Playa»), no lo que es parte del servicio («masaje en
+ * pareja», «manicura en gel»).
+ */
+const EN_UN_SITIO = new Set([
+  'el',
+  'la',
+  'los',
+  'las',
+  'un',
+  'una',
+  'mismo',
+  'misma',
+  'mismos',
+  'mismas',
 ]);
 
 /** Con esto no empieza un servicio («pon la de las 10»). */
@@ -308,6 +340,36 @@ const BUSCA = /\b(busc\w*|encuentr\w*|find|search\w*|look\w* for)\b/;
  */
 const EN_VEZ_DE = /\b(en (vez|lugar)|instead|rather than)\b/;
 
+/** Otra sede o el local: «en otra sede», «en el otro local», «at another branch». */
+const UNA_SEDE =
+  /\b(?:sede|sedes|local|locales|sucursal|sucursales|salon|location|branch|shop|store)\b/;
+/** Otro profesional: «con otra profesional», «with someone else». */
+const OTRO_PROFESIONAL =
+  /\b(?:con|with)\s+(?:otr[oa]s?|another|other|someone\s+else|alguien\s+mas)\b/;
+/**
+ * Lo que dice que es para otra persona, una o dos palabras antes: «para
+ * mi hija», «el corte de mi hijo», «for my daughter».
+ */
+const DE_OTRA_PERSONA = new Set([
+  'mi',
+  'mis',
+  'tu',
+  'tus',
+  'su',
+  'sus',
+  'para',
+  'my',
+  'your',
+  'his',
+  'her',
+  'our',
+  'their',
+  'for',
+]);
+/** Un nombre con mayúscula detrás de «con», «en», «at» o «with»: «con Ana», «en Demo Centro». */
+const CON_UN_NOMBRE =
+  /\b(?:[Cc]on|[Ee]n|[Aa]t|[Ww]ith)\s+(?:(?:el|la|los|las|the)\s+)?([A-Z][A-Za-z]*(?:\s+[A-Z][A-Za-z]*)*)/g;
+
 /** Lo que solo une las palabras del nombre de un servicio. */
 const UNION_DE_SERVICIO = new Set([
   'de',
@@ -351,6 +413,92 @@ function serviciosQueYaReserva(ctx: ContextoConversacion): string[] {
   ].filter((s): s is string => typeof s === 'string' && !!s.trim());
 }
 
+/**
+ * La sede y los profesionales de lo elegido: los de la reserva preparada
+ * o, sin ella, los de los huecos que se le enseñaron.
+ */
+function lugarYProfesionalesElegidos(ctx?: ContextoConversacion | null) {
+  const propuesta = ctx?.propuesta?.tipo === 'RESERVA' ? ctx.propuesta : null;
+  if (propuesta) {
+    return [
+      propuesta.sede,
+      ...(propuesta.tramos ?? []).map((t) => t?.profesional),
+    ];
+  }
+  return (Array.isArray(ctx?.huecos) ? ctx.huecos : []).flatMap((h) => [
+    h?.sede,
+    h?.profesional,
+  ]);
+}
+
+/** Las sedes y los profesionales que ya salieron en la conversación. */
+function sedesYProfesionales(ctx?: ContextoConversacion | null) {
+  if (!ctx) return [];
+  const hecha = ctx.ultimaEjecutada?.tarjeta;
+  return [
+    ctx.perfil?.profesionalHabitual?.nombre,
+    ctx.perfil?.ultimaVisita?.profesional,
+    ctx.perfil?.ultimaVisita?.sede,
+    ctx.ultimaSede?.nombre,
+    ...(Array.isArray(ctx.opciones) ? ctx.opciones : []).map((o) => o?.sede),
+    ...(Array.isArray(ctx.huecos) ? ctx.huecos : []).flatMap((h) => [
+      h?.sede,
+      h?.profesional,
+    ]),
+    ...(hecha?.tipo === 'confirmada'
+      ? [hecha.sede, ...(hecha.citas ?? []).map((c) => c?.profesional)]
+      : []),
+    hecha?.tipo === 'cancelada' ? hecha.cita?.sede : null,
+  ];
+}
+
+/**
+ * ¿Es para otra persona? «para mi hija», «el corte de mi hijo», «for my
+ * daughter», «para 2 personas». En «corte de mujer», «peinado de novia» o
+ * «masaje en pareja» es el nombre del servicio, no otra persona.
+ */
+const paraOtraPersona = (palabras: string[], t: string) =>
+  SU_HIJO.test(t) ||
+  palabras.some(
+    (p, i) =>
+      p === 'personas' ||
+      p === 'people' ||
+      (OTRA_PERSONA.has(p) &&
+        palabras
+          .slice(Math.max(0, i - 2), i)
+          .some((q) => DE_OTRA_PERSONA.has(q))),
+  );
+
+/** Las palabras de la sede y los profesionales de lo elegido. */
+const palabrasPropias = (ctx?: ContextoConversacion | null) =>
+  new Set(lugarYProfesionalesElegidos(ctx).flatMap((x) => palabrasDe(x)));
+
+/**
+ * ¿Lo pide para otro día, otra sede, otro profesional u otra persona? «…el
+ * sábado», «…en Demo Centro», «…con Ana», «…para mi hija», «for my
+ * daughter». Eso no es un extra justo después de lo elegido.
+ */
+function pideOtraCosa(
+  texto: string,
+  t: string,
+  ctx?: ContextoConversacion | null,
+): boolean {
+  const { dias, resto } = diasDe(horasDe(t).resto);
+  if (dias.length > 0) return true;
+  const palabras = resto.split(/[^a-z0-9]+/).filter(Boolean);
+  if (paraOtraPersona(palabras, t)) return true;
+  if (UNA_SEDE.test(t) || OTRO_PROFESIONAL.test(t)) return true;
+  const propias = palabrasPropias(ctx);
+  const conMayusculas = texto.normalize('NFD').replace(/\p{Diacritic}/gu, '');
+  for (const [, nombre] of conMayusculas.matchAll(CON_UN_NOMBRE)) {
+    if (palabrasDe(nombre).some((p) => !propias.has(p))) return true;
+  }
+  const presentes = new Set(palabras);
+  return palabrasDeOtros(sedesYProfesionales(ctx), propias).some((ps) =>
+    ps.some((p) => sale(p, presentes)),
+  );
+}
+
 /** ¿Lo pedido es uno de esos servicios («corte» y «Corte de pelo»)? */
 function yaLoReserva(pedido: string, ctx: ContextoConversacion): boolean {
   const pedidas = palabrasDeServicio(pedido);
@@ -367,8 +515,10 @@ function yaLoReserva(pedido: string, ctx: ContextoConversacion): boolean {
  * Lo que pide añadir a la hora elegida («añádeme también una manicura» →
  * «manicura»), o null si el mensaje no pide añadir un servicio concreto.
  * Una nota, una persona, otra cita, la hora, el profesional o «sí,
- * añádelo» no lo son. Con `ctx`, tampoco el servicio que ya va a reservar
- * («ponme también el corte» con un corte preparado): eso no es un extra.
+ * añádelo» no lo son. Tampoco si lo pide para otro día, otra sede, otro
+ * profesional u otra persona («…el sábado», «…con Ana», «…para mi
+ * hija»). Con `ctx`, tampoco el servicio que ya va a reservar («ponme
+ * también el corte» con un corte preparado): eso no es un extra.
  */
 export function pideAnadir(
   texto: string,
@@ -378,15 +528,22 @@ export function pideAnadir(
   if (!t || BUSCA.test(t) || EN_VEZ_DE.test(t) || /\b(no|dont|not)\b/.test(t)) {
     return null;
   }
+  if (pideOtraCosa(texto, t, ctx)) return null;
+  const propias = palabrasPropias(ctx);
   /* Frase a frase: «Y una manicura también, ¿cuánto sería?» */
   for (const frase of t.split(/[¿?¡!.,;:()"«»]+/)) {
     const limpia = frase.replace(/\s+/g, ' ').trim();
     for (const patron of PIDE_ANADIR) {
       const pedido = patron.exec(limpia)?.groups?.servicio;
       if (!pedido) continue;
+      const partes = pedido.split(' ');
       const palabras: string[] = [];
-      for (const p of pedido.split(' ')) {
+      for (const [i, p] of partes.entries()) {
         if (FIN_DEL_PEDIDO.has(p) || palabras.length >= 5) break;
+        const detras = partes[i + 1] ?? '';
+        if (p === 'en' && (EN_UN_SITIO.has(detras) || propias.has(detras))) {
+          break;
+        }
         palabras.push(p);
       }
       const primera = palabras[0] ?? '';
@@ -576,10 +733,10 @@ export function esSoloUnSi(texto: string, tipo: TipoPropuesta): boolean {
 /* ── ¿La respuesta de antes solo pedía confirmar? ─────────── */
 
 /**
- * Las palabras que puede llevar una pregunta que solo pide confirmar,
- * además de las de la propuesta (sus servicios, su profesional, su sede,
- * su día y su hora). Nada que añada, dé a elegir o cambie algo: ni
- * «también», «otra», «o», «añadir», ni otro día, otra hora u otra persona.
+ * Las palabras que puede llevar la pregunta, además de las de la
+ * propuesta (sus servicios, sus profesionales, su sede, su dirección, su
+ * día y su hora) y de su verbo. Nada que añada, dé a elegir, cambie algo o
+ * lo deje como está: ni «también», «otra», «o», «añadir», ni «dejo».
  */
 const PREGUNTA_DE_CONFIRMAR = new Set([
   /* español */
@@ -638,6 +795,7 @@ const PREGUNTA_DE_CONFIRMAR = new Set([
   'quiere',
   'deseas',
   'desea',
+  'gustaria',
   'puedo',
   'podemos',
   'procedo',
@@ -650,8 +808,6 @@ const PREGUNTA_DE_CONFIRMAR = new Set([
   'hago',
   'hacemos',
   'haga',
-  'dejo',
-  'dejamos',
   'cierro',
   'cerramos',
   'seguimos',
@@ -659,7 +815,6 @@ const PREGUNTA_DE_CONFIRMAR = new Set([
   'continuo',
   'continuamos',
   'cita',
-  'citas',
   'dia',
   'hora',
   'va',
@@ -667,6 +822,16 @@ const PREGUNTA_DE_CONFIRMAR = new Set([
   'final',
   'definitiva',
   'definitivo',
+  'seguro',
+  'segura',
+  'seguros',
+  'seguras',
+  'estas',
+  'verdad',
+  'aqui',
+  'tienes',
+  'resumen',
+  'detalles',
   /* inglés */
   'i',
   'you',
@@ -695,6 +860,7 @@ const PREGUNTA_DE_CONFIRMAR = new Set([
   'shall',
   'should',
   'can',
+  'could',
   'may',
   'would',
   'want',
@@ -721,15 +887,49 @@ const PREGUNTA_DE_CONFIRMAR = new Set([
   'us',
   'please',
   'appointment',
+  'sure',
+  'youd',
+  'youre',
+  'here',
+  'heres',
+  'summary',
+  'details',
 ]);
 /** Lo que pide confirmar: sin esto (o su verbo), la pregunta es de otra cosa. */
 const PIDE_CONFIRMAR =
-  /\b(confirm\w*|procedo|procedemos|proceed|adelante|go ahead|parece bien|todo (bien|correcto|listo)|esta bien|de acuerdo|is (that|it|everything) (ok|okay|right|correct|alright|fine)|sounds? good|shall i|should i|do it|lo hago|hago la|cierro|dejo)\b/;
+  /\b(confirm\w*|procedo|procedemos|proceed|adelante|go ahead|parece bien|todo (bien|correcto|listo)|esta bien|de acuerdo|is (that|it|everything) (ok|okay|right|correct|alright|fine)|sounds? good|shall i|should i|do it|lo hago|hago la|cierro)\b/;
 /** El verbo de cada propuesta («¿te la reservo?», «shall I cancel it?»). */
 const VERBO_DE: Record<TipoPropuesta, RegExp> = {
   RESERVA: /^(reserv|book|agend)/,
   CANCELACION: /^(cancel|anul)/,
 };
+/** En una cancelación, «¿Cancelo tu reserva?»: la reserva es la cita que se cancela. */
+const LA_CITA_QUE_SE_CANCELA = new Set(['reserva', 'booking', 'reservation']);
+/**
+ * Dejarla como está, mantenerla o quedársela: con un «sí» a «¿La dejo
+ * así?» quiere que siga, no que se cancele ni que se reserve otra cosa.
+ */
+const LA_DEJA =
+  /\b(?:dej\w*|manten\w*|mantien\w*|mantuv\w*|conserv\w*|qued\w*\s+con|quedar(?:te|se|me|nos)\w*|(?:te|se|me|nos)\s+(?:la|lo|las|los)\s+qued\w*|keep\w*|kept|leav\w*|left|stay\w*)\b/;
+/** Lo que nombra la cancelación («¿La cancelo?», «¿Confirmas la cancelación?»). */
+const NOMBRA_LA_CANCELACION = /\b(?:cancel|anul)\w*/;
+/** Más de una cita, o todas: una cancelación es de una sola. */
+const VARIAS = new Set([
+  'las',
+  'los',
+  'les',
+  'todo',
+  'toda',
+  'todas',
+  'todos',
+  'ambas',
+  'ambos',
+  'dos',
+  'them',
+  'both',
+  'all',
+  'everything',
+]);
 /** «Mañana» detrás de esto es la franja («por la mañana»), no el día. */
 const ANTES_DE_LA_FRANJA = new Set(['la', 'esta', 'cada', 'toda', 'media']);
 /**
@@ -744,13 +944,20 @@ const FRANJAS: Record<string, [number, number]> = {
   afternoon: [12 * 60, 18 * 60],
   noche: [19 * 60, 24 * 60],
   evening: [17 * 60, 24 * 60],
+  night: [19 * 60, 24 * 60],
+  madrugada: [0, 7 * 60],
 };
 /**
- * Lo que, aunque vaya en otra frase de la respuesta, añade algo a la
- * propuesta: el «sí» puede ir también a eso («Te preparo el corte y
- * también te puedo poner una manicura. ¿Te parece bien?»).
+ * Algo más a lo que decir que sí: otra opción, una condición o algo que se
+ * añade («si prefieres…», «con Ana en vez de Lucía», «o a las 12:00»,
+ * «también», «instead», «if you want»).
  */
-const ANADE_ALGO = new Set(['tambien', 'ademas', 'also', 'too', 'plus']);
+const OTRA_OPCION = new RegExp(
+  String.raw`\b(?:o|u|otra|otro|otras|otros|alternativas?|opcion|opciones|pero|sino|tambien|ademas|prefier\w*|prefer\w*|si\s+quieres|si\s+lo\s+deseas|si\s+deseas|si\s+no|en\s+vez|en\s+lugar|instead|alternativ\w*|another|other|others|or|but|otherwise|rather|also|too|plus|options?|as\s+well|if\s+you\s+(?:want|wish|like|would|need|prefer)|if\s+youd|if\s+not)\b`,
+);
+/** Otra cita suya que sigue ahí («sigue reservada», «your other appointment», «still booked»). */
+const OTRA_CITA =
+  /\b(?:sigue|siguen|seguira|seguiran|continua|continuan)\s+(?:\w+\s+)?(?:reservad\w*|activ\w*|en pie|confirmad\w*|programad\w*|agendad\w*|vigente\w*|pendiente\w*)|\bstill\s+(?:booked|on|active|reserved|scheduled|confirmed|there|in\s+place|pending)\b|\b(?:la\s+otra|el\s+otro|las\s+otras|los\s+otros)\b|\bother\s+(?:appointment|booking|reservation)s?\b/;
 /** Otra persona: la propuesta es solo para quien escribe. */
 const OTRA_PERSONA = new Set([
   'hijo',
@@ -802,25 +1009,573 @@ const OTRA_PERSONA = new Set([
   'sister',
   'people',
 ]);
+/** «son» en inglés es «hijo»; en español, «son las 10:00». */
+const SU_HIJO = /\b(?:your|my|his|her|their|our|for)\s+sons?\b/;
+/**
+ * Servicios de siempre: si la respuesta nombra uno que no es de la
+ * propuesta, habla de otra cosa («¿Te añado una manicura?»). Ni «pelo» ni
+ * «uñas» («unas» es también «unas»).
+ */
+const SERVICIOS = new Set([
+  'corte',
+  'cortes',
+  'manicura',
+  'manicuras',
+  'pedicura',
+  'pedicuras',
+  'tinte',
+  'tintes',
+  'mechas',
+  'masaje',
+  'masajes',
+  'depilacion',
+  'peinado',
+  'peinados',
+  'lavado',
+  'barba',
+  'afeitado',
+  'cejas',
+  'pestanas',
+  'maquillaje',
+  'limpieza',
+  'tratamiento',
+  'keratina',
+  'alisado',
+  'extensiones',
+  'haircut',
+  'haircuts',
+  'manicure',
+  'manicures',
+  'pedicure',
+  'pedicures',
+  'highlights',
+  'massage',
+  'massages',
+  'waxing',
+  'blowdry',
+  'beard',
+  'shave',
+  'eyebrows',
+  'brows',
+  'lashes',
+  'eyelashes',
+  'makeup',
+  'keratin',
+  'extensions',
+  'facial',
+  'nails',
+]);
+/**
+ * El mismo servicio dicho en el otro idioma o de otra forma: la propuesta
+ * guarda «Corte de pelo» y la respuesta en inglés dice «haircut».
+ */
+const GLOSARIO: string[][] = [
+  [
+    'corte',
+    'cortes',
+    'cortar',
+    'cortarte',
+    'cortarse',
+    'cortarme',
+    'haircut',
+    'haircuts',
+    'cut',
+    'trim',
+  ],
+  ['pelo', 'cabello', 'hair'],
+  ['manicura', 'manicuras', 'manicure', 'manicures', 'nails', 'unas'],
+  ['pedicura', 'pedicuras', 'pedicure', 'pedicures'],
+  ['masaje', 'masajes', 'massage', 'massages'],
+  ['relajante', 'relaxing'],
+  ['tinte', 'tintes', 'color', 'colour', 'dye', 'coloracion'],
+  ['mechas', 'highlights', 'balayage'],
+  ['semipermanente', 'semipermanent', 'gel', 'shellac'],
+  ['barba', 'beard'],
+  ['afeitado', 'shave', 'shaving'],
+  ['depilacion', 'cera', 'waxing', 'wax'],
+  ['peinado', 'peinados', 'styling', 'blowdry', 'blow', 'dry'],
+  ['lavado', 'wash', 'lavar'],
+  ['cejas', 'eyebrows', 'eyebrow', 'brows'],
+  ['pestanas', 'eyelashes', 'lashes'],
+  ['maquillaje', 'makeup'],
+  ['facial', 'faciales'],
+  ['limpieza', 'cleaning', 'cleansing'],
+  ['tratamiento', 'treatment'],
+  ['keratina', 'keratin'],
+  ['alisado', 'straightening'],
+  ['extensiones', 'extensions'],
+];
+/**
+ * Lo que puede ir con mayúscula en mitad de una frase sin ser un nombre:
+ * «I», «AM», «OK», la moneda, el IVA.
+ */
+const MAYUSCULA_SIN_NOMBRE = new Set([
+  'i',
+  'ive',
+  'im',
+  'ill',
+  'id',
+  'am',
+  'pm',
+  'ok',
+  'okay',
+  'eur',
+  'usd',
+  'cop',
+  'iva',
+  'vat',
+  'bookmy',
+  'app',
+]);
+/** Lo que no distingue un nombre de otro («Demo Centro» y «Demo Playa» se distinguen por «centro»). */
+const VACIA = new Set([
+  'de',
+  'del',
+  'la',
+  'el',
+  'los',
+  'las',
+  'y',
+  'e',
+  'o',
+  'u',
+  'con',
+  'en',
+  'para',
+  'por',
+  'a',
+  'al',
+  'un',
+  'una',
+  'unos',
+  'unas',
+  'mi',
+  'tu',
+  'su',
+  'the',
+  'of',
+  'and',
+  'with',
+  'for',
+  'at',
+  'on',
+  'in',
+  'an',
+  'to',
+  'my',
+  'your',
+]);
+/** Los meses, para leer «18 de diciembre» o «December 21st». */
+const MES: ReadonlyMap<string, number> = new Map([
+  ['enero', 1],
+  ['febrero', 2],
+  ['marzo', 3],
+  ['abril', 4],
+  ['mayo', 5],
+  ['junio', 6],
+  ['julio', 7],
+  ['agosto', 8],
+  ['septiembre', 9],
+  ['setiembre', 9],
+  ['octubre', 10],
+  ['noviembre', 11],
+  ['diciembre', 12],
+  ['january', 1],
+  ['february', 2],
+  ['march', 3],
+  ['april', 4],
+  ['may', 5],
+  ['june', 6],
+  ['july', 7],
+  ['august', 8],
+  ['september', 9],
+  ['october', 10],
+  ['november', 11],
+  ['december', 12],
+]);
+/** Las horas en letra («a las diez», «at ten»). */
+const NUMERO: Record<string, number> = {
+  una: 1,
+  uno: 1,
+  dos: 2,
+  tres: 3,
+  cuatro: 4,
+  cinco: 5,
+  seis: 6,
+  siete: 7,
+  ocho: 8,
+  nueve: 9,
+  diez: 10,
+  once: 11,
+  doce: 12,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+};
+/** Los minutos en letra («y media», «y cuarto», «menos diez», «ten thirty»). */
+const MINUTOS: Record<string, number> = {
+  media: 30,
+  cuarto: 15,
+  cinco: 5,
+  diez: 10,
+  veinte: 20,
+  veinticinco: 25,
+  thirty: 30,
+  fifteen: 15,
+  'forty five': 45,
+};
+const HORA_EN_LETRA =
+  'una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce';
+const HOUR_IN_WORDS =
+  'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve';
+/** Lo que la pregunta necesita saber de fuera de la propuesta. */
+export interface DatosDeLaPregunta {
+  /** hoy (YYYY-MM-DD), para leer «mañana» u «hoy» en la respuesta */
+  hoy?: string | null;
+  /** su nombre de pila: «¿Te la reservo, Lucía?» */
+  nombre?: string | null;
+  /**
+   * Las sedes, servicios y profesionales que ya salieron en la
+   * conversación: si la respuesta nombra uno que no es de la propuesta,
+   * habla de otra cosa.
+   */
+  conocidos?: ReadonlyArray<string | null | undefined>;
+}
+
+/** Una hora de la respuesta, en minutos; exacta si dice am/pm o la franja («de la tarde»). */
+interface HoraDicha {
+  minutos: number;
+  exacta: boolean;
+}
+
+/** Un día de la respuesta, por partes: lo que dice tiene que ser del día de la propuesta. */
+interface DiaDicho {
+  /** hoy 0, mañana 1, pasado mañana 2, ayer -1 */
+  desplazamiento?: number;
+  /** 0 = domingo */
+  diaSemana?: number;
+  diaMes?: number;
+  mes?: number;
+  anio?: number;
+  /** «la semana que viene», «el finde», «este mes»: no es un día */
+  otro?: boolean;
+}
+
 /** Un precio («18 €», «45.000 COP», «$ 25.000»): no cambia lo que se confirma. */
 const PRECIO =
   /(?:[$€]\s*\d[\d.,]*)|(?:\b\d[\d.,]*\s*(?:€|eur\b|euros?\b|usd\b|cop\b|pesos?\b|dolares\b|dollars?\b))/g;
 
-/** Lo que la pregunta necesita saber de fuera de la propuesta. */
-export interface DatosDeLaPregunta {
-  /** hoy (YYYY-MM-DD), para leer «mañana» u «hoy» en la pregunta */
-  hoy?: string | null;
-  /** su nombre de pila: «¿Te la reservo, Lucía?» */
-  nombre?: string | null;
+/**
+ * Como normalizar, pero sin juntar las líneas (una lista sin puntos no es
+ * parte de la pregunta) y sin los precios, que no cambian lo que se
+ * confirma. «10.30» es una hora, y «a.m.» se queda en «am»: que sus
+ * puntos no partan la frase.
+ */
+const normalizarRespuesta = (texto: string) =>
+  normalizarClave(texto)
+    .replace(/[’'`´]/g, '')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(PRECIO, ' ')
+    .replace(/\b(\d{1,2})\.(\d{2})\b/g, '$1:$2')
+    .replace(/\b([ap])\.\s?m\b\.?/g, '$1m');
+
+/**
+ * Las horas de un texto ya normalizado («10:00», «10:30h», «5pm», «a las
+ * 10», «a las diez y media», «a las 4 de la tarde», «at ten», «half past
+ * nine», «noon»), y el texto sin ellas.
+ */
+function horasDe(texto: string): { horas: HoraDicha[]; resto: string } {
+  const horas: HoraDicha[] = [];
+  const apunta = (
+    hora: number,
+    minutos: number,
+    sufijo?: string,
+    franja?: string,
+  ) => {
+    let h = hora;
+    let exacta = h >= 13;
+    if (sufijo === 'pm' && h < 12) h += 12;
+    if (sufijo === 'am' && h === 12) h = 0;
+    if (sufijo === 'am' || sufijo === 'pm') exacta = true;
+    if ((franja === 'tarde' || franja === 'noche') && h < 12) h += 12;
+    if (franja === 'mediodia' && h <= 4) h += 12;
+    if (franja) exacta = true;
+    horas.push({
+      minutos: (((h * 60 + minutos) % 1440) + 1440) % 1440,
+      exacta,
+    });
+    return ' ';
+  };
+  const numero = (n: string) => NUMERO[n] ?? Number(n);
+  const minutos = (n?: string) =>
+    n === undefined ? 0 : (MINUTOS[n.replace(/[\s-]+/g, ' ')] ?? Number(n));
+  const FRANJA_DETRAS = String.raw`(?:\s+(?:de\s+la|por\s+la|en\s+la)\s+(manana|tarde|noche|madrugada)\b|\s+(?:del\s+)?(mediodia)\b)?`;
+  const resto = texto
+    .replace(
+      new RegExp(
+        String.raw`\b(?:las?\s+)?(\d{1,2})[:h](\d{2})(?:\s*(am|pm|h|hrs?)\b)?` +
+          FRANJA_DETRAS,
+        'g',
+      ),
+      (_, h: string, m: string, s?: string, f1?: string, f2?: string) =>
+        apunta(Number(h), Number(m), s, f1 ?? f2),
+    )
+    .replace(
+      /\b(?:las?\s+)?(\d{1,2})\s*(am|pm)\b/g,
+      (_, h: string, s: string) => apunta(Number(h), 0, s),
+    )
+    .replace(/\b(?:las?\s+)?(\d{1,2})h\b/g, (_, h: string) =>
+      apunta(Number(h), 0),
+    )
+    .replace(/\b(\d{1,2})\s*oclock\b/g, (_, h: string) => apunta(Number(h), 0))
+    /* «a las 10», «la una y media», «las diez menos cuarto de la noche» */
+    .replace(
+      new RegExp(
+        String.raw`\blas?\s+(\d{1,2}|${HORA_EN_LETRA})\b(?!\s*(?:citas|opciones|reservas|sesiones|personas|servicios|veces|propuestas|alternativas|huecos|horas|semanas|dias|primeras|ultimas)\b)` +
+          String.raw`(?:\s+y\s+(media|cuarto|\d{1,2}|cinco|diez|veinte|veinticinco)\b)?` +
+          String.raw`(?:\s+menos\s+(cuarto|\d{1,2}|cinco|diez|veinte|veinticinco)\b)?` +
+          String.raw`(?:\s+en\s+punto\b)?` +
+          FRANJA_DETRAS,
+        'g',
+      ),
+      (_, h: string, y?: string, menos?: string, f1?: string, f2?: string) => {
+        const base = numero(h);
+        return menos !== undefined
+          ? apunta(base - 1, 60 - minutos(menos), undefined, f1 ?? f2)
+          : apunta(base, minutos(y), undefined, f1 ?? f2);
+      },
+    )
+    /* «at 10», «at ten thirty», «around 9 am» (no «at one of…», «the 21st») */
+    .replace(
+      new RegExp(
+        String.raw`\b(?:at|around|by|from|until|till|before|after)\s+(\d{1,2}|${HOUR_IN_WORDS})(?:\s+(thirty|fifteen|forty[\s-]*five|oclock))?(?:\s*(am|pm))?\b(?!\s*(?:st|nd|rd|th|of)\b)`,
+        'g',
+      ),
+      (_, h: string, m?: string, s?: string) =>
+        apunta(numero(h), m === 'oclock' ? 0 : minutos(m), s),
+    )
+    .replace(
+      new RegExp(
+        String.raw`\b(half|quarter)\s+(past|to)\s+(\d{1,2}|${HOUR_IN_WORDS})\b`,
+        'g',
+      ),
+      (_, cuanto: string, sentido: string, h: string) => {
+        const m = cuanto === 'half' ? 30 : 15;
+        return sentido === 'past'
+          ? apunta(numero(h), m)
+          : apunta(numero(h) - 1, 60 - m);
+      },
+    )
+    .replace(/\b(?:noon|midday)\b/g, () => apunta(12, 0, 'pm'))
+    .replace(/\bmidnight\b/g, () => apunta(0, 0, 'am'));
+  return { horas, resto };
 }
 
-/** Las palabras que explica la propuesta: servicios, profesionales, sede y día. */
+/**
+ * Los días de un texto ya normalizado y sin horas («mañana», «el viernes
+ * 18 de diciembre», «18/12», «Monday the 21st», «this afternoon», «la
+ * semana que viene»), y el texto sin ellos. «Por la mañana» es la franja:
+ * se queda.
+ */
+function diasDe(texto: string): { dias: DiaDicho[]; resto: string } {
+  const dias: DiaDicho[] = [];
+  const apunta = (d: DiaDicho, cambio = ' ') => {
+    dias.push(d);
+    return cambio;
+  };
+  const numeroDeDia = (n?: string) =>
+    n === undefined ? undefined : parseInt(n, 10);
+  const meses = [...MES.keys()].filter((m) => m !== 'may').join('|');
+  const semana = [...DIA_DE_LA_SEMANA.keys()].join('|');
+  const resto = texto
+    .replace(
+      /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g,
+      (_, a: string, m: string, d: string) =>
+        apunta({ anio: Number(a), mes: Number(m), diaMes: Number(d) }),
+    )
+    .replace(
+      /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/g,
+      (_, d: string, m: string, a?: string) =>
+        apunta({
+          diaMes: Number(d),
+          mes: Number(m),
+          ...(a ? { anio: a.length === 2 ? 2000 + Number(a) : Number(a) } : {}),
+        }),
+    )
+    .replace(/\b(?:pasado\s+manana|(?:the\s+)?day\s+after\s+tomorrow)\b/g, () =>
+      apunta({ desplazamiento: 2 }),
+    )
+    /* «esta mañana»: hoy, y la franja se queda para mirarla */
+    .replace(
+      /\b(?:esta|this)\s+(manana|tarde|noche|morning|afternoon|evening|night)\b/g,
+      (_, franja: string) => apunta({ desplazamiento: 0 }, ` la ${franja} `),
+    )
+    .replace(/\btonight\b/g, () => apunta({ desplazamiento: 0 }, ' noche '))
+    .replace(/\b(?:hoy|today)\b/g, () => apunta({ desplazamiento: 0 }))
+    .replace(/\b(?:ayer|yesterday)\b/g, () => apunta({ desplazamiento: -1 }))
+    .replace(
+      /(?<!\b(?:la|las|esta|una|cada|toda|media|por)\s+)\bmanana\b/g,
+      () => apunta({ desplazamiento: 1 }),
+    )
+    .replace(/\btomorrow\b/g, () => apunta({ desplazamiento: 1 }))
+    /* «el lunes 21», «Monday the 21st», «Saturday, 19th» */
+    .replace(
+      new RegExp(
+        String.raw`\b(${semana})\b(?:,?\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\b)?`,
+        'g',
+      ),
+      (_, dia: string, n?: string) =>
+        apunta({
+          diaSemana: DIA_DE_LA_SEMANA.get(dia),
+          ...(n ? { diaMes: numeroDeDia(n) } : {}),
+        }),
+    )
+    /* «18 de diciembre», «21st December», «December 21st, 2026»; «may» solo con número */
+    .replace(
+      new RegExp(
+        String.raw`\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(?:de\s+|of\s+)?)?(${meses})\b(?:\s+(\d{1,2})(?:st|nd|rd|th)?\b)?(?:,?\s+(?:de\s+|del\s+)?(\d{4})\b)?`,
+        'g',
+      ),
+      (_, d1?: string, mes?: string, d2?: string, a?: string) =>
+        apunta({
+          mes: MES.get(mes ?? ''),
+          ...(d1 || d2 ? { diaMes: numeroDeDia(d1 ?? d2) } : {}),
+          ...(a ? { anio: Number(a) } : {}),
+        }),
+    )
+    .replace(
+      /\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?may|may\s+(\d{1,2})(?:st|nd|rd|th)?)\b/g,
+      (_, d1?: string, d2?: string) =>
+        apunta({ mes: 5, diaMes: numeroDeDia(d1 ?? d2) }),
+    )
+    /* «el 18», «del 23», «día 18», «the 21st» */
+    .replace(
+      /\b(?:el|del|al|dia|day|the|on)\s+(\d{1,2})(?:st|nd|rd|th)?\b(?!\s*(?:%|personas|people|minutos|minutes|min|horas|hours)\b)/g,
+      (m: string, n: string) =>
+        apunta({ diaMes: numeroDeDia(n) }, ` ${m.split(/\s+/)[0]} `),
+    )
+    .replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/g, (_, n: string) =>
+      apunta({ diaMes: numeroDeDia(n) }),
+    )
+    .replace(/\b(20\d{2})\b/g, (_, a: string) => apunta({ anio: Number(a) }))
+    .replace(
+      /\b(?:semana|semanas|finde|findes|weekend|weekends|week|weeks|mes|meses|month|months)\b/g,
+      () => apunta({ otro: true }),
+    );
+  return { dias, resto };
+}
+
+/** ¿Es este día del texto el día de la propuesta (YYYY-MM-DD)? */
+function esSuDia(d: DiaDicho, dia: string | null, hoy: string | null): boolean {
+  if (d.otro || !dia) return false;
+  if (d.desplazamiento !== undefined) {
+    return !!hoy && sumarDias(hoy, d.desplazamiento) === dia;
+  }
+  if (d.diaSemana !== undefined && diaSemanaDeDia(dia) !== d.diaSemana) {
+    return false;
+  }
+  if (d.diaMes !== undefined && Number(dia.slice(8, 10)) !== d.diaMes) {
+    return false;
+  }
+  if (d.mes !== undefined && Number(dia.slice(5, 7)) !== d.mes) return false;
+  if (d.anio !== undefined && Number(dia.slice(0, 4)) !== d.anio) return false;
+  return true;
+}
+
+/**
+ * El día de la propuesta: el de la reserva, o el de la cita que se cancela
+ * (su tarjeta lo dice como «mañana» o «el miércoles 23»). Null si no se
+ * sabe: entonces ningún día dicho puede ser el suyo.
+ */
+function diaDeLaPropuesta(
+  propuesta: PropuestaGuardada,
+  hoy: string | null,
+): string | null {
+  if (propuesta.tipo === 'RESERVA') {
+    return esDiaValido(propuesta.dia) ? propuesta.dia : null;
+  }
+  if (!hoy || !propuesta.cita?.fecha) return null;
+  const { dias } = diasDe(
+    horasDe(normalizarRespuesta(propuesta.cita.fecha)).resto,
+  );
+  if (dias.length === 0) return null;
+  for (let n = 0; n <= 62; n++) {
+    const dia = sumarDias(hoy, n);
+    if (dias.every((d) => esSuDia(d, dia, hoy))) return dia;
+  }
+  return null;
+}
+
+/** Minutos de «HH:mm», o null. */
+function minutosDe(hhmm: string | null | undefined): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm ?? '');
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/**
+ * Las horas de la propuesta, en minutos: la de empezar y, en una reserva,
+ * la de empezar y acabar cada servicio («el corte a las 10:00 y la
+ * manicura a las 10:30»). La primera es la de empezar.
+ */
+function horasDeLaPropuesta(propuesta: PropuestaGuardada): number[] {
+  const base = minutosDe(propuesta.hora ?? propuesta.cita?.hora);
+  if (base === null) return [];
+  const horas = new Set([base]);
+  const tramos =
+    propuesta.tipo === 'RESERVA' && Array.isArray(propuesta.tramos)
+      ? propuesta.tramos
+      : [];
+  const empieza = Date.parse(tramos[0]?.inicio ?? '');
+  for (const tramo of tramos) {
+    for (const instante of [tramo?.inicio, tramo?.fin]) {
+      const hhmm = minutosDe(instante);
+      const ms = Date.parse(instante ?? '');
+      if (hhmm !== null) horas.add(hhmm);
+      else if (Number.isFinite(ms) && Number.isFinite(empieza)) {
+        horas.add((base + Math.round((ms - empieza) / 60_000)) % 1440);
+      }
+    }
+  }
+  return [...horas];
+}
+
+/** ¿Es una de las horas de la propuesta? «A las 4» vale por las 16:00. */
+const esSuHora = (h: HoraDicha, suyas: number[]) =>
+  suyas.some(
+    (s) =>
+      h.minutos === s ||
+      (!h.exacta && h.minutos < 13 * 60 && h.minutos + 12 * 60 === s),
+  );
+
+/** Las palabras de un texto, sin signos ni números de más. */
+const palabrasDe = (texto: string | null | undefined) =>
+  normalizar(texto ?? '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+/** ¿Es un día de la semana o un mes? Eso lo mira el día, no los nombres. */
+const esDiaOMes = (p: string) => DIA_DE_LA_SEMANA.has(p) || MES.has(p);
+
+/**
+ * Las palabras que explica la propuesta: servicios (también en el otro
+ * idioma), profesionales, sede, dirección, día y el nombre de la persona.
+ */
 function palabrasDeLaPropuesta(
   propuesta: PropuestaGuardada,
   datos: DatosDeLaPregunta,
 ): Set<string> {
   const textos: Array<string | null | undefined> = [
     propuesta.sede,
+    propuesta.direccion,
     ...(propuesta.tramos ?? []).flatMap((t) => [t?.servicio, t?.profesional]),
     propuesta.cita?.servicio,
     propuesta.cita?.sede,
@@ -828,131 +1583,184 @@ function palabrasDeLaPropuesta(
     propuesta.cita?.fecha,
     datos.nombre,
   ];
-  if (esDiaValido(propuesta.dia)) {
-    textos.push(
-      fechaLarga(propuesta.dia, 'es'),
-      fechaLarga(propuesta.dia, 'en'),
-      propuesta.dia.slice(0, 4),
-    );
-    if (esDiaValido(datos.hoy)) {
-      textos.push(
-        fechaRelativa(propuesta.dia, datos.hoy, 'es'),
-        fechaRelativa(propuesta.dia, datos.hoy, 'en'),
-      );
+  const hoy = esDiaValido(datos.hoy) ? datos.hoy : null;
+  const dia = diaDeLaPropuesta(propuesta, hoy);
+  if (dia) {
+    textos.push(fechaLarga(dia, 'es'), fechaLarga(dia, 'en'), dia.slice(0, 4));
+    if (hoy) {
+      textos.push(fechaRelativa(dia, hoy, 'es'), fechaRelativa(dia, hoy, 'en'));
     }
   }
-  return new Set(
-    textos
-      .filter((x): x is string => typeof x === 'string')
-      .flatMap((x) => normalizar(x).split(/[^a-z0-9]+/))
-      .filter(Boolean),
-  );
+  const suyas = new Set(textos.flatMap((x) => palabrasDe(x)));
+  for (const grupo of GLOSARIO) {
+    if (grupo.some((p) => suyas.has(p))) grupo.forEach((p) => suyas.add(p));
+  }
+  return suyas;
 }
 
 /**
- * Las horas de una pregunta («10:00», «10:30h», «5pm», «a las 10», «at
- * 9»), en minutos, y la pregunta sin ellas.
+ * Las palabras con mayúscula en mitad de una frase («con Ana», «en Demo
+ * Centro»): nombres. La primera palabra de cada frase o línea no cuenta.
  */
-function horasDe(pregunta: string): { horas: number[]; resto: string } {
-  const horas: number[] = [];
-  const apunta = (h: string, m?: string, sufijo?: string) => {
-    let hora = Number(h);
-    if (sufijo === 'pm' && hora < 12) hora += 12;
-    if (sufijo === 'am' && hora === 12) hora = 0;
-    horas.push(hora * 60 + Number(m ?? 0));
-    return ' ';
-  };
-  const resto = pregunta
-    .replace(/\b(\d{1,2}):(\d{2})\s*(am|pm|h)?\b/g, (_, h, m, s) =>
-      apunta(h, m, s),
-    )
-    .replace(/\b(\d{1,2})\s*(am|pm|h)\b/g, (_, h, s) => apunta(h, undefined, s))
-    /* «a las 11», «para las 11», «la 1»: con «la» o «las» es la hora */
-    .replace(/\b(?:las?|at|around|by)\s+(\d{1,2})\b/g, (_, h) => apunta(h));
-  return { horas, resto };
+function nombresPropios(texto: string): string[] {
+  const nombres: string[] = [];
+  const limpio = texto
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[’'`´]/g, '')
+    .replace(/\b([AaPp])\.\s?[Mm]\b\.?/g, '$1M');
+  for (const frase of limpio.split(/[.!?:\n]+/)) {
+    const palabras = frase.match(/[A-Za-z0-9]+/g) ?? [];
+    const primera = palabras.findIndex((p) => /[A-Za-z]/.test(p));
+    palabras.forEach((p, i) => {
+      if (i > primera && /^[A-Z]/.test(p)) nombres.push(p.toLowerCase());
+    });
+  }
+  return nombres;
 }
 
-/** ¿Es la hora de la propuesta? «A las 4» vale por las 16:00. */
-const esSuHora = (minutos: number, suya: number | null) =>
-  suya !== null &&
-  (minutos === suya || (minutos < 13 * 60 && minutos + 12 * 60 === suya));
-
-/** La hora de la propuesta («10:00»), en minutos; null si no la lleva. */
-function horaDeLaPropuesta(propuesta: PropuestaGuardada): number | null {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(
-    propuesta.hora ?? propuesta.cita?.hora ?? '',
+/**
+ * Los nombres de la conversación (sedes, servicios, profesionales) que no
+ * son de la propuesta: sus palabras que la propuesta no lleva («Demo
+ * Centro» frente a «Demo Playa» es «centro»).
+ */
+function palabrasDeOtros(
+  conocidos: ReadonlyArray<string | null | undefined>,
+  suyas: ReadonlySet<string>,
+): string[][] {
+  return conocidos.map((c) =>
+    palabrasDe(c).filter(
+      (p) =>
+        p.length >= 3 &&
+        !/^\d+$/.test(p) &&
+        !VACIA.has(p) &&
+        !esDiaOMes(p) &&
+        !suyas.has(p),
+    ),
   );
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
-/** ¿Esta pregunta solo pide confirmar esa propuesta? */
+/** ¿Sale la palabra (o su plural)? */
+const sale = (p: string, palabras: ReadonlySet<string>) =>
+  palabras.has(p) || palabras.has(`${p}s`) || palabras.has(`${p}es`);
+
+/**
+ * ¿Nombra la respuesta algo que no es de la propuesta, en cualquiera de
+ * sus frases? Otra hora, otra franja, otro día, otra opción o condición,
+ * otra cita, otra persona, otro servicio, o una sede, servicio o
+ * profesional de la conversación (o un nombre con mayúscula) que la
+ * propuesta no lleva. Entonces el «sí» puede ir a eso.
+ */
+function nombraAlgoMas(
+  t: string,
+  original: string,
+  propuesta: PropuestaGuardada,
+  datos: DatosDeLaPregunta,
+  suyas: ReadonlySet<string>,
+): boolean {
+  const horasSuyas = horasDeLaPropuesta(propuesta);
+  const { horas, resto: sinHoras } = horasDe(t);
+  if (horas.some((h) => !esSuHora(h, horasSuyas))) return true;
+  const hoy = esDiaValido(datos.hoy) ? datos.hoy : null;
+  const suDia = diaDeLaPropuesta(propuesta, hoy);
+  const { dias, resto } = diasDe(sinHoras);
+  if (dias.some((d) => !esSuDia(d, suDia, hoy))) return true;
+  const palabras = resto.split(/[^a-z0-9]+/).filter(Boolean);
+  /* «por la tarde», «evening»: tiene que caer ahí la hora de empezar */
+  const empieza = horasSuyas[0] ?? null;
+  const otraFranja = palabras.some((p, i) => {
+    const franja = FRANJAS[p];
+    if (!franja) return false;
+    if (p === 'manana' && !ANTES_DE_LA_FRANJA.has(palabras[i - 1] ?? '')) {
+      return false;
+    }
+    return empieza === null || empieza < franja[0] || empieza >= franja[1];
+  });
+  if (otraFranja) return true;
+  if (OTRA_OPCION.test(t) || OTRA_CITA.test(t) || SU_HIJO.test(t)) return true;
+  const presentes = new Set(palabras);
+  if (palabras.some((p) => OTRA_PERSONA.has(p) && !suyas.has(p))) return true;
+  if (palabras.some((p) => SERVICIOS.has(p) && !suyas.has(p))) return true;
+  const otros = palabrasDeOtros(datos.conocidos ?? [], suyas);
+  if (otros.some((ps) => ps.some((p) => sale(p, presentes)))) return true;
+  const suVerbo = VERBO_DE[propuesta.tipo];
+  return nombresPropios(original).some(
+    (n) =>
+      !suyas.has(n) &&
+      !PREGUNTA_DE_CONFIRMAR.has(n) &&
+      !MAYUSCULA_SIN_NOMBRE.has(n) &&
+      !esDiaOMes(n) &&
+      !/^confirm/.test(n) &&
+      !suVerbo.test(n),
+  );
+}
+
+/** ¿Esta pregunta solo pide confirmar esa propuesta? Sus horas y días ya están mirados. */
 function preguntaSoloConfirma(
   pregunta: string,
   propuesta: PropuestaGuardada,
   suyas: ReadonlySet<string>,
 ): boolean {
-  const { horas, resto } = horasDe(pregunta);
-  const suHora = horaDeLaPropuesta(propuesta);
-  if (horas.some((m) => !esSuHora(m, suHora))) return false;
+  const resto = diasDe(horasDe(pregunta).resto).resto;
   const palabras = resto.split(/[^a-z0-9]+/).filter(Boolean);
+  /* «¿La dejo así?», «¿La mantengo?»: un «sí» ahí es que siga como está */
+  if (LA_DEJA.test(resto)) return false;
+  const cancela = propuesta.tipo === 'CANCELACION';
+  /* Una cancelación se nombra en la pregunta, y es de una sola cita:
+     «¿Lo confirmo?» a secas no dice qué se confirma. */
+  if (
+    cancela &&
+    (!NOMBRA_LA_CANCELACION.test(resto) || palabras.some((p) => VARIAS.has(p)))
+  ) {
+    return false;
+  }
   const suVerbo = VERBO_DE[propuesta.tipo];
-  const otroVerbo =
-    VERBO_DE[propuesta.tipo === 'RESERVA' ? 'CANCELACION' : 'RESERVA'];
-  const diceSuVerbo = palabras.some((p) => suVerbo.test(p));
-  if (!diceSuVerbo && !PIDE_CONFIRMAR.test(resto)) return false;
+  if (!palabras.some((p) => suVerbo.test(p)) && !PIDE_CONFIRMAR.test(resto)) {
+    return false;
+  }
   return palabras.every((p, i) => {
-    /* «por la tarde», «evening»: vale si la propuesta cae en esa franja.
-       «Mañana» sin «la» delante es el día («el corte de mañana»). */
-    const franja = FRANJAS[p];
+    /* la franja ya está mirada en toda la respuesta */
     if (
-      franja &&
+      FRANJAS[p] &&
       (p !== 'manana' || ANTES_DE_LA_FRANJA.has(palabras[i - 1] ?? ''))
     ) {
-      return suHora !== null && suHora >= franja[0] && suHora < franja[1];
+      return true;
     }
     if (PREGUNTA_DE_CONFIRMAR.has(p) || suyas.has(p)) return true;
-    if (/^confirm/.test(p) || suVerbo.test(p)) return true;
-    /* «¿Cancelo tu reserva del lunes?»: en una cancelación, «reserva» es
-       la cita que se cancela. En una reserva, cancelar es otra cosa. */
-    return otroVerbo.test(p) && propuesta.tipo === 'CANCELACION' && diceSuVerbo;
+    if (/^confirm/.test(p) || /^finali[sz]/.test(p) || suVerbo.test(p)) {
+      return true;
+    }
+    return cancela && LA_CITA_QUE_SE_CANCELA.has(p);
   });
 }
 
 /**
- * ¿La respuesta anterior preguntaba, y solo si confirma ESTA propuesta?
- * Tiene que haber al menos una pregunta, y todas tienen que pedir
- * confirmarla («¿Lo confirmo?», «¿Te la reservo?», «¿Confirmas que
- * cancele tu corte del miércoles a las 10:00?») sin nada que la propuesta
- * no lleve: ni «también», ni otra persona, otro día, otra hora u otro
- * servicio, ni dar a elegir. Y en toda la respuesta, nada que añada algo
- * («también», «además», otra persona). Un texto que no preguntaba nada
- * (un aviso, el texto fijo de un turno cortado) no cuenta: un «vale» ahí
- * no es un «sí» a la propuesta.
+ * ¿La respuesta anterior solo preguntaba si confirma ESTA propuesta?
+ * Tiene que hacer una sola pregunta: desde el punto, la exclamación, la
+ * interrogación o el salto de línea de antes hasta «?» (la parte de antes
+ * de «¿» y de una coma es de la pregunta). Esa pregunta pide confirmarla
+ * («¿Lo confirmo?», «¿Te la reservo?», «¿Confirmas que cancele tu corte
+ * del miércoles a las 10:00?») sin nada más, sin dejarla como está («¿La
+ * dejo así?») y, si es una cancelación, nombrándola («¿La cancelo?»). Y en
+ * toda la respuesta no sale nada que no sea de la propuesta: ni otra
+ * hora, día, sede, servicio o profesional, ni otra cita, ni otra persona,
+ * ni una opción o una condición («si prefieres», «o», «también»). Un texto
+ * que no preguntaba nada (un aviso, el texto fijo de un turno cortado) no
+ * cuenta: un «vale» ahí no es un «sí» a la propuesta. Ante la duda, no.
  */
 export function pideSoloConfirmar(
   texto: string | null | undefined,
   propuesta: PropuestaGuardada,
   datos: DatosDeLaPregunta = {},
 ): boolean {
-  /* Como normalizar, pero sin juntar las líneas: una lista sin puntos
-     («Resumen:\n- Corte…\nShall I book it?») no es parte de la pregunta. */
-  const t = normalizarClave(texto ?? '')
-    .replace(/[’'`´]/g, '')
-    .replace(/[^\S\n]+/g, ' ')
-    .replace(PRECIO, ' ')
-    /* «10.30» es una hora: que el punto no parta la pregunta */
-    .replace(/\b(\d{1,2})\.(\d{2})\b/g, '$1:$2');
-  const preguntas = t.match(/[^.!?¿¡\n]*\?/g) ?? [];
-  if (preguntas.length === 0) return false;
+  const t = normalizarRespuesta(texto ?? '');
+  const preguntas = (t.match(/[^.!?\n]+[.!?]*/g) ?? []).filter(
+    (f) => /\?/.test(/[.!?]*$/.exec(f)?.[0] ?? '') && /[a-z0-9]/.test(f),
+  );
+  if (preguntas.length !== 1) return false;
   const suyas = palabrasDeLaPropuesta(propuesta, datos);
-  const anade = t
-    .split(/[^a-z0-9]+/)
-    .some((p) => (ANADE_ALGO.has(p) || OTRA_PERSONA.has(p)) && !suyas.has(p));
-  /* «son» en inglés es «hijo»; en español, «son las 10:00». */
-  if (anade || /\b(as well|(your|my|his|her|their|our|for) sons?)\b/.test(t)) {
-    return false;
-  }
-  return preguntas.every((p) => preguntaSoloConfirma(p, propuesta, suyas));
+  if (nombraAlgoMas(t, texto ?? '', propuesta, datos, suyas)) return false;
+  return preguntaSoloConfirma(preguntas[0], propuesta, suyas);
 }
 
 /* ── La herramienta de la primera llamada ─────────────────── */
@@ -989,6 +1797,43 @@ function eligioUnHueco(
   });
 }
 
+/**
+ * Las sedes, servicios y profesionales que ya salieron en la
+ * conversación: huecos, opciones, sus citas, lo último que se reservó o
+ * canceló, su perfil y lo último que buscó.
+ */
+function lugaresYNombres(ctx: ContextoConversacion): string[] {
+  const textos: Array<string | null | undefined> = [];
+  for (const h of Array.isArray(ctx.huecos) ? ctx.huecos : []) {
+    textos.push(h?.sede, h?.profesional);
+    for (const t of h?.tramos ?? []) textos.push(t?.servicio, t?.profesional);
+  }
+  for (const o of Array.isArray(ctx.opciones) ? ctx.opciones : []) {
+    textos.push(o?.sede, o?.servicio);
+  }
+  for (const c of Array.isArray(ctx.citas) ? ctx.citas : []) {
+    textos.push(c?.resumen);
+  }
+  const hecha = ctx.ultimaEjecutada?.tarjeta;
+  if (hecha?.tipo === 'confirmada') {
+    textos.push(hecha.sede);
+    for (const c of hecha.citas ?? []) textos.push(c?.servicio, c?.profesional);
+  } else if (hecha?.tipo === 'cancelada') {
+    textos.push(hecha.cita?.servicio, hecha.cita?.sede);
+  }
+  const perfil = ctx.perfil;
+  textos.push(
+    perfil?.ultimaVisita?.servicio,
+    perfil?.ultimaVisita?.sede,
+    perfil?.ultimaVisita?.profesional,
+    perfil?.servicioHabitual?.nombre,
+    perfil?.profesionalHabitual?.nombre,
+    ctx.ultimaSede?.nombre,
+    ctx.ultimoServicio?.nombre,
+  );
+  return textos.filter((x): x is string => typeof x === 'string');
+}
+
 /** Hoy para el cliente (su huso, o el de España si no se sabe). */
 function hoyDelCliente(ctx: ContextoConversacion, ahora?: number): string {
   const zona = ctx.perfil?.zona;
@@ -1005,13 +1850,15 @@ function hoyDelCliente(ctx: ContextoConversacion, ahora?: number): string {
  *    reserva o se cancela sin que el modelo pueda preguntar. Hace falta
  *    todo esto: la respuesta anterior enseñó el resumen (o la
  *    cancelación) de la propuesta pendiente y nada más que se pueda
- *    elegir; preguntaba, y solo si confirma esa propuesta
- *    (pideSoloConfirmar); y el mensaje es un «sí» a secas o confirma lo
- *    de esa propuesta (esSoloUnSi). confirmar sigue comprobando la
- *    referencia.
+ *    elegir; hacía una sola pregunta, que solo pide confirmar esa
+ *    propuesta, y no nombraba nada que no sea de ella: ni lo que ya
+ *    salió en la conversación (pideSoloConfirmar); y el mensaje es un
+ *    «sí» a secas o confirma lo de esa propuesta (esSoloUnSi).
+ *    confirmar sigue comprobando la referencia.
  *  · sugerir_extra: pide añadir un servicio con una hora elegida (un
  *    hueco de la lista, antes o en este mismo mensaje) o una reserva
- *    preparada, y no es el servicio que ya va a reservar.
+ *    preparada, no es el servicio que ya va a reservar y no es para otro
+ *    día, sede, profesional o persona (pideAnadir).
  *  · mis_citas: pregunta por sus citas o quiere cancelar una, si no hay
  *    una propuesta esperando su respuesta.
  */
@@ -1053,6 +1900,7 @@ export function herramientaObligada(p: {
       pideSoloConfirmar(p.anterior?.texto, propuesta, {
         hoy: hoyDelCliente(p.ctx, p.ahora),
         nombre: p.ctx.perfil?.nombre,
+        conocidos: lugaresYNombres(p.ctx),
       })
     ) {
       return 'confirmar';
