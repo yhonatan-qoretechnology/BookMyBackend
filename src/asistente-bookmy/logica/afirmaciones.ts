@@ -581,9 +581,13 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
        know if you want me to confirm…», «Dime si quieres que la
        confirme», «Confírmame si…». Ofrecer reservar («dime si quieres que
        te reserve…») no pide confirmar nada. */
-    /\bplease\s+confirm\s+(if|that|whether)\b/,
-    /\b(let me know|tell me)\s+if\s+(you\s+(want|would like)|youd like)\s+(me\s+)?to\s+(confirm|proceed|go ahead)\b/,
-    /\b(dime|dimelo|avisame)\s+si\s+quieres\s+que\s+((te|se|la|lo|las|los)\s+){0,2}(confirme|cancele|anule)\b/,
+    /* No lo es ofrecer elegir una de varias («dime si quieres que cancele
+       alguna», «…with cancelling any of them»), ofrecer buscar («…to
+       proceed with searching», un «…to proceed.» sin nada detrás) ni
+       «please confirm that you'll be able to attend». */
+    /\bplease\s+confirm\s+(if|that|whether)\b(?!\s+(youll|you will|you can|youre|you are)\s+(be able to\s+)?(attend|make it|come|be there)\b)/,
+    /\b(let me know|tell me)\s+if\s+(you\s+(want|would like)|youd like)\s+(me\s+)?to\s+(confirm\b|(proceed|go ahead)\b(?!\s*([.!]|$)))(?![^.!?]{0,40}\b(any|one of|which|search\w*|look\w*)\b)/,
+    /\b(dime|dimelo|avisame)\s+si\s+quieres\s+que\s+((te|se|la|lo|las|los)\s+){0,2}(confirme|cancele|anule)\b(?!\s+(alguna|alguno|algunas|algunos|otra|otro|cual)\b)/,
     /\bconfirmame\s+(si|que)\b/,
   ],
 };
@@ -1509,9 +1513,11 @@ const ENTRE_PIEZAS = /,?\s+(?:y|e|and)\s+/g;
  * Y una cita que ya tiene, dicha de paso: «Además de tu corte de mañana,
  * que ya está reservado, te he preparado la manicura…». Lo de antes de
  * «, que ya está…,» es otro pedazo: otra cita que el chat conoce.
+ * También lo que se niega: «He cancelado el corte, no la manicura de las
+ * 10:30» (o «but not the manicure»): esa cita no es la cancelada.
  */
 const ENTRE_PIEZAS_O_DE_PASO = new RegExp(
-  String.raw`${ENTRE_PIEZAS.source}|,\s+(?:que|which|that)\s+(?:ya\s+|already\s+)?(?:esta|estan|tienes|sigue|siguen|queda|quedan|is|are|you have|remains?)\b[^,.;!?]*,`,
+  String.raw`${ENTRE_PIEZAS.source}|,\s+(?:que|which|that)\s+(?:ya\s+|already\s+)?(?:esta|estan|tienes|sigue|siguen|queda|quedan|is|are|you have|remains?)\b[^,.;!?]*,|,\s*(?=(?:no|ni|not|but not|pero no)\s+(?:el|la|los|las|tu|tus|the|your)\b)`,
   'g',
 );
 
@@ -1796,18 +1802,22 @@ function trozoDeLaAfirmacion(
   /* «Booked! Haircut on Friday at 11:00.»: sin ningún dato, los datos van
      en la siguiente. Un consejo o un aviso («Si necesitas cambiar algo,
      escríbeme antes de las 20:00», «Hoy te llegará un correo») no son
-     sus datos. Un día sin hora ni importe solo si la frase habla de la
-     cita: «Hoy ya no quedan más pasos» no dice cuándo es. */
+     sus datos, salvo que hable de la cita: «Recuerda que es el sábado a
+     las 12:00» o «Please arrive early for your 11:00 haircut» sí dicen
+     cuándo es. Aun así, sus plazos y la hora de llegar no son la cita.
+     Un día sin hora ni importe solo si la frase habla de la cita: «Hoy ya
+     no quedan más pasos» no dice cuándo es. */
   const siguiente = frases[k + 1];
-  if (
-    siguiente &&
-    !esPregunta(siguiente.texto) &&
-    !CONSEJO.test(siguiente.texto)
-  ) {
-    const suya = partir(sinOtrosDatos(siguiente.texto), ENTRE_CLAUSULAS)[0];
+  if (siguiente && !esPregunta(siguiente.texto)) {
+    const consejo = CONSEJO.test(siguiente.texto);
+    const suya = partir(
+      sinOtrosDatos(consejo ? sinPlazos(siguiente.texto) : siguiente.texto),
+      ENTRE_CLAUSULAS,
+    )[0];
     const d = dichosEn(suya.texto, sedes);
     const soloUnDia = d.horas.length + d.importes.length === 0;
     if (
+      (!consejo || nombraLaCita(suya.texto, d, fuentes)) &&
       hayCuando(d) &&
       (!soloUnDia ||
         d.servicios.length + d.sedes.length > 0 ||
@@ -1818,6 +1828,34 @@ function trozoDeLaAfirmacion(
     }
   }
   return { texto: clausula.texto, indice };
+}
+
+/** «tu corte», «your 11:00 haircut», «tus dos citas»: habla de una cita suya. */
+const SU_SERVICIO = new RegExp(
+  String.raw`\b(tu|tus|your)\s+([^\s.,;!?]+\s+){0,3}?${UN_SERVICIO}\b`,
+);
+
+/**
+ * ¿Habla un consejo de la cita? Si nombra uno de sus servicios o su sede,
+ * una cita o una reserva («tu cita», «the appointment»), dice cuándo es
+ * («es el», «it's on») o «tu/your …» con un servicio.
+ */
+function nombraLaCita(trozo: string, d: Dichos, fuentes: Fuentes): boolean {
+  const suyas = fuentes.map((f) => f?.sede).filter((s): s is string => !!s);
+  return (
+    nombraSuServicio(trozo, fuentes) ||
+    d.sedes.some((s) => suyas.some((x) => mismaSede(s, x))) ||
+    UNA_RESERVA_NOMBRADA.test(trozo) ||
+    HABLA_DE_LA_CITA.test(trozo) ||
+    SU_SERVICIO.test(trozo)
+  );
+}
+
+/** El consejo sin sus plazos ni la hora de llegar (con espacios: los índices no se mueven). */
+function sinPlazos(texto: string): string {
+  return texto
+    .replace(LLEGADA, (x) => ' '.repeat(x.length))
+    .replace(PLAZO, (x) => ' '.repeat(x.length));
 }
 
 /** Una frase que dice cuándo es la cita: «Te esperamos el lunes», «See you on Monday», «Para el lunes». */
@@ -1900,28 +1938,63 @@ function datosQueNoSon(
 const CON_SU_VERBO =
   /\b(sigue|siguen|seguira|continua|continuan|mantiene|mantienes|mantengo|mantenemos|conservas|queda|quedan|quedara|esta|estan|estara|tienes|tenias|tiene|tenia|tendras|es|son|era|he|has|ha|hemos|han|te|se|is|are|was|were|have|had|remains?|stays?|still|kept|keep|left|will|wont)\b/;
 
+/* El verbo de lo hecho dentro de un pedazo: en «tu corte y tu manicura
+   han sido canceladas» el «han» es el de la afirmación, no otro. */
+const LO_CANCELADO =
+  /\b(cancelad[ao]s?|anulad[ao]s?|eliminad[ao]s?|borrad[ao]s?|cancell?ed|canceled|removed|deleted)\b/;
+const LO_RESERVADO =
+  /\b(confirmad[ao]s?|reservad[ao]s?|agendad[ao]s?|registrad[ao]s?|asegurad[ao]s?|confirmed|booked|scheduled|reserved|secured)\b/;
+/** Un pedazo que niega: «no la manicura», «la manicura no se ha cancelado», «not the manicure». */
+const NIEGA_EL_PEDAZO =
+  /\b(no|ni|nunca|sin|not|never|without|isnt|arent|wasnt|werent|hasnt|havent)\b/;
 /**
- * «He cancelado tu corte de las 10:00 y la manicura de las 10:30»: un
- * pedazo sin verbo propio detrás del de la afirmación también es de lo
- * cancelado. Si nombra un servicio o una hora que no son de lo cancelado,
- * da por cancelada otra cita (que puede seguir reservada).
+ * Los pedazos de lo hecho: entre «y», antes de una negación («…el corte,
+ * no la manicura…») y en la frase de después que trajo sus datos.
+ */
+const ENTRE_PIEZAS_DE_LO_HECHO = new RegExp(
+  String.raw`${ENTRE_PIEZAS.source}|,\s*(?=(?:no|ni|not|but not|pero no|excepto|except|salvo|menos)\b)|(?<=[.!?])\s+`,
+  'g',
+);
+
+/** Los pedazos de lo hecho y cuál es el de la afirmación (-1: ninguno). */
+function pedazosDeLoHecho(
+  e: Encontrada,
+  c: Contexto,
+  fuentes: DatosDeReserva[],
+): { pedazos: Pedazo[]; suyo: number } {
+  const { texto, indice } = trozoDeLaAfirmacion(e, c.frases, fuentes, c.sedes);
+  const pedazos = partir(texto, ENTRE_PIEZAS_DE_LO_HECHO);
+  const suyo = pedazos.findIndex(
+    (p) => indice >= p.inicio && indice < p.inicio + p.texto.length,
+  );
+  return { pedazos, suyo };
+}
+
+/**
+ * ¿Es de lo hecho un pedazo que no es el de la afirmación? No si lleva su
+ * propio verbo («…y tu manicura del lunes sigue igual»), salvo el de la
+ * afirmación en pasiva («…y tu manicura han sido canceladas»), ni si
+ * niega («…, no la manicura de las 10:30»).
+ */
+function esDeLoHecho(pedazo: string, hecho: RegExp): boolean {
+  if (CON_SU_VERBO.test(pedazo) && !hecho.test(pedazo)) return false;
+  return !NIEGA_EL_PEDAZO.test(pedazo);
+}
+
+/**
+ * «He cancelado tu corte de las 10:00 y la manicura de las 10:30», «Your
+ * haircut and your manicure have been cancelled»: un pedazo de lo
+ * cancelado detrás del de la afirmación. Si nombra un servicio o una hora
+ * que no son de lo cancelado, da por cancelada otra cita (que puede
+ * seguir reservada).
  */
 function cancelaOtraMas(e: Encontrada, c: Contexto, fuentes: Fuentes): boolean {
   const canceladas = fuentes.filter((f): f is DatosDeReserva => !!f);
   if (canceladas.length === 0) return false;
-  const { texto, indice } = trozoDeLaAfirmacion(
-    e,
-    c.frases,
-    canceladas,
-    c.sedes,
-  );
-  const pedazos = partir(texto, ENTRE_PIEZAS);
-  const suyo = pedazos.findIndex(
-    (p) => indice >= p.inicio && indice < p.inicio + p.texto.length,
-  );
+  const { pedazos, suyo } = pedazosDeLoHecho(e, c, canceladas);
   if (suyo < 0) return false;
   return pedazos.slice(suyo + 1).some((p) => {
-    if (CON_SU_VERBO.test(p.texto)) return false;
+    if (!esDeLoHecho(p.texto, LO_CANCELADO)) return false;
     const d = dichosEn(p.texto, c.sedes);
     const lo: Dichos = {
       ...SIN_DICHOS,
@@ -1941,6 +2014,67 @@ const DENTRO_DE_OTRO = new Set(['lavado', 'peinado']);
 /** Ofrece algo, no dice qué se hizo: «puedo buscarte una manicura», «I can also look for…». */
 const OFRECE_ALGO =
   /\b(si (quieres|prefieres|te apetece|lo deseas|te interesa)|puedo|podria|te puedo|quieres que|if (you|youd) (want|prefer|like|would like|wish)|i can|i could|can i|shall i|want me to|would you like)\b/;
+
+/**
+ * Un servicio negado dentro del pedazo: «sin la manicura», «not the
+ * manicure», «without the semi-permanent manicure» (hasta tres palabras).
+ */
+const SERVICIO_NEGADO =
+  /\b(sin|no|ni|without|not|except|excepto|salvo|menos)\s+((el|la|los|las|tu|tus|un|una|the|your|a|an)\s+)?[a-z-]+(\s+[a-z-]+){0,2}/g;
+
+const tiposDeServicio = (lista: DatosDeReserva[]) =>
+  lista.flatMap((f) =>
+    f.citas.flatMap((x) => serviciosEn(normalizarTexto(x.servicio))),
+  );
+
+/**
+ * ¿Da por hecho un servicio que no es de lo hecho? «Te he reservado el
+ * corte y la manicura» con solo el corte en la tarjeta: basta con que uno
+ * encaje para que el resto pase. Cada servicio de los pedazos de lo hecho
+ * tiene que estar en la tarjeta o en otra cita de su clase que el chat
+ * conoce (`otras`), como en las frases de después (despuesDiceOtraCosa):
+ * el lavado y el peinado van dentro de otro, y lo que ofrece no cuenta.
+ */
+function otroServicioHecho(
+  e: Encontrada,
+  c: Contexto,
+  fuentes: Fuentes,
+  otras: Fuentes,
+  hecho: RegExp,
+): boolean {
+  const propias = fuentes.filter((f): f is DatosDeReserva => !!f);
+  if (propias.length === 0) return false;
+  /* Sin ningún servicio en su frase ni en la siguiente, no hay nada que mirar. */
+  const k = numeroDeFrase(c.frases, e.indice);
+  if (
+    serviciosEn(c.frases[k]?.texto ?? '').length === 0 &&
+    serviciosEn(c.frases[k + 1]?.texto ?? '').length === 0
+  ) {
+    return false;
+  }
+  /* Si la tarjeta tiene un servicio que no se sabe qué es, no se mira. */
+  const sabidos = propias.every(
+    (f) =>
+      f.citas.length > 0 &&
+      f.citas.every((x) => serviciosEn(normalizarTexto(x.servicio)).length > 0),
+  );
+  if (!sabidos) return false;
+  const suyos = new Set(
+    tiposDeServicio([
+      ...propias,
+      ...otras.filter((f): f is DatosDeReserva => !!f),
+    ]),
+  );
+  const { pedazos, suyo } = pedazosDeLoHecho(e, c, propias);
+  return pedazos.some(
+    (p, i) =>
+      (i === suyo || esDeLoHecho(p.texto, hecho)) &&
+      !OFRECE_ALGO.test(p.texto) &&
+      serviciosEn(p.texto.replace(SERVICIO_NEGADO, ' ')).some(
+        (s) => !DENTRO_DE_OTRO.has(s) && !suyos.has(s),
+      ),
+  );
+}
 
 /**
  * Lo que dicen de lo hecho las frases de después: «Tu reserva está
@@ -2215,6 +2349,21 @@ function otraCosaRespaldada(e: Encontrada, c: Contexto): boolean {
   return TARJETAS_DE_OTRA_COSA.some(tiene);
 }
 
+/** Pide su «sí» sin preguntarlo: «solo falta que la confirmes», «revisa el resumen y confírmala». */
+const FALTA_SU_SI =
+  /\b(que (la|lo) confirmes|confirmala|confirmalo|confirmarla|confirmarlo|pulsa(ndo)? (el boton )?confirmar|solo falta (tu confirmacion|que)|falta tu confirmacion|confirm it|tap confirm|(just|only) (need|needs) your confirmation)\b/;
+
+/** ¿Pide su «sí» la frase de la afirmación (detrás de ella) o la siguiente? */
+function pideSuSiDespues(e: Encontrada, c: Contexto): boolean {
+  const k = numeroDeFrase(c.frases, e.indice);
+  const frase = c.frases[k];
+  if (!frase) return false;
+  const resto = frase.texto.slice(e.indice - frase.inicio);
+  return (
+    FALTA_SU_SI.test(resto) || FALTA_SU_SI.test(c.frases[k + 1]?.texto ?? '')
+  );
+}
+
 /**
  * Lo que falla en una afirmación: ella misma si nada la respalda, un
  * detalle distinto si la respalda algo con otros datos, o null.
@@ -2247,20 +2396,47 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
   ];
   const pideConfirmar = c.lista.some((x) => x.a.tipo === 'pide_confirmar');
   const porPropuesta = tiene('resumen') || r.pendiente === 'RESERVA';
+  /* Las otras citas que el chat conoce, para los servicios de lo hecho
+     (otroServicioHecho): de una reserva, las mismas que miran las frases
+     de después; de una cancelación, solo lo cancelado (la manicura que
+     sigue reservada no está cancelada). */
+  const otrasReservas: Fuentes = [
+    r.propuesta,
+    r.cancelacion,
+    r.anterior,
+    r.susCitas,
+    ...reservasHechas,
+    ...cancelacionesHechas,
+    ...canceladasAntes,
+    ...c.conocidas,
+  ];
+  const otrasCanceladas: Fuentes = [
+    antes('CANCELACION'),
+    ...cancelacionesHechas,
+    ...canceladasAntes,
+  ];
 
   switch (a.tipo) {
     /* Acción: «te he reservado» solo con la reserva hecha en esta respuesta. */
     case 'reserva_hecha':
       if (!tiene('confirmada')) return a;
       return datosQueNoSon(e, c, [r.confirmada], todo) ||
-        despuesDiceOtraCosa(e, c, [r.confirmada])
+        despuesDiceOtraCosa(e, c, [r.confirmada]) ||
+        otroServicioHecho(e, c, [r.confirmada], otrasReservas, LO_RESERVADO)
         ? detalle('confirmada')
         : null;
     case 'cancelacion_hecha':
       if (!tiene('cancelada')) return a;
       return datosQueNoSon(e, c, [r.cancelada], todo) ||
         cancelaOtraMas(e, c, [r.cancelada, ...cancelacionesHechas]) ||
-        despuesDiceOtraCosa(e, c, [r.cancelada])
+        despuesDiceOtraCosa(e, c, [r.cancelada]) ||
+        otroServicioHecho(
+          e,
+          c,
+          [r.cancelada, ...cancelacionesHechas],
+          otrasCanceladas,
+          LO_CANCELADO,
+        )
         ? detalle('cancelada')
         : null;
     /* Estado: también lo ejecutado antes en este chat y las citas que de
@@ -2271,8 +2447,14 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
         const hecha = antes('RESERVA');
         return hecha && !datosQueNoSon(e, c, [hecha]) ? null : a;
       }
-      /* «Tu reserva es para el viernes a las 10:00. ¿La confirmo?»: describe la propuesta. */
-      if (e.descriptiva && pideConfirmar && porPropuesta && r.propuesta) {
+      /* «Tu reserva es para el viernes a las 10:00. ¿La confirmo?» o «Tu
+         reserva está lista. Solo falta que la confirmes»: describe la propuesta. */
+      if (
+        e.descriptiva &&
+        (pideConfirmar || pideSuSiDespues(e, c)) &&
+        porPropuesta &&
+        r.propuesta
+      ) {
         return datosQueNoSon(e, c, [r.propuesta], todo)
           ? detalle('propuesta')
           : null;
@@ -2285,7 +2467,14 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
       ];
       if (tiene('confirmada')) {
         return datosQueNoSon(e, c, [r.confirmada, ...suyas], todo) ||
-          despuesDiceOtraCosa(e, c, [r.confirmada, ...suyas])
+          despuesDiceOtraCosa(e, c, [r.confirmada, ...suyas]) ||
+          otroServicioHecho(
+            e,
+            c,
+            [r.confirmada, ...suyas],
+            otrasReservas,
+            LO_RESERVADO,
+          )
           ? detalle('confirmada')
           : null;
       }
@@ -2304,7 +2493,8 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
         const canceladas = [r.cancelada, ...cancelacionesHechas];
         return datosQueNoSon(e, c, canceladas, todo) ||
           cancelaOtraMas(e, c, canceladas) ||
-          despuesDiceOtraCosa(e, c, canceladas)
+          despuesDiceOtraCosa(e, c, canceladas) ||
+          otroServicioHecho(e, c, canceladas, otrasCanceladas, LO_CANCELADO)
           ? detalle('cancelada')
           : null;
       }
@@ -2434,6 +2624,29 @@ const MESES: ReadonlyMap<string, number> = new Map([
   ['setiembre', 9],
 ]);
 const NOMBRES_MES = [...MESES.keys()].join('|');
+
+/* Lo que en un consejo no es el cuándo de la cita (ver sinPlazos). */
+/** Una hora suelta: «las 20:00», «8 pm», «24 horas». */
+const UNA_HORA = String.raw`(?:las\s+|the\s+)?\d{1,2}(?::\d{2})?(?:\s*(?:am|pm|h|hrs?|horas?|hours?)\b)?(?:\s+de\s+la\s+(?:manana|tarde|noche))?`;
+/** Un día suelto: «el domingo», «mañana», «this Friday», «el viernes 18 de diciembre». */
+const UN_DIA_SUELTO = String.raw`(?:(?:el|la|este|esta|the|this|next)\s+)?(?:hoy|today|tonight|pasado\s+manana|manana|tomorrow|(?:${NOMBRES_DIA}))(?:,?\s+(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?)?(?:\s+(?:de\s+|of\s+)?(?:${NOMBRES_MES}))?`;
+/**
+ * Un plazo: «antes de las 20:00 de hoy», «hasta el domingo», «before
+ * Friday», «by 20:00». «Antes de tu cita del sábado» no es un plazo:
+ * dice cuándo es la cita.
+ */
+const PLAZO = new RegExp(
+  String.raw`\b(?:antes\s+del?|hasta|before|by|until|till|no\s+later\s+than)\s+(?:${UNA_HORA}(?:\s+(?:del?\s+)?${UN_DIA_SUELTO})?|${UN_DIA_SUELTO}(?:\s+(?:a\s+las|at|before)\s+\d{1,2}(?::\d{2})?(?:\s*(?:am|pm)\b)?)?)`,
+  'g',
+);
+/**
+ * La hora de llegar: «10 minutos antes de tu cita, a las 9:50», «10
+ * minutes before your appointment, at 9:50», «15 minutes early for your
+ * haircut, at 9:45». Lo que va entre «antes» y la coma es la cita o su
+ * servicio (hasta tres palabras).
+ */
+const LLEGADA =
+  /\b\d{1,3}\s+(?:minutos?|mins?|minutes?)\s+(?:antes|early|before|earlier|de\s+antelacion|in\s+advance)\b(?:\s+(?:(?:de|del|a|al|for|to|before)\s+)?(?:tu|la|el|su|your|the)\s+[a-z]+(?:\s+[a-z]+){0,2})?\s*,\s*(?:(?:es\s+decir|o\s+sea|that\s+is|so)\s*,?\s*)?(?:(?:a|sobre|hacia)\s+las|at|around|by)\s+\d{1,2}(?::\d{2})?(?:\s*(?:am|pm)\b)?/g;
 
 /** Habla de huecos libres aunque no diga la hora. */
 const DE_HUECOS =
@@ -2931,9 +3144,15 @@ function loPreparadoDe(r: Respaldo, sobre: Sobre): DatosDeReserva | null {
 /**
  * ¿Hay algo de su clase que no es lo preparado? Lo reservado o cancelado
  * antes en este chat (aunque ahora no respalde nada) y, de reservas, las
- * citas que de verdad tiene.
+ * citas que de verdad tiene. «Te he reservado» habla de algo hecho en
+ * este mensaje: las citas que ya tenía (su tarjeta, la memoria) no son
+ * eso, y lo que espera su «sí» sigue siendo lo preparado.
  */
-function hayAlgoDeAntes(r: Respaldo, sobre: Sobre): boolean {
+function hayAlgoDeAntes(
+  r: Respaldo,
+  sobre: Sobre,
+  tipo?: TipoAfirmacion,
+): boolean {
   if (r.ejecutada === sobre || (r.hechoEnElChat ?? []).includes(sobre)) {
     return true;
   }
@@ -2944,12 +3163,12 @@ function hayAlgoDeAntes(r: Respaldo, sobre: Sobre): boolean {
       (r.canceladasAntes ?? []).length > 0
     );
   }
+  if (r.tarjetas.has('confirmada') || (r.reservasHechas ?? []).length > 0) {
+    return true;
+  }
+  if (tipo === 'reserva_hecha') return false;
   return (
-    r.tarjetas.has('confirmada') ||
-    r.tarjetas.has('citas') ||
-    !!r.susCitas ||
-    (r.reservasHechas ?? []).length > 0 ||
-    (r.conocidas ?? []).length > 0
+    r.tarjetas.has('citas') || !!r.susCitas || (r.conocidas ?? []).length > 0
   );
 }
 
@@ -3354,7 +3573,12 @@ export function notaDeRevision(
       r.ejecutada === suya && conCitas(r.anterior)
         ? ` Lo último ${a.tipo === 'cita_confirmada' ? 'reservado' : 'cancelado'} en este chat es: ${describir(r.anterior, 'es', hoy)}. Si hablabas de eso, da exactamente esos datos.`
         : '';
-    return `${inicio} decía que una cita está ${estado}, pero no lo respalda ninguna tarjeta de esta respuesta ni nada de lo ejecutado en este chat (o daba otros datos).${antes} Si habla de sus citas, míralas antes con mis_citas y di solo lo que salga (mis_citas solo trae las que siguen en pie). Si no, no lo afirmes. ${sinConfirmar}`;
+    /* Lo mismo que dirá el texto fijo: lo preparado espera su «sí». */
+    const pendiente =
+      r.pendiente === suya
+        ? ` Hay ${suya === 'RESERVA' ? 'una propuesta pendiente' : 'una cancelación preparada pendiente'}: no la des por hecha y pregúntale si la confirma.`
+        : '';
+    return `${inicio} decía que una cita está ${estado}, pero no lo respalda ninguna tarjeta de esta respuesta ni nada de lo ejecutado en este chat (o daba otros datos).${antes}${pendiente} Si habla de sus citas, míralas antes con mis_citas y di solo lo que salga (mis_citas solo trae las que siguen en pie). Si no, no lo afirmes. ${sinConfirmar}`;
   }
   if (a.deSusCitas) {
     return `${inicio} decía que le has preparado sus citas o sus reservas, pero esta respuesta no enseña sus citas ni hay una reserva preparada. Si habla de las que ya tiene, llama a mis_citas y di solo lo que salga; si es una reserva nueva, prepárala antes con preparar_reserva. ${sinConfirmar}`;
@@ -3374,6 +3598,15 @@ export function notaDeRevision(
     ? 'Para cancelar: mis_citas → preparar_cancelacion (enseña la tarjeta) → su «sí» en un mensaje nuevo → confirmar. Si ya ha dicho qué cita, llama ahora a mis_citas o a preparar_cancelacion.'
     : 'Para reservar: buscar_huecos → preparar_reserva (enseña la tarjeta) → su «sí» en un mensaje nuevo → confirmar. Si ya ha elegido la hora, llama ahora a preparar_reserva.';
   const tipo = a.tipo === 'pide_confirmar' ? 'pide_confirmar' : 'preparada';
+  /* Lo mismo que dirá el texto fijo: lo hecho en esta respuesta no espera
+     ningún «sí». */
+  const hecha = cancelacion ? r.cancelada : r.confirmada;
+  if (
+    r.tarjetas.has(cancelacion ? 'cancelada' : 'confirmada') &&
+    conCitas(hecha)
+  ) {
+    return `${inicio} decía ${que[tipo]}, pero esta respuesta ya la trae hecha: ${describir(hecha, 'es', hoy)}. No pidas que la confirme: dilo como algo ya ${cancelacion ? 'cancelado' : 'reservado'}, con esos datos. ${sinConfirmar}`;
+  }
   return `${inicio} decía ${que[tipo]}, pero en esta respuesta no hay ninguna propuesta preparada ni tarjeta que la enseñe. No lo afirmes. ${como} Si falta algo, pregúntaselo sin dar nada por hecho. ${sinConfirmar}`;
 }
 
@@ -3599,6 +3832,15 @@ export function textoSinRespaldo(
       : 'Aún no te he preparado nada. Dime qué buscas y te lo enseño.';
   }
   if (a.tipo === 'preparada' || a.tipo === 'pide_confirmar') {
+    /* Con lo hecho en esta respuesta, «aún no lo he preparado» lo negaría:
+       se enseña lo hecho, que ya no espera ningún «sí». */
+    const hecha = cancelacion ? 'cancelada' : 'confirmada';
+    if (
+      r.tarjetas.has(hecha) &&
+      conCitas(cancelacion ? r.cancelada : r.confirmada)
+    ) {
+      return textoDeDetalles({ ...a, fuente: hecha }, r, idioma);
+    }
     if (cancelacion) {
       return en
         ? "I haven't prepared that cancellation yet. Tell me which appointment you want to cancel and I'll show it to you to confirm."
@@ -3609,26 +3851,29 @@ export function textoSinRespaldo(
       : 'Aún no he preparado esa reserva. Elige el servicio y la hora y te enseño el resumen para que lo confirmes.';
   }
 
-  /* Hay algo preparado en pantalla o pendiente: aún no está hecho. Pero
-     la frase puede hablar de otra cita: de algo reservado o cancelado
-     antes en el chat o de una cita que tiene. Entonces nunca se dice «aún
-     no está reservada»: se habla de lo preparado por sus datos (si la
-     frase daba los suyos) o se ofrece mirarlo. */
+  /* Hay algo de su clase preparado en pantalla o pendiente: aún no está
+     hecho, y el texto fijo lo dice con lo preparado (no se olvida de lo
+     que espera su «sí»). Si la frase puede hablar de otra cita (algo
+     reservado o cancelado antes en el chat, o una cita que tiene) o daba
+     otros datos, nunca se dice «aún no está reservada»: se enseña lo
+     preparado con sus datos y se pide su «sí», sin negar lo de antes. */
   const preparado =
     a.sobre &&
-    a.deLoPreparado !== false &&
     (cancelacion
       ? r.tarjetas.has('cancelacion') || r.pendiente === 'CANCELACION'
       : r.tarjetas.has('resumen') || r.pendiente === 'RESERVA');
-  if (a.sobre && preparado && hayAlgoDeAntes(r, a.sobre)) {
-    if (a.deLoPreparado) {
-      return textoDeDetalles(
-        { ...a, fuente: cancelacion ? 'cancelacion' : 'propuesta' },
-        r,
-        idioma,
-      );
-    }
-  } else if (preparado) {
+  if (
+    a.sobre &&
+    preparado &&
+    (a.deLoPreparado === false || hayAlgoDeAntes(r, a.sobre, a.tipo))
+  ) {
+    return textoDeDetalles(
+      { ...a, fuente: cancelacion ? 'cancelacion' : 'propuesta' },
+      r,
+      idioma,
+    );
+  }
+  if (preparado) {
     if (!cancelacion && r.tarjetas.has('resumen')) {
       return en
         ? "It isn't booked yet: check the summary and tap Confirm if it's right."
