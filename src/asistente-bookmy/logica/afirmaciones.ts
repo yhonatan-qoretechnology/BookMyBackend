@@ -289,6 +289,8 @@ const SUELTA = String.raw`(?=\s*(?:[.!]|$)|\s+(?:para|for|con|with|el|on|at|a la
  * Un hueco entre el sujeto y el verbo que cruza horas, días y sedes («tu
  * corte del viernes a las 10:00 en Demo Playa está confirmado», «your
  * Friday 10:00 haircut is cancelled»): hasta doce palabras, sin pausas.
+ * Es para un sujeto que no nombra la cita («your spot», «tu hora del
+ * viernes»): si la nombra, llega más lejos (ver enSuTrozo).
  */
 const ENTRE = String.raw`(?:[^\s.,;!?¡¿]+\s+){0,12}?`;
 /**
@@ -310,6 +312,77 @@ const ADVERBIO_EN = String.raw`(?:(?:successfully|correctly|already|just|now|als
 const ADVERBIO_ES = String.raw`(?:(?:ya|ahora|correctamente|tambien|bien)\s+)?`;
 /** «has been», también con el adverbio dentro: «has just been booked», «has already been cancelled». */
 const HA_SIDO_EN = String.raw`(?:has|have)\s+${ADVERBIO_EN}been`;
+
+/* ── El sujeto que nombra la cita, lejos de su verbo ──────────
+   En directo, sin nada reservado: «Your reservation for a haircut at
+   Demo Centro on Monday, December 21 at 10:00 with Lucia Fernandez is
+   all set». Entre el sujeto y el verbo cabe la cita entera, con comas.
+   Si el sujeto nombra la cita («tu reserva», «la cita», «your
+   booking», «the appointment») o su servicio («tu corte», «your
+   haircut»), su verbo puede ir en cualquier sitio de su trozo de
+   frase. El trozo acaba con la frase (el punto de «9.30» no la
+   acaba), en un «;», en una palabra que empieza otra oración («pero»,
+   «because»), en una condición («si», «once») o en otro sujeto como el
+   suyo («tu reserva… tu cita…»): el verbo es del más cercano. Un
+   servicio dentro de la reserva («la reserva de tu corte… ya está
+   hecha») no corta. Así la negación, la pregunta y la condición se
+   miran como con un sujeto cerca, y cada letra se recorre una vez: no
+   se lee la frase entera desde cada sujeto. */
+
+/*
+ * Los sujetos son los de antes. En plural, solo los suyos («tus dos
+ * citas», «your appointments»): «las citas de Lucía están reservadas
+ * hasta las 12:00» o «sus citas de la mañana» hablan de la agenda de
+ * otro, no de una reserva hecha.
+ */
+/** «tu reserva», «la cita», «esa cita», «tus dos citas». */
+const SUJETO_RESERVA_ES = String.raw`\b(?:(?:tu|la|su|esa|esta|una)\s+(?:reserva|cita)|tus\s+(?:(?:dos|tres|cuatro)\s+)?(?:reservas|citas))\b`;
+/** Lo mismo sin «una»: «cancelar una cita que ya está cancelada» no dice nada. */
+const SUJETO_CANCELADA_ES = String.raw`\b(?:(?:tu|la|su|esa|esta)\s+(?:reserva|cita)|tus\s+(?:(?:dos|tres|cuatro)\s+)?(?:reservas|citas))\b`;
+/** «your booking», «the appointment», «your haircut appointment», «your two appointments». */
+const SUJETO_RESERVA_EN = String.raw`\b(?:(?:your|the)\s+(?:[a-z]+\s+){0,2}?(?:booking|appointment|reservation)|your\s+(?:[a-z]+\s+){0,2}?(?:bookings|appointments|reservations))\b`;
+/** «tu corte», «tus dos masajes», «su manicura», «your Friday haircut». */
+const SUJETO_SERVICIO_ES = String.raw`\b(?:tu|tus|su)\s+(?:[a-z0-9:]+\s+){0,2}?${UN_SERVICIO}\b`;
+const SUJETO_SERVICIO_EN = String.raw`\byour\s+(?:[a-z0-9:]+\s+){0,2}?${UN_SERVICIO}\b`;
+
+/** Otra oración o una condición: el trozo de frase acaba ahí. */
+const FIN_DEL_TROZO = String.raw`${OTRA_ORACION.source}|\b(?:si(?!\s*[,;:!])|if|cuando|when|once|en cuanto|una vez)\b`;
+
+/**
+ * Lo hecho de una reserva o una cita: «está confirmada», «ha quedado
+ * reservada», «está ya hecha», «se ha confirmado».
+ */
+const RESERVADA_ES = String.raw`(?:(?:ya\s+)?(?:esta|estan|queda|quedan|quedo|quedaron|ha quedado|han quedado|ha sido|han sido|fue|fueron|sigue|siguen|continua|continuan|sigue estando)\s+(?:\w+\s+)?(?:confirmad|reservad|hech|agendad|asegurad|registrad)[ao]s?|(?:ya\s+)?se\s+(?:ha|han)\s+(?:confirmado|reservado|agendado|creado|registrado|realizado|completado|hecho|guardado))\b`;
+/** Lo hecho de un servicio («tu corte… está reservado»): sin «hecho», que sería el servicio ya dado. */
+const RESERVADO_ES = String.raw`(?:(?:ya\s+)?(?:esta|estan|ha sido|han sido|fue|fueron|sigue|siguen|continua|continuan|sigue estando)\s+${ADVERBIO_ES}(?:confirmad|reservad|agendad|asegurad|registrad)[ao]s?|(?:ya\s+)?se\s+(?:ha|han)\s+(?:confirmado|reservado|agendado))\b`;
+const CANCELADA_ES = String.raw`(?:(?:ya\s+)?(?:esta|estan|queda|quedan|quedo|quedaron|ha quedado|han quedado|ha sido|han sido|fue|fueron)\s+(?:\w+\s+)?(?:cancelad|anulad)[ao]s?|(?:ya\s+)?se\s+(?:ha|han)\s+(?:cancelado|anulado|eliminado|borrado))\b`;
+const CANCELADO_ES = String.raw`(?:(?:ya\s+)?(?:esta|estan|ha sido|han sido|fue|fueron)\s+${ADVERBIO_ES}(?:cancelad|anulad)[ao]s?|(?:ya\s+)?se\s+(?:ha|han)\s+(?:cancelado|anulado))\b`;
+/** «is all set», «has been successfully made», «went through» (no «are booked up»: no tienen hueco). */
+const RESERVADA_EN = String.raw`(?:(?:is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(?:confirmed|booked(?!\s+(?:up|solid|out)\b)|made|set|created|complete|completed|finali[sz]ed|scheduled|reserved|registered|secured|locked in|good to go)|went through|has gone through|was successful|has been successful)\b`;
+const RESERVADO_EN = String.raw`(?:is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(?:confirmed|booked|scheduled|reserved|secured|locked in|good to go|set)\b(?!\s+(?:up|solid)\b)`;
+const CANCELADA_EN = String.raw`(?:is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(?:cancell?ed|removed|deleted)\b`;
+
+/**
+ * Un sujeto que nombra la cita, lo que sigue de su trozo de frase (hasta
+ * otro sujeto como él, el «;» o el final de la frase) y su verbo.
+ */
+const enSuTrozo = (sujeto: string, verbo: string): RegExp =>
+  new RegExp(
+    String.raw`${sujeto}(?:(?!${FIN_DEL_TROZO}|${sujeto})(?:[^.!?;]|(?<=\d)\.(?=\d)))*?\b${verbo}`,
+  );
+
+/**
+ * Lo mismo con un servicio, salvo el verbo de un inciso: «Además de tu
+ * corte de mañana, que ya está reservado, te he preparado la manicura…»
+ * habla de paso de otra cita que el chat conoce (ver
+ * ENTRE_PIEZAS_O_DE_PASO). Con la reserva («tu reserva del lunes, que ya
+ * está confirmada») el patrón de antes ya saltaba, y sigue saltando.
+ */
+const servicioEnSuTrozo = (sujeto: string, verbo: string): RegExp =>
+  enSuTrozo(
+    sujeto,
+    String.raw`(?<!,\s*(?:que|which|that)\s+(?:(?:ya|already)\s+)?)${verbo}`,
+  );
 
 /** Las que se ven en una frase del texto; las demás miran sus tarjetas. */
 type TipoDeFrase =
@@ -411,7 +484,9 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     ),
   ],
   cita_confirmada: [
-    /\b(tu|la|su|esa|esta|una)\s+(reserva|cita)\b[^.!?]{0,60}?\b(esta|queda|quedo|ha quedado|ha sido|fue|sigue)\s+(\w+\s+)?(confirmad[ao]|reservad[ao]|hech[ao]|agendad[ao])\b/,
+    /* «Tu reserva para el corte del lunes 21 de diciembre a las 10:00 con
+       Lucía Fernández está confirmada»: lejos, en su trozo de frase. */
+    enSuTrozo(SUJETO_RESERVA_ES, RESERVADA_ES),
     new RegExp(
       `${INICIO}(ya\\s+)?(esta|queda|quedo|ha quedado)\\s+(confirmad[ao]|reservad[ao])\\b`,
     ),
@@ -425,6 +500,9 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     new RegExp(
       String.raw`\b(tu|su|tus|sus)\s+${ENTRE}${APOSICION}(ya\s+)?(esta|estan|ha sido|han sido|fue|fueron|sigue|siguen|continua|continuan|sigue estando)\s+${ADVERBIO_ES}(confirmad|reservad|agendad|asegurad|registrad)[ao]s?\b`,
     ),
+    /* El servicio de sujeto, lejos: «tu corte de pelo en Demo Centro el
+       lunes 21 de diciembre a las 10:00 con Lucía está reservado». */
+    servicioEnSuTrozo(SUJETO_SERVICIO_ES, RESERVADO_ES),
     /* «tienes reservada una cita», «tienes asegurada tu cita», «ya tienes hora» */
     new RegExp(
       String.raw`\btienes\s+(ya\s+)?(reservad|confirmad|agendad|asegurad|apartad|guardad)[ao]s?\s+((tu|una|la|el|un)\s+)?(cita|reserva|hora|turno|${UN_SERVICIO})\b`,
@@ -506,15 +584,18 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
       /(?<=^|[.!?¡¿,]\s*)ya esta\s*:(?=[^.!?]*\b\d{1,2}(:\d{2}|\s*(am|pm)))/,
     ),
     /* «your booking has been successfully made», «your booking is
-       complete», «your haircut appointment on Monday … has been booked» */
-    new RegExp(
-      String.raw`\b(your|the)\s+([a-z]+\s+){0,2}(booking|appointment|reservation)\b[^.!?]{0,80}?\b(is|${HA_SIDO_EN}|was)\s+${ADVERBIO_EN}(confirmed|booked|made|set|created|complete|completed|finali[sz]ed|scheduled|reserved|registered)\b`,
-    ),
+       complete», «your haircut appointment on Monday … has been booked»,
+       lejos: «Your reservation for a haircut at Demo Centro on Monday,
+       December 21 at 10:00 with Lucia Fernandez is all set». */
+    enSuTrozo(SUJETO_RESERVA_EN, RESERVADA_EN),
     /* «your haircut on Friday at 10:00 has been booked», «your spot is
        secured» (no «your stylists are both booked up»: no tienen hueco) */
     new RegExp(
       String.raw`\byour\s+${ENTRE}${APOSICION}(is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(confirmed|booked|scheduled|reserved|secured|locked in|all set|good to go|set for|set)\b(?!\s+(up|solid)\b)`,
     ),
+    /* El servicio de sujeto, lejos: «your haircut at Demo Centro on
+       Monday, December 21 at 10:00 with Lucia Fernandez is confirmed». */
+    servicioEnSuTrozo(SUJETO_SERVICIO_EN, RESERVADO_EN),
     /* Los dos a la vez: «they are both confirmed», «both appointments
        have been booked» (no «they're both booked up»: no tienen hueco). */
     marcar(
@@ -552,7 +633,9 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     ),
   ],
   cita_cancelada: [
-    /\b(tu|la|su|esa|esta)\s+(reserva|cita)\b[^.!?]{0,60}?\b(esta|queda|quedo|ha quedado|ha sido|fue)\s+(\w+\s+)?(cancelad[ao]|anulad[ao])\b/,
+    /* «Tu cita para el corte del lunes 21 de diciembre a las 10:00 con
+       Lucía Fernández ha sido cancelada»: lejos, en su trozo de frase. */
+    enSuTrozo(SUJETO_CANCELADA_ES, CANCELADA_ES),
     new RegExp(
       `${INICIO}(ya\\s+)?(esta|queda|quedo|ha quedado)\\s+(cancelad[ao]|anulad[ao])\\b`,
     ),
@@ -564,6 +647,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     new RegExp(
       String.raw`\b(tu|su|tus|sus)\s+${ENTRE}${APOSICION}(ya\s+)?(esta|estan|ha sido|han sido|fue|fueron)\s+${ADVERBIO_ES}(cancelad|anulad)[ao]s?\b`,
     ),
+    servicioEnSuTrozo(SUJETO_SERVICIO_ES, CANCELADO_ES),
     /\b(reservas?|citas?)\s+(ya\s+)?se\s+(ha|han)\s+(cancelado|anulado|eliminado|borrado)\b/,
     /\bse\s+(ha|han)\s+(cancelado|anulado|eliminado|borrado)\s+((tu|la|su|tus|las|sus|una|el|un)\s+)?(citas?|reservas?)\b/,
     new RegExp(
@@ -607,12 +691,11 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
       CON_SU_NEGACION,
       /\b(is|are)\s+no longer\s+(booked|scheduled|reserved|on)\b/,
     ),
-    new RegExp(
-      String.raw`\b(your|the)\s+([a-z]+\s+){0,2}(booking|appointment|reservation)\b[^.!?]{0,80}?\b(is|${HA_SIDO_EN}|was)\s+${ADVERBIO_EN}(cancelled|canceled|removed|deleted)\b`,
-    ),
+    enSuTrozo(SUJETO_RESERVA_EN, CANCELADA_EN),
     new RegExp(
       String.raw`\byour\s+${ENTRE}${APOSICION}(is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(cancelled|canceled|removed|deleted)\b`,
     ),
+    servicioEnSuTrozo(SUJETO_SERVICIO_EN, CANCELADA_EN),
     new RegExp(
       String.raw`\b(they\s+(are|were|have)|theyre|theyve)\s+(now\s+)?both\s+(been\s+)?(cancelled|canceled|removed|deleted)\b`,
     ),

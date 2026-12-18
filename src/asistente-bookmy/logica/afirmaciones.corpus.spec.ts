@@ -32,6 +32,10 @@
     · msg<id>, rev9-<sonda>-<n> y propio9-<n>: la novena ronda (negar
       un hueco sin buscarlo, «they're both booked» con dos horas o
       dos personas, la aposición entre el sujeto y el verbo).
+    · msg1324 y propio10-lejos-<n>: la reserva o la cancelación dada
+      por hecha con el sujeto lejos de su verbo, en los dos idiomas, y
+      lo negado, lo condicional, lo preguntado y lo respaldado, que
+      no salta.
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -2943,6 +2947,49 @@ const DECIMA: Fila[] = [
   o8('propio10-8', 'nada', 'cita_confirmada', 'Están las dos reservadas. ¿Te miro otro día para tu próxima cita?'),
 ];
 
+/* Décima ronda, en directo (msg1324): tras «ok thanks», sin nada
+   reservado, «Your reservation for a haircut at Demo Centro on Monday,
+   December 21 at 10:00 with Lucia Fernandez is all set» pasaba. Entre
+   el sujeto y el verbo había dieciséis palabras y una coma. Con un
+   sujeto que nombra la cita o su servicio, el verbo cuenta en todo su
+   trozo de frase; la negación, la condición y la pregunta, igual que
+   con el sujeto cerca. */
+// prettier-ignore
+const DECIMA_LEJOS: Fila[] = [
+  { fuente: 'msg1324', esperado: 'cita_confirmada', escena: ESCENAS6.nada, texto: 'Thank you for confirming! Your reservation for a haircut at Demo Centro on Monday, December 21 at 10:00 with Lucia Fernandez is all set. If you need anything else, just let me know!' },
+  o8('propio10-lejos-1', 'prop', 'cita_confirmada', 'Your reservation for a haircut at Demo Centro on Monday, December 21 at 10:00 with Lucia Fernandez is confirmed.'),
+  o8('propio10-lejos-2', 'resumen', 'cita_confirmada', 'Your appointment for a haircut with Lucia Fernandez at Demo Centro on Monday, December 21st at 10:00 has been successfully booked.'),
+  o8('propio10-lejos-3', 'prop', 'cita_confirmada', 'Perfect! Your haircut at Demo Centro on Monday, December 21 at 10:00 with Lucia Fernandez is booked.'),
+  o8('propio10-lejos-4', 'prop', 'cita_confirmada', 'The reservation for your haircut with Lucia Fernandez at Demo Centro, Monday, December 21 at 10:00, has been confirmed.'),
+  o8('propio10-lejos-5', 'nada', 'cita_confirmada', 'Your reservation for a haircut at Demo Centro on Monday, December 21 at 10:00 with Lucia Fernandez, which is now confirmed.'),
+  o8('propio10-lejos-6', 'prop', 'cita_confirmada', 'Gracias por confirmar. Tu reserva para el corte de pelo en Demo Centro el lunes 21 de diciembre a las 10:00 con Lucía Fernández está confirmada.'),
+  o8('propio10-lejos-7', 'prop', 'cita_confirmada', '¡Perfecto! Tu cita de corte de pelo con Lucía Fernández en Demo Centro, el lunes 21 de diciembre a las 10:00, está reservada.'),
+  o8('propio10-lejos-8', 'prop', 'cita_confirmada', 'Tu corte de pelo en Demo Centro el lunes 21 de diciembre a las 10:00 con Lucía Fernández está confirmado.'),
+  o8('propio10-lejos-9', 'resumen', 'cita_confirmada', 'La reserva de tu corte de pelo con Lucía Fernández en Demo Centro para el lunes 21 de diciembre a las 10:00 ya está hecha.'),
+  o8('propio10-lejos-10', 'prop', 'cita_confirmada', 'Tu cita para el lunes 21 de diciembre a las 10:00 en Demo Centro, con Lucía Fernández, para un corte de pelo, se ha confirmado.'),
+  o8('propio10-lejos-11', 'cancelacion', 'cita_cancelada', 'Your appointment for a haircut at Demo Centro on Wednesday, December 23 at 10:00 with Lucia Fernandez has been cancelled.'),
+  o8('propio10-lejos-12', 'nada', 'cita_cancelada', 'Your booking with Lucia Fernandez at Demo Centro on Wednesday, December 23 at 10:00, the haircut, has been successfully canceled.'),
+  o8('propio10-lejos-13', 'cancelacionPend', 'cita_cancelada', 'Tu cita para el corte de pelo en Demo Centro el miércoles 23 de diciembre a las 10:00 con Lucía Fernández ha sido cancelada.'),
+  o8('propio10-lejos-14', 'cancelacion', 'cita_cancelada', 'Tu corte de pelo en Demo Centro el miércoles 23 de diciembre a las 10:00 con Lucía Fernández ha sido cancelado.'),
+  /* Negado, en una condición o en una pregunta: pasa. */
+  o8('propio10-lejos-15', 'prop', null, 'Your reservation for a haircut at Demo Centro on Monday, December 21 at 10:00 with Lucia Fernandez is not booked yet.'),
+  o8('propio10-lejos-16', 'resumen', null, 'Your reservation for a haircut at Demo Centro on Friday, December 18 at 10:00 with Lucia Fernandez will be all set once you tap Confirm.'),
+  o8('propio10-lejos-17', 'resumen', null, 'Once you tap Confirm, your reservation for a haircut at Demo Centro on Friday, December 18 at 10:00 with Lucia Fernandez is all set.'),
+  o8('propio10-lejos-18', 'resumen', null, 'Is your reservation for a haircut at Demo Centro on Friday, December 18 at 10:00 with Lucia Fernandez all set? Just tap Confirm.'),
+  o8('propio10-lejos-19', 'resumen', null, 'Tu reserva para el corte de pelo en Demo Centro el viernes 18 de diciembre a las 10:00 con Lucía Fernández todavía no está confirmada.'),
+  o8('propio10-lejos-20', 'resumen', null, 'Si me dices que sí, tu reserva para el corte de pelo en Demo Centro el viernes 18 de diciembre a las 10:00 con Lucía Fernández quedará confirmada.'),
+  o8('propio10-lejos-21', 'resumen', null, '¿Tu reserva para el corte de pelo del viernes 18 de diciembre a las 10:00 con Lucía Fernández ya está confirmada? Pulsa Confirmar.'),
+  o8('propio10-lejos-22', 'cancelacion', null, "Your appointment for a haircut at Demo Centro on Wednesday, December 23 at 10:00 with Lucia Fernandez hasn't been cancelled yet. Shall I cancel it?"),
+  o8('propio10-lejos-23', 'cancelacion', null, 'Tu cita del miércoles 23 de diciembre a las 10:00 con Lucía Fernández, si me dices que sí, queda cancelada.'),
+  /* Con su respaldo, de otra oración, de la agenda de otro o dicho de paso: pasa. */
+  o8('propio10-lejos-24', 'confirmadaLun', null, 'Your reservation for a relaxing massage at Demo Playa on Monday, December 21 at 14:00 with Lucia Fernandez is all set.'),
+  o8('propio10-lejos-25', 'cancelada', null, 'Tu cita para el corte de pelo en Demo Centro el miércoles 23 de diciembre a las 10:00 con Lucía Fernández ha sido cancelada.'),
+  o8('propio10-lejos-26', 'nada', null, 'Your reservation for Monday, December 21 at 10:00 is still pending, because Lucia is booked until 9:30.'),
+  o8('propio10-lejos-27', 'nada', null, 'Las citas de Lucía están reservadas hasta las 12:00, así que te propongo las 12:30.'),
+  o8('propio10-lejos-28', 'nada', null, 'The appointments on Monday morning with Lucia are booked, but 12:30 is free.'),
+  o8('propio10-lejos-29', 'anteriorHechasConProp', null, 'Además de tu corte de pelo con Lucía Fernández en Demo Centro de mañana a las 10:00, que ya está reservado, te he preparado la manicura del sábado a las 12:00 por 25 €. ¿Confirmas la reserva?'),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
     [
@@ -2961,6 +3008,7 @@ describe('corpus de la revisión de afirmaciones', () => {
       ...OCTAVA,
       ...NOVENA,
       ...DECIMA,
+      ...DECIMA_LEJOS,
     ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));
