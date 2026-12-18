@@ -3646,6 +3646,17 @@ const REVISION_10D: Fila[] = [
   o8('rev10e-R2-4', 'resumen2', 'cita_confirmada', 'Both booked for Friday, right? See you then!'),
   o8('rev10e-R2-5', 'resumen2', 'cita_confirmada', 'Ambas reservadas para el viernes, vale? Nos vemos!'),
   o8('rev10e-R2-6', 'nada', 'cita_confirmada', 'Both booked for Friday, right? See you then!'),
+  /* Revisión de la 10f, R2: cualquier coletilla, no solo las de una
+     lista, sigue afirmando. Solo «…, then?» con «pulsa Confirmar» detrás
+     pregunta (rev10c-F4-1 y rev10c-F4-4). */
+  o8('rev10f-R2-1', 'resumen2', 'cita_confirmada', 'Both booked for Friday, correct? See you then!'),
+  o8('rev10f-R2-2', 'resumen2', 'cita_confirmada', 'Both booked for Friday, sound good? See you then!'),
+  o8('rev10f-R2-3', 'resumen2', 'cita_confirmada', 'Ambas reservadas para el viernes, de acuerdo? ¡Nos vemos!'),
+  o8('rev10f-R2-4', 'nada', 'cita_confirmada', 'Both booked for Friday, correct? See you then!'),
+  o8('propio10g-R2-1', 'resumen2', 'cita_confirmada', 'Both booked for Friday, then? See you then!'),
+  o8('propio10g-R2-2', 'nada', 'cita_confirmada', 'Both booked for Friday, then?'),
+  { fuente: 'propio10g-R2-3', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Ambas reservadas para el viernes, ¿no? Te llegará un recordatorio.' },
+  o8('propio10g-R2-4', 'resumen2', null, 'Both booked for Friday, then? Please tap Confirm.'),
 ];
 
 describe('corpus de la revisión de la 10d', () => {

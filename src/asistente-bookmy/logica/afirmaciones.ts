@@ -418,8 +418,8 @@ const DESCRIPTIVAS = new Set<RegExp>();
 const DE_LOS_DOS = new Set<RegExp>();
 /**
  * «Los dos» sin verbo, al empezar la frase: «Both booked.», «Listo,
- * ambas reservadas para mañana». En una pregunta («Both booked for
- * Friday, then?») no afirma nada (ver losDosEnSuPregunta).
+ * ambas reservadas para mañana». Solo «Both booked for Friday, then?»
+ * seguido de «pulsa Confirmar» no afirma nada (ver losDosEnSuPregunta).
  */
 const LOS_DOS_SIN_VERBO = new RegExp(
   String.raw`${TRAS_PAUSA}(both|los dos|las dos|ambos|ambas)\s+((now|already|ya)\s+)?(booked|confirmed|scheduled|reserved|(confirmad|reservad|agendad)[ao]s)${SUELTA}`,
@@ -1610,27 +1610,36 @@ function paraOtraCosa(frase: string, antes: string): boolean {
   return servicios.some((s) => !nombrados.includes(s));
 }
 
-/**
- * «…, right?», «…, vale?» sin «¿»: una coletilla, no una pregunta. «Both
- * booked for Friday, right? See you then!» sigue afirmando (en la
- * revisión de la 10e pasaba).
- */
-const COLETILLA =
-  /,\s*(right|ok|okay|yeah|yes|no|vale|verdad|cierto|si|eh)\s*\?/;
+/** «…, then?», «…, entonces?» al final de la frase. */
+const ENTONCES_EN_PREGUNTA = /,\s*(then|entonces)\s*\?\s*$/;
+/** «Tap Confirm», «pulsa Confirmar», «confírmalo». */
+const PIDE_CONFIRMAR = /\bconfirm(ar|a|alo|ala|alos|alas)?\b/;
 
 /**
- * ¿Pregunta «los dos» sin verbo? Sí si su frase acaba en «?»: «Both
- * booked for Friday, then?». No si la pregunta empieza después («Ambas
- * reservadas para mañana, ¿vale?»), es un cierre de siempre («…,
- * anything else?») o una coletilla («…, right?»): eso sigue afirmando.
+ * ¿Pregunta «los dos» sin verbo? Solo en un caso: su frase acaba en «…,
+ * then?» o «…, entonces?» y la siguiente pide pulsar Confirmar («Both
+ * booked for Friday, then? Tap Confirm if that works.»). Todo lo demás
+ * sigue afirmando: una coletilla («…, right?», «…, correct?», «…, de
+ * acuerdo?»), un adiós detrás («See you then!») o una pregunta que
+ * empieza después («Ambas reservadas para mañana, ¿vale?»). Las
+ * coletillas no caben en una lista, y dejar pasar una reserva que no se
+ * hizo es peor que cambiar una pregunta de verdad por el texto de la
+ * propuesta.
  */
-function losDosEnSuPregunta(t: string, frase: Frase, m: Coincidencia): boolean {
+function losDosEnSuPregunta(
+  t: string,
+  frases: Frase[],
+  m: Coincidencia,
+): boolean {
+  const k = numeroDeFrase(frases, m.indice);
+  const frase = frases[k] ?? SIN_FRASE;
   if (!esPregunta(frase.texto)) return false;
   const detras = t.slice(m.indice + m.texto.length, frase.fin);
+  const siguiente = frases[k + 1]?.texto ?? '';
   return (
     !detras.includes('¿') &&
-    !CIERRE_DE_SIEMPRE.test(detras) &&
-    !COLETILLA.test(detras)
+    ENTONCES_EN_PREGUNTA.test(detras) &&
+    PIDE_CONFIRMAR.test(siguiente)
   );
 }
 
@@ -1764,10 +1773,7 @@ function encontradas(
         }
         if (DE_ACCION.has(tipo) && accionSinAfirmar(m.indice)) continue;
         if (PRETERITOS.has(patron) && enSubjuntivo(m.indice)) continue;
-        if (
-          patron === LOS_DOS_SIN_VERBO &&
-          losDosEnSuPregunta(t, fraseDe(frases, m.indice), m)
-        ) {
+        if (patron === LOS_DOS_SIN_VERBO && losDosEnSuPregunta(t, frases, m)) {
           continue;
         }
         if (
