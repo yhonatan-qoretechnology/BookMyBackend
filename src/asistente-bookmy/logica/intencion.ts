@@ -2322,23 +2322,101 @@ const sinFormasDelSi = (t: string) =>
 const PIDE_EL_SI =
   /\b(?:dime|di|digas|diciendo|responde\w*|contesta\w*|escribe\w*|say|reply|type|answer|let me know|tell me)\b[^.!?\n]*\b(?:si|yes|confirm\w*|reserv\w*|book\w*|cancel\w*|anul\w*|proce\w*)\b|\b(?:confirma|confirmala|confirmalo|confirmame\w*|confirmes|confirmas|confirmamos|confirmo|para confirmar\w*|please confirm|confirm it|confirm the|confirm your|confirm if|confirm that|to confirm)\b|\b(?:confirm\w*|reserv\w*|book\w*|cancel\w*|anul\w*|proce\w*)[^.!?\n]*\?/;
 
-/** Lo deja para luego: «tómate tu tiempo», «cuando quieras», «take your time». */
+/**
+ * Lo deja para luego: «tómate tu tiempo», «cuando quieras», «si decides
+ * confirmarla», «take your time», «let me know if you'd like».
+ */
 const PARA_LUEGO =
-  /\b(?:cuando (?:quieras|lo tengas|lo decidas|decidas|estes list[oa])|tomate (?:tu|el) tiempo|piensalo|mas tarde|take your time|when(?:ever)? you(?:re| are)? ready|whenever you (?:want|like)|later)\b/;
+  /\b(?:cuando (?:quieras|lo tengas|lo decidas|decidas|estes list[oa])|tomate (?:tu|el) tiempo|piensalo|mas tarde|si (?:lo )?decides|si cambias de (?:idea|opinion)|take your time|when(?:ever)? you(?:re| are)? ready|whenever you (?:want|like)|if you decide|if you change your mind|let me know if you(?:d| would)? like|later)\b/;
+
+/**
+ * Dice que no lo hace, no pide el «sí»: «no confirmo la reserva», «no la
+ * reservo», «I won't confirm the booking», «I don't book it».
+ */
+const NIEGA_CONFIRMAR =
+  /\b(?:no|ni|nunca)\s+(?:(?:te|se|me|la|lo|las|los|le|les|nada|aun|todavia)\s+)*(?:confirm|reserv|cancel|anul|book)\w*|\b(?:wont|will not|dont|do not|didnt|did not|cant|cannot|can not|not)\s+(?:\w+\s+){0,2}?(?:confirm|book|reserv|cancel|proceed)\w*/g;
+
+/** Palabras de cancelar: lo que pide confirmar es una cancelación. */
+const PALABRAS_DE_CANCELAR = /\b(?:cancel|anul)\w*/;
+
+/**
+ * Cortesía o acuse de recibo, sin nada más: «ok, gracias», «perfecto»,
+ * «great, thanks». Es una lista cerrada: cualquier otra palabra («no»,
+ * «lo pienso», una hora, «pero») y ya no lo es. Emojis y signos dan
+ * igual; una pregunta, no.
+ */
+const CORTESIA_SOLA = new Set([
+  'ok',
+  'okay',
+  'vale',
+  'gracias',
+  'perfecto',
+  'genial',
+  'estupendo',
+  'bien',
+  'entendido',
+  'claro',
+  'dale',
+  'thanks',
+  'great',
+  'perfect',
+  'cool',
+  'fine',
+  'nice',
+  'alright',
+]);
+const CORTESIA_SOLA_EN_VARIAS = [
+  ['muchas', 'gracias'],
+  ['muy', 'bien'],
+  ['de', 'acuerdo'],
+  ['thank', 'you'],
+  ['sounds', 'good'],
+  ['got', 'it'],
+];
+export function esCortesiaSola(texto: string | null | undefined): boolean {
+  if (!texto || /[?¿]/.test(texto)) return false;
+  const p = normalizar(texto)
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (p.length === 0) return false;
+  for (let i = 0; i < p.length; i++) {
+    const varias = CORTESIA_SOLA_EN_VARIAS.find((f) =>
+      f.every((palabra, k) => p[i + k] === palabra),
+    );
+    if (varias) {
+      i += varias.length - 1;
+      continue;
+    }
+    if (!CORTESIA_SOLA.has(p[i])) return false;
+  }
+  return true;
+}
 
 /**
  * ¿Hay que volver a preguntar por la propuesta viva con su tarjeta? Tras
  * un «no-sí» («ok, gracias»), confirmar se bloquea y el modelo vuelve a
  * pedir el «sí» solo con texto («Para confirmar la reserva, dime "sí" o
  * "confírmala"»). Sin la tarjeta en esa respuesta, el «Sí» de después
- * tampoco valdría y la persona daría vueltas. Sí: si la respuesta pide
- * confirmarla (con «?» o sin él) o confirmar se bloqueó en este turno, y
- * no nombra nada que no sea de ella (otra hora, día, profesional,
- * servicio u opción) ni lo deja para luego («tómate tu tiempo»). Las
- * tarjetas de la respuesta las mira el chat: con cualquiera, no.
+ * tampoco valdría y la persona daría vueltas. Solo si lo que escribió en
+ * este turno (no un botón) es:
+ *  · cortesía sola («ok, gracias», «perfecto»), y la respuesta pide
+ *    confirmar algo de su tipo (o confirmar se bloqueó y la respuesta
+ *    pide el «sí»). Un «¡De nada!» sin preguntar se queda tal cual.
+ *  · un «sí» claro a la propuesta (esSoloUnSi) que no se pudo cumplir:
+ *    confirmar se bloqueó (la respuesta de antes no traía su tarjeta) o
+ *    la respuesta pide confirmar algo de su tipo.
+ * Un «no», «lo pienso», un cambio («Sí, pero a las 11», «mejor el
+ * sábado») o una pregunta nunca: ahí la respuesta del modelo se queda
+ * como está, aunque diga «¿Lo confirmo?». Tampoco si la respuesta lo
+ * niega («no la confirmo», «I won't book it»), nombra algo que no es de
+ * la propuesta (otra hora, día, profesional, servicio u opción) o lo deja
+ * para luego («tómate tu tiempo», «si decides confirmarla»). Las tarjetas
+ * de la respuesta las mira el chat: con cualquiera, no.
  */
 export function vuelveAPedirElSi(p: {
   texto: string | null | undefined;
+  /** Lo que escribió en este turno; null si pulsó un botón. */
+  mensaje: string | null | undefined;
   ctx: ContextoConversacion;
   confirmarBloqueado: boolean;
   ahora?: number;
@@ -2350,15 +2428,27 @@ export function vuelveAPedirElSi(p: {
   ) {
     return false;
   }
+  if (!p.mensaje) return false;
+  const siClaro = esSoloUnSi(p.mensaje, propuesta.tipo);
+  if (!siClaro && !esCortesiaSola(p.mensaje)) return false;
   const datos: DatosDeLaPregunta = {
     hoy: hoyDelCliente(p.ctx, p.ahora),
     nombre: p.ctx.perfil?.nombre,
     conocidos: lugaresYNombres(p.ctx),
   };
   const original = sinSuNombre(p.texto ?? '', propuesta, datos);
-  const t = sinFormasDelSi(normalizarRespuesta(original));
-  if (PARA_LUEGO.test(t)) return false;
-  if (!p.confirmarBloqueado && !PIDE_EL_SI.test(t)) return false;
+  const normal = normalizarRespuesta(original);
+  const t = sinFormasDelSi(normal.replace(NIEGA_CONFIRMAR, ' '));
+  if (PARA_LUEGO.test(normal) || PARA_LUEGO.test(t)) return false;
+  const pide = PIDE_EL_SI.test(t);
+  /* Pide confirmar algo de su tipo: palabras de cancelar para una
+     cancelación, ninguna para una reserva. */
+  const deSuTipo =
+    pide && (propuesta.tipo === 'CANCELACION') === PALABRAS_DE_CANCELAR.test(t);
+  const toca = siClaro
+    ? deSuTipo || p.confirmarBloqueado
+    : pide && (deSuTipo || p.confirmarBloqueado);
+  if (!toca) return false;
   const suyas = palabrasDeLaPropuesta(propuesta, datos);
   return !nombraAlgoMas(
     t,

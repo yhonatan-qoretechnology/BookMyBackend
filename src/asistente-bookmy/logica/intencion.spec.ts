@@ -14,6 +14,7 @@ import {
   pideSoloConfirmar,
   pideSusCitas,
   vuelveAPedirElSi,
+  esCortesiaSola,
 } from './intencion';
 
 /* Una reserva preparada (corte mañana a las 10:00 con Lucía en Demo
@@ -2071,13 +2072,16 @@ describe('vuelveAPedirElSi', () => {
     ];
     return ctx;
   };
+  /* Lo que escribió la persona: cortesía sola, salvo que se diga otra cosa. */
   const vuelve = (
     texto: string,
     confirmarBloqueado = false,
     p: PropuestaGuardada = RESERVA,
+    mensaje: string | null = 'ok, gracias',
   ) =>
     vuelveAPedirElSi({
       texto,
+      mensaje,
       ctx: conPropuesta(p),
       confirmarBloqueado,
       ahora: AHORA,
@@ -2102,9 +2106,127 @@ describe('vuelveAPedirElSi', () => {
     expect(vuelve(texto, false, CANCELACION)).toBe(true);
   });
 
-  it('con confirmar bloqueado en este turno, aunque no lo pida', () => {
-    expect(vuelve('¡De nada!', true)).toBe(true);
+  it('con un «sí» claro y confirmar bloqueado en este turno, aunque no lo pida', () => {
+    expect(vuelve('¡De nada!', true, RESERVA, 'Sí')).toBe(true);
+    expect(vuelve('De acuerdo.', true, RESERVA, 'Sí, gracias')).toBe(true);
+    expect(vuelve('De acuerdo.', true, CANCELACION, 'Sí, cancélala')).toBe(
+      true,
+    );
+    expect(vuelve('¡De nada!', false, RESERVA, 'Sí')).toBe(false);
+  });
+
+  /* Ronda 10: tras cortesía sola, la respuesta tiene que pedir el «sí».
+     Un «¡De nada!» es una respuesta buena a «ok, gracias», aunque
+     confirmar se bloqueara. */
+  it('tras cortesía sola, un «¡De nada!» que no pide nada se queda', () => {
+    expect(vuelve('¡De nada! Que tengas un buen día.', true)).toBe(false);
     expect(vuelve('¡De nada!', false)).toBe(false);
+  });
+
+  /* Ronda 10: solo tras cortesía sola o un «sí» claro. Un «no», «lo
+     pienso», un cambio, otra petición o una pregunta dejan la respuesta
+     del modelo como está, aunque pida confirmar (en la revisión, C*, K*,
+     N*, Q* y X*). */
+  it.each([
+    'No, gracias',
+    'no',
+    'nope',
+    'No thanks',
+    'vale, lo pienso',
+    'luego',
+    'let me think',
+    "ok, I'll think about it",
+    'Déjalo, gracias',
+    'Sí, pero a las 11',
+    'Mejor el sábado',
+    'Mejor con Ana',
+    'Sí, pero sin la manicura',
+    'Sí, pero solo el corte',
+    'Sí, y una manicura',
+    'Sí, y',
+    'Yes, but at 11',
+    'Can we do Saturday instead?',
+    '¿Cuánto cuesta?',
+    'Cancela mi corte del miércoles',
+    'Y quiero reservar otro corte',
+    'ok, a las 11',
+    'gracias, pero con Ana',
+    'perfecto, el sábado',
+  ])('no, si escribió «%s»', (mensaje) => {
+    for (const bloqueado of [true, false]) {
+      expect(
+        vuelve(
+          'Para confirmar la reserva, dime "sí".',
+          bloqueado,
+          RESERVA,
+          mensaje,
+        ),
+      ).toBe(false);
+      expect(vuelve('¿Lo confirmo?', bloqueado, RESERVA, mensaje)).toBe(false);
+    }
+  });
+
+  it('no, si pulsó un botón', () => {
+    expect(
+      vuelve('Para confirmar la reserva, dime "sí".', true, RESERVA, null),
+    ).toBe(false);
+  });
+
+  /* Ronda 10: la cortesía es una lista cerrada. */
+  it.each([
+    'ok, gracias',
+    'Ok gracias 😊',
+    'perfecto',
+    'muchas gracias!!',
+    'vale, muy bien',
+    'de acuerdo, entendido',
+    'genial, gracias',
+    'ok thanks',
+    'Thank you!',
+    'great, sounds good',
+    'got it, cool 👍',
+    'alright',
+  ])('cortesía sola: «%s»', (mensaje) => {
+    expect(esCortesiaSola(mensaje)).toBe(true);
+  });
+
+  it.each([
+    'no, gracias',
+    'nope',
+    'ok?',
+    'gracias, lo pienso',
+    'ok, luego',
+    'ok, a las 11',
+    'perfecto, con Ana',
+    'great, but instead on Saturday',
+    'thanks, let me think',
+    'Sí, gracias',
+    '👍',
+    '',
+  ])('no es cortesía sola: «%s»', (mensaje) => {
+    expect(esCortesiaSola(mensaje)).toBe(false);
+  });
+
+  /* Ronda 10: decir que no lo hace no es pedir el «sí». */
+  it.each([
+    'De acuerdo, no confirmo la reserva. Si necesitas algo más, aquí estoy.',
+    'Vale, no la reservo. ¿Algo más?',
+    "No problem, I won't confirm the booking.",
+    "Okay, I don't book it then. Anything else?",
+    'Sin problema. Si decides confirmarla, solo dime "sí".',
+    "No problem! Let me know if you'd like me to book it.",
+  ])('no, si la respuesta lo niega o lo deja para luego: «%s»', (texto) => {
+    expect(vuelve(texto, false)).toBe(false);
+  });
+
+  /* Ronda 10: tras cortesía sola sin bloqueo, la pregunta tiene que ser
+     del tipo de la propuesta. */
+  it('tras cortesía sola, pedir cancelar no vale para una reserva ni reservar para una cancelación', () => {
+    expect(vuelve('Para cancelarla, dime "sí".', false, RESERVA)).toBe(false);
+    expect(vuelve('Para cancelarla, dime "sí".', false, CANCELACION)).toBe(
+      true,
+    );
+    expect(vuelve('¿Te lo reservo?', false, CANCELACION)).toBe(false);
   });
 
   it.each([
@@ -2125,6 +2247,7 @@ describe('vuelveAPedirElSi', () => {
     expect(
       vuelveAPedirElSi({
         texto: 'Dime "sí" para confirmarla.',
+        mensaje: 'ok, gracias',
         ctx: contextoVacio(),
         confirmarBloqueado: true,
         ahora: AHORA,
@@ -2133,6 +2256,7 @@ describe('vuelveAPedirElSi', () => {
     expect(
       vuelveAPedirElSi({
         texto: 'Dime "sí" para confirmarla.',
+        mensaje: 'ok, gracias',
         ctx: conPropuesta(),
         confirmarBloqueado: true,
         ahora: Date.parse('2026-12-17T10:16:00Z'),

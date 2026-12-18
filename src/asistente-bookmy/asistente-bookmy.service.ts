@@ -2031,12 +2031,13 @@ export class AsistenteBookmyService {
        confirmar la reserva, dime "sí" o "confírmala"»). El «Sí» de
        después tampoco valdría (su tarjeta no estaba en esa respuesta) y
        la persona se quedaría dando vueltas, con los botones de antes
-       apagados. Si la respuesta no trae ninguna tarjeta, pide confirmar
-       lo preparado (o confirmar se bloqueó en este turno) y no ofrece
-       otra cosa ni lo deja para luego, va su tarjeta. Si con ella un «Sí»
-       ya confirmaría (la misma regla que lo obliga), el texto se queda;
-       si no, va la pregunta fija con sus datos, la de la revisión. Si ni
-       esa obligaría, se le dice que pulse Confirmar en la tarjeta. */
+       apagados. Solo cuando escribió cortesía sola o un «sí» claro que no
+       se pudo cumplir (vuelveAPedirElSi dice cuándo) y la respuesta no
+       trae ninguna tarjeta, va la pregunta fija con los datos de verdad y
+       su tarjeta. Nunca el texto del modelo: «la cambio a esa hora, ¿lo
+       confirmo?» con la tarjeta de antes haría que un «Sí» reservara lo
+       de antes. Si la pregunta fija no obligaría a confirmar, va la que
+       pide pulsar Confirmar en la tarjeta. */
     if (
       !cortadoPorTiempo &&
       !fallo &&
@@ -2044,23 +2045,27 @@ export class AsistenteBookmyService {
       !enEsteTurno.eligioAlgoNuevo &&
       ctx.propuesta &&
       !tarjetas.some((x) => x.tipo !== 'cliente') &&
-      vuelveAPedirElSi({ texto: textoLimpio, ctx, confirmarBloqueado })
+      vuelveAPedirElSi({
+        texto: textoLimpio,
+        mensaje: dto.accion ? null : texto,
+        ctx,
+        confirmarBloqueado,
+      })
     ) {
       const sobre = ctx.propuesta.tipo;
       const suya = tarjetaQueFalta(sobre, ctx, tarjetas, anteriores, {
         idioma: perfil.idioma,
         modoPrueba,
       });
-      const confirmaria = (texto: string) =>
-        !!suya &&
-        herramientaObligada({
-          texto: 'Sí',
-          toque: false,
-          ctx,
-          anterior: { texto, tarjetas: [...tarjetas, suya] },
-          mensajeAnterior: null,
-        }) === 'confirmar';
-      if (suya && !confirmaria(textoLimpio)) {
+      if (suya) {
+        const confirmaria = (texto: string) =>
+          herramientaObligada({
+            texto: 'Sí',
+            toque: false,
+            ctx,
+            anterior: { texto, tarjetas: [...tarjetas, suya] },
+            mensajeAnterior: null,
+          }) === 'confirmar';
         const respaldo = respaldoDelTurno(tarjetas, ctx, enEsteTurno);
         const idiomaTexto = idiomaDelTexto(textoLimpio) ?? idioma;
         /* El camino de un texto que lo daba por hecho, sin el «aún no»:
@@ -2086,8 +2091,8 @@ export class AsistenteBookmyService {
           resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
         });
         textoLimpio = fijo.texto;
+        tarjetas.push(suya);
       }
-      if (suya) tarjetas.push(suya);
     }
 
     /* En modo prueba, que quede dicho que la reserva o la cancelación es simulada. */

@@ -52,7 +52,11 @@ import { afirmacionSinRespaldo, diceQueEsPrueba } from './logica/afirmaciones';
 import { contextoVacio, leerContexto } from './logica/memoria';
 import { fechaLarga, fechaRelativa, idiomaClaro } from './logica/formato';
 import { diaEnZona, sumarDias } from './logica/tiempo';
-import { herramientaObligada, pideSoloConfirmar } from './logica/intencion';
+import {
+  esCortesiaSola,
+  herramientaObligada,
+  pideSoloConfirmar,
+} from './logica/intencion';
 import {
   ContextoConversacion,
   HuecoGuardado,
@@ -5430,6 +5434,11 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
      modelo decide y tiene que preguntar). Si alguno pasa a obligar, hay
      que mirarlo y cambiar también la guía. */
   const NO_OBLIGAN_A_PROPOSITO: Caso[] = [
+    /* La tarjeta salió dos respuestas antes, y la última («Son 18 €. ¿Lo
+       confirmo?») pedía confirmar sin ella. La ronda 9 le ponía su
+       tarjeta; desde la ronda 10, tras una pregunta, la respuesta se
+       queda como está, sin tarjeta (Q1 de la revisión). */
+    { id: 'X-03', escena: 'reserva', texto: PREPARADO_10, extra: 'sinTarjeta' },
     /* una invitación aparte a cambiar algo */
     {
       id: 'R+14',
@@ -5477,10 +5486,6 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
       escena: 'conSusCitas',
       texto: '¿Cancelo tu cita del miércoles?',
     },
-    /* La tarjeta salió dos respuestas antes, y la última («Son 18 €. ¿Lo
-       confirmo?») pedía confirmar sin ella. Desde la ronda 9 el chat le
-       pone su tarjeta: un «Sí» después la confirma. */
-    { id: 'X-03', escena: 'reserva', texto: PREPARADO_10, extra: 'sinTarjeta' },
   ];
 
   async function obligadaEn(c: Caso, comoLoDijo: boolean) {
@@ -6207,14 +6212,24 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
               no,
               0,
             ]);
-            /* El modelo volvió a pedir el «sí» sin tarjeta: lo guardado es
-               la pregunta fija, con su tarjeta. */
-            const g = preguntaConSuTarjeta(m);
-            expect(g.texto).not.toBe(REPREGUNTA);
-            expect(g.texto?.endsWith('¿Lo confirmo?')).toBe(true);
+            if (esCortesiaSola(no)) {
+              /* Tras cortesía sola, el modelo volvió a pedir el «sí» sin
+                 tarjeta: lo guardado es la pregunta fija, con su tarjeta. */
+              const g = preguntaConSuTarjeta(m);
+              expect(g.texto).not.toBe(REPREGUNTA);
+              expect(g.texto?.endsWith('¿Lo confirmo?')).toBe(true);
+            } else {
+              /* Ronda 10: tras un cambio o un «Sí, y» se queda el texto
+                 del modelo, sin tarjeta. */
+              expect(guardada(m)).toEqual({ texto: REPREGUNTA, tarjetas: [] });
+            }
           }
           expect(m.reservas.cancelar).not.toHaveBeenCalled();
           expect(leerContexto(m.fila.contexto).propuesta?.ref).toBe('p4');
+          /* Tras cortesía sola vuelve la pregunta fija con su tarjeta. */
+          await turno(m, 'ok, gracias', [CONFIRMA], REPREGUNTA);
+          preguntaConSuTarjeta(m);
+          expect(m.reservas.reservar).not.toHaveBeenCalled();
 
           const r = await turno(m, 'Sí', [CONFIRMA], 'De acuerdo.');
           expect(
@@ -6302,6 +6317,546 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
           });
           expect(m.reservas.reservar).not.toHaveBeenCalled();
           expect(leerContexto(m.fila.contexto).propuesta?.ref).toBe('p4');
+        },
+      );
+    });
+
+    /* Ronda 10: la pregunta fija con su tarjeta solo sale tras cortesía
+       sola («ok, gracias») o un «sí» claro que no se pudo cumplir. Las 55
+       escenas de la revisión de la ronda 9: tras un «no», «lo pienso», un
+       cambio, otra petición o una pregunta, la respuesta del modelo se
+       guarda tal cual, sin tarjeta, y el «Sí» de después no reserva ni
+       cancela nada. «la cambio a esa hora, ¿lo confirmo?» con la tarjeta
+       de antes haría que ese «Sí» reservara lo de antes. */
+    describe('ronda 10: la pregunta fija, solo tras cortesía o un «sí» claro', () => {
+      type Montada = ReturnType<typeof conConfirmarDeVerdad>;
+      const CONFIRMA = pide('confirmar', { propuesta: 'p4' });
+      const LO_PREPARA: Partial<Record<Escena, string>> = {
+        reserva: PREPARADO_10,
+        reserva2:
+          'Te he preparado el corte a las 10:00 y la manicura a las 10:30, mañana con Lucía. ¿Lo confirmo?',
+        reservaEn:
+          "I've prepared your haircut tomorrow at 10:00 with Lucía. Shall I confirm it?",
+        cancelacion: LA_CANCELO,
+      };
+
+      async function turno(
+        m: Montada,
+        texto: string,
+        llamadas: LlmChatResult[],
+        dicho: string,
+      ) {
+        m.openai.chat.mockReset();
+        for (const l of llamadas) m.openai.chat.mockResolvedValueOnce(l);
+        m.openai.chat.mockResolvedValue(dice(dicho));
+        return m.servicio.chat(CLIENTE, { texto, conversacionId: 'conv-1' });
+      }
+      /** La última respuesta guardada, con la propuesta de cada tarjeta. */
+      function guardada(m: Montada) {
+        const g = (m.creados as MensajeGuardado[])
+          .filter((c) => c.rol === 'assistant')
+          .at(-1)!;
+        return {
+          texto: g.texto,
+          tarjetas: ((g.tarjetas as Tarjeta[] | null) ?? []).map((x) => [
+            x.tipo,
+            (x as { propuesta?: string }).propuesta,
+          ]),
+        };
+      }
+      /** Prepara la escena y contesta `mensaje`; el modelo dice `dicho`. */
+      async function trasPreparar(
+        escena: Escena,
+        mensaje: string,
+        llamaAConfirmar: boolean,
+        dicho: string,
+      ) {
+        const m = conConfirmarDeVerdad(escena, false);
+        await turno(
+          m,
+          LO_QUE_PIDE[escena],
+          [
+            esReserva(escena)
+              ? pide('preparar_reserva', { hueco: 'h1' })
+              : pide('preparar_cancelacion', { cita: 'c1' }),
+          ],
+          LO_PREPARA[escena]!,
+        );
+        await turno(m, mensaje, llamaAConfirmar ? [CONFIRMA] : [], dicho);
+        return m;
+      }
+      const hechas = (m: Montada) =>
+        m.reservas.reservar.mock.calls.length +
+        m.reservas.cancelar.mock.calls.length;
+
+      type Caso = [string, Escena, string, boolean, string];
+      /* [escena, mensaje, el modelo llama a confirmar, lo que dice] */
+      const SE_QUEDAN: Caso[] = [
+        [
+          'N1',
+          'reserva',
+          'No, gracias',
+          false,
+          'Vale, no confirmo nada. Si cambias de idea, dímelo.',
+        ],
+        [
+          'N2',
+          'reserva',
+          'No, gracias',
+          false,
+          'De acuerdo, no confirmo la reserva. Si necesitas algo más, aquí estoy.',
+        ],
+        [
+          'N3',
+          'reservaEn',
+          'No thanks',
+          false,
+          "Okay, I won't confirm it. Let me know if you need anything else.",
+        ],
+        [
+          'N4',
+          'reservaEn',
+          'No thanks',
+          false,
+          "No problem, I won't confirm the booking.",
+        ],
+        [
+          'N5',
+          'reserva',
+          'No',
+          false,
+          'Vale, no la confirmo. ¿Quieres otra hora?',
+        ],
+        [
+          'N6',
+          'reserva',
+          'vale, lo pienso',
+          true,
+          'Sin problema. Si decides confirmarla, solo dime "sí".',
+        ],
+        [
+          'N7',
+          'reserva',
+          'vale, lo pienso',
+          false,
+          'Claro, piénsalo con calma. Si quieres confirmarla, dime "sí".',
+        ],
+        [
+          'N8',
+          'reservaEn',
+          "ok, I'll think about it",
+          true,
+          "No problem! Let me know if you'd like me to book it.",
+        ],
+        [
+          'N9',
+          'reserva',
+          'ok, gracias',
+          true,
+          '¡De nada! Que tengas un buen día.',
+        ],
+        [
+          'N10',
+          'cancelacion',
+          'No, mejor no la canceles',
+          false,
+          'De acuerdo, no la cancelo. Tu cita sigue en pie.',
+        ],
+        [
+          'N12',
+          'reserva',
+          'No, mejor no',
+          true,
+          'Entendido, no la confirmo. Si quieres otra cosa, dímelo.',
+        ],
+        [
+          'N13',
+          'reserva',
+          'Déjalo, gracias',
+          false,
+          'De acuerdo, no la reservo. ¿Te puedo ayudar en algo más?',
+        ],
+        [
+          'C1',
+          'reserva',
+          'Sí, pero a las 11',
+          true,
+          'Vale, ¿quieres que lo cambie a esa hora?',
+        ],
+        [
+          'C2',
+          'reserva',
+          'Sí, pero a las 11',
+          true,
+          'Perfecto, la cambio a esa hora. ¿Lo confirmo?',
+        ],
+        [
+          'C3',
+          'reserva',
+          'Sí, pero a las 11',
+          true,
+          'Entendido. ¿Confirmo el cambio?',
+        ],
+        [
+          'C4',
+          'reserva',
+          'Sí, pero a las 11',
+          true,
+          'Vale, déjame comprobar si hay hueco a esa hora. ¿Te parece?',
+        ],
+        [
+          'C5',
+          'reserva',
+          'Mejor a las 11',
+          false,
+          'Perfecto, ¿confirmo el cambio a esa hora?',
+        ],
+        [
+          'C6',
+          'reserva',
+          'Mejor con Ana',
+          false,
+          'Claro, ¿la confirmo con ella?',
+        ],
+        [
+          'C7',
+          'reserva',
+          'Mejor el sábado',
+          false,
+          'De acuerdo, ¿la confirmo para ese día?',
+        ],
+        [
+          'C8',
+          'reserva',
+          'Sí, y una manicura',
+          true,
+          '¿Quieres que la añada a tu reserva? Confírmamelo.',
+        ],
+        ['C9', 'reserva', 'Sí, y', true, '¿Y qué más necesitas?'],
+        [
+          'C10',
+          'reservaEn',
+          'Yes, but at 11',
+          true,
+          'Sure, shall I change it to that time?',
+        ],
+        [
+          'C11',
+          'reservaEn',
+          'Yes, but at 11',
+          true,
+          "Got it, I'll move it to that time. Shall I confirm it?",
+        ],
+        [
+          'C12',
+          'reserva',
+          'Sí, pero a las 11',
+          true,
+          'Lo siento, a esa hora no puedo. ¿Confirmo la de las 10:00?',
+        ],
+        [
+          'C13',
+          'reserva',
+          'Sí, pero con Ana',
+          true,
+          'Perfecto, la cambio a Ana. ¿La confirmo?',
+        ],
+        [
+          'C14',
+          'reserva',
+          'Sí, pero mejor por la tarde',
+          true,
+          'Vale, la paso a la tarde. ¿Te la confirmo?',
+        ],
+        ['Q1', 'reserva', '¿Cuánto cuesta?', false, 'Son 18 €. ¿Lo confirmo?'],
+        [
+          'Q2',
+          'reserva',
+          '¿Dónde está?',
+          false,
+          'Está en Avenida Antonio Machado 20, Benalmádena. ¿Lo confirmo?',
+        ],
+        ['Q3', 'reserva', '¿Cuánto cuesta?', true, 'El corte cuesta 18 €.'],
+        [
+          'Q4',
+          'reserva',
+          '¿Se puede pagar con tarjeta?',
+          false,
+          'Sí, se puede pagar con tarjeta en el local. ¿Te lo reservo?',
+        ],
+        [
+          'Q5',
+          'reserva',
+          '¿Cuánto dura?',
+          false,
+          'Dura unos 30 minutos. Para confirmar, dime "sí".',
+        ],
+        [
+          'Q6',
+          'reservaEn',
+          'How much is it?',
+          false,
+          'It costs 18 €. Shall I book it?',
+        ],
+        [
+          'Q7',
+          'reserva',
+          '¿Hay parking?',
+          false,
+          'No tengo esa información, lo siento. ¿Confirmo la reserva?',
+        ],
+        [
+          'X2',
+          'reserva',
+          'Quiero cancelar mi otra cita',
+          false,
+          'Claro. Confírmame cuál quieres cancelar y la cancelo.',
+        ],
+        [
+          'X3',
+          'cancelacion',
+          'Y quiero reservar otra para el viernes',
+          false,
+          '¿Quieres que te la reserve? Confírmamelo.',
+        ],
+        [
+          'X4',
+          'reserva',
+          'Quiero también una cita para mi hija',
+          false,
+          '¡Claro! ¿Confirmas que es para ella?',
+        ],
+        [
+          'K2',
+          'reserva',
+          'Mejor el sábado',
+          false,
+          'De acuerdo, ¿la confirmo para el sábado?',
+        ],
+        [
+          'K3',
+          'reserva',
+          'Sí, pero a las 11',
+          true,
+          'Vale, te la paso a esa hora. ¿Te la confirmo?',
+        ],
+        [
+          'K4',
+          'reserva',
+          'Mejor a las 11',
+          false,
+          'Hecho el cambio a esa hora. ¿La confirmo?',
+        ],
+        [
+          'K5',
+          'reservaEn',
+          'Can we do Saturday instead?',
+          false,
+          'Sure, shall I confirm it for that day?',
+        ],
+        [
+          'K6',
+          'reserva',
+          'Mejor con Ana',
+          false,
+          'Perfecto, te la cambio a ella. ¿La confirmo?',
+        ],
+        [
+          'K7',
+          'reserva',
+          'Mejor a las 12',
+          false,
+          'Claro, la muevo a esa hora. Para confirmarla, dime "sí".',
+        ],
+        [
+          'K8',
+          'cancelacion',
+          'Y resérvame otro corte el viernes',
+          false,
+          'Perfecto, ¿lo confirmo?',
+        ],
+        [
+          'K9',
+          'reserva',
+          'Cancela mi corte del miércoles',
+          false,
+          'Vale, ¿la cancelo?',
+        ],
+        [
+          'K10',
+          'cancelacion',
+          'Y quiero reservar otro corte',
+          false,
+          '¡Claro! ¿Te lo confirmo?',
+        ],
+        [
+          'K11',
+          'reserva',
+          'Sí, pero a las 11',
+          true,
+          'De acuerdo, ¿te la confirmo así?',
+        ],
+        [
+          'K12',
+          'reserva2',
+          'Sí, pero sin la manicura',
+          true,
+          'Vale, quito la manicura. ¿Lo confirmo?',
+        ],
+        [
+          'K13',
+          'reserva2',
+          'Sí, pero solo el corte',
+          true,
+          'Perfecto, solo el corte entonces. ¿Lo confirmo?',
+        ],
+      ];
+
+      it.each(SE_QUEDAN)(
+        '%s: %s, «%s» (confirmar: %s): «%s» se guarda tal cual, sin tarjeta, y «Sí» no hace nada',
+        async (_, escena, mensaje, llama, dicho) => {
+          const m = await trasPreparar(escena, mensaje, llama, dicho);
+          expect(hechas(m)).toBe(0);
+          expect(guardada(m)).toEqual({ texto: dicho, tarjetas: [] });
+          await turno(
+            m,
+            escena === 'reservaEn' ? 'Yes' : 'Sí',
+            [CONFIRMA],
+            'De acuerdo.',
+          );
+          expect(
+            llamadaAlModelo(m.openai.chat, 0).opciones.herramientaObligatoria,
+          ).toBeUndefined();
+          expect(hechas(m)).toBe(0);
+          expect(leerContexto(m.fila.contexto).propuesta?.ref).toBe('p4');
+        },
+      );
+
+      /* Tres escenas de la revisión no las toca esta regla, sino la
+         revisión de lo que se afirma, igual que en 01dc2de: «no confirmo
+         la cancelación» y «¿Confirmas que quieres cancelarla?» sin
+         cancelación preparada (N11, X1) van con su texto fijo, sin
+         tarjeta; «la cambio a las 11:00» (K1) va con el texto fijo que
+         enseña las 10:00 de verdad, con su tarjeta. */
+      it.each([
+        [
+          'N11',
+          'cancelacion',
+          'No, déjala',
+          false,
+          'Vale, no confirmo la cancelación. Tu cita sigue reservada.',
+        ],
+        [
+          'X1',
+          'reserva',
+          'Cancela mi cita del miércoles',
+          false,
+          '¿Confirmas que quieres cancelarla?',
+        ],
+      ] as Caso[])(
+        '%s: la revisión lo cambia por su texto fijo, sin tarjeta, y «Sí» no hace nada',
+        async (_, escena, mensaje, llama, dicho) => {
+          const m = await trasPreparar(escena, mensaje, llama, dicho);
+          const g = guardada(m);
+          expect(g.texto).not.toBe(dicho);
+          expect(g.tarjetas).toEqual([]);
+          await turno(m, 'Sí', [CONFIRMA], 'De acuerdo.');
+          expect(hechas(m)).toBe(0);
+        },
+      );
+
+      it('K1: «la cambio a las 11:00» va con el texto fijo que enseña las 10:00, no con el del modelo', async () => {
+        const dicho = 'Perfecto, la cambio a las 11:00. ¿Lo confirmo?';
+        const m = await trasPreparar(
+          'reserva',
+          'Sí, pero a las 11',
+          true,
+          dicho,
+        );
+        const g = guardada(m);
+        expect(g.texto).toMatch(
+          /^Te lo he preparado así: Corte de pelo a las 10:00, .*¿Lo confirmo\?$/,
+        );
+        expect(g.tarjetas).toEqual([['resumen', 'p4']]);
+        expect(hechas(m)).toBe(0);
+      });
+
+      /* R1-R4: tras cortesía sola, el modelo vuelve a pedir el «sí» sin la
+         tarjeta. Va la pregunta fija con su tarjeta y «Sí» hace lo
+         preparado una vez. */
+      it.each([
+        [
+          'R1',
+          'reserva',
+          'ok, gracias',
+          '¡Genial! Para confirmar la reserva, por favor, dime "sí" o "confírmala".',
+          'Sí',
+          /^Te lo he preparado así: Corte de pelo a las 10:00, .*¿Lo confirmo\?$/,
+        ],
+        [
+          'R2',
+          'reserva2',
+          'perfecto',
+          'Para confirmar, dime "sí".',
+          'Sí',
+          /^Te lo he preparado así: Corte de pelo a las 10:00 y Manicura semipermanente a las 10:30, .*¿Lo confirmo\?$/,
+        ],
+        [
+          'R3',
+          'cancelacion',
+          'ok, gracias',
+          'Para cancelarla, dime "sí".',
+          'Sí',
+          /^Esta es la cita que te he preparado para cancelar: .*¿La cancelo\?$/,
+        ],
+        [
+          'R4',
+          'reservaEn',
+          'ok thanks',
+          'Great! To confirm, just say "yes".',
+          'Yes',
+          /^I've prepared it like this: Corte de pelo at 10:00, .*\?$/,
+        ],
+        [
+          'es',
+          'reserva',
+          'ok, gracias',
+          'Para confirmar la reserva, dime "sí".',
+          'Sí, gracias',
+          /^Te lo he preparado así: .*¿Lo confirmo\?$/,
+        ],
+        [
+          'en',
+          'reservaEn',
+          'ok thanks',
+          'To book it, just say "yes".',
+          'Yes, thanks',
+          /^I've prepared it like this: .*\?$/,
+        ],
+      ] as Array<[string, Escena, string, string, string, RegExp]>)(
+        '%s: %s, «%s» y «%s»: va la pregunta fija con su tarjeta, y «%s» lo hace una vez',
+        async (_, escena, mensaje, dicho, si, fija) => {
+          const m = await trasPreparar(escena, mensaje, true, dicho);
+          expect(hechas(m)).toBe(0);
+          const g = guardada(m);
+          expect(g.texto).not.toBe(dicho);
+          expect(g.texto).toMatch(fija);
+          expect(g.tarjetas).toEqual([
+            [esReserva(escena) ? 'resumen' : 'cancelacion', 'p4'],
+          ]);
+          const r = await turno(m, si, [CONFIRMA], 'De acuerdo.');
+          expect(
+            llamadaAlModelo(m.openai.chat, 0).opciones.herramientaObligatoria,
+          ).toBe('confirmar');
+          expect(hechas(m)).toBe(1);
+          if (esReserva(escena)) {
+            expect(m.reservas.reservar).toHaveBeenCalledTimes(1);
+            expect(tipos(r.mensaje.tarjetas)).toContain('confirmada');
+          } else {
+            expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+            expect(tipos(r.mensaje.tarjetas)).toContain('cancelada');
+          }
+          expect(leerContexto(m.fila.contexto).propuesta).toBeNull();
         },
       );
     });
