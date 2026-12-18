@@ -1666,10 +1666,11 @@ function horasDeLaPropuesta(propuesta: PropuestaGuardada): number[] {
 /**
  * Una hora suelta, para leerla dicha como el final de algo: «10:30»,
  * «10», «10:30 am», «diez y media», «ten thirty». No «24 horas» ni «2
- * personas».
+ * personas», ni la primera cifra de un número («hasta 24 horas» no es
+ * «hasta las 2»).
  */
 const UNA_HORA =
-  String.raw`(?:\d{1,2}(?::\d{2})?(?:\s*(?:am|pm|h|hrs?)\b)?(?!\s*(?:horas?|minutos?|mins?|dias?|semanas?|meses|personas?|euros?|hours?|minutes?|days?|weeks?|months?|people|persons?)\b)` +
+  String.raw`(?:\d{1,2}(?::\d{2})?(?!\d)(?:\s*(?:am|pm|h|hrs?)\b)?(?!\s*(?:horas?|minutos?|mins?|dias?|semanas?|meses|personas?|euros?|hours?|minutes?|days?|weeks?|months?|people|persons?)\b)` +
   String.raw`|(?:${HORA_EN_LETRA})\b(?:\s+y\s+(?:media|cuarto)\b)?` +
   String.raw`|(?:${HOUR_IN_WORDS})\b(?:\s+(?:thirty|fifteen|forty[\s-]*five)\b)?(?:\s*(?:am|pm)\b)?)`;
 /** «termina a las 10:30», «hasta las 10:30», «until 10:30», «ends at 10:30». */
@@ -1749,6 +1750,27 @@ const OTRO_MOMENTO = new RegExp(
     String.raw`\bin\s+(?:a|an|one|two|three|four|five|a\s+couple\s+of|a\s+few|\d+)\s+(?:hours?|days?|weeks?)\b`,
   ].join('|'),
 );
+
+/**
+ * Un consejo o un aviso sobre la cita, en una frase que no pregunta:
+ * «Recuerda llegar unos minutos antes», «Te enviaremos un recordatorio el
+ * día antes», «You'll get a reminder the day before», «Puedes cancelar
+ * gratis hasta 24 horas antes». Su «antes» no es otro momento.
+ */
+const CONSEJO =
+  /\b(?:lleg(?:ar|a|ue|ues)|arriv(?:e|ing)|be\s+there|get\s+there|recordatorios?|recordaremos|reminders?|remind|avisaremos|(?:cancel|anul)\w*\s+(?:\w+\s+){0,2}(?:hasta|up\s+to))\b/;
+/**
+ * …salvo que esa frase ofrezca algo: «Lucía tiene hueco media hora antes,
+ * si llegas antes» sí es otro momento.
+ */
+const OFRECE =
+  /\b(?:hueco|huecos|libre|libres|disponible|disponibles|atender\w*|atiende|tiene|tienen|hay|otro|otra|otros|otras|cambiar\w*|mover\w*|prefieres|quieres|slot|slots|free|available|opening|openings|another|other|instead|prefer|fit\s+you\s+in|see\s+you)\b/;
+
+/** El texto sin las frases que solo aconsejan o avisan (CONSEJO). */
+const sinConsejos = (texto: string) =>
+  (texto.match(/[^.!?\n]+[.!?]*|\n/g) ?? [])
+    .filter((f) => /\?/.test(f) || !CONSEJO.test(f) || OFRECE.test(f))
+    .join(' ');
 
 /** ¿Es una de las horas de la propuesta? «A las 4» vale por las 16:00. */
 const esSuHora = (h: HoraDicha, suyas: number[]) =>
@@ -1948,8 +1970,9 @@ function nombraAlgoMas(
   const suDia = diaDeLaPropuesta(propuesta, hoy);
   const { dias, resto } = diasDe(sinHoras);
   if (dias.some((d) => !esSuDia(d, suDia, hoy))) return true;
-  /* «media hora antes», «al día siguiente», «earlier»: otra hora u otro día */
-  if (OTRO_MOMENTO.test(resto)) return true;
+  /* «media hora antes», «al día siguiente», «earlier»: otra hora u otro
+     día. No el de un consejo («Recuerda llegar unos minutos antes»). */
+  if (OTRO_MOMENTO.test(sinConsejos(resto))) return true;
   const palabras = resto.split(/[^a-z0-9]+/).filter(Boolean);
   /* «por la tarde», «evening»: tiene que caer ahí la hora de empezar */
   const empieza = horasSuyas[0] ?? null;

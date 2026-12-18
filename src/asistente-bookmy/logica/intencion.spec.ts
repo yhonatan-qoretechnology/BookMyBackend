@@ -1867,6 +1867,31 @@ describe('herramientaObligada', () => {
       expect(siA(RESERVA_CON_DIRECCION, texto, LUCIA_Y_ANA)).toBeNull();
     });
 
+    /* Ronda 8, R7-CONSEJO-QUITA-EL-SI: un consejo o un aviso de la cita no
+       es otro momento; la misma frase con algo que se ofrece, sí. */
+    it.each([
+      `${P}Recuerda llegar unos minutos antes. ¿Te lo reservo?`,
+      `${P}Te recomiendo llegar 5 minutos antes. ¿Te lo reservo?`,
+      `${P}Puedes cancelar gratis hasta 24 horas antes. ¿Lo confirmo?`,
+      `${P}Te enviaremos un recordatorio el día antes. ¿Te lo reservo?`,
+      `${PE}You'll get a reminder the day before. Shall I book it?`,
+      `${PE}Please arrive 10 minutes before. Shall I book it?`,
+      `${PE}Please arrive a few minutes early. Shall I book it?`,
+    ])('ronda 8, un consejo: «Sí» a «%s» → confirmar', (texto) => {
+      expect(siA(RESERVA_CON_DIRECCION, texto)).toBe('confirmar');
+    });
+
+    it.each([
+      `${P}Lucía tiene hueco media hora antes, si puedes llegar antes. ¿Te lo reservo?`,
+      `${P}Si llegas media hora antes, Lucía te puede atender. ¿Te lo reservo?`,
+      `${P}Si quieres, puedes llegar media hora antes y Lucía te atiende. ¿Te lo reservo?`,
+      `${P}¿Te lo reservo o prefieres llegar media hora antes?`,
+      `${PE}If you arrive an hour earlier, she can see you then. Shall I book it?`,
+    ])('ronda 8, un consejo que ofrece algo: «Sí» a «%s» → nada', (texto) => {
+      expect(siA(RESERVA_CON_DIRECCION, texto)).toBeNull();
+      expect(siA(RESERVA_CON_DIRECCION, texto, LUCIA_Y_ANA)).toBeNull();
+    });
+
     it.each([
       `${P}¿Te lo reservo?`,
       `${PE}Shall I book it?`,
