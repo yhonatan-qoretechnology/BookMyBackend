@@ -2234,3 +2234,83 @@ export function herramientaObligada(p: {
   if (!viva && pideSusCitas(p.texto)) return 'mis_citas';
   return null;
 }
+
+/* ── Volver a preguntar con su tarjeta ────────────────────── */
+
+/**
+ * Las formas de decir el «sí» que la respuesta le propone, entre comillas
+ * («dime "sí" o "confírmala"», «say "yes" or "confirm"»), y la otra forma
+ * de confirmar («o que confirmes», «o pulsa Confirmar»): esa «o» no da
+ * otra cosa a elegir.
+ */
+const FORMA_DEL_SI = String.raw`["“”«»]\s*(?:si|yes|vale|ok|okay|confirm\w*|reserv\w*|book\w*|cancel\w*|anul\w*|adelante|go ahead)\s*[.!,]?\s*["“”«»]`;
+const FORMAS_DEL_SI = new RegExp(
+  `${FORMA_DEL_SI}(?:\\s*,?\\s*(?:o|u|or)\\s*${FORMA_DEL_SI})*`,
+  'g',
+);
+const OTRA_FORMA_DE_CONFIRMAR =
+  /\s*,?\s*\b(?:o|u|or)\s+(?:que\s+)?(?:(?:me|lo|la|it)\s+)*(?:confirm\w*|puls\w*|toc\w*|tap\w*|press\w*|click\w*)\b/g;
+/* «si quieres que la confirme», «if you want me to book it»: la condición
+   es la de confirmar lo preparado, no otra opción. */
+const SI_QUIERES_CONFIRMAR =
+  /\b(?:si\s+(?:quieres|deseas|te\s+parece\s+bien)\s+(?:que\s+)?(?:(?:te|la|lo|me)\s+)*(?:confirm|reserv|cancel|anul|proce|finali)\w*|(?:if|whether)\s+you(?:d|\s+would|\s+want|\s+wish)?(?:\s+(?:like|want|wish))?\s+(?:me\s+)?to\s+(?:book|confirm|cancel|proceed|finali[sz]e|go\s+ahead)\w*)/g;
+const sinFormasDelSi = (t: string) =>
+  t
+    .replace(FORMAS_DEL_SI, ' si ')
+    .replace(OTRA_FORMA_DE_CONFIRMAR, ' ')
+    .replace(SI_QUIERES_CONFIRMAR, ' confirmar ');
+
+/**
+ * Pide que confirme, con «?» o sin él: «dime "sí"», «confírmala», «para
+ * confirmar…», «por favor, confirma», «let me know if you want me to book
+ * it», «¿La reservo?».
+ */
+const PIDE_EL_SI =
+  /\b(?:dime|di|digas|diciendo|responde\w*|contesta\w*|escribe\w*|say|reply|type|answer|let me know|tell me)\b[^.!?\n]*\b(?:si|yes|confirm\w*|reserv\w*|book\w*|cancel\w*|anul\w*|proce\w*)\b|\b(?:confirma|confirmala|confirmalo|confirmame\w*|confirmes|confirmas|confirmamos|confirmo|para confirmar\w*|please confirm|confirm it|confirm the|confirm your|confirm if|confirm that|to confirm)\b|\b(?:confirm\w*|reserv\w*|book\w*|cancel\w*|anul\w*|proce\w*)[^.!?\n]*\?/;
+
+/** Lo deja para luego: «tómate tu tiempo», «cuando quieras», «take your time». */
+const PARA_LUEGO =
+  /\b(?:cuando (?:quieras|lo tengas|lo decidas|decidas|estes list[oa])|tomate (?:tu|el) tiempo|piensalo|mas tarde|take your time|when(?:ever)? you(?:re| are)? ready|whenever you (?:want|like)|later)\b/;
+
+/**
+ * ¿Hay que volver a preguntar por la propuesta viva con su tarjeta? Tras
+ * un «no-sí» («ok, gracias»), confirmar se bloquea y el modelo vuelve a
+ * pedir el «sí» solo con texto («Para confirmar la reserva, dime "sí" o
+ * "confírmala"»). Sin la tarjeta en esa respuesta, el «Sí» de después
+ * tampoco valdría y la persona daría vueltas. Sí: si la respuesta pide
+ * confirmarla (con «?» o sin él) o confirmar se bloqueó en este turno, y
+ * no nombra nada que no sea de ella (otra hora, día, profesional,
+ * servicio u opción) ni lo deja para luego («tómate tu tiempo»). Las
+ * tarjetas de la respuesta las mira el chat: con cualquiera, no.
+ */
+export function vuelveAPedirElSi(p: {
+  texto: string | null | undefined;
+  ctx: ContextoConversacion;
+  confirmarBloqueado: boolean;
+  ahora?: number;
+}): boolean {
+  const propuesta = p.ctx.propuesta;
+  if (
+    !propuesta ||
+    !(new Date(propuesta.expiraEn).getTime() > (p.ahora ?? Date.now()))
+  ) {
+    return false;
+  }
+  const original = p.texto ?? '';
+  const t = sinFormasDelSi(normalizarRespuesta(original));
+  if (PARA_LUEGO.test(t)) return false;
+  if (!p.confirmarBloqueado && !PIDE_EL_SI.test(t)) return false;
+  const datos: DatosDeLaPregunta = {
+    hoy: hoyDelCliente(p.ctx, p.ahora),
+    nombre: p.ctx.perfil?.nombre,
+    conocidos: lugaresYNombres(p.ctx),
+  };
+  const suyas = palabrasDeLaPropuesta(propuesta, datos);
+  return !nombraAlgoMas(
+    t,
+    original.replace(/["“”«»][^"“”«»\n]{1,20}["“”«»]/g, ' '),
+    propuesta,
+    datos,
+    suyas,
+  );
+}

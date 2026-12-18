@@ -46,6 +46,7 @@ import {
 } from './asistente-bookmy.tipos';
 import { ChatAsistenteDto } from './dto/chat-asistente.dto';
 import {
+  Afirmacion,
   afirmacionSinRespaldo,
   DatosDeReserva,
   datosDeCitaGuardada,
@@ -71,7 +72,11 @@ import {
   textoPlano,
 } from './logica/formato';
 import { normalizarClave } from './logica/horario';
-import { herramientaObligada, pideAnadir } from './logica/intencion';
+import {
+  herramientaObligada,
+  pideAnadir,
+  vuelveAPedirElSi,
+} from './logica/intencion';
 import {
   contextoVacio,
   leerContexto,
@@ -1765,6 +1770,8 @@ export class AsistenteBookmyService {
     const pedidoEscrito = dto.accion ? null : pideAnadir(texto, ctx);
     /* Ya se pidió al modelo que corrigiera un texto sin respaldo. */
     let revisado = false;
+    /* confirmar se bloqueó en este turno por no haber un «sí» claro. */
+    let confirmarBloqueado = false;
     /* Para la revisión: tocó un hueco, una opción o el extra (la
        propuesta de antes no respalda lo que se diga de lo nuevo) y si un
        confirmar no salió en este turno (lo de antes no respalda «está
@@ -1892,6 +1899,10 @@ export class AsistenteBookmyService {
             !confirmarHizoAlgo(res.tarjetas)
           ) {
             enEsteTurno.confirmarSinExito = true;
+            /* La puerta de confirmar: no hubo un «sí» claro. */
+            if (/bloqueado \(sin un «sí» claro\)/.test(res.resumen)) {
+              confirmarBloqueado = true;
+            }
             if (propuestaAntes && !ctx.propuesta) {
               confirmarFallido ??= propuestaAntes.tipo;
             }
@@ -1938,10 +1949,12 @@ export class AsistenteBookmyService {
     /* Nunca se dice que algo está preparado o hecho si ninguna tarjeta lo
        respalda: si aun así lo dice, va un texto fijo que pide elegir de
        nuevo. */
+    let sustituido = false;
     if (!cortadoPorTiempo) {
       const respaldo = respaldoDelTurno(tarjetas, ctx, enEsteTurno);
       const sinRespaldo = afirmacionSinRespaldo(textoLimpio, respaldo);
       if (sinRespaldo) {
+        sustituido = true;
         this.logger.warn(
           `Asistente Bookmy: texto sin respaldo («${sinRespaldo.tipo}») sustituido (conversación ${conv.id}).`,
         );
@@ -2011,6 +2024,70 @@ export class AsistenteBookmyService {
           : null;
         if (falta) tarjetas.push(falta);
       }
+    }
+
+    /* Tras un «no-sí» («ok, gracias») confirmar se bloquea, y el modelo
+       vuelve a pedir el «sí» solo con texto, sin la tarjeta («Para
+       confirmar la reserva, dime "sí" o "confírmala"»). El «Sí» de
+       después tampoco valdría (su tarjeta no estaba en esa respuesta) y
+       la persona se quedaría dando vueltas, con los botones de antes
+       apagados. Si la respuesta no trae ninguna tarjeta, pide confirmar
+       lo preparado (o confirmar se bloqueó en este turno) y no ofrece
+       otra cosa ni lo deja para luego, va su tarjeta. Si con ella un «Sí»
+       ya confirmaría (la misma regla que lo obliga), el texto se queda;
+       si no, va la pregunta fija con sus datos, la de la revisión. Si ni
+       esa obligaría, se le dice que pulse Confirmar en la tarjeta. */
+    if (
+      !cortadoPorTiempo &&
+      !fallo &&
+      !sustituido &&
+      !enEsteTurno.eligioAlgoNuevo &&
+      ctx.propuesta &&
+      !tarjetas.some((x) => x.tipo !== 'cliente') &&
+      vuelveAPedirElSi({ texto: textoLimpio, ctx, confirmarBloqueado })
+    ) {
+      const sobre = ctx.propuesta.tipo;
+      const suya = tarjetaQueFalta(sobre, ctx, tarjetas, anteriores, {
+        idioma: perfil.idioma,
+        modoPrueba,
+      });
+      const confirmaria = (texto: string) =>
+        !!suya &&
+        herramientaObligada({
+          texto: 'Sí',
+          toque: false,
+          ctx,
+          anterior: { texto, tarjetas: [...tarjetas, suya] },
+          mensajeAnterior: null,
+        }) === 'confirmar';
+      if (suya && !confirmaria(textoLimpio)) {
+        const respaldo = respaldoDelTurno(tarjetas, ctx, enEsteTurno);
+        const idiomaTexto = idiomaDelTexto(textoLimpio) ?? idioma;
+        /* El camino de un texto que lo daba por hecho, sin el «aún no»:
+           enseña lo preparado y pregunta si lo confirma. */
+        const comoHecho: Afirmacion = {
+          tipo: sobre === 'CANCELACION' ? 'cancelacion_hecha' : 'reserva_hecha',
+          sobre,
+          deLoPreparado: false,
+        };
+        let fijo = respuestaSinRespaldo(comoHecho, respaldo, idiomaTexto);
+        if (!confirmaria(fijo.texto)) {
+          fijo = respuestaSinRespaldo(
+            comoHecho,
+            { ...respaldo, soloLaPropuesta: false },
+            idiomaTexto,
+          );
+        }
+        this.logger.warn(
+          `Asistente Bookmy: pedía el «sí» sin su tarjeta; va la pregunta fija con ella (conversación ${conv.id}).`,
+        );
+        usadas.push({
+          herramienta: 'revisión',
+          resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
+        });
+        textoLimpio = fijo.texto;
+      }
+      if (suya) tarjetas.push(suya);
     }
 
     /* En modo prueba, que quede dicho que la reserva o la cancelación es simulada. */

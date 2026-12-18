@@ -13,6 +13,7 @@ import {
   pideAnadir,
   pideSoloConfirmar,
   pideSusCitas,
+  vuelveAPedirElSi,
 } from './intencion';
 
 /* Una reserva preparada (corte mañana a las 10:00 con Lucía en Demo
@@ -2039,5 +2040,108 @@ describe('herramientaObligada', () => {
     expect(
       obligada('Si no puedo ir, ¿cómo cancelo la cita?', libre),
     ).toBeNull();
+  });
+});
+
+/* Ronda 9: tras un «no-sí», el modelo vuelve a pedir el «sí» solo con
+   texto. Si pide confirmar lo preparado (o confirmar se bloqueó) y no
+   ofrece otra cosa, el chat vuelve a preguntar con su tarjeta. Los textos
+   son los del chat de verdad (base de datos de desarrollo). */
+describe('vuelveAPedirElSi', () => {
+  const AHORA = Date.parse('2026-12-17T10:00:00Z');
+  /* El corte de mañana a las 10:00 con Lucía Fernández en Demo Playa, o
+     la cancelación del corte del miércoles 23 a las 10:00. */
+  const conPropuesta = (
+    p: PropuestaGuardada = RESERVA,
+  ): ContextoConversacion => {
+    const ctx = contextoVacio();
+    ctx.propuesta = p;
+    ctx.perfil = perfilDe('Marta');
+    ctx.huecos = [
+      {
+        ref: 'h2',
+        sedeId: 6,
+        sede: 'Demo Playa',
+        dia: '2026-12-18',
+        hora: '12:00',
+        profesionalId: 11,
+        profesional: 'Ana',
+        tramos: [],
+      },
+    ];
+    return ctx;
+  };
+  const vuelve = (
+    texto: string,
+    confirmarBloqueado = false,
+    p: PropuestaGuardada = RESERVA,
+  ) =>
+    vuelveAPedirElSi({
+      texto,
+      ctx: conPropuesta(p),
+      confirmarBloqueado,
+      ahora: AHORA,
+    });
+
+  it.each([
+    'Para confirmar la reserva, por favor, dime "sí" o "confírmala".',
+    '¡Genial! Para confirmar la reserva, por favor, dime «sí» o «confírmala».',
+    'Parece que no me has confirmado explícitamente la reserva. Por favor, dime "sí" para confirmar la reserva para el corte de pelo con Lucía Fernández en Demo Playa mañana a las 10:00.',
+    'Para confirmar la reserva, necesito que me digas "sí" o que confirmes de forma clara. ¿Confirmas la reserva para el corte de pelo con Lucía Fernández mañana a las 10:00?',
+    'Son 18 €. ¿Lo confirmo?',
+    'Let me know if you want me to book it.',
+    'Please confirm if you would like me to finalize this reservation.',
+  ])('pide confirmar la reserva: «%s»', (texto) => {
+    expect(vuelve(texto)).toBe(true);
+  });
+
+  it.each([
+    'Necesito que confirmes la cancelación diciendo algo como "sí" o "confírmala". ¿Lo haces?',
+    'Necesito que me confirmes de manera explícita para cancelar la cita del miércoles. Por favor, responde con un "sí" o "confírmala". ¿Lo haces?',
+  ])('pide confirmar la cancelación: «%s»', (texto) => {
+    expect(vuelve(texto, false, CANCELACION)).toBe(true);
+  });
+
+  it('con confirmar bloqueado en este turno, aunque no lo pida', () => {
+    expect(vuelve('¡De nada!', true)).toBe(true);
+    expect(vuelve('¡De nada!', false)).toBe(false);
+  });
+
+  it.each([
+    /* otra hora, otro día, otra profesional, otra opción */
+    'Si lo prefieres, te busco otra hora. ¿Te miro a las 11:00?',
+    '¿Quieres que lo pase al viernes 19?',
+    '¿Te la reservo con Ana?',
+    '¿Confirmo la reserva o prefieres otro día?',
+    'Dime "sí" o "no".',
+    /* lo deja para luego */
+    'Claro, tómate tu tiempo. Cuando quieras confirmarla, dímelo.',
+    'Of course, take your time.',
+  ])('no, si ofrece otra cosa o lo deja para luego: «%s»', (texto) => {
+    expect(vuelve(texto, true)).toBe(false);
+  });
+
+  it('no, sin propuesta viva', () => {
+    expect(
+      vuelveAPedirElSi({
+        texto: 'Dime "sí" para confirmarla.',
+        ctx: contextoVacio(),
+        confirmarBloqueado: true,
+        ahora: AHORA,
+      }),
+    ).toBe(false);
+    expect(
+      vuelveAPedirElSi({
+        texto: 'Dime "sí" para confirmarla.',
+        ctx: conPropuesta(),
+        confirmarBloqueado: true,
+        ahora: Date.parse('2026-12-17T10:16:00Z'),
+      }),
+    ).toBe(false);
+  });
+
+  it('no, si no pide nada', () => {
+    expect(vuelve('Claro, tómate tu tiempo.')).toBe(false);
+    expect(vuelve('El corte dura 30 minutos.')).toBe(false);
   });
 });

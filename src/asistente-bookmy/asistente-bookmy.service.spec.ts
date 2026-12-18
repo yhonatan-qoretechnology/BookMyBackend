@@ -5460,8 +5460,6 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
       escena: 'conSusCitas',
       texto: '¿Quieres que la cancele? Tu manicura seguirá reservada.',
     },
-    /* la tarjeta salió dos respuestas antes */
-    { id: 'X-03', escena: 'reserva', texto: PREPARADO_10, extra: 'sinTarjeta' },
     /* «gracias» sin un «sí» explícito puede ser una despedida («Sí,
        gracias» ya es un «sí» claro desde la ronda 8) */
     { id: 'S-01', escena: 'reserva', texto: PREPARADO_10, si: 'Ok, gracias' },
@@ -5479,6 +5477,10 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
       escena: 'conSusCitas',
       texto: '¿Cancelo tu cita del miércoles?',
     },
+    /* La tarjeta salió dos respuestas antes, y la última («Son 18 €. ¿Lo
+       confirmo?») pedía confirmar sin ella. Desde la ronda 9 el chat le
+       pone su tarjeta: un «Sí» después la confirma. */
+    { id: 'X-03', escena: 'reserva', texto: PREPARADO_10, extra: 'sinTarjeta' },
   ];
 
   async function obligadaEn(c: Caso, comoLoDijo: boolean) {
@@ -5846,6 +5848,183 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
       for (const no of NO_SON_UN_SI) {
         expect([no, obligada(no)]).toEqual([no, null]);
       }
+    });
+
+    /* Ronda 9: tras un «no-sí», confirmar se bloquea y el modelo vuelve a
+       pedir el «sí» solo con texto, sin la tarjeta (en el chat de verdad,
+       #1202-#1208 y #1230-#1235). La respuesta guardada es la pregunta
+       fija con su tarjeta, y el «sí» claro de después confirma una vez. */
+    describe('tras un «no-sí», el «sí» de después confirma', () => {
+      const REPREGUNTA =
+        '¡Genial! Para confirmar la reserva, por favor, dime "sí" o "confírmala".';
+      const REPREGUNTA_CANCELAR =
+        'Necesito que confirmes la cancelación diciendo algo como "sí" o "confírmala". ¿Lo haces?';
+
+      /** Un turno: el modelo hace esas llamadas y luego dice `dicho`. */
+      async function turno(
+        m: ReturnType<typeof conConfirmarDeVerdad>,
+        texto: string,
+        llamadas: LlmChatResult[],
+        dicho: string,
+      ) {
+        m.openai.chat.mockReset();
+        for (const l of llamadas) m.openai.chat.mockResolvedValueOnce(l);
+        m.openai.chat.mockResolvedValue(dice(dicho));
+        return m.servicio.chat(CLIENTE, { texto, conversacionId: 'conv-1' });
+      }
+      const CONFIRMA = pide('confirmar', { propuesta: 'p4' });
+      const conSuRef = (t: Tarjeta[] | null) =>
+        (t ?? []).map((x) => [x.tipo, (x as { propuesta?: string }).propuesta]);
+
+      it('reserva: «ok, gracias», el modelo vuelve a pedir el «sí» sin tarjeta, y «Sí» reserva una vez', async () => {
+        const m = conConfirmarDeVerdad('reserva', false);
+        await turno(
+          m,
+          LO_QUE_PIDE.reserva,
+          [pide('preparar_reserva', { hueco: 'h1' })],
+          PREPARADO_10,
+        );
+        const r2 = await turno(m, 'ok, gracias', [CONFIRMA], REPREGUNTA);
+        expect(m.reservas.reservar).not.toHaveBeenCalled();
+        expect(r2.mensaje.texto).not.toBe(REPREGUNTA);
+        expect(r2.mensaje.texto).toMatch(
+          /^Te lo he preparado así: .*¿Lo confirmo\?$/,
+        );
+        expect(conSuRef(r2.mensaje.tarjetas)).toEqual([['resumen', 'p4']]);
+        const r3 = await turno(m, 'Sí', [CONFIRMA], 'De acuerdo.');
+        expect(
+          llamadaAlModelo(m.openai.chat, 0).opciones.herramientaObligatoria,
+        ).toBe('confirmar');
+        expect(m.reservas.reservar).toHaveBeenCalledTimes(1);
+        const [[pedido]] = m.reservas.reservar.mock.calls as Array<
+          [{ propuesta: { ref: string; tramos: TramoGuardado[] } }]
+        >;
+        expect(pedido.propuesta.ref).toBe('p4');
+        expect(pedido.propuesta.tramos).toEqual([enIso(CORTE)]);
+        expect(tipos(r3.mensaje.tarjetas)).toContain('confirmada');
+        expect(leerContexto(m.fila.contexto).propuesta).toBeNull();
+      });
+
+      it('la pregunta fija también sale si el modelo no llama a confirmar y solo vuelve a pedir el «sí»', async () => {
+        const m = conConfirmarDeVerdad('reserva', false);
+        await turno(
+          m,
+          LO_QUE_PIDE.reserva,
+          [pide('preparar_reserva', { hueco: 'h1' })],
+          PREPARADO_10,
+        );
+        const r2 = await turno(m, 'ok, gracias', [], REPREGUNTA);
+        expect(r2.mensaje.texto?.endsWith('¿Lo confirmo?')).toBe(true);
+        expect(conSuRef(r2.mensaje.tarjetas)).toEqual([['resumen', 'p4']]);
+        await turno(m, 'Sí, gracias', [CONFIRMA], 'De acuerdo.');
+        expect(m.reservas.reservar).toHaveBeenCalledTimes(1);
+      });
+
+      it('cancelación: «ok thanks», el modelo vuelve a pedir el «sí» sin tarjeta, y «Sí, cancélala» cancela una vez', async () => {
+        const m = conConfirmarDeVerdad('cancelacion', false);
+        await turno(
+          m,
+          LO_QUE_PIDE.cancelacion,
+          [pide('preparar_cancelacion', { cita: 'c1' })],
+          'Te he preparado la cancelación de tu corte del miércoles 23 a las 09:00 con Lucía. ¿La cancelo?',
+        );
+        const r2 = await turno(m, 'ok thanks', [CONFIRMA], REPREGUNTA_CANCELAR);
+        expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        expect(r2.mensaje.texto).toMatch(
+          /^Esta es la cita que te he preparado para cancelar: .*¿La cancelo\?$/,
+        );
+        expect(conSuRef(r2.mensaje.tarjetas)).toEqual([['cancelacion', 'p4']]);
+        const r3 = await turno(m, 'Sí, cancélala', [CONFIRMA], 'Hecho.');
+        expect(
+          llamadaAlModelo(m.openai.chat, 0).opciones.herramientaObligatoria,
+        ).toBe('confirmar');
+        expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+        const [[cancelada]] = m.reservas.cancelar.mock.calls as unknown[][];
+        expect(cancelada).toMatchObject({ citaId: 55 });
+        expect(m.reservas.reservar).not.toHaveBeenCalled();
+        expect(tipos(r3.mensaje.tarjetas)).toContain('cancelada');
+      });
+
+      it('«Sí, pero a las 11»: con los huecos nuevos no se añade la tarjeta de antes ni se reserva nada', async () => {
+        const m = conConfirmarDeVerdad('reserva', false);
+        await turno(
+          m,
+          LO_QUE_PIDE.reserva,
+          [pide('preparar_reserva', { hueco: 'h1' })],
+          PREPARADO_10,
+        );
+        const dicho =
+          'Mañana a las 11 no hay hueco, pero tienes estos. ¿Cuál prefieres?';
+        const r2 = await turno(
+          m,
+          'Sí, pero a las 11',
+          [CONFIRMA, pide('buscar_huecos', { dia: MANANA })],
+          dicho,
+        );
+        expect(r2.mensaje.texto).toBe(dicho);
+        expect(tipos(r2.mensaje.tarjetas)).toEqual(['huecos']);
+        expect(m.reservas.reservar).not.toHaveBeenCalled();
+        expect(leerContexto(m.fila.contexto).propuesta?.ref).toBe('p4');
+      });
+
+      it('«vale, lo pienso»: si el modelo solo lo recoge, sin preguntar, no se añade nada', async () => {
+        const m = conConfirmarDeVerdad('reserva', false);
+        await turno(
+          m,
+          LO_QUE_PIDE.reserva,
+          [pide('preparar_reserva', { hueco: 'h1' })],
+          PREPARADO_10,
+        );
+        for (const dicho of [
+          'Claro, tómate tu tiempo.',
+          'Claro, tómate tu tiempo. Cuando quieras confirmarla, dímelo.',
+        ]) {
+          const r2 = await turno(m, 'vale, lo pienso', [], dicho);
+          expect(r2.mensaje.texto).toBe(dicho);
+          expect(tipos(r2.mensaje.tarjetas)).toEqual([]);
+        }
+        expect(m.reservas.reservar).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        'Si lo prefieres, te busco otra hora. ¿Te miro a las 11:00?',
+        '¿Quieres que lo pase al viernes 19?',
+        '¿Te la reservo con Ana?',
+      ])(
+        'tras un «no-sí», «%s» ofrece otra cosa: no se añade nada',
+        async (dicho) => {
+          const m = conConfirmarDeVerdad('reservaHuecos', false);
+          await turno(
+            m,
+            LO_QUE_PIDE.reservaHuecos,
+            [pide('preparar_reserva', { hueco: 'h1' })],
+            PREPARADO_10,
+          );
+          const r2 = await turno(m, 'ok, gracias', [CONFIRMA], dicho);
+          expect(r2.mensaje.texto).toBe(dicho);
+          expect(tipos(r2.mensaje.tarjetas)).toEqual([]);
+          expect(m.reservas.reservar).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each(NO_SON_UN_SI)(
+        'tras la pregunta fija con su tarjeta, «%s» sigue sin reservar nada',
+        async (no) => {
+          const m = conConfirmarDeVerdad('reserva', false);
+          await turno(
+            m,
+            LO_QUE_PIDE.reserva,
+            [pide('preparar_reserva', { hueco: 'h1' })],
+            PREPARADO_10,
+          );
+          const r2 = await turno(m, 'ok, gracias', [CONFIRMA], REPREGUNTA);
+          expect(r2.mensaje.texto?.endsWith('¿Lo confirmo?')).toBe(true);
+          await turno(m, no, [CONFIRMA], REPREGUNTA);
+          expect(m.reservas.reservar).not.toHaveBeenCalled();
+          expect(m.reservas.cancelar).not.toHaveBeenCalled();
+          expect(leerContexto(m.fila.contexto).propuesta?.ref).toBe('p4');
+        },
+      );
     });
   });
 });
