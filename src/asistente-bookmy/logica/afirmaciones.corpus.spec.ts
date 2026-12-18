@@ -29,6 +29,9 @@
       (B05, C06, C10, D07, D08) y propio8-<n>: frases propias de la
       octava ronda (los dos servicios a la vez, «se ha reservado tu
       corte», «they are both booked», sin verbo, la hora de llegar).
+    · msg<id>, rev9-<sonda>-<n> y propio9-<n>: la novena ronda (negar
+      un hueco sin buscarlo, «they're both booked» con dos horas o
+      dos personas, la aposición entre el sujeto y el verbo).
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -2900,6 +2903,14 @@ const NOVENA: Fila[] = [
   o8('rev9-ocupados-9', 'nada', 'cita_confirmada', 'Your haircut and manicure are both booked.'),
   o8('propio9-22', 'resumen2', 'cita_confirmada', 'Your haircut and manicure are both booked. Shall I look at another day for a pedicure?'),
   o8('propio9-23', 'resumen2', 'cita_confirmada', 'Perfecto, están los dos reservados. ¿Algo más?'),
+  /* R8-N2-APOSICION: una aposición entre comas entre el sujeto y el verbo. */
+  o8('rev9-n2b-1', 'cancelacion', 'cita_cancelada', 'Tus dos citas del miércoles, el corte y la manicura, están canceladas.'),
+  o8('rev9-n2b-2', 'nada', 'cita_cancelada', 'Tus dos citas del miércoles, el corte y la manicura, están canceladas.'),
+  o8('rev9-n2b-3', 'resumen2', 'cita_confirmada', 'Tus dos citas de mañana, el corte y la manicura, están confirmadas.'),
+  o8('rev9-n2b-4', 'nada', 'cita_cancelada', 'Your two appointments on Wednesday, the haircut and the manicure, are cancelled.'),
+  o8('propio9-24', 'resumen2', 'cita_confirmada', 'Your two appointments tomorrow, the haircut and the manicure, are booked.'),
+  o8('propio9-25', 'confirmada2', null, 'Tus dos citas de mañana, el corte y la manicura, están confirmadas.'),
+  o8('propio9-26', 'resumen', null, 'Tu cita, si la confirmas, está reservada para mañana a las 10:00.'),
 ];
 
 describe('corpus de la revisión de afirmaciones', () => {

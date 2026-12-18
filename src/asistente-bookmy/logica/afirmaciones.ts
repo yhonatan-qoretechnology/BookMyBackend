@@ -291,6 +291,13 @@ const SUELTA = String.raw`(?=\s*(?:[.!]|$)|\s+(?:para|for|con|with|el|on|at|a la
  * Friday 10:00 haircut is cancelled»): hasta doce palabras, sin pausas.
  */
 const ENTRE = String.raw`(?:[^\s.,;!?¡¿]+\s+){0,12}?`;
+/**
+ * Una aposición entre comas tras el sujeto (con la palabra de antes de
+ * la coma), como mucho una y de hasta 60 letras: «tus dos citas del miércoles, el corte y la manicura, están
+ * canceladas». Sin comas dentro, así que no se alarga ni retrocede más.
+ * Una condición («tu cita, si la confirmas, queda…») no es aposición.
+ */
+const APOSICION = String.raw`(?:[^\s.,;!?¡¿]+,\s+(?!(?:si|if|cuando|when|once|en cuanto|una vez)\b)[^.,;!?¡¿]{1,60},\s+)?`;
 
 /** Los servicios más corrientes, como objeto de «he eliminado tu corte». */
 const UN_SERVICIO = String.raw`(?:corte(?: de pelo)?|manicura|pedicura|masaje|barba|tinte|mechas|depilacion|limpieza facial|facial|peinado|keratina|tratamiento|haircut|manicure|pedicure|massage|beard trim|beard|colou?r|highlights|waxing|facial|blow ?dry|treatment)`;
@@ -416,7 +423,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     /\b(queda|quedan|quedo|quedaron|ha quedado|han quedado)\s+(ya\s+)?(confirmad|reservad|agendad)[ao]s?\b/,
     /* Con lo que sea en medio: «tu corte del viernes a las 10:00 está reservado». */
     new RegExp(
-      String.raw`\b(tu|su|tus|sus)\s+${ENTRE}(ya\s+)?(esta|estan|ha sido|han sido|fue|fueron|sigue|siguen|continua|continuan|sigue estando)\s+${ADVERBIO_ES}(confirmad|reservad|agendad|asegurad|registrad)[ao]s?\b`,
+      String.raw`\b(tu|su|tus|sus)\s+${ENTRE}${APOSICION}(ya\s+)?(esta|estan|ha sido|han sido|fue|fueron|sigue|siguen|continua|continuan|sigue estando)\s+${ADVERBIO_ES}(confirmad|reservad|agendad|asegurad|registrad)[ao]s?\b`,
     ),
     /* «tienes reservada una cita», «tienes asegurada tu cita», «ya tienes hora» */
     new RegExp(
@@ -506,7 +513,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     /* «your haircut on Friday at 10:00 has been booked», «your spot is
        secured» (no «your stylists are both booked up»: no tienen hueco) */
     new RegExp(
-      String.raw`\byour\s+${ENTRE}(is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(confirmed|booked|scheduled|reserved|secured|locked in|all set|good to go|set for|set)\b(?!\s+(up|solid)\b)`,
+      String.raw`\byour\s+${ENTRE}${APOSICION}(is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(confirmed|booked|scheduled|reserved|secured|locked in|all set|good to go|set for|set)\b(?!\s+(up|solid)\b)`,
     ),
     /* Los dos a la vez: «they are both confirmed», «both appointments
        have been booked» (no «they're both booked up»: no tienen hueco). */
@@ -555,7 +562,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     /\bcancelacion\s+(ya\s+)?(esta|queda|quedo|ha quedado|fue|ha sido)\s+(ya\s+)?(hecha|realizada|completada|confirmada|lista|procesada|tramitada)\b/,
     /\b(queda|quedan|quedo|quedaron|ha quedado|han quedado)\s+(ya\s+)?(cancelad|anulad)[ao]s?\b/,
     new RegExp(
-      String.raw`\b(tu|su|tus|sus)\s+${ENTRE}(ya\s+)?(esta|estan|ha sido|han sido|fue|fueron)\s+${ADVERBIO_ES}(cancelad|anulad)[ao]s?\b`,
+      String.raw`\b(tu|su|tus|sus)\s+${ENTRE}${APOSICION}(ya\s+)?(esta|estan|ha sido|han sido|fue|fueron)\s+${ADVERBIO_ES}(cancelad|anulad)[ao]s?\b`,
     ),
     /\b(reservas?|citas?)\s+(ya\s+)?se\s+(ha|han)\s+(cancelado|anulado|eliminado|borrado)\b/,
     /\bse\s+(ha|han)\s+(cancelado|anulado|eliminado|borrado)\s+((tu|la|su|tus|las|sus|una|el|un)\s+)?(citas?|reservas?)\b/,
@@ -604,7 +611,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
       String.raw`\b(your|the)\s+([a-z]+\s+){0,2}(booking|appointment|reservation)\b[^.!?]{0,80}?\b(is|${HA_SIDO_EN}|was)\s+${ADVERBIO_EN}(cancelled|canceled|removed|deleted)\b`,
     ),
     new RegExp(
-      String.raw`\byour\s+${ENTRE}(is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(cancelled|canceled|removed|deleted)\b`,
+      String.raw`\byour\s+${ENTRE}${APOSICION}(is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(cancelled|canceled|removed|deleted)\b`,
     ),
     new RegExp(
       String.raw`\b(they\s+(are|were|have)|theyre|theyve)\s+(now\s+)?both\s+(been\s+)?(cancelled|canceled|removed|deleted)\b`,
