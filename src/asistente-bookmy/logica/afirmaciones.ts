@@ -470,9 +470,11 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     new RegExp(
       String.raw`\btanto\s+${ENTRE}como\s+${ENTRE}(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
     ),
-    /* Sin verbo, al empezar la frase: «Corte de pelo y manicura reservados para mañana». */
+    /* Sin verbo, al empezar la frase: «Corte de pelo y manicura
+       reservados para mañana» (hasta seis servicios: una lista larga sin
+       verbo no se recorre entera desde cada coma). */
     new RegExp(
-      String.raw`${INICIO}((el|la|tu|su)\s+)?${UN_SERVICIO}((\s+(y|e)|,)\s+((el|la|tu|su)\s+)?${UN_SERVICIO})*\s+(ya\s+)?(confirmad|reservad|agendad)[ao]s?\b`,
+      String.raw`${INICIO}((el|la|tu|su)\s+)?${UN_SERVICIO}((\s+(y|e)|,)\s+((el|la|tu|su)\s+)?${UN_SERVICIO}){0,5}\s+(ya\s+)?(confirmad|reservad|agendad)[ao]s?\b`,
     ),
     /* «tu cita se agendó», «se realizó la reserva», «tu reserva se hizo bien» */
     /\b(reservas?|citas?|turnos?)\b[^.!?;]{0,40}?\bse\s+(agendo|reservo|confirmo|realizo|hizo|creo|registro|completo|guardo|programo|concreto)\b/,
@@ -554,7 +556,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     ),
     /* Sin verbo, al empezar la frase: «Corte y manicura cancelados». */
     new RegExp(
-      String.raw`${INICIO}((el|la|tu|su)\s+)?${UN_SERVICIO}((\s+(y|e)|,)\s+((el|la|tu|su)\s+)?${UN_SERVICIO})*\s+(ya\s+)?(cancelad|anulad)[ao]s?\b`,
+      String.raw`${INICIO}((el|la|tu|su)\s+)?${UN_SERVICIO}((\s+(y|e)|,)\s+((el|la|tu|su)\s+)?${UN_SERVICIO}){0,5}\s+(ya\s+)?(cancelad|anulad)[ao]s?\b`,
     ),
     /* «se canceló tu cita», «tu cita se anuló» */
     new RegExp(
