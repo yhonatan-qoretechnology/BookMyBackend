@@ -1744,7 +1744,20 @@ describe('HerramientasService · buscar_huecos busca el día que nombró', () =>
     ],
     ['¿Tienes algo esta mañana o el lunes?', 'mañana'],
     ['Quiero cita el lunes por la mañana', 'viernes'],
-    ['Quiero cita el lunes por la mañana', '2026-12-18'],
+    ['el lunes por la mañana', 'viernes'],
+    /* ronda 7: con la fecha ISO, el día que quiere evitar sigue sin buscarse */
+    [
+      'Mi boda es el sábado por la mañana, ¿me puedes hacer las uñas antes?',
+      '2026-12-18',
+    ],
+    ['Mi cita es el lunes por la mañana, ¿tienes algo antes?', '2026-12-18'],
+    ['Me operan el lunes por la mañana, ¿tienes algo antes?', '2026-12-18'],
+    [
+      'El sábado por la mañana tengo una boda, quiero peinarme antes',
+      '2026-12-18',
+    ],
+    ['Quiero cita el lunes por la mañana', '2026-12-22'],
+    ['Quiero cita el lunes', '2026-12-18'],
   ])('«%s» con «%s» del modelo: no se corrige', async (mensaje, fecha) => {
     const m = conAgenda();
     const r = await buscar(m, fecha, mensaje);
@@ -1752,6 +1765,86 @@ describe('HerramientasService · buscar_huecos busca el día que nombró', () =>
       expect.objectContaining({ fecha }),
     );
     expect(r.datos.fecha_corregida).toBeUndefined();
+  });
+
+  /* Ronda 7, DIA-manana-en-iso: gpt-4o-mini manda la fecha en ISO. La de
+     mañana, o una frase que empieza por «mañana» o «tomorrow», cuenta como
+     «mañana»; un día de la semana («viernes») no. */
+  it.each([
+    ['Quiero un corte el lunes por la mañana', 'mañana', '2026-12-21'],
+    ['Quiero un corte el lunes por la mañana', '2026-12-18', '2026-12-21'],
+    [
+      '¿Tenéis hueco el lunes por la mañana para un corte en Demo Centro?',
+      '2026-12-18',
+      '2026-12-21',
+    ],
+    ['What times do you have on Monday morning?', '2026-12-18', '2026-12-21'],
+    ['el lunes por la mañana', '2026-12-18', '2026-12-21'],
+    ['el lunes por la mañana', 'Mañana', '2026-12-21'],
+    ['el lunes por la mañana', 'mañana por la mañana', '2026-12-21'],
+    ['el lunes por la mañana', 'tomorrow morning', '2026-12-21'],
+    ['Quiero cita el lunes por la mañana', '2026-12-18T10:00', '2026-12-21'],
+    /* DIA-vetos-anchos: lo que dice además no quita la corrección */
+    ['El lunes por la mañana, lo antes posible', 'mañana', '2026-12-21'],
+    ['El lunes por la mañana, lo más pronto posible', 'mañana', '2026-12-21'],
+    ['El lunes por la mañana, lo más temprano posible', 'mañana', '2026-12-21'],
+    ['Monday morning, the earlier the better', 'tomorrow', '2026-12-21'],
+    [
+      'Quiero un peinado el sábado por la mañana para mi boda',
+      'mañana',
+      '2026-12-19',
+    ],
+    [
+      'Necesito maquillaje el sábado por la mañana para una boda',
+      'mañana',
+      '2026-12-19',
+    ],
+    [
+      'Quería cita el lunes por la mañana. Antes iba con Lucía',
+      'mañana',
+      '2026-12-21',
+    ],
+    ['El lunes por la mañana, después del médico', 'mañana', '2026-12-21'],
+    [
+      'Me gustaría el lunes por la mañana, después tengo que trabajar',
+      'mañana',
+      '2026-12-21',
+    ],
+    [
+      'El lunes por la mañana para la comunión de mi hija',
+      '2026-12-18',
+      '2026-12-21',
+    ],
+  ])(
+    '«%s» con «%s» del modelo: busca el día de su mensaje',
+    async (mensaje, fecha, dia) => {
+      const m = conAgenda();
+      const r = await buscar(m, fecha, mensaje);
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fecha: dia }),
+      );
+      expect(r.datos.dia_pedido).toBe(dia);
+      expect(r.datos.fecha_corregida).toMatch(
+        new RegExp(
+          `^Pediste «${fecha}».*, pero su mensaje nombra .* \\(${dia}\\)`,
+        ),
+      );
+    },
+  );
+
+  it('una fecha ISO que no cae mañana es la que pidió: no se corrige', async () => {
+    for (const fecha of ['2026-12-17', '2026-12-19', '2026-12-21']) {
+      const m = conAgenda();
+      const r = await buscar(
+        m,
+        fecha,
+        'Quiero un corte el lunes por la mañana',
+      );
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fecha }),
+      );
+      expect(r.datos.fecha_corregida).toBeUndefined();
+    }
   });
 
   it('sin fecha del modelo, el día que quiere evitar tampoco se busca', async () => {

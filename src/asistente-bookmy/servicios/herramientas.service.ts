@@ -132,13 +132,23 @@ const error = (mensaje: string, resumen = mensaje): ResultadoHerramienta => ({ d
  */
 const DICE_POR_LA_MANANA =
   /\b(?:la|las|esta|una|toda|cada|media) mananas?\b|\bmornings?\b/;
-/** ¿La fecha del modelo es «mañana» o «tomorrow», tal cual? */
-const diceManana = (fecha: string) =>
-  /^(?:manana|tomorrow)$/.test(
-    normalizarClave(fecha)
-      .replace(/[^a-z]+/g, ' ')
-      .trim(),
+/**
+ * ¿La fecha del modelo es mañana? «mañana» o «tomorrow» tal cual; o, si
+ * cae mañana (`pedida`, con el hoy de la sede), una fecha ISO
+ * («2026-12-18»: gpt-4o-mini casi siempre la manda así) o una frase que
+ * empieza por «mañana» o «tomorrow» («mañana por la mañana», «tomorrow
+ * morning»). Un día de la semana («viernes») lo calculó el modelo: no.
+ */
+const diceManana = (fecha: string, pedida: string | null, hoy: string) => {
+  const t = normalizarClave(fecha);
+  const palabras = t.replace(/[^a-z]+/g, ' ').trim();
+  if (/^(?:manana|tomorrow)$/.test(palabras)) return true;
+  if (!pedida || pedida !== sumarDias(hoy, 1)) return false;
+  return (
+    /^\d{4}-\d{2}-\d{2}(?!\d)/.test(t) ||
+    /^(?:manana|tomorrow)\b/.test(palabras)
   );
+};
 
 const PANTALLAS: PantallaApp[] = ['reserva', 'sede', 'mis_reservas', 'perfil', 'notificaciones', 'metodos_pago'];
 const TEXTO_BOTON: Record<Idioma, Record<PantallaApp, string>> = {
@@ -582,10 +592,11 @@ export class HerramientasService {
 
     /* El día lo pone la persona, pero solo se corrige el error de siempre:
        su mensaje nombra un día «por la mañana» («el lunes por la mañana»,
-       «Monday morning») y el modelo escribe «mañana» o «tomorrow» tal cual,
-       o ningún día. Si pide otro día, aunque caiga mañana, lo ha calculado
-       él («Mi boda es el sábado, ¿me haces las uñas antes?» → «viernes»):
-       se deja. */
+       «Monday morning») y el modelo pide mañana («mañana», «tomorrow
+       morning» o la fecha ISO de mañana, que es como la suele mandar), o
+       ningún día. Un día de la semana que cae mañana lo ha calculado él
+       («Mi boda es el sábado, ¿me haces las uñas antes?» → «viernes»): se
+       deja. */
     const fechaDada = str(args.fecha, 40);
     let fecha = fechaDada;
     let fechaCorregida: string | null = null;
@@ -594,7 +605,7 @@ export class HerramientasService {
     if (delMensaje) {
       const { hoy, dia } = delMensaje;
       const pedida = fechaDada ? resolverFecha(fechaDada, hoy) : hoy;
-      const leyoManana = !fechaDada || diceManana(fechaDada);
+      const leyoManana = !fechaDada || diceManana(fechaDada, pedida, hoy);
       if (pedida !== dia && leyoManana) {
         fecha = dia;
         fechaCorregida =
