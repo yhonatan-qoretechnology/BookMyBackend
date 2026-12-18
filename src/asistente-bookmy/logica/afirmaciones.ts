@@ -2042,6 +2042,13 @@ const OFRECE_ALGO =
   /\b(si (quieres|prefieres|te apetece|lo deseas|te interesa)|puedo|podria|te puedo|quieres que|if (you|youd) (want|prefer|like|would like|wish)|i can|i could|can i|shall i|want me to|would you like)\b/;
 
 /**
+ * Dice que algo está preparado o pendiente, no hecho: «…, and I've
+ * prepared your manicure for Saturday», «y te he preparado la manicura».
+ */
+const SOLO_PREPARADO =
+  /\b(preparad[ao]s?|prepared|preparing|pendientes?|pending|por confirmar|sin confirmar|to confirm)\b/;
+
+/**
  * Un servicio negado dentro del pedazo: «sin la manicura», «not the
  * manicure», «without the semi-permanent manicure» (hasta tres palabras).
  */
@@ -2096,6 +2103,7 @@ function otroServicioHecho(
     (p, i) =>
       (i === suyo || esDeLoHecho(p.texto, hecho)) &&
       !OFRECE_ALGO.test(p.texto) &&
+      !(i !== suyo && SOLO_PREPARADO.test(p.texto) && !hecho.test(p.texto)) &&
       serviciosEn(p.texto.replace(SERVICIO_NEGADO, ' ')).some(
         (s) => !DENTRO_DE_OTRO.has(s) && !suyos.has(s),
       ),
@@ -2423,11 +2431,12 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
   const pideConfirmar = c.lista.some((x) => x.a.tipo === 'pide_confirmar');
   const porPropuesta = tiene('resumen') || r.pendiente === 'RESERVA';
   /* Las otras citas que el chat conoce, para los servicios de lo hecho
-     (otroServicioHecho): de una reserva, las mismas que miran las frases
-     de después; de una cancelación, solo lo cancelado (la manicura que
-     sigue reservada no está cancelada). */
+     (otroServicioHecho): de una reserva, las que tiene (también la que
+     está preparada para cancelar, que sigue reservada); de una
+     cancelación, solo lo cancelado (la manicura que sigue reservada no
+     está cancelada). Lo que solo está en una propuesta (su tarjeta en
+     pantalla) no es una cita: ni reservada ni cancelada. */
   const otrasReservas: Fuentes = [
-    r.propuesta,
     r.cancelacion,
     r.anterior,
     r.susCitas,
@@ -2507,7 +2516,15 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
       const hecha = r.ejecutada === 'RESERVA' || reservasHechas.length > 0;
       if (!tiene('citas') && !hecha && c.conocidas.length === 0) return a;
       if (suyas.length === 0) return tiene('citas') || hecha ? null : a;
-      if (datosQueNoSon(e, c, suyas, todo)) return a;
+      /* Con lo reservado antes o sus citas, también cada servicio que da
+         por hecho: «tu corte y tu manicura están confirmados» con solo
+         el corte reservado (y la manicura, como mucho, preparada). */
+      if (
+        datosQueNoSon(e, c, suyas, todo) ||
+        otroServicioHecho(e, c, suyas, otrasReservas, LO_RESERVADO)
+      ) {
+        return a;
+      }
       /* Solo con la memoria del chat: tiene que decir de qué cita habla. */
       if (!tiene('citas') && !hecha) {
         return nombraUnaDeEstas(e, c, c.conocidas) ? null : a;
@@ -2531,11 +2548,22 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
         /* Tras un confirmar que no salió: solo si nombra una de las de antes. */
         if (canceladasAntes.length === 0) return a;
         return !datosQueNoSon(e, c, canceladasAntes, todo) &&
+          !otroServicioHecho(
+            e,
+            c,
+            canceladasAntes,
+            otrasCanceladas,
+            LO_CANCELADO,
+          ) &&
           nombraUnaDeEstas(e, c, canceladasAntes)
           ? null
           : a;
       }
-      return datosQueNoSon(e, c, suyas, todo) ? a : null;
+      /* Con lo cancelado antes, también cada servicio que da por cancelado. */
+      return datosQueNoSon(e, c, suyas, todo) ||
+        otroServicioHecho(e, c, suyas, otrasCanceladas, LO_CANCELADO)
+        ? a
+        : null;
     }
     /* Desde el chat no se cambia una reserva: se reserva la nueva y se
        cancela la de antes, cada una con su «sí». Solo vale con las dos

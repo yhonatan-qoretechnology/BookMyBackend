@@ -1966,6 +1966,14 @@ describe('con algo preparado y algo hecho antes, el texto fijo no niega nada', (
     const nota = notaDeRevision(a!, texto, conLaDeAntes);
     expect(nota).toContain('Lo último reservado en este chat es');
     expect(nota).not.toContain('propuesta pendiente');
+    /* Con la manicura y el corte, habla también de lo preparado. */
+    const ambas =
+      'Tu corte de mañana a las 10:00 sigue reservado y tu manicura del sábado a las 12:00 también está confirmada.';
+    const b = afirmacionSinRespaldo(ambas, conLaDeAntes);
+    expect(b?.deLoDeAntes).toBeUndefined();
+    expect(textoSinRespaldo(b!, conLaDeAntes, 'es', ambas)).toBe(
+      MANICURA_PREPARADA,
+    );
   });
 
   it('si da los datos de lo preparado, lo nombra por sus datos', () => {
@@ -2652,5 +2660,103 @@ describe('lo hecho antes, tras un confirmar que no salió', () => {
     ).toBe(
       "I haven't changed any booking in this message; what you did before stays as it was. I can't modify a booking from the chat: if you want another time, I'll look for free slots and prepare a new booking for you.",
     );
+  });
+});
+
+/* Ronda 8 (N3): lo reservado o cancelado antes en el chat respalda sus
+   servicios, no otros. «Tu corte y tu manicura están confirmados» con
+   solo el corte reservado salta. Y lo que solo está en una propuesta no
+   cuenta como reservado ni como cancelado. */
+describe('lo hecho antes respalda solo sus servicios', () => {
+  /* El corte del viernes 18 a las 10:00 se reservó antes; hoy es el 17. */
+  const corteDeAntes = con({
+    anterior: corteHecho,
+    reservasHechas: [corteHecho],
+    hechoEnElChat: ['RESERVA'],
+    hoy: '2026-12-17',
+  });
+
+  it.each([
+    'Tu corte de mañana a las 10:00 y tu manicura están confirmados.',
+    'Your haircut and manicure tomorrow at 10:00 are confirmed.',
+    'Recuerda que tienes reservados el corte de pelo y la manicura para mañana a las 10:00.',
+  ])('salta con un servicio de más: %s', (texto) => {
+    expect(afirmacionSinRespaldo(texto, corteDeAntes)).toMatchObject({
+      tipo: 'cita_confirmada',
+    });
+  });
+
+  it('pasa con solo lo reservado', () => {
+    expect(
+      afirmacionSinRespaldo(
+        'Tu corte de mañana a las 10:00 está confirmado.',
+        corteDeAntes,
+      ),
+    ).toBeNull();
+  });
+
+  it('la manicura preparada no cuenta como reservada', () => {
+    const conManicuraPreparada = con({
+      ...corteDeAntes,
+      pendiente: 'RESERVA',
+      propuesta: manicuraSab,
+      ejecutada: 'RESERVA',
+    });
+    expect(
+      afirmacionSinRespaldo(
+        'Tu corte de mañana a las 10:00 y tu manicura del sábado a las 12:00 están confirmados.',
+        conManicuraPreparada,
+      ),
+    ).toMatchObject({ tipo: 'cita_confirmada' });
+    /* Si dice que la manicura solo está preparada, no da nada por hecho. */
+    expect(
+      afirmacionSinRespaldo(
+        "Your haircut tomorrow at 10:00 is still booked, and I've prepared your manicure for Saturday at 12:00. Shall I confirm it?",
+        conManicuraPreparada,
+      ),
+    ).toBeNull();
+  });
+
+  it('con sus citas de antes, cada servicio tiene que ser de una de ellas', () => {
+    const manicuraLunes = datos([['Manicura semipermanente', '17:00']], [], {
+      dia: '2026-12-21',
+      sede: 'Demo Centro',
+    });
+    const r = con({
+      ...corteDeAntes,
+      conocidas: [corteHecho, manicuraLunes],
+    });
+    expect(
+      afirmacionSinRespaldo(
+        'Tienes confirmados el corte de mañana a las 10:00 y la pedicura del lunes 21 a las 17:00.',
+        r,
+      ),
+    ).toMatchObject({ tipo: 'cita_confirmada' });
+    expect(
+      afirmacionSinRespaldo(
+        'Tienes confirmados el corte de mañana a las 10:00 y la manicura del lunes 21 a las 17:00.',
+        r,
+      ),
+    ).toBeNull();
+  });
+
+  it('con lo cancelado antes, cada servicio que da por cancelado', () => {
+    const r = con({
+      cancelacionesHechas: [corteCancelado],
+      hechoEnElChat: ['CANCELACION'],
+      hoy: '2026-12-17',
+    });
+    expect(
+      afirmacionSinRespaldo(
+        'Tu corte del miércoles 23 a las 10:30 y tu manicura están cancelados.',
+        r,
+      ),
+    ).toMatchObject({ tipo: 'cita_cancelada' });
+    expect(
+      afirmacionSinRespaldo(
+        'Tu corte del miércoles 23 a las 10:30 está cancelado.',
+        r,
+      ),
+    ).toBeNull();
   });
 });
