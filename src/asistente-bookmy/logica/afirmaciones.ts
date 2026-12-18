@@ -3289,16 +3289,44 @@ function diaDeOtrosHuecos(t: string, h: HuecosEnsenados): boolean {
  * Lo que sigue a «cita» o «appointment» cuando habla de sus citas y no
  * de un hueco: «todavía no hay cita reservada», «no tenemos ninguna cita
  * tuya», «no hay cita a tu nombre», «there's no appointment booked yet».
+ * También lo que contesta qué citas tiene: «no hay ninguna cita el martes
+ * que cancelar», «no tengo citas el lunes que mostrarte», «… en tus
+ * reservas», «there's no appointment on Tuesday to cancel».
  */
-const ES_UNA_CITA_SUYA = String.raw`[^,;.!?]{0,40}?\b(?:reservad|confirmad|registrad|agendad|programad|apuntad|cread|hech|guardad|asignad)[ao]s?\b|[^,;.!?]{0,40}?\b(?:pendientes?|proximas?|activas?|tuyas?|suyas?|vuestras?|previa|online|en linea|a tu nombre|a su nombre|a nombre|para ti|para usted|con ese nombre|en tu|en su|en la agenda|en el sistema|en el calendario|booked|scheduled|confirmed|reserved|made|yet|for you|with you|under your|under the name|in your|on your|in the system|on file|on record|pending|upcoming)\b`;
+const ES_UNA_CITA_SUYA = String.raw`[^,;.!?]{0,40}?\b(?:reservad|confirmad|registrad|agendad|programad|apuntad|cread|hech|guardad|asignad)[ao]s?\b|[^,;.!?]{0,40}?\b(?:pendientes?|proximas?|activas?|tuyas?|suyas?|vuestras?|previa|online|en linea|a tu nombre|a su nombre|a nombre|para ti|para usted|con ese nombre|en tu|en tus|en su|en sus|entre tus|entre sus|en la agenda|en el sistema|en el calendario|lista|cancel\w*|anul\w*|mostrar\w*|ensenar\w*|booked|scheduled|confirmed|reserved|made|yet|for you|with you|under your|under the name|in your|on your|among your|in the system|on file|on record|list|to show|pending|upcoming)\b`;
 
 const NO_HAY_HUECOS = new RegExp(
   [
     /* «Horarios» o «turnos» solos no: «no tengo el horario de la sede»
        no niega ningún hueco. */
     String.raw`\bno\s+((me|nos|le|les|te)\s+)?(hay|queda|quedan|tengo|tenemos|tiene|tienen|encuentro|he encontrado|hemos encontrado|veo|dispongo|disponemos|dispone|disponen|sale|salen)\b[^,;.!?]{0,40}?\b(disponibilidad|huecos?|horas?|citas? libres|(horarios?|turnos?)\s+(disponibles?|libres?)|sitio|plazas?|nada)\b`,
+    String.raw`\bsin\s+(disponibilidad|huecos?|horas? libres|sitio)\b`,
+    String.raw`\bno\s+(availability|free slots|slots|openings|spots)\b`,
+    /* En directo, sin buscar nada y con otra propuesta pendiente: «there
+       are no available slots for a manicure with Lucia Fernandez at
+       11:00». También «no free times», «there aren't any slots left». */
+    String.raw`\bno\s+(available|free|open)\s+(time\s+)?(slots?|times?|openings?|spots?)\b`,
+    String.raw`\bno\s+(available|free|open)\s+appointments?\b(?!${ES_UNA_CITA_SUYA})`,
+    String.raw`\b(arent|are not|isnt|is not|wasnt|was not|werent|were not)\s+any\s+(availability|((available|free|open)\s+)?(time\s+)?(slots?|times?|openings?|spots?))\b`,
+    String.raw`\bnothing\s+(available|free|left|open)\b`,
+    String.raw`\b(there is|theres|there was)\s+nothing\s+(on|for|left)\b`,
+    String.raw`\b(fully booked|booked up|booked solid|completely booked|is full|are full|totally full)\b`,
+    String.raw`\b(todo cogido|a tope|todo lleno|todo completo)\b`,
+    String.raw`\b(dont|do not|doesnt|does not|cant|cannot|couldnt|could not|didnt|did not)\s+(have|find|see)\s+(any\s+)?(availability|free slots|slots|openings|spots|anything free|anything available|anything open)\b`,
+    String.raw`\b(dont|do not|doesnt|does not)\s+have\s+anything\s+(free|available|open)\b`,
+  ].join('|'),
+);
+/**
+ * «No hay cita», «no tenemos cita», «there's no appointment»: niegan un
+ * hueco como «no hay disponibilidad», salvo que hablen de sus citas (ver
+ * ES_UNA_CITA_SUYA). Con la tarjeta de sus citas en esta respuesta
+ * (mis_citas), no cuentan: «no hay ninguna cita el martes» contesta qué
+ * citas tiene ese día (ver niegaHuecos).
+ */
+const NO_HAY_CITA = new RegExp(
+  [
     /* «ya no hay citas con Lucía» (no «no hay citas en tu agenda») */
-    String.raw`\bno\s+(hay|quedan|queda)\s+(mas\s+)?citas\b(?!\s+(en tu|en su|pendientes|proximas|reservadas))`,
+    String.raw`\bno\s+(hay|quedan|queda)\s+(mas\s+)?citas\b(?!${ES_UNA_CITA_SUYA})`,
     /* En directo, sin buscar y con la hora libre: «todavía no disponemos
        de una cita con Lucía en Demo Centro para el lunes 21 de diciembre
        a las 10:00». También «no tenemos cita a las 10:00», «no hay cita
@@ -3314,20 +3342,6 @@ const NO_HAY_HUECOS = new RegExp(
     String.raw`\b(there is|theres|there are|there was|there were)\s+no\s+((more|other|available|free|open)\s+)?appointments?\b(?!${ES_UNA_CITA_SUYA})`,
     String.raw`\b(there isnt|there arent|there wasnt|there werent|there is not|there are not)\s+(an?|any)\s+((more|other|available|free|open)\s+)?appointments?\b(?!${ES_UNA_CITA_SUYA})`,
     String.raw`\bno\s+appointments?\s+((are|is)\s+)?(available|free|left|open)\b`,
-    String.raw`\bsin\s+(disponibilidad|huecos?|horas? libres|sitio)\b`,
-    String.raw`\bno\s+(availability|free slots|slots|openings|spots)\b`,
-    /* En directo, sin buscar nada y con otra propuesta pendiente: «there
-       are no available slots for a manicure with Lucia Fernandez at
-       11:00». También «no free times», «there aren't any slots left». */
-    String.raw`\bno\s+(available|free|open)\s+(time\s+)?(slots?|times?|openings?|spots?)\b`,
-    String.raw`\bno\s+(available|free|open)\s+appointments?\b(?!${ES_UNA_CITA_SUYA})`,
-    String.raw`\b(arent|are not|isnt|is not|wasnt|was not|werent|were not)\s+any\s+(availability|((available|free|open)\s+)?(time\s+)?(slots?|times?|openings?|spots?))\b`,
-    String.raw`\bnothing\s+(available|free|left|open)\b`,
-    String.raw`\b(there is|theres|there was)\s+nothing\s+(on|for|left)\b`,
-    String.raw`\b(fully booked|booked up|booked solid|completely booked|is full|are full|totally full)\b`,
-    String.raw`\b(todo cogido|a tope|todo lleno|todo completo)\b`,
-    String.raw`\b(dont|do not|doesnt|does not|cant|cannot|couldnt|could not|didnt|did not)\s+(have|find|see)\s+(any\s+)?(availability|free slots|slots|openings|spots|anything free|anything available|anything open)\b`,
-    String.raw`\b(dont|do not|doesnt|does not)\s+have\s+anything\s+(free|available|open)\b`,
   ].join('|'),
 );
 /** «El viernes está completo»: también, salvo que lo completo sea otra cosa («tu reserva está completa»). */
@@ -3349,13 +3363,33 @@ function fechaDe(d: DiaNombrado, hoy: string): string | null {
 }
 
 /**
+ * ¿Niega huecos el trozo? Con la tarjeta de sus citas en esta respuesta
+ * (`susCitas`), «no hay ninguna cita el martes» o «there's no
+ * appointment on Tuesday» contestan qué citas tiene: NO_HAY_CITA no
+ * cuenta (en la décima ronda tapaba esa respuesta con una búsqueda).
+ */
+function niegaHuecos(trozo: string, susCitas: boolean): boolean {
+  return (
+    NO_HAY_HUECOS.test(trozo) ||
+    (!susCitas && NO_HAY_CITA.test(trozo)) ||
+    (ESTA_COMPLETO.test(trozo) && !NO_ES_EL_DIA.test(trozo))
+  );
+}
+
+/** ¿Enseña esta respuesta sus citas (la tarjeta de mis_citas)? */
+const conSusCitas = (r: Respaldo): boolean =>
+  r.tarjetas.has('citas') || !!r.susCitas;
+
+/**
  * El día que el texto dice sin huecos sin haberlo buscado: su fecha, null
  * si no se sabe cuál es, o undefined si no hay ninguno.
  */
 function diaSinBuscar(
   t: string,
+  r: Respaldo,
   b: { dias: string[]; hoy: string },
 ): string | null | undefined {
+  const susCitas = conSusCitas(r);
   for (const { texto: frase } of frasesDe(t)) {
     const trozos = trozosDe(frase);
     /* Los trozos de la frase que dan una razón de su horario, con sus días. */
@@ -3364,9 +3398,7 @@ function diaSinBuscar(
       .map((trozo) => diasNombrados(trozo));
     for (let k = 0; k < trozos.length; k++) {
       const trozo = trozos[k];
-      const niega =
-        NO_HAY_HUECOS.test(trozo) ||
-        (ESTA_COMPLETO.test(trozo) && !NO_ES_EL_DIA.test(trozo));
+      const niega = niegaHuecos(trozo, susCitas);
       /* «Si el viernes está completo, te busco otro»: aún no lo dice. */
       if (!niega || SI_O_CUANDO.test(trozo)) continue;
       const delDia =
@@ -3459,16 +3491,14 @@ function huecoSinBuscar(
   if (b.dias.length > 0 || r.canceladasAntes || r.tarjetas.has('resumen')) {
     return undefined;
   }
+  const susCitas = conSusCitas(r);
   for (const { texto: frase } of frasesDe(t)) {
     /* Cierra o libra: lo dice su horario, no una búsqueda. */
     if (POR_SU_HORARIO.test(frase) || NO_SALIO.test(frase)) continue;
     const trozos = trozosDe(frase);
     for (let k = 0; k < trozos.length; k++) {
       const trozo = trozos[k];
-      const niega =
-        NO_HAY_HUECOS.test(trozo) ||
-        NIEGA_UN_HUECO.test(trozo) ||
-        (ESTA_COMPLETO.test(trozo) && !NO_ES_EL_DIA.test(trozo));
+      const niega = niegaHuecos(trozo, susCitas) || NIEGA_UN_HUECO.test(trozo);
       if (!niega || SI_O_CUANDO.test(trozo) || NO_ES_UN_HUECO.test(trozo)) {
         continue;
       }
@@ -3824,7 +3854,7 @@ export function afirmacionSinRespaldo(
     return { tipo: 'dia_de_huecos', sobre: null };
   }
   if (r.busqueda) {
-    const dia = diaSinBuscar(t, r.busqueda);
+    const dia = diaSinBuscar(t, r, r.busqueda);
     if (dia !== undefined) {
       return { tipo: 'dia_sin_buscar', sobre: null, ...(dia ? { dia } : {}) };
     }

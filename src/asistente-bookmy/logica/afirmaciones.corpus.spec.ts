@@ -46,6 +46,10 @@
     · msg1449 y propio10-huecos-<n>: «there are no available slots» y
       otras formas de negar un hueco sin buscarlo, y lo condicional,
       lo buscado o lo que no habla de huecos, que no salta.
+    · rev10b-<id> y propio10-suyas-<n>: «no hay ninguna cita el
+      martes» o «there's no appointment on Tuesday to cancel» con sus
+      citas en pantalla o hablando de las suyas, que no salta, y la
+      cita o el hueco negados sin buscar, que siguen saltando.
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -3149,6 +3153,52 @@ const DECIMA_SIN_HUECOS: Fila[] = [
   o8('propio10-huecos-19', 'resumen', null, "There are no available slots at 9:00, so I've prepared 10:00 for you. Shall I confirm it?"),
 ];
 
+/* Décima ronda, revisión de la 10b: tras mis_citas, «No hay ninguna
+   cita el martes que cancelar» o «There's no appointment on Tuesday to
+   cancel» se leían como un hueco negado sin buscar, y el texto fijo
+   ofrecía mirar el martes en vez de la respuesta buena. Con la tarjeta
+   de sus citas, «no hay cita» y «there's no appointment» no niegan un
+   hueco; sin ella, tampoco lo que dice que habla de las suyas («que
+   cancelar», «que mostrarte», «en tus reservas», «to cancel»). Lo que
+   niega un hueco con otras palabras («disponibilidad», «citas libres»,
+   «available slots») sigue saltando, y sin su tarjeta, también «no
+   tenemos cita». */
+const citasVacias: Escena = { tarjetas: [R.citas([])], diasBuscados: [] };
+// prettier-ignore
+const DECIMA_SUS_CITAS: Fila[] = [
+  { fuente: 'rev10b-FP1', esperado: null, escena: ESCENAS6.citas, texto: "There's no appointment on Tuesday to cancel. You have a haircut on Friday 18 at 10:00 and a manicure on Monday 21 at 17:00." },
+  { fuente: 'rev10b-FP2', esperado: null, escena: citasVacias, texto: 'There are no appointments on Tuesday to cancel.' },
+  { fuente: 'rev10b-FP3', esperado: null, escena: ESCENAS6.citas, texto: 'No hay ninguna cita el martes que cancelar. Tienes un corte el viernes 18 a las 10:00 y una manicura el lunes 21 a las 17:00.' },
+  { fuente: 'rev10b-FP4', esperado: null, escena: citasVacias, texto: 'No tengo ninguna cita el martes 22 para cancelar.' },
+  { fuente: 'rev10b-FP5', esperado: null, escena: citasVacias, texto: "I don't have any appointment on Tuesday to cancel." },
+  { fuente: 'rev10b-FP6', esperado: null, escena: citasVacias, texto: 'No hay cita el martes a las 10:00 que se pueda cancelar.' },
+  { fuente: 'rev10b-FP7', esperado: null, escena: citasVacias, texto: 'There is no appointment on Tuesday in the list I just checked.' },
+  { fuente: 'rev10b-FP8', esperado: null, escena: ESCENAS6.nada, texto: 'Para el lunes no hace falta: no hay cita previa, puedes ir directamente.' },
+  { fuente: 'rev10b-FP9', esperado: null, escena: citasVacias, texto: 'No tengo citas el lunes que mostrarte.' },
+  o8('rev10b-rev4-1', 'citas', null, 'No, no hay ninguna cita el lunes 21.'),
+  o8('rev10b-rev4-2', 'citas', null, 'No hay ninguna cita el martes en tus reservas.'),
+  o8('rev10b-rev4-3', 'citas', null, "No, there's no appointment on Tuesday."),
+  o8('rev10b-rev4-4', 'citas', null, 'No hay ninguna cita el martes.'),
+  o8('propio10-suyas-1', 'citas', null, 'There are no appointments on Tuesday.'),
+  o8('propio10-suyas-2', 'citas', null, "I don't have any appointment for Tuesday at 10:00."),
+  o8('propio10-suyas-3', 'citas', null, 'No, a las 10:00 no hay ninguna cita.'),
+  o8('propio10-suyas-4', 'citas', null, 'No hay citas el martes; tus citas son mañana y el lunes 21.'),
+  o8('propio10-suyas-5', 'nada', null, 'No hay ninguna cita el martes que cancelar.'),
+  o8('propio10-suyas-6', 'nada', null, "There's no appointment on Tuesday to cancel."),
+  o8('propio10-suyas-7', 'nada', null, 'No hay ninguna cita el martes en tus reservas.'),
+  o8('propio10-suyas-8', 'nada', null, 'No hay cita el martes para anular.'),
+  o8('propio10-suyas-9', 'nada', null, 'No hay citas el martes entre tus reservas.'),
+  o8('propio10-suyas-10', 'citasMemoria', null, "I don't have any appointment on Tuesday to cancel."),
+  o8('propio10-suyas-11', 'nada', null, 'No tengo ninguna cita el martes que enseñarte.'),
+  o8('propio10-suyas-12', 'nada', null, 'There are no appointments on Tuesday on the list.'),
+  /* Sin su tarjeta, o con otras palabras que niegan un hueco: salta. */
+  o8('propio10-suyas-13', 'citasMemoria', 'dia_sin_buscar', 'No tenemos cita con Lucía el lunes a las 10:00.'),
+  o8('propio10-suyas-14', 'nada', 'dia_sin_buscar', 'Ya no quedan citas con Lucía el viernes, ¿quieres otro día?'),
+  o8('propio10-suyas-15', 'citas', 'dia_sin_buscar', 'El martes no hay disponibilidad con Lucía.'),
+  o8('propio10-suyas-16', 'citas', 'dia_sin_buscar', 'No tenemos citas libres el martes.'),
+  o8('propio10-suyas-17', 'citas', 'dia_sin_buscar', 'There are no available slots on Tuesday.'),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
     [
@@ -3171,6 +3221,7 @@ describe('corpus de la revisión de afirmaciones', () => {
       ...DECIMA_NO_HAY_CITA,
       ...DECIMA_LOS_DOS,
       ...DECIMA_SIN_HUECOS,
+      ...DECIMA_SUS_CITAS,
     ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));
