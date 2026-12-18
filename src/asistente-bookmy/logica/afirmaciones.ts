@@ -1882,14 +1882,18 @@ function trozoDeLaAfirmacion(
      escríbeme antes de las 20:00», «Hoy te llegará un correo») no son
      sus datos, salvo que hable de la cita: «Recuerda que es el sábado a
      las 12:00» o «Please arrive early for your 11:00 haircut» sí dicen
-     cuándo es. Aun así, sus plazos y la hora de llegar no son la cita.
+     cuándo es. Aun así, sus plazos no son la cita, y la hora de llegar
+     cuenta por la de la cita que dice: «Llega 10 minutos antes, a las
+     10:50» es una cita a las 11:00.
      Un día sin hora ni importe solo si la frase habla de la cita: «Hoy ya
      no quedan más pasos» no dice cuándo es. */
   const siguiente = frases[k + 1];
   if (siguiente && !esPregunta(siguiente.texto)) {
     const consejo = CONSEJO.test(siguiente.texto);
     const suya = partir(
-      sinOtrosDatos(consejo ? sinPlazos(siguiente.texto) : siguiente.texto),
+      sinOtrosDatos(
+        consejo ? sinPlazos(siguiente.texto, fuentes) : siguiente.texto,
+      ),
       ENTRE_CLAUSULAS,
     )[0];
     const d = dichosEn(suya.texto, sedes);
@@ -1929,11 +1933,40 @@ function nombraLaCita(trozo: string, d: Dichos, fuentes: Fuentes): boolean {
   );
 }
 
-/** El consejo sin sus plazos ni la hora de llegar (con espacios: los índices no se mueven). */
-function sinPlazos(texto: string): string {
+/**
+ * El consejo sin sus plazos. La hora de llegar no es la de la cita, pero
+ * la dice: «10 minutos antes de tu cita, a las 9:50» queda en «cita
+ * 10:00», que se compara con la tarjeta. Con espacios: los índices no se
+ * mueven.
+ */
+function sinPlazos(texto: string, fuentes: Fuentes): string {
+  const horas = fuentes.flatMap((f) => (f?.citas ?? []).map((c) => c.hora));
   return texto
-    .replace(LLEGADA, (x) => ' '.repeat(x.length))
+    .replace(LLEGADA, (x) => citaPorLaLlegada(x, horas).padEnd(x.length))
     .replace(PLAZO, (x) => ' '.repeat(x.length));
+}
+
+/**
+ * «10 minutos antes, a las 9:50» → «cita 10:00»; sin una hora clara,
+ * nada. Si la hora dicha ya es la de la cita, se lee así: «llega 10
+ * minutos antes de tu cita, a las 10:00» puede decir cuándo es la cita.
+ */
+function citaPorLaLlegada(llegada: string, horas: string[]): string {
+  const antes = /^\d{1,3}/.exec(llegada);
+  const hora = /(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm))?$/.exec(llegada);
+  if (!antes || !hora) return '';
+  let h = Number(hora[1]);
+  const m = Number(hora[2] ?? 0);
+  if (hora[3] === 'pm' && h < 12) h += 12;
+  if (hora[3] === 'am' && h === 12) h = 0;
+  if (h > 23 || m > 59) return '';
+  const dos = (n: number) => String(n).padStart(2, '0');
+  const enHora = (min: number) =>
+    `${dos(Math.floor(min / 60))}:${dos(min % 60)}`;
+  const dicha = enHora(h * 60 + m);
+  if (horas.some((x) => mismaHora(x, dicha))) return `cita ${dicha}`;
+  const cita = h * 60 + m + Number(antes[0]);
+  return cita < 24 * 60 ? `cita ${enHora(cita)}` : '';
 }
 
 /** Una frase que dice cuándo es la cita: «Te esperamos el lunes», «See you on Monday», «Para el lunes». */

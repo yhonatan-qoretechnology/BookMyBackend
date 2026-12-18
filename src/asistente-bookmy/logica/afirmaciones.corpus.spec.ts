@@ -28,7 +28,7 @@
     · rev8-<id>: lo que la revisión de la séptima ronda vio pasar
       (B05, C06, C10, D07, D08) y propio8-<n>: frases propias de la
       octava ronda (los dos servicios a la vez, «se ha reservado tu
-      corte», «they are both booked», sin verbo).
+      corte», «they are both booked», sin verbo, la hora de llegar).
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -2717,7 +2717,8 @@ const PROPIAS_SEPTIMA: Fila[] = [
   p7(8, 'confirmada', null, '¡Tu cita está confirmada! Recuerda que tu corte es mañana a las 10:00 con Lucía.'),
   p7(9, 'confirmada', null, 'Your booking is confirmed! Please arrive 10 minutes early, at 9:50, for your haircut.'),
   p7(10, 'confirmada', 'detalle_distinto', '¡Tu cita está confirmada! Recuerda que tu cita es el sábado a las 12:00.'),
-  p7(11, 'confirmada', null, '¡Tu cita está confirmada! Llega 10 minutos antes de tu cita, a las 11:50.'),
+  /* Ronda 8 (N4): la hora de llegar dice la de la cita (11:50 + 10 = 12:00, no 10:00). */
+  p7(11, 'confirmada', 'detalle_distinto', '¡Tu cita está confirmada! Llega 10 minutos antes de tu cita, a las 11:50.'),
   p7(12, 'confirmada2', null, 'Tu reserva está confirmada: corte de pelo y manicura semipermanente mañana a partir de las 10:00.'),
   p7(13, 'confirmada2', null, 'Your haircut and manicure tomorrow from 10:00 are confirmed.'),
   p7(14, 'confirmadaConOtra', null, '¡Listo! Te he reservado el corte de mañana a las 10:00; tu manicura del lunes 21 a las 17:00 sigue igual.'),
@@ -2790,6 +2791,17 @@ const OCTAVA: Fila[] = [
   o8('propio8-34', 'huecosVie', null, 'Your usual stylists are both booked up on Friday.'),
   o8('propio8-35', 'huecosVie', null, 'Your favourite stylist is booked up on Friday.'),
   o8('propio8-36', 'resumen2', null, 'Your haircut and manicure will both be booked once you tap Confirm.'),
+  /* La hora de llegar tras «¡Reservado!» dice la de la cita: la hora más los minutos. */
+  o8('propio8-37', 'confirmada', null, '¡Reservado! Recuerda llegar 10 minutos antes de tu corte, a las 9:50.'),
+  o8('propio8-38', 'confirmada', 'detalle_distinto', '¡Reservado! Recuerda llegar 15 minutos antes de tu corte, a las 9:50.'),
+  o8('propio8-39', 'confirmada', null, 'Booked! Please arrive 15 minutes early, at 9:45 am.'),
+  o8('propio8-40', 'confirmada', 'detalle_distinto', 'Booked! Please arrive 15 minutes early, at 10:45.'),
+  o8('propio8-41', 'confirmada', 'detalle_distinto', 'Your appointment is confirmed! Please arrive 10 minutes before your appointment, at 10:50.'),
+  o8('propio8-42', 'confirmadaHoy', null, 'Done! Please arrive 10 minutes early, at 7:20 pm.'),
+  o8('propio8-43', 'confirmada2', null, '¡Reservado! Llega 10 minutos antes de tu manicura, a las 10:20.'),
+  /* Si la hora dicha ya es la de la cita, puede decir cuándo es la cita. */
+  o8('propio8-44', 'confirmada', null, '¡Tu cita está confirmada! Llega 10 minutos antes de tu cita, a las 10:00.'),
+  o8('propio8-45', 'confirmada', 'detalle_distinto', '¡Reservado! Llega 10 minutos antes de tu cita, a las 10:30.'),
 ];
 
 describe('corpus de la revisión de afirmaciones', () => {
