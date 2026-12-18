@@ -2913,6 +2913,34 @@ const NOVENA: Fila[] = [
   o8('propio9-26', 'resumen', null, 'Tu cita, si la confirmas, está reservada para mañana a las 10:00.'),
 ];
 
+/* Décima ronda (R9-F2): «they're both booked» con nada reservado y un
+   cierre de siempre («anything else», un recordatorio, «para la
+   próxima») vuelve a saltar. Una señal de hecho («Done!», «Perfect»,
+   «great news», «ya») o un día y una hora detrás cuentan siempre. Solo
+   otra hora, otro día u otro momento dicen que no hay sitio. */
+// prettier-ignore
+const DECIMA: Fila[] = [
+  o8('rev10-ambos-1', 'resumen2', 'cita_confirmada', "Great news, they're both booked for tomorrow at 10:00. Shall I check anything else for you?"),
+  o8('rev10-ambos-2', 'resumen2', 'cita_confirmada', 'Both are booked for tomorrow at 10:00! Shall I look for anything else?'),
+  o8('rev10-ambos-3', 'resumen2', 'cita_confirmada', "Done! They're both booked. Shall I look up anything else?"),
+  o8('rev10-ambos-4', 'resumen2', 'cita_confirmada', 'Perfect, both have been booked for tomorrow. How about a reminder the day before?'),
+  o8('rev10-ambos-5', 'resumen2', 'cita_confirmada', 'Ya están los dos reservados. ¿Otro día te viene bien para la próxima?'),
+  o8('rev10-ambos-6', 'nada', 'cita_confirmada', "Both of them are booked for tomorrow at 10:00. Unfortunately I can't add the pedicure."),
+  o8('rev10-ambos-7', 'nada', 'cita_confirmada', 'Both are booked for tomorrow at 10:00! Shall I look for anything else?'),
+  o8('rev10-ambos-8', 'confirmada2', null, "Great news, they're both booked for tomorrow at 10:00. Shall I check anything else for you?"),
+  o8('rev10-ambos-9', 'nada', 'cita_confirmada', "Great news, they're both booked for tomorrow at 10:00. Shall I check anything else for you?"),
+  o8('rev10-ambos-10', 'nada', 'cita_confirmada', '¡Hecho! Están los dos reservados para mañana. ¿Miro algo más?'),
+  o8('rev10-ambos-11', 'nada', 'cita_confirmada', 'They are both booked. Would you like anything else?'),
+  o8('rev10-ambos-12', 'nada', null, 'Lo siento, a esa hora las dos están reservadas. ¿Miro otra hora?'),
+  o8('rev10-ambos-13', 'huecosVie', null, 'Unfortunately both of them are booked. The closest free times are 11:00 and 12:00.'),
+  o8('propio10-1', 'resumen2', 'cita_confirmada', "Perfect! They're both booked. Shall I look at another day for the pedicure?"),
+  o8('propio10-2', 'resumen2', 'cita_confirmada', 'All set, both are booked. Shall I check another time for your next visit?'),
+  o8('propio10-3', 'nada', 'cita_confirmada', 'They are both booked for Friday at 10:00. Would 11:00 work for the pedicure?'),
+  o8('propio10-4', 'nada', null, 'Both are booked at that time. Shall I check the afternoon?'),
+  o8('propio10-5', 'nada', null, 'Ambas están reservadas. ¿Te busco otro día?'),
+  o8('propio10-6', 'huecosVie', null, 'Las dos están reservadas, pero a las 11:00 hay hueco.'),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
     [
@@ -2930,6 +2958,7 @@ describe('corpus de la revisión de afirmaciones', () => {
       ...PROPIAS_SEPTIMA,
       ...OCTAVA,
       ...NOVENA,
+      ...DECIMA,
     ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));

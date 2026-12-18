@@ -1423,16 +1423,44 @@ interface Encontrada {
    profesionales («I checked 10:00 and 10:30, but they're both booked»,
    «Lucía y Paula están las dos reservadas a esa hora») dicen que no hay
    hueco. El sujeto se busca antes en su frase y luego en la de antes.
-   Sin ninguno, una disculpa o una alternativa en su frase o en la
-   siguiente («Unfortunately both of them are booked», «Shall I look at
-   another day?») dice que no hay sitio; si no, cuenta. */
+   Una señal de hecho cuenta siempre, antes que el sujeto: «Done!»,
+   «Perfecto», «great news», «listo», «all set», «¡reservados!» o un día
+   y una hora detrás («booked for tomorrow at 10:00»). «Ya» y «already»
+   cuentan después del sujeto («esas horas ya están reservadas» habla de
+   horas) y solo hasta el final de la afirmación: «Both have been booked
+   already. Shall I look at another day?» puede ser un hueco ocupado.
+   Sin nada de eso, dice que no hay sitio solo si ofrece otro hueco en su
+   frase o en la siguiente: otra hora, otro día, otro momento o un hueco
+   libre. Un cierre de siempre no lo ofrece: «Shall I look up anything
+   else?», «¿algo más?», un recordatorio, «para la próxima». */
 const DE_SUS_CITAS_O_SERVICIOS = new RegExp(
   String.raw`\b(tus?|your|citas?|appointments?|reservas?|bookings?|reservations?|servicios?|services?|${UN_SERVICIO})\b`,
 );
 const HORAS_O_PERSONAS =
   /\b\d{1,2}:\d{2}\b|\b(horas?|times?|slots?|huecos?|profesionales|estilistas?|stylists?|peluquer[oa]s?)\b/;
-const SIN_SITIO =
-  /\b(lo siento|lamentablemente|desafortunadamente|por desgracia|sorry|unfortunately|afraid|a esa hora|at that time|tiene hueco|tienen hueco|hay hueco|are free|is free|free times|otro dia|otra hora|another day|another time|other times|how about|te va bien a las|te viene bien a las|shall i (check|look)|should i (check|look)|miro por la|miro otro|busco otro|busco otra)\b|\bwould\s+\d{1,2}(:\d{2})?\s+work\b/;
+const YA_HECHO =
+  /\b(done|listo|lista|listos|listas|hecho|hecha|hechos|great news|buenas noticias|perfect|perfecto|perfecta|all set)\b/;
+/** «¡Reservados!» suelto antes de la afirmación. */
+const RESERVADO_SUELTO =
+  /\b(reservad[oa]s?|confirmad[oa]s?|booked|confirmed)\s*!/;
+/** Un hueco que sigue libre, o «a esa hora»: la que pidió está ocupada. */
+const HUECO_LIBRE =
+  /\b(tiene hueco|tienen hueco|hay hueco|quedan las|esta libre|estan libres|is free|are free|free (times?|slots?)|a esa hora|a esas horas|at that time|at those times)\b/;
+const OTRO_HUECO =
+  /\b(otro dia|otros dias|otra hora|otras horas|otro momento|otra fecha|mas tarde|mas temprano|another (day|time|date)|other (days?|times?|dates?|slots?)|a different (day|time))\b/;
+/** Solo en una pregunta: «¿Miro por la tarde?», «Would 11:00 work?». */
+const OTRO_HUECO_EN_PREGUNTA =
+  /\b(por la (manana|tarde|noche)|the (morning|afternoon|evening)|later|earlier)\b|\b(a las|at|would|how about|what about)\s+\d{1,2}(:\d{2})?\b/;
+const CIERRE_DE_SIEMPRE =
+  /\b(algo mas|anything else|something else|recordatorio|reminder|para la proxima|next time)\b/;
+/** Lo que va tras un «pero» ya habla de otra cosa. */
+const CONTRASTE = /\b(?:pero|but|aunque|although|however|sin embargo)\b/;
+
+const ofreceOtroHueco = (frase: string): boolean =>
+  !CIERRE_DE_SIEMPRE.test(frase) &&
+  (HUECO_LIBRE.test(frase) ||
+    OTRO_HUECO.test(frase) ||
+    (esPregunta(frase) && OTRO_HUECO_EN_PREGUNTA.test(frase)));
 
 function losDosSinSerSusCitas(
   t: string,
@@ -1441,14 +1469,26 @@ function losDosSinSerSusCitas(
 ): boolean {
   const k = numeroDeFrase(frases, m.indice);
   const frase = frases[k] ?? SIN_FRASE;
+  const fin = m.indice + m.texto.length;
+  const previa = frases[k - 1]?.texto ?? '';
+  const detras = t.slice(fin, frase.fin).split(CONTRASTE)[0];
+  const previaCorta = previa.trim().split(' ').length <= 3;
+  if (
+    YA_HECHO.test(frase.texto) ||
+    /^\s*!/.test(t.slice(fin, fin + 3)) ||
+    (previaCorta && (YA_HECHO.test(previa) || RESERVADO_SUELTO.test(previa))) ||
+    (UN_DIA.test(detras) && horasEn(detras).length > 0)
+  ) {
+    return false;
+  }
   const antes = t.slice(frase.inicio, m.indice);
   if (DE_SUS_CITAS_O_SERVICIOS.test(antes)) return false;
   if (HORAS_O_PERSONAS.test(antes)) return true;
-  const previa = frases[k - 1]?.texto ?? '';
   if (DE_SUS_CITAS_O_SERVICIOS.test(previa)) return false;
   if (HORAS_O_PERSONAS.test(previa)) return true;
+  if (/\b(ya|already)\b/.test(t.slice(frase.inicio, fin))) return false;
   const siguiente = frases[k + 1]?.texto ?? '';
-  return SIN_SITIO.test(frase.texto) || SIN_SITIO.test(siguiente);
+  return ofreceOtroHueco(frase.texto) || ofreceOtroHueco(siguiente);
 }
 
 function encontradas(t: string, frases: Frase[]): Encontrada[] {
