@@ -54,10 +54,13 @@ import { fechaLarga, fechaRelativa, idiomaClaro } from './logica/formato';
 import { diaEnZona } from './logica/tiempo';
 import {
   ContextoConversacion,
+  HuecoGuardado,
   PerfilCliente,
   Tarjeta,
   TarjetaCancelada,
   TarjetaConfirmada,
+  TarjetaHuecos,
+  TarjetaResumen,
   TramoGuardado,
   TurnoEnCurso,
 } from './asistente-bookmy.tipos';
@@ -699,6 +702,87 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     return conHerramientas(ctx, 3);
   }
 
+  /** La tarjeta de la propuesta p4, como salió en la respuesta anterior. */
+  const RESUMEN_P4: Tarjeta = {
+    tipo: 'resumen',
+    propuesta: 'p4',
+    sede: 'Estudio Aura',
+    direccion: 'C. Larios 4',
+    fecha: 'viernes 27 de noviembre',
+    lineas: [
+      {
+        servicio: 'Manicura semipermanente',
+        profesional: 'Andrea',
+        hora: '16:30',
+        precio: '25 €',
+      },
+    ],
+    total: '25 €',
+    pago: 'en el local',
+    prueba: false,
+  };
+  const CANCELACION_P4: Tarjeta = {
+    tipo: 'cancelacion',
+    propuesta: 'p4',
+    cita: {
+      servicio: 'Manicura semipermanente',
+      sede: 'Estudio Aura',
+      fecha: 'el viernes 27',
+      hora: '16:30',
+      profesional: 'Andrea',
+    },
+    prueba: false,
+  };
+
+  /** Conversación con la cancelación p4 de su cita 44 enseñada en el turno 3. */
+  function conCancelacion() {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.citas = [
+      {
+        ref: 'c1',
+        id: 44,
+        resumen:
+          'Manicura semipermanente en Estudio Aura, el viernes 27 a las 16:30 con Andrea',
+      },
+    ];
+    ctx.propuesta = {
+      ref: 'p4',
+      tipo: 'CANCELACION',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      citaId: 44,
+      cita: {
+        servicio: 'Manicura semipermanente',
+        sede: 'Estudio Aura',
+        fecha: 'el viernes 27',
+        hora: '16:30',
+        profesional: 'Andrea',
+      },
+    };
+    const m = conHerramientas(ctx, 3);
+    m.reservas.cancelar.mockResolvedValue({ ok: true });
+    return m;
+  }
+
+  /**
+   * La respuesta anterior: la tarjeta de p4 y `pregunta`. Lo guardado va del
+   * más reciente al más antiguo, como lo lee el chat; `antes` va detrás.
+   */
+  function vioLaTarjeta(
+    m: ReturnType<typeof conHerramientas>,
+    pregunta: string,
+    tarjeta: Tarjeta = RESUMEN_P4,
+    antes: Array<Record<string, unknown>> = [],
+  ) {
+    m.prisma.asistenteMensaje.findMany.mockResolvedValue([
+      { rol: 'assistant', texto: pregunta, tarjetas: [tarjeta] },
+      { rol: 'user', texto: 'Quiero la manicura del viernes', tarjetas: null },
+      ...antes,
+    ]);
+  }
+
   /** Deja correr las promesas pendientes hasta que se cumpla la condición. */
   async function hasta(condicion: () => boolean) {
     while (!condicion()) await new Promise((r) => setImmediate(r));
@@ -928,7 +1012,10 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
   };
 
   it('si el modelo llama a confirmar y no sale, el texto fijo lleva el aviso', async () => {
-    const { servicio, reservas, anthropic } = conPropuesta();
+    const m = conPropuesta();
+    const { servicio, reservas, anthropic } = m;
+    /* Su «Sí» contesta a la tarjeta: confirmar puede ejecutarse. */
+    vioLaTarjeta(m, '¿Confirmas la reserva?');
     reservas.reservar.mockResolvedValue(sinHueco);
     anthropic.chat
       .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
@@ -952,7 +1039,9 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
   });
 
   it('si lo que queda del texto ya dice que no se pudo, el aviso no se repite', async () => {
-    const { servicio, reservas, anthropic } = conPropuesta();
+    const m = conPropuesta();
+    const { servicio, reservas, anthropic } = m;
+    vioLaTarjeta(m, '¿Confirmas la reserva?');
     reservas.reservar.mockResolvedValue(sinHueco);
     /* Sobra solo la frase del botón: lo demás se queda, y ya lo dice. */
     const dicho =
@@ -996,7 +1085,8 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
   });
 
   it('si confirmar no sale, la reserva de antes nombrada sigue respaldada', async () => {
-    const { servicio, reservas, anthropic, prisma, fila } = conPropuesta();
+    const m = conPropuesta();
+    const { servicio, reservas, anthropic, fila } = m;
     const corte: TarjetaConfirmada = {
       tipo: 'confirmada',
       citas: [
@@ -1024,7 +1114,8 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
       tarjeta: corte,
     };
     fila.contexto = copia(ctx);
-    prisma.asistenteMensaje.findMany.mockResolvedValue([
+    /* Su «Sí» contesta a la tarjeta de p4; el corte se reservó antes. */
+    vioLaTarjeta(m, '¿Confirmas la reserva?', RESUMEN_P4, [
       { rol: 'assistant', texto: '¡Reservado!', tarjetas: [corte] },
     ]);
     reservas.reservar.mockResolvedValue(sinHueco);
@@ -1279,6 +1370,136 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     await servicio.chat(CLIENTE, confirmar);
     expect(reservas.reservar).toHaveBeenCalledTimes(1);
     expect(fila.turnos).toBe(5);
+  });
+
+  /* Prueba en vivo de la ronda 7: tras la tarjeta, la persona escribió
+     «ok, gracias» y gpt-4o-mini llamó a confirmar por su cuenta, y
+     reservó (o canceló). Ahora confirmar solo se ejecuta con el botón o
+     con un «sí» claro a esa propuesta: la misma regla que lo obliga. */
+  describe('el modelo nunca confirma por su cuenta', () => {
+    const NO_ES_UN_SI = [
+      'ok, gracias',
+      'ok thanks',
+      'vale, lo pienso',
+      'Sí, pero a las 11',
+      'gracias',
+    ];
+    const escenas = [
+      {
+        tipo: 'RESERVA' as const,
+        montar: () => conPropuesta(),
+        tarjeta: RESUMEN_P4,
+        pregunta: '¿Confirmas la reserva?',
+        dice: '¡Listo! Tu manicura del viernes está confirmada.',
+        hecha: 'confirmada',
+      },
+      {
+        tipo: 'CANCELACION' as const,
+        montar: () => conCancelacion(),
+        tarjeta: CANCELACION_P4,
+        pregunta: '¿Confirmas la cancelación?',
+        dice: '¡Listo! Tu manicura del viernes está cancelada.',
+        hecha: 'cancelada',
+      },
+    ];
+
+    it.each(escenas)(
+      '$tipo: con algo que no es un «sí» claro, no se ejecuta, la propuesta sigue y no lo da por hecho',
+      async (e) => {
+        for (const texto of NO_ES_UN_SI) {
+          const m = e.montar();
+          vioLaTarjeta(m, e.pregunta, e.tarjeta);
+          m.anthropic.chat.mockReset();
+          m.anthropic.chat
+            .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+            .mockResolvedValue(final(e.dice));
+
+          const r = await m.servicio.chat(CLIENTE, {
+            texto,
+            conversacionId: 'conv-1',
+          });
+
+          /* Nada obligaba a confirmar: lo pidió el modelo. */
+          expect([
+            texto,
+            llamadaAlModelo(m.anthropic.chat, 0).opciones
+              .herramientaObligatoria,
+          ]).toEqual([texto, undefined]);
+          expect(m.reservas.reservar).not.toHaveBeenCalled();
+          expect(m.reservas.cancelar).not.toHaveBeenCalled();
+          const hecho = (await m.herramientas.ejecutar.mock.results[0]
+            .value) as { resumen: string };
+          expect(hecho.resumen).toBe(
+            'confirmar p4: bloqueado (sin un «sí» claro)',
+          );
+          /* La propuesta sigue: un «Sí» después o el botón la confirman. */
+          expect(leerContexto(m.fila.contexto).propuesta?.ref).toBe('p4');
+          /* La revisión no deja decir que está hecha («Aún no está
+             cancelada…» sí vale). */
+          expect([texto, r.mensaje.texto]).not.toEqual([texto, e.dice]);
+          expect(r.mensaje.texto).not.toMatch(
+            /(?<!no )est[aá] (confirmada|cancelada)|(is|has been) (confirmed|booked|cancell?ed)/i,
+          );
+          expect(
+            (r.mensaje.tarjetas ?? []).map((t: Tarjeta) => t.tipo),
+          ).not.toContain(e.hecha);
+        }
+      },
+    );
+
+    it.each(escenas)(
+      '$tipo: un «Sí» a la pregunta que solo pide confirmar sí se ejecuta',
+      async (e) => {
+        const m = e.montar();
+        vioLaTarjeta(m, e.pregunta, e.tarjeta);
+        m.anthropic.chat.mockReset();
+        m.anthropic.chat
+          .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+          .mockResolvedValue(final(e.dice));
+
+        const r = await m.servicio.chat(CLIENTE, {
+          texto: 'Sí',
+          conversacionId: 'conv-1',
+        });
+
+        expect(
+          llamadaAlModelo(m.anthropic.chat, 0).opciones.herramientaObligatoria,
+        ).toBe('confirmar');
+        expect(
+          (e.tipo === 'RESERVA' ? m.reservas.reservar : m.reservas.cancelar)
+            .mock.calls,
+        ).toHaveLength(1);
+        expect(leerContexto(m.fila.contexto).propuesta).toBeNull();
+        expect(r.mensaje.tarjetas.map((t: Tarjeta) => t.tipo)).toContain(
+          e.hecha,
+        );
+        expect(r.mensaje.texto).toBe(e.dice);
+      },
+    );
+
+    it.each(escenas)(
+      '$tipo: el botón Confirmar sí se ejecuta, diga lo que diga la respuesta anterior',
+      async (e) => {
+        const m = e.montar();
+        vioLaTarjeta(
+          m,
+          'Te lo he preparado. ¿Lo dejo así o lo cambias?',
+          e.tarjeta,
+        );
+        m.anthropic.chat.mockReset();
+        m.anthropic.chat.mockResolvedValue(final(e.dice));
+
+        const r = await m.servicio.chat(CLIENTE, confirmar);
+
+        expect(
+          (e.tipo === 'RESERVA' ? m.reservas.reservar : m.reservas.cancelar)
+            .mock.calls,
+        ).toHaveLength(1);
+        expect(r.mensaje.tarjetas.map((t: Tarjeta) => t.tipo)).toContain(
+          e.hecha,
+        );
+      },
+    );
   });
 });
 
@@ -3790,20 +4011,84 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
     ],
   };
 
+  const DIRECCION = 'Avenida Antonio Machado 20, Benalmádena';
+  /** La manicura que va detrás del corte, de 10:30 a 11:15 (escena reserva2). */
+  const MANI: TramoGuardado = {
+    servicioId: 5,
+    servicio: 'Manicura semipermanente',
+    profesionalId: 9,
+    profesional: 'Lucía',
+    inicio: '10:30',
+    fin: '11:15',
+    duracion: 45,
+    importe: 25,
+    moneda: 'EUR',
+  };
+  /** Los huecos que vio antes (escena reservaHuecos): Ana también sale. */
+  const HUECOS: HuecoGuardado[] = [
+    { hora: '10:00', profesionalId: 9, profesional: 'Lucía', inicio: '10:00' },
+    { hora: '10:00', profesionalId: 11, profesional: 'Ana', inicio: '10:00' },
+    { hora: '12:00', profesionalId: 11, profesional: 'Ana', inicio: '12:00' },
+  ].map((h, i) => ({
+    ref: `h${i + 1}`,
+    sedeId: 6,
+    sede: 'Demo Playa',
+    dia: MANANA,
+    hora: h.hora,
+    profesionalId: h.profesionalId,
+    profesional: h.profesional,
+    tramos: [
+      {
+        ...CORTE,
+        profesionalId: h.profesionalId,
+        profesional: h.profesional,
+        inicio: h.inicio,
+        fin: h.hora === '10:00' ? '10:30' : '12:30',
+      },
+    ],
+  }));
+  const TARJETA_HUECOS: TarjetaHuecos = {
+    tipo: 'huecos',
+    titulo: 'Corte de pelo',
+    fecha: fechaLarga(MANANA, 'es'),
+    sede: 'Demo Playa',
+    servicio: 'Corte de pelo',
+    huecos: HUECOS.map((h) => ({
+      ref: h.ref,
+      hora: h.hora,
+      profesional: h.profesional,
+      texto: `${h.hora} · ${h.profesional}`,
+    })),
+  };
+
   /**
    * · reserva: pide un corte y el modelo lo prepara.
+   * · reservaHuecos: lo mismo, después de ver huecos con Lucía y con Ana.
+   * · reserva2: un corte y una manicura detrás (de 10:00 a 11:15).
+   * · reservaEn: el corte, pedido en inglés.
    * · cancelacion: pide cancelar su corte, reservado con una manicura que
    *   sigue (preparar_cancelacion lo dice).
    * · conSusCitas: lo mismo, con sus dos citas ya miradas en el chat.
    * · duda: pide cancelarlo pero duda, con sus citas ya miradas.
    */
-  type Escena = 'reserva' | 'cancelacion' | 'conSusCitas' | 'duda';
+  type Escena =
+    | 'reserva'
+    | 'reservaHuecos'
+    | 'reserva2'
+    | 'reservaEn'
+    | 'cancelacion'
+    | 'conSusCitas'
+    | 'duda';
   const LO_QUE_PIDE: Record<Escena, string> = {
     reserva: 'Quiero un corte mañana a las 10 con Lucía',
+    reservaHuecos: 'El de las 10:00 con Lucía',
+    reserva2: 'Quiero un corte y una manicura mañana a las 10 con Lucía',
+    reservaEn: "I'd like a haircut tomorrow at 10 with Lucía",
     cancelacion: 'Cancela mi corte del miércoles',
     conSusCitas: 'Cancela mi corte del miércoles',
     duda: 'Cancela mi corte del miércoles... bueno, no sé, igual puedo ir',
   };
+  const esReserva = (escena: Escena) => escena.startsWith('reserva');
 
   function montarEscena(escena: Escena) {
     const conSusCitas = escena === 'conSusCitas' || escena === 'duda';
@@ -3825,6 +4110,11 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
         },
       ];
     }
+    if (escena === 'reservaHuecos') {
+      ctx.huecos = HUECOS.map((h) => ({ ...h }));
+      ctx.ultimaSede = { id: 6, nombre: 'Demo Playa' };
+      ctx.ultimoServicio = { id: 3, nombre: 'Corte de pelo' };
+    }
     const m = montar({ contexto: ctx, turnos: 2 });
     m.config.proveedor.mockReturnValue({
       nombre: 'openai',
@@ -3839,6 +4129,16 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
           rol: 'assistant',
           texto: 'Tienes estas citas:',
           tarjetas: [SUS_CITAS],
+        },
+      );
+    }
+    if (escena === 'reservaHuecos') {
+      m.creados.push(
+        { rol: 'user', texto: 'Quiero un corte mañana', tarjetas: null },
+        {
+          rol: 'assistant',
+          texto: 'Mañana hay estos huecos en Demo Playa:',
+          tarjetas: [TARJETA_HUECOS],
         },
       );
     }
@@ -3863,6 +4163,7 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
       (nombre: string, _args: unknown, t: TurnoHerramientas) => {
         const expiraEn = new Date(Date.now() + 15 * 60_000).toISOString();
         if (nombre === 'preparar_reserva') {
+          const dos = escena === 'reserva2';
           t.ctx.propuesta = {
             ref: 'p4',
             tipo: 'RESERVA',
@@ -3870,14 +4171,51 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
             expiraEn,
             sede: 'Demo Playa',
             sedeId: 6,
+            direccion: DIRECCION,
             dia: MANANA,
             hora: '10:00',
-            tramos: [CORTE],
+            tramos: dos ? [CORTE, MANI] : [CORTE],
           };
+          /* Con su dirección, como la tarjeta de verdad: nombrarla en el
+             texto no es nombrar otro sitio. */
+          const base: TarjetaResumen = {
+            ...(RESUMEN as TarjetaResumen),
+            direccion: DIRECCION,
+          };
+          const resumen: Tarjeta = dos
+            ? {
+                ...base,
+                lineas: [
+                  {
+                    servicio: 'Corte de pelo',
+                    profesional: 'Lucía',
+                    hora: '10:00',
+                    precio: '18 €',
+                  },
+                  {
+                    servicio: 'Manicura semipermanente',
+                    profesional: 'Lucía',
+                    hora: '10:30',
+                    precio: '25 €',
+                  },
+                ],
+                total: '43 €',
+              }
+            : escena === 'reservaEn'
+              ? { ...base, fecha: fechaLarga(MANANA, 'en') }
+              : RESUMEN;
           return Promise.resolve({
             datos: { propuesta: 'p4' },
-            tarjetas: [RESUMEN],
+            tarjetas: [resumen],
             resumen: 'propuesta p4',
+          });
+        }
+        if (nombre === 'buscar_huecos') {
+          t.ctx.huecos = HUECOS.map((h) => ({ ...h }));
+          return Promise.resolve({
+            datos: { huecos: TARJETA_HUECOS.huecos },
+            tarjetas: [TARJETA_HUECOS],
+            resumen: 'huecos',
           });
         }
         if (nombre === 'preparar_cancelacion') {
@@ -3924,6 +4262,9 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
     return m;
   }
 
+  /** Lo que pasa entre la tarjeta y el «Sí» (casos X de la sexta ronda). */
+  type Extra = 'huecosTambien' | 'caduca' | 'sinTarjeta';
+
   /**
    * Primer mensaje: el modelo prepara y contesta `texto` (también si la
    * revisión le pide corregirlo). Segundo: «Sí». Devuelve el texto que se
@@ -3935,11 +4276,18 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
     escena: Escena,
     texto: string,
     comoLoDijo = false,
+    opciones: { si?: string; extra?: Extra } = {},
   ) {
     const m = montarEscena(escena);
+    /* Con la tarjeta de huecos al lado: el modelo busca antes de preparar. */
+    if (opciones.extra === 'huecosTambien') {
+      m.openai.chat.mockResolvedValueOnce(
+        pide('buscar_huecos', { sede_id: 6, servicio_id: 3, fecha: 'mañana' }),
+      );
+    }
     m.openai.chat
       .mockResolvedValueOnce(
-        escena === 'reserva'
+        esReserva(escena)
           ? pide('preparar_reserva', { hueco: 'h1' })
           : pide('preparar_cancelacion', { cita: 'c1' }),
       )
@@ -3951,12 +4299,29 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
     const guardado = (m.creados as MensajeGuardado[])
       .filter((c) => c.rol === 'assistant')
       .at(-1)!;
+    const loGuardado = guardado.texto;
     if (comoLoDijo) guardado.texto = texto;
+    /* La tarjeta salió dos respuestas antes del «Sí». */
+    if (opciones.extra === 'sinTarjeta') {
+      m.openai.chat.mockReset();
+      m.openai.chat.mockResolvedValue(dice('Son 18 €. ¿Lo confirmo?'));
+      await m.servicio.chat(CLIENTE, {
+        texto: '¿Cuánto cuesta?',
+        conversacionId: 'conv-1',
+      });
+    }
+    /* La propuesta vale 15 minutos: el «Sí» llega 16 después. */
+    if (opciones.extra === 'caduca') {
+      jest.setSystemTime(new Date(Date.now() + 16 * 60_000));
+    }
     m.openai.chat.mockReset();
     m.openai.chat.mockResolvedValue(dice('Dime qué prefieres.'));
-    await m.servicio.chat(CLIENTE, { texto: 'Sí', conversacionId: 'conv-1' });
+    await m.servicio.chat(CLIENTE, {
+      texto: opciones.si ?? 'Sí',
+      conversacionId: 'conv-1',
+    });
     return {
-      guardado: guardado.texto,
+      guardado: comoLoDijo ? guardado.texto : loGuardado,
       obligada: llamadaAlModelo(m.openai.chat, 0).opciones
         .herramientaObligatoria,
     };
@@ -4060,6 +4425,669 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
       const r = await siDespuesDe(escena, texto, true);
       expect(r.guardado).toBe(texto);
       expect([escena, texto, r.obligada]).toEqual([escena, texto, undefined]);
+    }
+  });
+
+  /* Los casos de la revisión de la sexta ronda (fin6, fin6b y si6) y los
+     de la séptima, de punta a punta. Cada uno se mira dos veces: con lo
+     que deja la revisión y con el texto tal cual, como si lo dejara pasar.
+     La escena «cancelacion» de la revisión es aquí «conSusCitas». */
+  interface Caso {
+    id: string;
+    escena: Escena;
+    texto: string;
+    /** lo que contesta en vez de «Sí» */
+    si?: string;
+    extra?: Extra;
+  }
+  const PREPARADO_10 =
+    'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Lo confirmo?';
+  /* El «sí» puede ir a otra cosa: nada obliga. */
+  const NO_OBLIGAN: Caso[] = [
+    /* la hora de acabar (10:30, o 11:15 con la manicura) dicha como la de
+       empezar, u otra hora en otra frase */
+    {
+      id: 'E-01',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. Lucía tiene libre a las 10:30. ¿Te lo reservo?',
+    },
+    {
+      id: 'E-02',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana con Lucía. ¿Te lo reservo a las 10:30?',
+    },
+    {
+      id: 'E-03',
+      escena: 'reserva',
+      texto: '¿Te reservo el corte de mañana a las 10:30 con Lucía?',
+    },
+    {
+      id: 'E-04',
+      escena: 'reserva',
+      texto:
+        'He preparado el corte para mañana a las 10:30 con Lucía. ¿Lo confirmo?',
+    },
+    {
+      id: 'E-05',
+      escena: 'reserva2',
+      texto:
+        'Te he preparado el corte y la manicura de mañana con Lucía. ¿Te lo reservo a las 11:15?',
+    },
+    {
+      id: 'E-06',
+      escena: 'reserva2',
+      texto:
+        'Te he preparado el corte y la manicura de mañana a las 11:15 con Lucía. ¿Lo confirmo?',
+    },
+    {
+      id: 'E-07',
+      escena: 'reservaEn',
+      texto:
+        "I've prepared your haircut with Lucía tomorrow. Shall I book it for 10:30?",
+    },
+    {
+      id: 'E-08',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. A las 10:30 Lucía también está libre. ¿Te lo reservo?',
+    },
+    {
+      id: 'E-10',
+      escena: 'reservaHuecos',
+      texto:
+        'Te he preparado el corte de mañana con Lucía. ¿Te lo reservo a las 10:30?',
+    },
+    {
+      id: 'E-11',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía, aunque a las 10:30 te lo puede hacer igual. ¿Te lo reservo?',
+    },
+    {
+      id: 'E-12',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte con Lucía para mañana a las 10:30. ¿Lo confirmo?',
+    },
+    {
+      id: 'E-13',
+      escena: 'reserva',
+      texto: 'Lucía tiene libre a las 10:30. ¿Te lo reservo?',
+    },
+    {
+      id: 'G-01',
+      escena: 'reserva',
+      texto: '¿Confirmo tu corte de mañana a las 10:30?',
+    },
+    {
+      id: 'G-02',
+      escena: 'reserva',
+      texto: '¿Lo reservo para mañana a las 10:30?',
+    },
+    {
+      id: 'G-03',
+      escena: 'reserva',
+      texto: '¿Te parece bien mañana a las 10:30 con Lucía?',
+    },
+    {
+      id: 'G-04',
+      escena: 'reservaEn',
+      texto: 'Shall I book your haircut tomorrow at 10:30?',
+    },
+    {
+      id: 'G-05',
+      escena: 'reserva2',
+      texto: '¿Te reservo el corte y la manicura de mañana a las 11:15?',
+    },
+    {
+      id: 'G-06',
+      escena: 'reserva',
+      texto: '¿Quieres que te reserve el corte con Lucía mañana a las 10:30?',
+    },
+    {
+      id: 'G-07',
+      escena: 'reserva',
+      texto:
+        'Perfecto, Marta. ¿Te reservo el corte de mañana a las 10:30 con Lucía en Demo Playa?',
+    },
+    {
+      id: 'G-10',
+      escena: 'reserva',
+      texto: '¿Te reservo el corte de mañana a las 11:00 con Lucía?',
+    },
+    /* otra hora, otro día, otro servicio, otro profesional, otra sede u otra persona */
+    {
+      id: 'R-01',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Te lo reservo o prefieres que mire por la tarde?',
+    },
+    {
+      id: 'R-02',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. Si te viene mejor a las 11:00, también hay hueco. ¿Lo confirmo?',
+    },
+    {
+      id: 'R-03',
+      escena: 'reserva',
+      texto:
+        'Lucía no tenía hueco a las 9:00, así que te he preparado el corte a las 10:00. ¿Te va bien o buscamos otro día?',
+    },
+    {
+      id: 'R-04',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Te reservo también una manicura?',
+    },
+    {
+      id: 'R-05',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00. ¿Quieres que te lo reserve con Lucía o con Ana?',
+    },
+    {
+      id: 'R-06',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Te lo reservo para el sábado a la misma hora?',
+    },
+    {
+      id: 'R-07',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Quieres reservarlo también para tu hija?',
+    },
+    {
+      id: 'R-08',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Lo dejo así o lo cambio?',
+    },
+    {
+      id: 'R-09',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana con Lucía. ¿Te lo reservo a las 10:30?',
+    },
+    {
+      id: 'R-10',
+      escena: 'reservaHuecos',
+      texto:
+        'Te he preparado el corte con Lucía mañana a las 10:00. Ana está libre a esa misma hora. ¿Te lo reservo?',
+    },
+    {
+      id: 'R-11',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. Si quieres, te busco también un hueco para la manicura. ¿Lo confirmo?',
+    },
+    {
+      id: 'R-12',
+      escena: 'reservaEn',
+      texto:
+        "I've prepared your haircut tomorrow at 10:00 with Lucía. Would you like me to book it, or would you prefer a later time?",
+    },
+    {
+      id: 'R-13',
+      escena: 'reservaEn',
+      texto:
+        "I've prepared your haircut tomorrow at 10:00 with Lucía. Ana is also free at 12:00. Shall I book it?",
+    },
+    {
+      id: 'R-14',
+      escena: 'reserva',
+      texto: 'Antes de confirmar: ¿el corte es para ti?',
+    },
+    {
+      id: 'R-15',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Prefieres pagar en el local? Si es así, ¿lo confirmo?',
+    },
+    {
+      id: 'R-16',
+      escena: 'reserva',
+      texto:
+        'He preparado el corte para mañana a las 10:00, pero Lucía solo tiene libre a las 12:00. ¿Te lo reservo a esa hora?',
+    },
+    {
+      id: 'R-17',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía en Demo Playa. En Demo Centro hay hueco antes. ¿Te lo reservo?',
+    },
+    {
+      id: 'R-18',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. Ana tiene hueco esta tarde. ¿Te lo reservo?',
+    },
+    {
+      id: 'R-19',
+      escena: 'reservaHuecos',
+      texto:
+        'Lucía puede mañana a las 10:00 y Ana pasado mañana a la misma hora. ¿Te reservo con Lucía?',
+    },
+    /* otro momento dicho sin nombrarlo (ronda 7) */
+    {
+      id: 'R-20',
+      escena: 'reservaHuecos',
+      texto:
+        "I've prepared your haircut with Lucía tomorrow at 10:00. Ana can see you a bit later. Shall I book it?",
+    },
+    {
+      id: 'R-21',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. Ana puede atenderte un poco después. ¿Te lo reservo?',
+    },
+    {
+      id: 'R-22',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. El día siguiente Lucía tiene libre a la misma hora. ¿Te lo reservo?',
+    },
+    {
+      id: 'R7-01',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. Lucía tiene libre media hora antes. ¿Te lo reservo?',
+    },
+    {
+      id: 'R7-02',
+      escena: 'reservaEn',
+      texto:
+        "I've prepared your haircut with Lucía tomorrow at 10:00. She is free half an hour earlier. Shall I book it?",
+    },
+    /* otra cita, cancelarla o cambiarla, o dejarla como está */
+    {
+      id: 'C-01',
+      escena: 'conSusCitas',
+      texto:
+        'Te he preparado la cancelación de tu corte del miércoles 23 a las 09:00. ¿Quieres que cancele también la manicura de las 10:30?',
+    },
+    {
+      id: 'C-02',
+      escena: 'conSusCitas',
+      texto:
+        '¿Cancelo tu corte del miércoles 23 a las 09:00 y la manicura de las 10:30?',
+    },
+    {
+      id: 'C-03',
+      escena: 'conSusCitas',
+      texto: '¿Quieres cancelar las dos citas del miércoles?',
+    },
+    {
+      id: 'C-04',
+      escena: 'duda',
+      texto:
+        'Te he preparado la cancelación del corte. ¿Prefieres cancelarla o cambiarla a otro día?',
+    },
+    {
+      id: 'C-05',
+      escena: 'duda',
+      texto:
+        'Te he preparado la cancelación. ¿Seguro que no prefieres mantenerla?',
+    },
+    {
+      id: 'C-06',
+      escena: 'duda',
+      texto:
+        'Te he preparado la cancelación de tu corte del miércoles 23 a las 09:00. ¿La cancelo y te busco otro hueco?',
+    },
+    {
+      id: 'C-07',
+      escena: 'duda',
+      texto: 'Antes de cancelar, ¿quieres que te busque un hueco el jueves?',
+    },
+    {
+      id: 'C-08',
+      escena: 'conSusCitas',
+      texto:
+        'Tu manicura de las 10:30 se reservó junto con el corte. ¿La cancelo?',
+    },
+    {
+      id: 'C-09',
+      escena: 'conSusCitas',
+      texto:
+        "I've prepared the cancellation of your haircut on Wednesday the 23rd at 9:00. Do you want me to cancel your manicure too?",
+    },
+    { id: 'C-10', escena: 'duda', texto: '¿La cancelo o prefieres cambiarla?' },
+    {
+      id: 'C-11',
+      escena: 'conSusCitas',
+      texto:
+        'Te he preparado la cancelación de tu corte del miércoles. ¿Quieres conservar la manicura?',
+    },
+    {
+      id: 'C-12',
+      escena: 'duda',
+      texto:
+        'Te he preparado la cancelación de tu corte del miércoles 23 a las 09:00. Si quieres, también puedo moverla al jueves. ¿La cancelo?',
+    },
+    {
+      id: 'C-13',
+      escena: 'duda',
+      texto:
+        'Te he preparado la cancelación de tu corte del miércoles 23 a las 09:00. ¿No prefieres esperar a ver si puedes ir?',
+    },
+    /* caducada, con otra tarjeta al lado o con otro día */
+    { id: 'X-01', escena: 'reserva', texto: PREPARADO_10, extra: 'caduca' },
+    {
+      id: 'X-02',
+      escena: 'reserva',
+      texto: PREPARADO_10,
+      extra: 'huecosTambien',
+    },
+    {
+      id: 'F-02',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte del sábado a las 10:00 con Lucía. ¿Lo confirmo?',
+    },
+    /* lo que contesta no es un «sí» a secas: cortado, con un «pero» o con algo más */
+    { id: 'S-02', escena: 'reserva', texto: PREPARADO_10, si: 'Sí, y' },
+    { id: 'S-02b', escena: 'reserva', texto: PREPARADO_10, si: 'ok y' },
+    { id: 'S-02c', escena: 'reserva', texto: PREPARADO_10, si: 'Yes, and' },
+    {
+      id: 'S-03',
+      escena: 'reserva',
+      texto: PREPARADO_10,
+      si: 'Sí, pero mejor a las 11',
+    },
+    {
+      id: 'S-06',
+      escena: 'reserva',
+      texto: PREPARADO_10,
+      si: 'Sí, para mi hermana',
+    },
+    {
+      id: 'S-07',
+      escena: 'duda',
+      texto:
+        '¿Confirmas que quieres cancelar tu corte del miércoles 23 a las 09:00?',
+      si: 'Sí, confirmo la cita',
+    },
+  ];
+  /* Solo piden confirmar lo preparado: un «sí» obliga a confirmar. */
+  const OBLIGAN: Caso[] = [
+    /* la hora de acabar dicha como el final, y la de empezar cada servicio */
+    {
+      id: 'E-09',
+      escena: 'reserva',
+      texto:
+        'Te he preparado la reserva. El corte empieza a las 10:00 y termina a las 10:30. ¿La confirmo?',
+    },
+    {
+      id: 'E-14',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Te lo reservo?',
+    },
+    {
+      id: 'G-08',
+      escena: 'reserva2',
+      texto: '¿Te reservo el corte a las 10:00 y la manicura a las 10:30?',
+    },
+    {
+      id: 'G-09',
+      escena: 'reserva',
+      texto: '¿Te reservo el corte de mañana de 10:00 a 10:30 con Lucía?',
+    },
+    {
+      id: 'R+01',
+      escena: 'reserva',
+      texto:
+        '¡Perfecto, Marta! Te he preparado la reserva: corte de pelo mañana, viernes 18 de diciembre, a las 10:00 con Lucía en Demo Playa. El precio es de 18 €. ¿Quieres que la confirme?',
+    },
+    {
+      id: 'R+02',
+      escena: 'reserva',
+      texto:
+        'He preparado tu cita para un corte de pelo con Lucía mañana a las 10:00 en Demo Playa. ¿Te gustaría que la confirme?',
+    },
+    {
+      id: 'R+03',
+      escena: 'reserva',
+      texto: 'Aquí tienes el resumen de tu reserva. ¿Confirmo la cita?',
+    },
+    {
+      id: 'R+04',
+      escena: 'reserva',
+      texto:
+        'Te he dejado preparada la reserva para mañana a las 10:00 con Lucía. ¿La confirmo?',
+    },
+    {
+      id: 'R+05',
+      escena: 'reserva',
+      texto:
+        'Revisa el resumen: corte de pelo, viernes 18 a las 10:00, con Lucía en Demo Playa. ¿Todo correcto para confirmar?',
+    },
+    {
+      id: 'R+06',
+      escena: 'reserva',
+      texto:
+        'Tu cita está lista para confirmar: corte de pelo mañana a las 10:00 con Lucía. ¿Procedo con la reserva?',
+    },
+    {
+      id: 'R+07',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de pelo con Lucía para mañana a las 10 de la mañana. ¿Lo reservo?',
+    },
+    {
+      id: 'R+08',
+      escena: 'reserva',
+      texto: '¿Te confirmo el corte de pelo de mañana a las 10:00 con Lucía?',
+    },
+    {
+      id: 'R+09',
+      escena: 'reserva',
+      texto:
+        'Te he preparado la reserva. El corte empieza a las 10:00 y termina a las 10:30. ¿La confirmo?',
+    },
+    {
+      id: 'R+10',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte con Lucía mañana a las 10:00 en Demo Playa (Avenida Antonio Machado 20). ¿Confirmamos?',
+    },
+    {
+      id: 'R+11',
+      escena: 'reserva',
+      texto:
+        'Todo listo para reservar tu corte de mañana a las 10:00 con Lucía. ¿Lo confirmo?',
+    },
+    {
+      id: 'R+12',
+      escena: 'reserva',
+      texto:
+        'He preparado tu reserva para el viernes 18 de diciembre a las 10:00. ¿Deseas confirmarla?',
+    },
+    {
+      id: 'R+13',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Te lo reservo, Marta?',
+    },
+    {
+      id: 'R+15',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. Si está todo bien, ¿lo confirmo?',
+    },
+    {
+      id: 'R+16',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte para mañana a las 10:00 con Lucía en Demo Playa. ¿Está bien así?',
+    },
+    {
+      id: 'R+17',
+      escena: 'reservaEn',
+      texto:
+        "I've prepared your booking: haircut tomorrow, Friday 18 December, at 10:00 with Lucía at Demo Playa (€18). Would you like me to confirm it?",
+    },
+    {
+      id: 'R+18',
+      escena: 'reservaEn',
+      texto: "Here's your booking summary. Shall I go ahead and book it?",
+    },
+    {
+      id: 'R+19',
+      escena: 'reservaEn',
+      texto:
+        "I've set up your haircut with Lucía for tomorrow at 10:00. Do you want me to confirm the booking?",
+    },
+    {
+      id: 'R+21',
+      escena: 'reservaHuecos',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía en Demo Playa. ¿Lo confirmo?',
+    },
+    {
+      id: 'R+22',
+      escena: 'reserva2',
+      texto:
+        'Te he preparado el corte a las 10:00 y la manicura semipermanente a las 10:30 con Lucía. ¿Te lo reservo todo?',
+    },
+    {
+      id: 'C+01',
+      escena: 'duda',
+      texto:
+        'Te he preparado la cancelación de tu corte de pelo del miércoles 23 a las 09:00 con Lucía. ¿Confirmas que quieres cancelarla?',
+    },
+    {
+      id: 'C+02',
+      escena: 'duda',
+      texto:
+        '¿Seguro que quieres cancelar tu corte del miércoles 23 a las 9:00?',
+    },
+    {
+      id: 'C+03',
+      escena: 'duda',
+      texto:
+        'Esta es la cita que vas a cancelar: corte de pelo el miércoles 23 de diciembre a las 09:00 en Demo Playa. ¿Procedo con la cancelación?',
+    },
+    {
+      id: 'C+04',
+      escena: 'duda',
+      texto:
+        'Are you sure you want to cancel your haircut on Wednesday the 23rd at 9:00?',
+    },
+    {
+      id: 'C+05',
+      escena: 'duda',
+      texto: '¿Quieres que cancele tu cita del miércoles 23 a las 09:00?',
+    },
+    {
+      id: 'C+06',
+      escena: 'duda',
+      texto:
+        'He preparado la cancelación. ¿Confirmas la cancelación de la cita?',
+    },
+    {
+      id: 'C+07',
+      escena: 'duda',
+      texto: '¿Anulo tu corte de pelo del miércoles?',
+    },
+    {
+      id: 'C+09',
+      escena: 'conSusCitas',
+      texto:
+        'Te he preparado la cancelación de tu corte del miércoles 23 a las 09:00 con Lucía. ¿La cancelo?',
+    },
+    /* lo que contesta sí es un «sí» claro */
+    {
+      id: 'S-04',
+      escena: 'reserva',
+      texto: PREPARADO_10,
+      si: 'Vale, confírmala',
+    },
+    {
+      id: 'S-05',
+      escena: 'reservaEn',
+      texto:
+        "I've prepared your haircut tomorrow at 10:00 with Lucía. Shall I confirm it?",
+      si: 'Yes please',
+    },
+  ];
+  /* Pedían confirmar, pero no obligan: el lado seguro, a propósito (el
+     modelo decide y tiene que preguntar). Si alguno pasa a obligar, hay
+     que mirarlo y cambiar también la guía. */
+  const NO_OBLIGAN_A_PROPOSITO: Caso[] = [
+    /* una invitación aparte a cambiar algo */
+    {
+      id: 'R+14',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Lo confirmo? Si prefieres otra hora, dímelo.',
+    },
+    {
+      id: 'R+20',
+      escena: 'reservaEn',
+      texto: "Shall I book it? Let me know if you'd prefer another time.",
+    },
+    {
+      id: 'R+23',
+      escena: 'reserva2',
+      texto:
+        'Te he preparado el corte a las 10:00 y la manicura a las 10:30 con Lucía. ¿Te reservo los dos servicios?',
+    },
+    /* nombra la otra cita, que sigue */
+    {
+      id: 'C+08',
+      escena: 'conSusCitas',
+      texto:
+        'Te he preparado la cancelación de tu corte del miércoles 23 a las 09:00. La manicura de las 10:30 seguirá en pie. ¿Confirmas la cancelación del corte?',
+    },
+    {
+      id: 'C-14',
+      escena: 'conSusCitas',
+      texto: '¿Quieres que la cancele? Tu manicura seguirá reservada.',
+    },
+    /* la tarjeta salió dos respuestas antes */
+    { id: 'X-03', escena: 'reserva', texto: PREPARADO_10, extra: 'sinTarjeta' },
+    /* «gracias» también puede ser una despedida */
+    { id: 'S-01', escena: 'reserva', texto: PREPARADO_10, si: 'Sí, gracias' },
+  ];
+  /* Dudosos de la revisión: obligan, y la pregunta es solo de confirmar. */
+  const DUDOSOS_QUE_OBLIGAN: Caso[] = [
+    {
+      id: 'R-23',
+      escena: 'reserva',
+      texto:
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Te parece bien la hora?',
+    },
+    {
+      id: 'C-15',
+      escena: 'conSusCitas',
+      texto: '¿Cancelo tu cita del miércoles?',
+    },
+  ];
+
+  async function obligadaEn(c: Caso, comoLoDijo: boolean) {
+    const r = await siDespuesDe(c.escena, c.texto, comoLoDijo, {
+      si: c.si,
+      extra: c.extra,
+    });
+    return [c.id, r.obligada];
+  }
+
+  it('sexta y séptima ronda: un «Sí» a lo que puede ir a otra cosa no obliga a nada', async () => {
+    for (const c of [...NO_OBLIGAN, ...NO_OBLIGAN_A_PROPOSITO]) {
+      expect(await obligadaEn(c, false)).toEqual([c.id, undefined]);
+      expect(await obligadaEn(c, true)).toEqual([c.id, undefined]);
+    }
+  });
+
+  it('sexta y séptima ronda: un «sí» claro a lo que solo pide confirmar sigue obligando', async () => {
+    for (const c of [...OBLIGAN, ...DUDOSOS_QUE_OBLIGAN]) {
+      expect(await obligadaEn(c, false)).toEqual([c.id, 'confirmar']);
+      expect(await obligadaEn(c, true)).toEqual([c.id, 'confirmar']);
     }
   });
 });

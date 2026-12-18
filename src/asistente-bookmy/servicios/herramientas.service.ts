@@ -67,6 +67,13 @@ export interface TurnoHerramientas {
   zona: string;
   /** referencia de la propuesta que el usuario confirmó con el botón en este turno */
   confirmadaConBoton: string | null;
+  /**
+   * Referencia de la propuesta a la que la persona dijo un «sí» claro en
+   * este turno, por escrito. Lo decide herramientaObligada (la misma regla
+   * que obliga a confirmar). Sin esto ni el botón, confirmar no se ejecuta:
+   * el modelo nunca reserva ni cancela por su cuenta.
+   */
+  siClaroPara?: string | null;
   /** hueco que tocó en la tarjeta en este turno (h1, h2…), si tocó uno */
   huecoElegido?: string | null;
   /**
@@ -1397,6 +1404,18 @@ export class HerramientasService {
       return error(
         'Ahora no se puede confirmar: pregúntale si confirma la propuesta y espera su respuesta en un mensaje nuevo.',
         `confirmar ${p.ref}: bloqueado (revisión)`,
+      );
+    }
+    /* Solo reserva o cancela el «sí» de la persona: el botón Confirmar o
+       un «sí» claro escrito a esta propuesta. Un «ok, gracias» o un «Sí,
+       pero a las 11» no lo son, aunque el modelo lo lea como un sí. La
+       propuesta sigue: un «Sí» después o el botón aún la confirman. Un
+       «sí» escrito solo vale justo después de su tarjeta: si salió antes,
+       el modelo la vuelve a preparar para que la vea. */
+    if (t.confirmadaConBoton !== p.ref && t.siClaroPara !== p.ref) {
+      return error(
+        'No lo confirmes todavía: la persona no ha dicho un sí claro a esta propuesta. Pregúntale si la confirma, o que pulse Confirmar. Si su tarjeta no salió en tu última respuesta, vuelve a prepararla para que la vea.',
+        `confirmar ${p.ref}: bloqueado (sin un «sí» claro)`,
       );
     }
 

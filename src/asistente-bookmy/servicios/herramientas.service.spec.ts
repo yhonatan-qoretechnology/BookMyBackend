@@ -174,7 +174,7 @@ describe('HerramientasService · reservar en dos pasos', () => {
       recordatorio: new Date('2099-11-26T15:30:00.000Z'),
     });
 
-    const r = await servicio.ejecutar('confirmar', { propuesta: propuesta.ref }, turno(3));
+    const r = await servicio.ejecutar('confirmar', { propuesta: propuesta.ref }, turno(3, { siClaroPara: propuesta.ref }));
 
     expect(reservas.reservar).toHaveBeenCalledTimes(1);
     expect(r.citasCreadas).toBe(2);
@@ -244,9 +244,134 @@ describe('HerramientasService · reservar en dos pasos', () => {
     const { servicio, reservas, ctx, turno } = montar();
     ctx.propuesta = { ref: 'p1', tipo: 'RESERVA', turno: 1, expiraEn: '2099-01-01T00:00:00.000Z', tramos: hueco.tramos, sedeId: 3, hora: '16:30', dia: '2099-11-27' };
     reservas.reservar.mockResolvedValue({ creadas: [], fallidas: [{ tramo: hueco.tramos[0], motivo: 'El profesional ya tiene una cita en ese horario' }], recordatorio: null });
-    const r = await servicio.ejecutar('confirmar', { propuesta: 'p1' }, turno(2));
+    const r = await servicio.ejecutar('confirmar', { propuesta: 'p1' }, turno(2, { siClaroPara: 'p1' }));
     expect(r.datos.error).toMatch(/ya tiene una cita/);
     expect(ctx.huecos).toEqual([]);
+  });
+});
+
+/* Prueba en vivo de la ronda 7: tras «ok, gracias», gpt-4o-mini llamó a
+   confirmar por su cuenta y reservó. Solo confirma el botón o un «sí»
+   claro a esa propuesta (siClaroPara, que pone herramientaObligada). */
+describe('HerramientasService · confirmar solo con el «sí» de la persona', () => {
+  const reserva = (): PropuestaGuardada => ({
+    ref: 'p1',
+    tipo: 'RESERVA',
+    turno: 1,
+    expiraEn: '2099-01-01T00:00:00.000Z',
+    tramos: hueco.tramos,
+    sedeId: 3,
+    hora: '16:30',
+    dia: '2099-11-27',
+  });
+  const cancelacion = (): PropuestaGuardada => ({
+    ref: 'p1',
+    tipo: 'CANCELACION',
+    turno: 1,
+    expiraEn: '2099-01-01T00:00:00.000Z',
+    citaId: 44,
+    cita: {
+      servicio: 'Manicura',
+      sede: 'Estudio Aura',
+      fecha: 'jueves 27',
+      hora: '16:30',
+      profesional: 'Andrea',
+    },
+  });
+
+  function conPropuesta(tipo: 'RESERVA' | 'CANCELACION') {
+    const m = montar();
+    m.ctx.propuesta = tipo === 'RESERVA' ? reserva() : cancelacion();
+    m.reservas.reservar.mockResolvedValue({
+      creadas: [{ id: 5, tramo: hueco.tramos[0] }],
+      fallidas: [],
+      recordatorio: null,
+    });
+    m.reservas.cancelar.mockResolvedValue({ ok: true });
+    return m;
+  }
+
+  it.each([
+    ['RESERVA', false],
+    ['CANCELACION', false],
+    ['RESERVA', true],
+    ['CANCELACION', true],
+  ] as const)(
+    '%s (modo prueba: %s): sin el botón ni un «sí» claro no se ejecuta y la propuesta sigue',
+    async (tipo, modoPrueba) => {
+      for (const extra of [
+        {},
+        { siClaroPara: null },
+        /* un «sí» claro, pero a otra propuesta */
+        { siClaroPara: 'p2' },
+        { confirmadaConBoton: 'p2' },
+      ]) {
+        const m = conPropuesta(tipo);
+        const r = await m.servicio.ejecutar(
+          'confirmar',
+          { propuesta: 'p1' },
+          m.turno(2, { modoPrueba, ...extra }),
+        );
+        expect(r.datos.error).toBe(
+          'No lo confirmes todavía: la persona no ha dicho un sí claro a esta propuesta. Pregúntale si la confirma, o que pulse Confirmar. Si su tarjeta no salió en tu última respuesta, vuelve a prepararla para que la vea.',
+        );
+        expect(r.resumen).toBe('confirmar p1: bloqueado (sin un «sí» claro)');
+        expect(r.tarjetas).toEqual([]);
+        expect(m.reservas.reservar).not.toHaveBeenCalled();
+        expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        expect(m.guardarContexto).not.toHaveBeenCalled();
+        expect(m.ctx.propuesta?.ref).toBe('p1');
+      }
+    },
+  );
+
+  it.each([
+    ['RESERVA', false],
+    ['CANCELACION', false],
+    ['RESERVA', true],
+    ['CANCELACION', true],
+  ] as const)(
+    '%s (modo prueba: %s): con un «sí» claro a esta propuesta, o con el botón, se ejecuta',
+    async (tipo, modoPrueba) => {
+      for (const extra of [
+        { siClaroPara: 'p1' },
+        { confirmadaConBoton: 'p1' },
+      ]) {
+        const m = conPropuesta(tipo);
+        const r = await m.servicio.ejecutar(
+          'confirmar',
+          { propuesta: 'p1' },
+          m.turno(2, { modoPrueba, ...extra }),
+        );
+        expect(r.datos.error).toBeUndefined();
+        expect(r.tarjetas[0].tipo).toBe(
+          tipo === 'RESERVA' ? 'confirmada' : 'cancelada',
+        );
+        expect(
+          (tipo === 'RESERVA' ? m.reservas.reservar : m.reservas.cancelar).mock
+            .calls,
+        ).toHaveLength(1);
+        expect(m.ctx.propuesta).toBeNull();
+      }
+    },
+  );
+
+  it('un «sí» claro no se salta la revisión ni la propuesta del mismo turno', async () => {
+    const m = conPropuesta('RESERVA');
+    const enRevision = await m.servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p1' },
+      m.turno(2, { siClaroPara: 'p1', enRevision: true }),
+    );
+    expect(enRevision.datos.error).toMatch(/Ahora no se puede confirmar/);
+    const mismoTurno = await m.servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p1' },
+      m.turno(1, { siClaroPara: 'p1' }),
+    );
+    expect(mismoTurno.datos.error).toMatch(/espera a que diga que sí/);
+    expect(m.reservas.reservar).not.toHaveBeenCalled();
+    expect(m.ctx.propuesta?.ref).toBe('p1');
   });
 });
 
@@ -280,7 +405,7 @@ describe('HerramientasService · una propuesta se usa una sola vez', () => {
     const r = await servicio.ejecutar(
       'confirmar',
       { propuesta: 'p1' },
-      turno(2),
+      turno(2, { siClaroPara: 'p1' }),
     );
 
     expect(r.tarjetas[0].tipo).toBe('confirmada');
@@ -310,7 +435,7 @@ describe('HerramientasService · una propuesta se usa una sola vez', () => {
     const r = await servicio.ejecutar(
       'confirmar',
       { propuesta: 'p1' },
-      turno(2),
+      turno(2, { siClaroPara: 'p1' }),
     );
 
     expect(r.datos.ok).toBe(true);
@@ -325,7 +450,7 @@ describe('HerramientasService · una propuesta se usa una sola vez', () => {
     const r = await servicio.ejecutar(
       'confirmar',
       { propuesta: 'p1' },
-      turno(2),
+      turno(2, { siClaroPara: 'p1' }),
     );
 
     expect(r.datos.error).toBeDefined();
@@ -336,7 +461,11 @@ describe('HerramientasService · una propuesta se usa una sola vez', () => {
     const { servicio, reservas, ctx, turno } = montar();
     ctx.propuesta = propuesta();
     reservas.reservar.mockResolvedValue(hecha);
-    await servicio.ejecutar('confirmar', { propuesta: 'p1' }, turno(2));
+    await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p1' },
+      turno(2, { siClaroPara: 'p1' }),
+    );
 
     const r = await servicio.ejecutar(
       'confirmar',
@@ -354,7 +483,11 @@ describe('HerramientasService · una propuesta se usa una sola vez', () => {
     const { servicio, reservas, ctx, turno } = montar();
     ctx.propuesta = propuesta();
     reservas.reservar.mockResolvedValue(hecha);
-    await servicio.ejecutar('confirmar', { propuesta: 'p1' }, turno(2));
+    await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'p1' },
+      turno(2, { siClaroPara: 'p1' }),
+    );
 
     const r = await servicio.ejecutar(
       'confirmar',
@@ -384,7 +517,11 @@ describe('HerramientasService · una propuesta se usa una sola vez', () => {
     };
     reservas.cancelar.mockResolvedValue({ ok: true });
 
-    await servicio.ejecutar('confirmar', { propuesta: 'c1' }, turno(2));
+    await servicio.ejecutar(
+      'confirmar',
+      { propuesta: 'c1' },
+      turno(2, { siClaroPara: 'c1' }),
+    );
     const otra = await servicio.ejecutar(
       'confirmar',
       { propuesta: 'c1' },
@@ -1428,7 +1565,7 @@ describe('HerramientasService · lo simulado se ve en el resumen', () => {
     const r = await servicio.ejecutar(
       'confirmar',
       { propuesta: ctx.propuesta!.ref },
-      turno(3, { modoPrueba: true }),
+      turno(3, { modoPrueba: true, siClaroPara: ctx.propuesta!.ref }),
     );
     expect(r.resumen).toBe('reserva simulada (prueba)');
   });
@@ -1454,7 +1591,7 @@ describe('HerramientasService · lo simulado se ve en el resumen', () => {
       const r = await servicio.ejecutar(
         'confirmar',
         { propuesta: 'c1' },
-        turno(2, { modoPrueba }),
+        turno(2, { modoPrueba, siClaroPara: 'c1' }),
       );
       return r.resumen;
     };
@@ -1977,7 +2114,7 @@ describe('HerramientasService · cancelar una cita reservada con su extra', () =
     const r = await m.servicio.ejecutar(
       'confirmar',
       { propuesta: m.ctx.propuesta!.ref },
-      m.turno(2),
+      m.turno(2, { siClaroPara: m.ctx.propuesta!.ref }),
     );
 
     expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
@@ -2014,7 +2151,7 @@ describe('HerramientasService · cancelar una cita reservada con su extra', () =
     const r = await m.servicio.ejecutar(
       'confirmar',
       { propuesta: m.ctx.propuesta!.ref },
-      m.turno(2),
+      m.turno(2, { siClaroPara: m.ctx.propuesta!.ref }),
     );
 
     expect(r.datos.ok).toBe(true);

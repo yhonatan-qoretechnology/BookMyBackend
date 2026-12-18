@@ -1661,6 +1661,12 @@ export class AsistenteBookmyService {
         : null,
       mensajeAnterior,
     });
+    /* Un «sí» claro a la propuesta que acaba de ver (la misma regla que
+       obliga a confirmar): solo con eso, o con el botón, confirmar
+       reserva o cancela. Se guarda antes de que `obligada` se vacíe tras
+       la primera llamada. */
+    turnoHerramientas.siClaroPara =
+      obligada === 'confirmar' ? (ctx.propuesta?.ref ?? null) : null;
     /* Lo que pidió añadir, para sugerir_extra si el modelo no lo pasa.
        Con la memoria, como en herramientaObligada: el servicio que ya va
        a reservar («añade también un corte» con el corte preparado) no es
