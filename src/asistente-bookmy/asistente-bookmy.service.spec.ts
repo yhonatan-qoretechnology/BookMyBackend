@@ -16,6 +16,7 @@ import {
   AsistenteBookmyService,
   CONFIRMAR_REPETIDO,
   diasBuscados,
+  enOtroIdioma,
   extrasPendientes,
   hechasEnMensajes,
   notaDeIdioma,
@@ -3325,6 +3326,85 @@ describe('AsistenteBookmyService · el idioma de la conversación', () => {
     expect(r.mensaje.texto).toBe(textoSinModelo('en'));
   });
 
+  it('un mensaje en otro idioma (ni español ni inglés) no lleva nota: no se le pide seguir en español ni en inglés', () => {
+    const frances = 'Bonjour, je voudrais prendre un rendez-vous demain matin';
+    for (const t of [
+      frances,
+      'Guten Tag, ich möchte morgen einen Termin',
+      'Здравствуйте, хочу записаться на стрижку',
+    ]) {
+      expect(enOtroIdioma(t)).toBe(true);
+    }
+    /* Lo corto o neutro, y lo escrito en español o en inglés, no. */
+    for (const t of [
+      'ok',
+      '10:30',
+      'Lucía',
+      'Merci',
+      null,
+      'Quiero un corte mañana por la tarde con Lucía',
+      'Can you find me a haircut for tomorrow?',
+    ]) {
+      expect(enOtroIdioma(t)).toBe(false);
+    }
+    expect(
+      notaDeIdiomaDelTurno({
+        escrito: null,
+        toque: false,
+        conversacion: 'es',
+        texto: frances,
+      }),
+    ).toBeNull();
+    /* «un» y «de» no lo hacen español. */
+    expect(
+      notaDeIdiomaDelTurno({
+        escrito: 'es',
+        toque: false,
+        conversacion: 'es',
+        texto: 'Je voudrais un rendez-vous de coiffure demain matin',
+      }),
+    ).toBeNull();
+    /* Un «ok» sigue el de la conversación; un toque también. */
+    expect(
+      notaDeIdiomaDelTurno({
+        escrito: null,
+        toque: false,
+        conversacion: 'es',
+        texto: 'ok',
+      }),
+    ).toBe(notaDeIdiomaSinClaro('es'));
+    expect(
+      notaDeIdiomaDelTurno({
+        escrito: null,
+        toque: true,
+        conversacion: 'en',
+        texto: null,
+      }),
+    ).toBe(notaDeIdiomaDeToque('en'));
+  });
+
+  it('en el chat, un mensaje en francés no lleva nota de idioma ni cambia el idioma guardado', async () => {
+    const { servicio, prisma, anthropic, fila } = montar();
+    prisma.asistenteMensaje.findMany.mockResolvedValue(historialEnIngles);
+    anthropic.chat.mockResolvedValue(
+      dice('Bonjour ! Je regarde demain matin.'),
+    );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto:
+        'Bonjour, je voudrais prendre un rendez-vous de coiffure demain matin',
+    });
+
+    const mensajes = llamadaAlModelo(anthropic.chat, 0).mensajes;
+    expect(
+      mensajes.some(
+        (m) => typeof m.content === 'string' && /^IDIOMA DE/.test(m.content),
+      ),
+    ).toBe(false);
+    expect(leerContexto(fila.contexto).idiomaEscrito).toBeNull();
+    expect(r.mensaje.texto).toBe('Bonjour ! Je regarde demain matin.');
+  });
+
   it('manda el último idioma en que escribió claro, aunque la última respuesta fuera en otro', async () => {
     const ctx = contextoVacio();
     ctx.perfil = { ...perfil };
@@ -3508,6 +3588,24 @@ describe('AsistenteBookmyService · cancelar una cita reservada con su extra', (
     expect((await cancelando(ofrecido)).mensaje.texto).toBe(ofrecido);
   });
 
+  it('«continúa reservada», «la mantienes», «sigue en pie» o «is still on» también dicen que sigue: solo se ofrece cancelarla', async () => {
+    for (const dicho of [
+      'Listo, he cancelado tu corte de pelo. Tu manicura de las 11:30 continúa reservada.',
+      'Listo, he cancelado tu corte de pelo. La manicura de las 11:30 la mantienes.',
+      'Listo, he cancelado tu corte de pelo. Tu manicura de las 11:30 sigue en pie.',
+      'He cancelado el corte; Andrea te espera igualmente a las 11:30 para la manicura.',
+    ]) {
+      expect((await cancelando(dicho)).mensaje.texto).toBe(
+        `${dicho} ${textoCancelarTambien('es')}`,
+      );
+    }
+    const en =
+      'Done, your haircut has been cancelled. Your manicure at 11:30 is still on.';
+    expect((await cancelando(en)).mensaje.texto).toBe(
+      `${en} ${textoCancelarTambien('en')}`,
+    );
+  });
+
   it('sin otra cita, el texto no cambia', async () => {
     const r = await cancelando('Listo, he cancelado tu corte de pelo.', false);
     expect(r.mensaje.texto).toBe('Listo, he cancelado tu corte de pelo.');
@@ -3526,6 +3624,19 @@ describe('AsistenteBookmyService · cancelar una cita reservada con su extra', (
         sigue,
       ),
     ).toEqual({ sigue: true, ofrece: true });
+    /* «sigue» dicho de otras formas. */
+    for (const dicho of [
+      'Tu manicura de las 11:30 continúa reservada.',
+      'La manicura de las 11:30 la mantienes.',
+      'Tu manicura de las 11:30 sigue en pie.',
+      'Tu manicura de las 11:30 todavía está reservada.',
+      'La de las 11:30 no la he tocado.',
+      'Your manicure at 11:30 is still on.',
+      'Your 11:30 manicure remains booked.',
+      'Your manicure at 11:30 is unchanged.',
+    ]) {
+      expect(yaDiceQueSigue(dicho, sigue).sigue).toBe(true);
+    }
     /* «sigue» sin la hora (o la hora de la cancelada) no basta. */
     expect(yaDiceQueSigue('Tu manicura sigue reservada.', sigue).sigue).toBe(
       false,

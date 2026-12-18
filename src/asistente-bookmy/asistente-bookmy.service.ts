@@ -856,28 +856,57 @@ export function notaDeIdiomaSinClaro(idioma: Idioma): string {
 }
 
 /**
+ * ¿Está escrito en otro idioma, ni español ni inglés? Con letras de otra
+ * escritura (ruso, árabe, chino…), o con cinco palabras o más y menos de
+ * una de cada cuatro conocidas («Bonjour, je voudrais un rendez-vous
+ * demain»). Un «ok», un «10:30» o un nombre suelto, no.
+ */
+export function enOtroIdioma(texto: string | null | undefined): boolean {
+  const limpio = (texto ?? '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[’'`´]/g, '');
+  /* Letras que no son de la a a la z: otra escritura (una «ß» suelta no basta). */
+  if ((limpio.match(/[^\P{L}a-z]/gu) ?? []).length >= 4) return true;
+  const palabras = limpio.split(/[^a-z]+/).filter((p) => p.length >= 2);
+  if (palabras.length < 5) return false;
+  const conocidas = palabras.filter((p) => idiomaDelTexto(p) !== null).length;
+  return conocidas * 4 < palabras.length;
+}
+
+/**
  * La nota de idioma de este turno. Va al final de cada llamada al modelo
  * (también después de lo que devuelvan las herramientas, que está en
  * español): es lo último que lee antes de escribir.
+ *  · escribió en otro idioma, ni español ni inglés («Bonjour, je
+ *    voudrais…»): ninguna, para no pedirle que siga en español o en
+ *    inglés (las instrucciones le dicen que conteste en el suyo);
  *  · escribió en un idioma claro: ese;
- *  · tocó una tarjeta o escribió sin idioma claro: el de la conversación.
+ *  · tocó una tarjeta o escribió algo corto o neutro sin idioma claro
+ *    («ok», «10:30»): el de la conversación.
  * Sin idioma de la conversación, ninguna: el modelo sigue su mensaje.
  */
 export function notaDeIdiomaDelTurno(p: {
   escrito: Idioma | null;
   toque: boolean;
   conversacion: Idioma | null;
+  /** lo que escribió (null si fue un toque) */
+  texto?: string | null;
 }): string | null {
+  if (!p.toque && enOtroIdioma(p.texto)) return null;
   if (p.escrito && !p.toque) return notaDeIdioma(p.escrito);
   if (!p.conversacion) return null;
-  return p.toque
-    ? notaDeIdiomaDeToque(p.conversacion)
-    : notaDeIdiomaSinClaro(p.conversacion);
+  if (p.toque) return notaDeIdiomaDeToque(p.conversacion);
+  return notaDeIdiomaSinClaro(p.conversacion);
 }
 
 /**
- * ¿Dice ya el texto que la otra cita sigue? Su hora y «sigue» (o «still»).
- * Entonces solo falta ofrecer cancelarla, si no lo ofrece ya.
+ * ¿Dice ya el texto que la otra cita sigue? Su hora y «sigue» dicho de
+ * cualquier forma («continúa reservada», «la mantienes», «sigue en pie»,
+ * «todavía está reservada», «te espera igualmente», «no la he tocado»,
+ * «is still on», «remains booked»). Entonces solo falta ofrecer
+ * cancelarla, si no lo ofrece ya.
  */
 export function yaDiceQueSigue(
   texto: string,
@@ -888,7 +917,7 @@ export function yaDiceQueSigue(
   const conHora = new RegExp(`(^|[^0-9])(${cita.hora}|${sinCero})\\b`).test(t);
   const sigue =
     conHora &&
-    /\b(sigue|seguira|siguen|se mantiene|mantiene|mantenemos|still|remains|stays|is kept)\b/.test(
+    /\b(sigue|seguira|siguen|sigues teniendo|continua|continuan|continuara|se mantiene|mantiene|mantienes|mantenemos|mantengo|en pie|todavia|aun (?:esta|la tienes|tienes)|igualmente|conservas|se queda|sin cambios|intact[ao]|como estaba|como antes|no la he tocado|no lo he tocado|no se ha tocado|still|remains?|stays|is kept|kept|you keep|unchanged|untouched|as before|as it was|in place)\b/.test(
       t,
     );
   const ofrece =
@@ -1322,8 +1351,11 @@ export class AsistenteBookmyService {
        tarjeta lo pone la app (en el idioma de la app): no dice en qué
        idioma escribe. En el historial no se distingue un toque de lo
        escrito (solo se guarda el texto): por eso la memoria apunta el
-       idioma del último mensaje escrito claro. */
-    const idiomaEscrito = dto.accion ? null : idiomaClaro(texto);
+       idioma del último mensaje escrito claro. Un mensaje en otro idioma
+       no dice ninguno de los dos: «un» y «de» no hacen español a «Je
+       voudrais un rendez-vous de…». */
+    const idiomaEscrito =
+      dto.accion || enOtroIdioma(texto) ? null : idiomaClaro(texto);
     if (idiomaEscrito) ctx.idiomaEscrito = idiomaEscrito;
     const idiomaInicial = async () =>
       idiomaEscrito ??
@@ -1423,6 +1455,7 @@ export class AsistenteBookmyService {
       escrito: idiomaEscrito,
       toque: !!dto.accion,
       conversacion: idiomaConversacion,
+      texto: dto.accion ? null : texto,
     });
     const conNotaDeIdioma = (
       lista: AssistantMessageDto[],
