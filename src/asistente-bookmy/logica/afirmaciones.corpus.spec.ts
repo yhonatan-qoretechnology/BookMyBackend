@@ -60,6 +60,10 @@
       horas o dos personas nombradas antes; «both booked» sin verbo en
       una pregunta o tras dos nombres, que no salta; la oferta para
       otro servicio u otra persona en cualquier parte de su frase.
+    · rev10d-<id> y propio10f-<tema>-<n>: «no hay citas el martes salvo
+      que alguien cancele» sin buscar, que salta; «se acaba de ocupar»,
+      «abren de lunes a viernes» con un sábado y «no hay nada el
+      martes» con sus citas en pantalla, que no salta.
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -3549,6 +3553,107 @@ describe('textos fijos y notas con algo preparado (ronda 7)', () => {
       expect(pideSoloConfirmar(fijo, pendiente, { hoy: HOY })).toBe(
         tarjeta !== null && !!r.soloLaPropuesta,
       );
+    },
+  );
+});
+
+/* ── Décima ronda, revisión de la 10d ─────────────────────────
+   N1: tras «no hay cita», «que cancelar», «para anular», «to cancel» o
+   «in the list» hablan de las suyas; «salvo que alguien cancele», «a
+   menos que haya alguna anulación», «que te pueda mostrar» o «to show
+   you» no, y sin la tarjeta de sus citas niegan el día sin buscarlo.
+   N2: «se acaba de ocupar» o «was just taken» es el preparar_reserva
+   del hueco que acaba de tocar. N3: «abren de lunes a viernes» o
+   «their hours are Monday to Friday» explican un sábado, no un martes.
+   P1: con la tarjeta de sus citas, «no hay nada el martes» o «there's
+   nothing on Tuesday» contestan qué citas tiene; sin ella, o con «nada
+   libre» o «nothing available», siguen saltando. N4: con sus citas en
+   pantalla, «no hay cita disponible» sigue negando un hueco. Y dos
+   arreglos de la revisión de la 10e: R1 (dos nombres con lo preparado)
+   y R2 (la coletilla «…, right?»). */
+const tocoHueco = (
+  fuente: string,
+  esperado: string | null,
+  texto: string,
+): Fila => ({ fuente, esperado, texto, escena: ESCENAS.tocoHueco });
+// prettier-ignore
+const REVISION_10D: Fila[] = [
+  /* N1: sin su tarjeta y sin buscar, salta. */
+  o8('rev10d-C1', 'nada', 'dia_sin_buscar', 'No hay citas el martes con Lucía salvo que alguien cancele.'),
+  o8('rev10d-C2', 'nada', 'dia_sin_buscar', 'There are no appointments on Tuesday unless someone cancels.'),
+  o8('rev10d-C3', 'opciones', 'dia_sin_buscar', "There's no appointment on Tuesday unless there's a cancellation."),
+  o8('rev10d-C4', 'nada', 'dia_sin_buscar', 'No quedan citas el martes pero te apunto en la lista de espera.'),
+  o8('rev10d-C5', 'nada', 'dia_sin_buscar', 'There are no appointments on Monday but I can add you to the waiting list.'),
+  o8('rev10d-C6', 'nada', 'dia_sin_buscar', 'No hay cita el lunes 21 a menos que haya alguna anulación.'),
+  o8('rev10d-C7', 'opciones', 'dia_sin_buscar', 'No tenemos citas el martes, te puedo mostrar otros días.'),
+  o8('rev10d-C8', 'opciones', 'dia_sin_buscar', 'No tenemos citas el martes que te pueda mostrar.'),
+  o8('rev10d-C9', 'opciones', 'dia_sin_buscar', "We don't have any appointments on Tuesday to show you."),
+  o8('rev10d-C10', 'nada', 'dia_sin_buscar', 'There are no available appointments on Tuesday unless someone cancels.'),
+  o8('rev10d-C11', 'nada', 'dia_sin_buscar', 'No hay citas a las 10:00 salvo que alguien cancele.'),
+  /* N1: lo que dice para qué («para cancelar», «que anular»), pasa. */
+  o8('propio10f-suyas-1', 'nada', null, 'No tengo ninguna cita el martes para cancelar.'),
+  o8('propio10f-suyas-2', 'nada', null, 'There are no appointments on Tuesday in the list.'),
+  o8('propio10f-suyas-3', 'nada', null, 'No hay ninguna cita el martes que anular.'),
+  /* N2: la hora que acaba de tocar se acaba de ocupar: pasa. */
+  tocoHueco('rev10d-D2', null, 'Lucía ya no está disponible el lunes 21 a las 10:00: se acaba de ocupar. ¿Busco otra hora?'),
+  tocoHueco('rev10d-D3', null, 'Sorry, Monday 21 at 10:00 was just taken. Shall I look for another time?'),
+  tocoHueco('propio10f-ocupado-1', null, 'El lunes 21 a las 10:00 acaba de quedar ocupado. ¿Te busco otra hora?'),
+  tocoHueco('propio10f-ocupado-2', null, 'Sorry, Lucia is not available on Monday 21 at 10:00: it just got taken.'),
+  tocoHueco('propio10f-ocupado-3', null, 'Lo siento, las 10:00 del lunes 21 se acaban de ocupar.'),
+  /* N2: sin esas palabras, o con «no longer available», salta. */
+  o8('propio10f-ocupado-4', 'nada', 'dia_sin_buscar', 'Lucía no está disponible el lunes 21 a las 10:00.'),
+  o8('propio10f-ocupado-5', 'opciones', 'dia_sin_buscar', 'That time on Tuesday, December 22 at 10:00 is no longer available.'),
+  o8('propio10f-ocupado-6', 'nada', 'dia_sin_buscar', 'Lucía no está disponible el lunes 21 a las 10:00; acaba de llamar otra clienta.'),
+  /* N3: su horario con días deja fuera ese día: pasa. */
+  o8('rev10d-G3', 'sede', null, 'El sábado 19 por la tarde no está disponible: el horario es de lunes a viernes de 9:00 a 20:00.'),
+  o8('rev10d-G4', 'sede', null, 'Saturday afternoon is not available: the opening hours are Monday to Friday, 9:00 to 20:00.'),
+  o8('rev10d-G5', 'sede', null, 'El sábado 19 a las 17:00 no está disponible: abren de lunes a viernes.'),
+  o8('rev10d-G6', 'sede', null, 'Lucía no está disponible el sábado 19 por la tarde; el horario del centro es de lunes a viernes.'),
+  o8('rev10d-G7', 'sede', null, 'Saturday 19 at 17:00 is not available; their hours are Monday to Friday 9:00-20:00.'),
+  o8('propio10f-horario-1', 'sede', null, 'El domingo 20 por la mañana no está disponible: abren de lunes a sábado.'),
+  /* N3: ese día abre, o el horario no dice días: salta. */
+  o8('propio10f-horario-2', 'sede', 'dia_sin_buscar', 'El martes a las 17:00 no está disponible: abren de lunes a viernes.'),
+  o8('propio10f-horario-3', 'sede', 'dia_sin_buscar', 'Lucía no está disponible el lunes 21 a las 10:00; el horario es de lunes a viernes.'),
+  o8('propio10f-horario-4', 'sede', 'dia_sin_buscar', 'El viernes 18 no hay huecos; el horario es de 9:00 a 20:00.'),
+  o8('propio10f-horario-5', 'sede', 'dia_sin_buscar', "Tuesday at 17:00 isn't available; their hours are Monday to Saturday."),
+  /* P1: con la tarjeta de sus citas, «no hay nada» contesta qué citas tiene. */
+  o8('rev10d-A10', 'citas', null, 'No hay nada el martes: tus citas son el viernes 18 y el lunes 21.'),
+  o8('rev10d-A16', 'citas', null, "There's nothing on Tuesday: your appointments are Friday 18 at 10:00 and Monday 21 at 17:00."),
+  o8('propio10f-nada-1', 'citas', null, 'El martes no veo nada; tu próxima cita es el viernes 18 a las 10:00.'),
+  /* P1: sin ella, o con «nada libre» o «nothing available», salta. */
+  o8('propio10f-nada-2', 'nada', 'dia_sin_buscar', 'No hay nada el martes: tus citas son el viernes 18 y el lunes 21.'),
+  o8('propio10f-nada-3', 'nada', 'dia_sin_buscar', "There's nothing on Tuesday: your appointments are Friday 18 at 10:00 and Monday 21 at 17:00."),
+  o8('propio10f-nada-4', 'citas', 'dia_sin_buscar', 'No hay nada libre el martes con Lucía.'),
+  o8('propio10f-nada-5', 'citas', 'dia_sin_buscar', "There's nothing available on Tuesday."),
+  o8('propio10f-nada-6', 'citas', 'dia_sin_buscar', "There's nothing left on Tuesday."),
+  /* N4: con sus citas en pantalla, «cita disponible» o «appointment available» es un hueco: salta. */
+  o8('rev10d-E2', 'citas', 'dia_sin_buscar', "Your appointments are on Friday and Monday. There's no appointment available with Lucia on Tuesday at 10:00."),
+  o8('propio10f-libre-1', 'citas', 'dia_sin_buscar', 'Tus citas son el viernes 18 y el lunes 21. No hay cita disponible con Lucía el martes a las 10:00.'),
+  o8('propio10f-libre-2', 'citas', 'dia_sin_buscar', 'There are no appointments available on Tuesday.'),
+  o8('propio10f-libre-3', 'citas', null, "There's no appointment on Tuesday; your appointments are Friday and Monday."),
+  /* Revisión de la 10e, R1: con lo preparado y una búsqueda, dos nombres
+     sin hora, rato del día ni «pero» son los de lo preparado: salta. */
+  { fuente: 'rev10e-R1-1', esperado: 'cita_confirmada', escena: losDosBuscando, texto: "I've set it up with Lucía and Paula. Both are booked for Friday!" },
+  { fuente: 'rev10e-R1-2', esperado: 'cita_confirmada', escena: losDosBuscando, texto: "All set with Lucía and Paula. They're both booked for Friday." },
+  { fuente: 'rev10e-R1-3', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Lo he organizado con Lucía y Paula. Están las dos reservadas para el viernes.' },
+  { fuente: 'rev10e-R1-4', esperado: 'cita_confirmada', escena: losDosBuscandoSinHuecos, texto: "I've set it up with Lucía and Paula. Both are booked for Friday!" },
+  { fuente: 'rev10e-R1-5', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'With Lucía and Paula. Both booked for Friday.' },
+  { fuente: 'propio10f-dos-1', esperado: null, escena: losDosBuscando, texto: 'He mirado con Ana y con Marta: las dos están reservadas a las nueve. Te he preparado las 10:00 y las 10:30.' },
+  /* Revisión de la 10e, R2: «…, right?» o «…, vale?» es una coletilla: salta. */
+  { fuente: 'rev10e-R2-1', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Both booked for Friday, right? See you then!' },
+  { fuente: 'rev10e-R2-2', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Both booked for Friday at 10:00 and 10:30, OK? See you then!' },
+  { fuente: 'rev10e-R2-3', esperado: 'cita_confirmada', escena: losDosBuscando, texto: "Both booked for Friday, right? You'll get a reminder." },
+  o8('rev10e-R2-4', 'resumen2', 'cita_confirmada', 'Both booked for Friday, right? See you then!'),
+  o8('rev10e-R2-5', 'resumen2', 'cita_confirmada', 'Ambas reservadas para el viernes, vale? Nos vemos!'),
+  o8('rev10e-R2-6', 'nada', 'cita_confirmada', 'Both booked for Friday, right? See you then!'),
+];
+
+describe('corpus de la revisión de la 10d', () => {
+  it.each(REVISION_10D.map((f) => [f.fuente, f.texto, f] as const))(
+    '%s · «%s»',
+    (_fuente, texto, fila) => {
+      const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));
+      expect(a?.tipo ?? null).toBe(fila.esperado);
     },
   );
 });

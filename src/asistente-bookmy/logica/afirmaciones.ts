@@ -1554,8 +1554,23 @@ const HORAS_O_PERSONAS =
  */
 const DOS_NOMBRES =
   /\b(?:con|with)\s+[a-z]+(?:\s+[a-z]+)?\s+(?:y|e|and)\s+[a-z]+\b|(?:^|[,:;¿])\s*[a-z]+\s+(?:y|e|and)\s+[a-z]+[\s?]*$/;
-const horasOPersonas = (x: string): boolean =>
-  HORAS_O_PERSONAS.test(x) || DOS_NOMBRES.test(x);
+/**
+ * Con lo preparado y una búsqueda, dos nombres solo son dos personas
+ * ocupadas si la frase de «los dos» dice una hora («a las nueve»), un
+ * rato del día o un «pero» («Both booked at 9:00, but 10:00 is free»).
+ * «I've set it up with Lucía and Paula. Both are booked for Friday!»
+ * habla de lo preparado (en la revisión de la 10e pasaba).
+ */
+const OCUPADAS_CUANDO = new RegExp(
+  [
+    String.raw`\b\d{1,2}:\d{2}\b|\ba las \d{1,2}\b`,
+    String.raw`\b(a|antes de|hasta|desde) las (una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b`,
+    String.raw`\b(at|before|until|till|from|after) (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b`,
+    String.raw`\b(pero|but|tarde|morning|afternoon|evening|primera hora|first thing)\b|\b(la|esta|una) manana\b`,
+  ].join('|'),
+);
+const horasOPersonas = (x: string, nombres = true): boolean =>
+  HORAS_O_PERSONAS.test(x) || (nombres && DOS_NOMBRES.test(x));
 const YA_HECHO =
   /\b(done|listo|lista|listos|listas|hecho|hecha|hechos|great news|buenas noticias|perfect|perfecto|perfecta|all set)\b/;
 /** «¡Reservados!» suelto antes de la afirmación. */
@@ -1596,15 +1611,27 @@ function paraOtraCosa(frase: string, antes: string): boolean {
 }
 
 /**
+ * «…, right?», «…, vale?» sin «¿»: una coletilla, no una pregunta. «Both
+ * booked for Friday, right? See you then!» sigue afirmando (en la
+ * revisión de la 10e pasaba).
+ */
+const COLETILLA =
+  /,\s*(right|ok|okay|yeah|yes|no|vale|verdad|cierto|si|eh)\s*\?/;
+
+/**
  * ¿Pregunta «los dos» sin verbo? Sí si su frase acaba en «?»: «Both
  * booked for Friday, then?». No si la pregunta empieza después («Ambas
- * reservadas para mañana, ¿vale?») o es un cierre de siempre («…,
- * anything else?»): eso sigue afirmando.
+ * reservadas para mañana, ¿vale?»), es un cierre de siempre («…,
+ * anything else?») o una coletilla («…, right?»): eso sigue afirmando.
  */
 function losDosEnSuPregunta(t: string, frase: Frase, m: Coincidencia): boolean {
   if (!esPregunta(frase.texto)) return false;
   const detras = t.slice(m.indice + m.texto.length, frase.fin);
-  return !detras.includes('¿') && !CIERRE_DE_SIEMPRE.test(detras);
+  return (
+    !detras.includes('¿') &&
+    !CIERRE_DE_SIEMPRE.test(detras) &&
+    !COLETILLA.test(detras)
+  );
 }
 
 const ofreceOtroHueco = (frase: string, antes: string): boolean =>
@@ -1652,10 +1679,11 @@ function losDosSinSerSusCitas(
     return false;
   }
   const antes = t.slice(frase.inicio, m.indice);
+  const nombres = !conPropuesta || OCUPADAS_CUANDO.test(frase.texto);
   if (DE_SUS_CITAS_O_SERVICIOS.test(antes)) return false;
-  if (horasOPersonas(antes)) return true;
+  if (horasOPersonas(antes, nombres)) return true;
   if (DE_SUS_CITAS_O_SERVICIOS.test(previa)) return false;
-  if (horasOPersonas(previa)) return true;
+  if (horasOPersonas(previa, nombres)) return true;
   /* Con lo preparado, «los dos» es lo preparado: lo que ofrezca después
      no cambia de qué habla. */
   if (conPropuesta) return false;
@@ -3331,15 +3359,21 @@ function diaDeOtrosHuecos(t: string, h: HuecosEnsenados): boolean {
  * tuya», «no hay cita a tu nombre», «there's no appointment booked yet».
  * También lo que contesta qué citas tiene: «no hay ninguna cita el martes
  * que cancelar», «no tengo citas el lunes que mostrarte», «… en tus
- * reservas», «there's no appointment on Tuesday to cancel».
+ * reservas», «there's no appointment on Tuesday to cancel». Solo con
+ * «que», «para» o «to» delante: «salvo que alguien cancele», «a menos que
+ * haya alguna anulación», «que te pueda mostrar» o «to show you» niegan
+ * el día (en la revisión de la 10d pasaban sin buscar).
  */
-const ES_UNA_CITA_SUYA = String.raw`[^,;.!?]{0,40}?\b(?:reservad|confirmad|registrad|agendad|programad|apuntad|cread|hech|guardad|asignad)[ao]s?\b|[^,;.!?]{0,40}?\b(?:pendientes?|proximas?|activas?|tuyas?|suyas?|vuestras?|previa|online|en linea|a tu nombre|a su nombre|a nombre|para ti|para usted|con ese nombre|en tu|en tus|en su|en sus|entre tus|entre sus|en la agenda|en el sistema|en el calendario|lista|cancel\w*|anul\w*|mostrar\w*|ensenar\w*|booked|scheduled|confirmed|reserved|made|yet|for you|with you|under your|under the name|in your|on your|among your|in the system|on file|on record|list|to show|pending|upcoming)\b`;
+const ES_UNA_CITA_SUYA = String.raw`[^,;.!?]{0,40}?\b(?:reservad|confirmad|registrad|agendad|programad|apuntad|cread|hech|guardad|asignad)[ao]s?\b|[^,;.!?]{0,40}?\b(?:pendientes?|proximas?|activas?|tuyas?|suyas?|vuestras?|previa|online|en linea|a tu nombre|a su nombre|a nombre|para ti|para usted|con ese nombre|en tu|en tus|en su|en sus|entre tus|entre sus|en la agenda|en el sistema|en el calendario|(?:que|para)\s+(?:cancelar|anular|mostrar|ensenar)\w*|booked|scheduled|confirmed|reserved|made|yet|for you|with you|under your|under the name|in your|on your|among your|in the system|on file|on record|to\s+cancel|(?:on|in)\s+the\s+list|pending|upcoming)\b`;
+
+/** «No hay», «no tenemos», «no veo»…, y hasta 40 letras antes de qué. */
+const NO_HAY = String.raw`\bno\s+((me|nos|le|les|te)\s+)?(hay|queda|quedan|tengo|tenemos|tiene|tienen|encuentro|he encontrado|hemos encontrado|veo|dispongo|disponemos|dispone|disponen|sale|salen)\b[^,;.!?]{0,40}?`;
 
 const NO_HAY_HUECOS = new RegExp(
   [
     /* «Horarios» o «turnos» solos no: «no tengo el horario de la sede»
-       no niega ningún hueco. */
-    String.raw`\bno\s+((me|nos|le|les|te)\s+)?(hay|queda|quedan|tengo|tenemos|tiene|tienen|encuentro|he encontrado|hemos encontrado|veo|dispongo|disponemos|dispone|disponen|sale|salen)\b[^,;.!?]{0,40}?\b(disponibilidad|huecos?|horas?|citas? libres|(horarios?|turnos?)\s+(disponibles?|libres?)|sitio|plazas?|nada)\b`,
+       no niega ningún hueco. «Nada» sola, en NO_HAY_NADA. */
+    String.raw`${NO_HAY}\b(disponibilidad|huecos?|horas?|citas? libres|(horarios?|turnos?)\s+(disponibles?|libres?)|sitio|plazas?|nada\s+(libres?|disponibles?))\b`,
     String.raw`\bsin\s+(disponibilidad|huecos?|horas? libres|sitio)\b`,
     String.raw`\bno\s+(availability|free slots|slots|openings|spots)\b`,
     /* En directo, sin buscar nada y con otra propuesta pendiente: «there
@@ -3349,7 +3383,7 @@ const NO_HAY_HUECOS = new RegExp(
     String.raw`\bno\s+(available|free|open)\s+appointments?\b(?!${ES_UNA_CITA_SUYA})`,
     String.raw`\b(arent|are not|isnt|is not|wasnt|was not|werent|were not)\s+any\s+(availability|((available|free|open)\s+)?(time\s+)?(slots?|times?|openings?|spots?))\b`,
     String.raw`\bnothing\s+(available|free|left|open)\b`,
-    String.raw`\b(there is|theres|there was)\s+nothing\s+(on|for|left)\b`,
+    String.raw`\b(there is|theres|there was)\s+nothing\s+left\b`,
     String.raw`\b(fully booked|booked up|booked solid|completely booked|is full|are full|totally full)\b`,
     String.raw`\b(todo cogido|a tope|todo lleno|todo completo)\b`,
     String.raw`\b(dont|do not|doesnt|does not|cant|cannot|couldnt|could not|didnt|did not)\s+(have|find|see)\s+(any\s+)?(availability|free slots|slots|openings|spots|anything free|anything available|anything open)\b`,
@@ -3384,6 +3418,18 @@ const NO_HAY_CITA = new RegExp(
     String.raw`\bno\s+appointments?\s+((are|is)\s+)?(available|free|left|open)\b`,
   ].join('|'),
 );
+/**
+ * «No hay nada el martes», «there's nothing on Tuesday»: niegan huecos
+ * como NO_HAY_HUECOS, pero con la tarjeta de sus citas contestan qué
+ * citas tiene, como NO_HAY_CITA (ver niegaHuecos). «Nada libre» o
+ * «nothing available» siguen en NO_HAY_HUECOS.
+ */
+const NO_HAY_NADA = new RegExp(
+  [
+    String.raw`${NO_HAY}\bnada\b`,
+    String.raw`\b(there is|theres|there was)\s+nothing\s+(on|for)\b`,
+  ].join('|'),
+);
 /** «El viernes está completo»: también, salvo que lo completo sea otra cosa («tu reserva está completa»). */
 const ESTA_COMPLETO =
   /\b(esta|estan|queda|quedan)\s+(ya\s+)?(completo|completa|lleno|llena|agotad[oa]s?|todo ocupado|todo cogido|a tope)\b|\btodo\s+(esta\s+)?(ocupado|completo|lleno|reservado|cogido)\b/;
@@ -3392,6 +3438,31 @@ const NO_ES_EL_DIA =
 /** Lo dice su horario: cierra, es festivo, no abre o el profesional libra. */
 const POR_SU_HORARIO =
   /\b(cierra|cierran|cerrado|cerrada|cerrados|festivo|libra|libran|descansa|descansan|no abre|no abren|no abrimos|no trabaja|no trabajan|no trabajamos|closed|closes|close|holiday|day off|is off|doesnt work|does not work|dont work|doesnt open|dont open)\b/;
+
+/** Da su horario: «el horario es…», «abren de…», «their hours are…». */
+const DA_SU_HORARIO =
+  /\b(horarios?|abren|abre|abrimos|atienden|hours|opens?)\b/;
+/** «De lunes a viernes», «Monday to Friday»: el primer día y el último. */
+const DE_UN_DIA_A_OTRO = new RegExp(
+  `\\b(${NOMBRES_DIA})s?(?:\\s+(?:a|al|hasta|to|through|thru|till|until)\\s+|\\s*-\\s*)(?:el\\s+)?(${NOMBRES_DIA})s?\\b`,
+);
+
+/**
+ * Los días de la semana (0 es domingo) que abre, si el trozo da su
+ * horario con días: «abren de lunes a viernes» son del 1 al 5. Vacío si
+ * no lo dice así. Explica que no esté disponible un sábado, no un martes.
+ */
+function diasQueAbre(trozo: string): number[] {
+  const m = DA_SU_HORARIO.test(trozo) ? DE_UN_DIA_A_OTRO.exec(trozo) : null;
+  const desde = m ? DIA_DE_LA_SEMANA.get(m[1]) : undefined;
+  const hasta = m ? DIA_DE_LA_SEMANA.get(m[2]) : undefined;
+  if (desde === undefined || hasta === undefined) return [];
+  const dias = [desde];
+  while (dias[dias.length - 1] !== hasta && dias.length < 7) {
+    dias.push((dias[dias.length - 1] + 1) % 7);
+  }
+  return dias;
+}
 
 /** El primer día (YYYY-MM-DD) desde hoy que es ese día, si sale. */
 function fechaDe(d: DiaNombrado, hoy: string): string | null {
@@ -3402,16 +3473,23 @@ function fechaDe(d: DiaNombrado, hoy: string): string | null {
   return null;
 }
 
+/** «Cita disponible», «appointment available»: un hueco, no una cita suya. */
+const CITA_LIBRE =
+  /\b(citas?|appointments?)\s+(disponibles?|libres?|available|free|open)\b/;
+
 /**
  * ¿Niega huecos el trozo? Con la tarjeta de sus citas en esta respuesta
- * (`susCitas`), «no hay ninguna cita el martes» o «there's no
- * appointment on Tuesday» contestan qué citas tiene: NO_HAY_CITA no
- * cuenta (en la décima ronda tapaba esa respuesta con una búsqueda).
+ * (`susCitas`), «no hay ninguna cita el martes», «no hay nada el martes»
+ * o «there's no appointment on Tuesday» contestan qué citas tiene:
+ * NO_HAY_CITA y NO_HAY_NADA no cuentan (en la décima ronda tapaban esa
+ * respuesta con una búsqueda). «There's no appointment available with
+ * Lucia on Tuesday» sí: habla de un hueco aunque enseñe sus citas.
  */
 function niegaHuecos(trozo: string, susCitas: boolean): boolean {
   return (
     NO_HAY_HUECOS.test(trozo) ||
-    (!susCitas && NO_HAY_CITA.test(trozo)) ||
+    ((!susCitas || CITA_LIBRE.test(trozo)) && NO_HAY_CITA.test(trozo)) ||
+    (!susCitas && NO_HAY_NADA.test(trozo)) ||
     (ESTA_COMPLETO.test(trozo) && !NO_ES_EL_DIA.test(trozo))
   );
 }
@@ -3446,6 +3524,8 @@ function diaSinBuscar(
     const porSuHorario = trozos
       .filter((trozo) => POR_SU_HORARIO.test(trozo))
       .map((trozo) => diasNombrados(trozo));
+    /* «… no está disponible: abren de lunes a viernes»: los días que abre. */
+    const abre = trozos.map(diasQueAbre).filter((dias) => dias.length > 0);
     const noSalio = NO_SALIO.test(frase);
     for (let k = 0; k < trozos.length; k++) {
       const trozo = trozos[k];
@@ -3480,17 +3560,19 @@ function diaSinBuscar(
          su horario, en un trozo de la frase sin día o con ese mismo día.
          «El sábado no hay huecos y el domingo cierra» no: es otro día. */
       const dia = fechaDe(sinBuscar, b.hoy);
-      const explicado = porSuHorario.some(
-        (suyos) =>
-          suyos.length === 0 ||
-          suyos.some((d) =>
-            d.habitual
-              ? d.diaSemana !== undefined &&
-                !!dia &&
-                diaSemanaDeDia(dia) === d.diaSemana
-              : !!dia && esEseDia(d, dia, b.hoy),
-          ),
-      );
+      const explicado =
+        porSuHorario.some(
+          (suyos) =>
+            suyos.length === 0 ||
+            suyos.some((d) =>
+              d.habitual
+                ? d.diaSemana !== undefined &&
+                  !!dia &&
+                  diaSemanaDeDia(dia) === d.diaSemana
+                : !!dia && esEseDia(d, dia, b.hoy),
+            ),
+        ) ||
+        (!!dia && abre.some((dias) => !dias.includes(diaSemanaDeDia(dia))));
       if (!explicado) return dia;
     }
   }
@@ -3523,9 +3605,12 @@ const NIEGA_UN_HUECO = new RegExp(
 /**
  * «No he podido reservar la manicura porque ese hueco ya no está libre»:
  * lo dice el confirmar (o el preparar) que no salió, no una búsqueda.
+ * También «se acaba de ocupar» o «was just taken»: el preparar_reserva
+ * del hueco que acaba de tocar lo encontró recién cogido, y ese turno no
+ * deja más rastro que sus palabras.
  */
 const NO_SALIO =
-  /\bno\s+((lo|la|te\s+lo|te\s+la)\s+)?(he|hemos|ha)\s+podido\s+(reservar|confirmar|preparar|guardar|cambiar)|\b(couldnt|could not|wasnt able to|was not able to|werent able to|were not able to|unable to)\s+(book|confirm|reserve|prepare)\b/;
+  /\bno\s+((lo|la|te\s+lo|te\s+la)\s+)?(he|hemos|ha)\s+podido\s+(reservar|confirmar|preparar|guardar|cambiar)|\b(couldnt|could not|wasnt able to|was not able to|werent able to|were not able to|unable to)\s+(book|confirm|reserve|prepare)\b|\bse\s+acaban?\s+de\s+ocupar\b|\bacaban?\s+de\s+quedar\s+ocupad[oa]s?\b|\bjust\s+(got\s+|been\s+)?taken\b/;
 /** «Ese hueco», «esa hora», «that slot»: el de la herramienta. */
 const ESE_HUECO = /\b(ese|esa|este|esta|that|this)\s+(hueco|hora|slot|time)\b/;
 /**
