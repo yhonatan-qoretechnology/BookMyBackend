@@ -7,6 +7,7 @@ import {
   idiomaClaro,
   idiomaDelTexto,
   metrosMostrados,
+  pareceEnPortugues,
   textoPlano,
   unirListas,
 } from './formato';
@@ -185,6 +186,41 @@ describe('idiomaClaro', () => {
         'Your Manicura semipermanente con esmalte de gel is booked for Monday at 10:30.',
       ),
     ).toBe('en');
+  });
+});
+
+describe('el portugués', () => {
+  /* Comparte «de», «para», «corte» o «tarde» con el español: contadas,
+     esas palabras lo hacían español. */
+  it('con dos palabras o más que solo son del portugués, no es de ningún idioma claro', () => {
+    for (const texto of [
+      'Olá, quero marcar um corte de cabelo para amanhã de manhã',
+      'Olá, queria marcar um corte amanhã de manhã',
+      'Oi, tem horário para unhas hoje à tarde?',
+      'Bom dia, gostaria de marcar uma manicure para sexta',
+      'Quero cancelar a minha marcação',
+      'Olá, tudo bem?',
+    ]) {
+      expect([texto, pareceEnPortugues(texto)]).toEqual([texto, true]);
+      expect([texto, idiomaClaro(texto)]).toEqual([texto, null]);
+    }
+  });
+
+  it('una sola palabra no basta, y el español y el inglés no lo parecen', () => {
+    for (const texto of [
+      'Obrigado!',
+      'Um, can I book a haircut for tomorrow?',
+      'Quiero un corte mañana por la tarde con Lucía',
+      '¿Podemos cambiar la cita del viernes a las 10:00?',
+      'Mi correo es lucia@ejemplo.com, ¿me mandas la reserva?',
+      'Can you find me a haircut for tomorrow?',
+      null,
+    ]) {
+      expect([texto, pareceEnPortugues(texto)]).toEqual([texto, false]);
+    }
+    expect(
+      idiomaClaro('¿Podemos cambiar la cita del viernes a las 10:00?'),
+    ).toBe('es');
   });
 });
 

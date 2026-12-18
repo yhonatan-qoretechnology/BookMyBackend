@@ -61,6 +61,7 @@ import {
   Idioma,
   idiomaClaro,
   idiomaDelTexto,
+  pareceEnPortugues,
   textoPlano,
 } from './logica/formato';
 import { normalizarClave } from './logica/horario';
@@ -857,11 +858,14 @@ export function notaDeIdiomaSinClaro(idioma: Idioma): string {
 
 /**
  * ¿Está escrito en otro idioma, ni español ni inglés? Con letras de otra
- * escritura (ruso, árabe, chino…), o con cinco palabras o más y menos de
- * una de cada cuatro conocidas («Bonjour, je voudrais un rendez-vous
- * demain»). Un «ok», un «10:30» o un nombre suelto, no.
+ * escritura (ruso, árabe, chino…), en portugués (comparte tantas palabras
+ * con el español que contarlas no basta: «Olá, quero marcar um corte»), o
+ * con cinco palabras o más y menos de una de cada cuatro conocidas
+ * («Bonjour, je voudrais un rendez-vous demain»). Un «ok», un «10:30» o
+ * un nombre suelto, no.
  */
 export function enOtroIdioma(texto: string | null | undefined): boolean {
+  if (pareceEnPortugues(texto)) return true;
   const limpio = (texto ?? '')
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
@@ -1561,8 +1565,11 @@ export class AsistenteBookmyService {
         : null,
       mensajeAnterior,
     });
-    /* Lo que pidió añadir, para sugerir_extra si el modelo no lo pasa. */
-    const pedidoEscrito = dto.accion ? null : pideAnadir(texto);
+    /* Lo que pidió añadir, para sugerir_extra si el modelo no lo pasa.
+       Con la memoria, como en herramientaObligada: el servicio que ya va
+       a reservar («añade también un corte» con el corte preparado) no es
+       un extra, y no se le pone. */
+    const pedidoEscrito = dto.accion ? null : pideAnadir(texto, ctx);
     /* Ya se pidió al modelo que corrigiera un texto sin respaldo. */
     let revisado = false;
     /* Para la revisión: tocó un hueco, una opción o el extra (la

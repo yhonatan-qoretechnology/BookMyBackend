@@ -43,25 +43,54 @@ const PALABRAS_EN = new Set(
     .split(' '),
 );
 
-/** Cuántas palabras de cada idioma tiene un texto. */
-function contarIdiomas(texto: string | null | undefined): {
-  es: number;
-  en: number;
-} {
-  const palabras = (texto ?? '')
+/* Palabras corrientes del portugués que no se escriben igual en español
+   ni en inglés. «Olá, quero marcar um corte de cabelo para amanhã» lleva
+   «corte», «de» y «para», que lo harían español. Fuera las que el
+   español escribe igual («queria», «marcar», «podemos», «tarde», «dia»,
+   «sexta»), las del inglés («sim», «ate») y la de un correo («com»). */
+const PALABRAS_PT = new Set(
+  [
+    'um uma umas uns nao voce voces eu meu minha meus minhas seu sua seus suas essa esse numa ao aos pra tambem obrigado obrigada desculpa desculpe senhor senhora tchau valeu',
+    'quero gostaria gostava tenho temos tem posso pode podem poderia estou sou vou vem fazer faz',
+    'amanha manha hoje ontem noite feira fim bom boa bem tudo muito muita muitos muitas isso isto onde quando quanto quanta quantos qual quais depois mesmo melhor certo perto longe',
+    'cabelo cabeleireiro cabeleireira barbearia unhas sobrancelha sobrancelhas massagem depilacao escova limpeza marcacao agendamento atendimento disponivel disponiveis preco precos custa filho filha',
+  ]
+    .join(' ')
+    .split(' '),
+);
+
+/** Las palabras de un texto, en minúscula y sin tildes. */
+function palabrasDe(texto: string | null | undefined): string[] {
+  return (texto ?? '')
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase()
     .replace(/[’'`´]/g, '')
     .split(/[^a-z]+/)
     .filter(Boolean);
+}
+
+/** Cuántas palabras de cada idioma tiene un texto. */
+function contarIdiomas(texto: string | null | undefined): {
+  es: number;
+  en: number;
+} {
   let es = 0;
   let en = 0;
-  for (const p of palabras) {
+  for (const p of palabrasDe(texto)) {
     if (PALABRAS_ES.has(p)) es += 1;
     if (PALABRAS_EN.has(p)) en += 1;
   }
   return { es, en };
+}
+
+/**
+ * ¿Está en portugués? Dos palabras o más que solo son del portugués
+ * («Olá, quero marcar um corte amanhã»). Una sola no basta: un «um» en
+ * inglés, un nombre.
+ */
+export function pareceEnPortugues(texto: string | null | undefined): boolean {
+  return palabrasDe(texto).filter((p) => PALABRAS_PT.has(p)).length >= 2;
 }
 
 /**
@@ -80,9 +109,12 @@ export function idiomaDelTexto(
 /**
  * Como idiomaDelTexto, pero solo si no hay duda: al menos dos palabras de
  * un idioma más que del otro («Can you find me a haircut?» sí; «yes»,
- * «Hola, can you?» no). Para cambiar el idioma de la conversación.
+ * «Hola, can you?» no). Para cambiar el idioma de la conversación. Lo
+ * escrito en portugués no es de ninguno de los dos, aunque comparta
+ * palabras con el español.
  */
 export function idiomaClaro(texto: string | null | undefined): Idioma | null {
+  if (pareceEnPortugues(texto)) return null;
   const { es, en } = contarIdiomas(texto);
   if (es - en >= 2) return 'es';
   if (en - es >= 2) return 'en';
