@@ -491,26 +491,34 @@ corte», «are both booked», «have both been cancelled», «they are both
 confirmed», «both appointments have been booked», «ambas citas ya están
 reservadas» o «los dos servicios quedan confirmados», y sin verbo al
 empezar la frase («Both booked.», «Listo, ambas reservadas para
-mañana»). «Booked up» y «booked
-solid» dicen que no hay hueco, no que esté reservado. «They're both
-booked», «both are already booked», «both of them are booked», «están las
-dos reservadas» o «ambas reservadas» solo cuentan como reserva hecha si
+mañana»), salvo en una pregunta («Both booked for Friday, then?»).
+«Booked up» y «booked solid» dicen que no hay hueco, no que esté
+reservado. «They're both booked», «both are already booked», «both of
+them are booked», «están las dos reservadas» o «ambas reservadas» solo
+cuentan como reserva hecha si
 hablan de sus citas o sus servicios: un servicio, «citas», «appointments»,
 «reservas» o «tu/tus/your» antes en su frase o en la de antes. Con horas o
 personas de sujeto («I checked 10:00 and 10:30, but they're both booked»,
 «Esas dos horas están ambas reservadas», «Lucía y Paula están las dos
-reservadas a esa hora») dicen que no hay hueco y pasan. Sin sujeto, solo
+reservadas a esa hora») dicen que no hay hueco y pasan. Dos personas son
+«con Lucía y Paula», «with Lucía and Paula» o los dos nombres solos
+delante («Lucía y Paula están…», «Lucía and Paula?»), en su frase o en la
+de antes: «I checked with Lucía and Paula. Both booked on Friday morning,
+but Monday is open» pasa. Sin sujeto, solo
 dicen que no hay sitio si ofrecen otro hueco en su frase o en la
 siguiente: otra hora, otro día, otro momento o un hueco libre («Shall I
 look at another day?», «¿Te va bien a las 11:00?», «The closest free
 times are 11:00 and 12:00»). Una oferta para otro servicio u otra
-persona no cuenta: «¿Te miro otro día para la pedicura?», «another time
-for your daughter?», «para otra persona», «for someone else», «para otro
-servicio». «Para ti», «for you» o un servicio que ya salió antes de la
-afirmación sí cuentan. Un cierre de siempre no lo ofrece: «anything
-else», «¿algo más?», un recordatorio, «para la próxima», «tu próxima
-cita». Una disculpa sola tampoco: «Unfortunately both of them are booked»
-salta. Una señal de hecho cuenta siempre, antes que el sujeto: «Done!»,
+persona no cuenta, en cualquier parte de su frase y no solo tras «para» o
+«for»: «¿Te miro otro día para la pedicura?», «¿Te reservo la pedicura
+otro día?», «another time for your daughter?», «Would your daughter like
+another time?», «otra persona», «someone else», «otro servicio». Un
+servicio cuenta como otro si no salió antes de la afirmación. «Para ti»,
+«for you» o un servicio que ya salió antes de la afirmación sí cuentan.
+Un cierre de siempre no lo ofrece: «anything else», «¿algo más?», un
+recordatorio, «para la próxima», «tu próxima cita». Una disculpa sola
+tampoco: «Unfortunately both of them are booked» salta. Una señal de
+hecho cuenta siempre, antes que el sujeto: «Done!»,
 «Perfecto», «great news», «listo», «all set», «¡Reservados!» justo antes,
 un «!» justo detrás, o un día y una hora detrás de la afirmación y antes
 de un «pero» («booked for tomorrow at 10:00»). «Ya» y «already» cuentan
@@ -522,7 +530,14 @@ respuesta, «los dos» es siempre lo preparado y salta, aunque ofrezca otro
 hueco o nombre dos personas: sin buscar no sabe qué está ocupado. Con el
 corte y la manicura preparados, «Están los dos reservados para mañana.
 ¿Te miro otro día para la pedicura?» pasaba (revisión de la décima
-ronda). Entre «tu/tus/your …»
+ronda). Con `buscar_huecos` en la misma respuesta (en directo, la tarjeta
+de huecos y el resumen llegan juntos), «los dos» también es lo preparado
+y salta aunque ofrezca otro hueco, salvo con dos horas o dos personas
+nombradas antes, en su frase o en la de antes («I checked 9:00 and 9:30,
+but they are both booked», «Lucía y Paula están las dos reservadas a las
+9:00»): tras buscar, eso sí puede ser un hueco ocupado. «Están los dos
+reservados para mañana. ¿Te miro otro día?» pasaba así (revisión de la
+10c). Entre «tu/tus/your …»
 y el verbo cabe una aposición entre comas: «Tus dos citas del miércoles,
 el corte y la manicura, están canceladas», «Your two appointments on
 Wednesday, the haircut and the manicure, are cancelled». Como mucho una,
@@ -993,8 +1008,8 @@ citas que tiene y lo cancelado antes aparte (`canceladasAntes`), con lo
 de esas citas («Tu masaje del lunes a las 14:00 ya está cancelado»). Los
 textos fijos tampoco niegan lo de antes.
 
-Un corpus de 1.474 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
-y lo que no. 1.398 pasan por la revisión, cada uno en su escena: frases de la
+Un corpus de 1.585 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
+y lo que no. 1.509 pasan por la revisión, cada uno en su escena: frases de la
 revisión, de chats reales, del encargo, de la cuarta, la quinta y la sexta
 ronda (su set y sus sondas), los textos reales que trajo la quinta (#17,
 #367, #371, #777, #149, #699 y #363, con y sin su tarjeta), sus horas con
@@ -1008,7 +1023,10 @@ el set de «los dos» de la novena ronda (`rev10-ambos-1` a
 (#1324, #1341 y #1449), el set de «los dos» de la décima ronda
 (`rev11-ambos-1` a `rev11-ambos-12`) y casos propios de la décima
 (`propio10-1` a `propio10-8`, `propio10-lejos-…`, `propio10-cita-…`,
-`propio10-ambos-…` y `propio10-huecos-…`).
+`propio10-ambos-…` y `propio10-huecos-…`), el set de la revisión de la
+10b (`rev10b-…` y #138) con casos propios (`propio10-suyas-…` y
+`propio10-ocupado-…`) y el set de la revisión de la 10c (`rev10c-F…`)
+con casos propios (`propio10e-…`).
 Otros
 27 son tablas aparte: si el texto ya dice que la otra cita sigue
 (`yaDiceQueSigue`) y el idioma escrito de un mensaje. Y 49 fijan el texto
@@ -1659,6 +1677,16 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   buscar en esta respuesta, dos horas o dos personas ocupadas («Lucía y
   Paula están las dos reservadas a esa hora», «I checked 9:00 and 9:30,
   but they are both booked») saltan y cuestan una llamada de revisión.
+  Con una tarjeta de huecos nueva, la propuesta de antes ya no está viva
+  para la revisión (la persona vuelve a elegir): con el corte y la
+  manicura preparados en un turno anterior y el sábado buscado ahora,
+  «Los dos están reservados para el viernes. ¿Te miro otro día?» pasa
+  como sin nada preparado. Con una propuesta viva y una búsqueda, dos
+  personas dichas de otra forma («Lucía, y también Paula, están las dos
+  reservadas») no se ven y saltan. Un servicio que no salió antes de la
+  afirmación cuenta como otro aunque sea el suyo: sin nada preparado,
+  «Los dos están reservados. ¿Te reservo el corte otro día?» salta
+  aunque hable de dos horas del corte.
   «Both are already booked. Shall I look at another day?», dicho de dos
   horas ocupadas, también salta, por el «already». El día y la hora que
   cuentan siempre son cualquiera detrás de la afirmación, no los de la
@@ -1666,6 +1694,19 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   por el «tu». Con un sujeto que no nombra la cita ni su servicio («your
   spot», «tu hora del viernes»), dos aposiciones seguidas, o una de más de
   60 letras, entre él y el verbo siguen sin verse.
+- La revisión y un hueco negado sin buscar, con otras palabras (revisión
+  de la 10c): con una propuesta pendiente y sin `buscar_huecos`, siguen
+  pasando «There are no time slots available at 11:00.», «The 11:00 slot
+  is unavailable.», «I don't have any available slots at 11:00.», «I
+  couldn't find any available slots at 11:00.», «There are no more slots
+  at 11:00.», «No hay turnos a las 11:00.» o «No quedan horarios a las
+  11:00.». La revisión lee listas fijas de formas de negar («no available
+  slots», «no hay horarios disponibles»…) y estas no están: la persona
+  puede dejar una hora que quizá está libre. Un arreglo posible: leer una
+  negación («no», «don't have any», «couldn't find any», «no more»,
+  «unavailable») seguida, en su trozo, de «slot», «time slot», «opening»,
+  «turno» u «horario», con una hora o un día en la frase, en vez de
+  añadir frases sueltas.
 - La revisión y una hora negada tras buscar: con `buscar_huecos` en esta
   respuesta, «No hay disponibilidad a las 11:00» pasa aunque la búsqueda no
   mirara las 11:00. En directo (mensaje 1447), el modelo buscó el día sin
@@ -2034,8 +2075,8 @@ una cancelación en pasiva, pedir confirmar sin «?», el aviso de un
 de sus citas leída desde el día en que las miró, lo hecho antes que respalda
 solo sus servicios, un aviso de hasta cuándo se puede cancelar, la reserva
 o la cancelación dada por hecha con el sujeto lejos de su verbo, una cita
-negada sin buscar, «los dos» con algo preparado y sin buscar, «no
-available slots» sin buscar, y el corpus de 1.474 casos), la búsqueda
+negada sin buscar, «los dos» con algo preparado, con o sin buscar, «no
+available slots» sin buscar, y el corpus de 1.585 casos), la búsqueda
 (ciudad sin tildes, cercanía con más de
 40 sedes, orden con la distancia que se ve, servicios sede a sede, un
 negocio por su nombre,
