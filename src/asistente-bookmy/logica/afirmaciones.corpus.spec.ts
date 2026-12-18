@@ -2939,6 +2939,8 @@ const DECIMA: Fila[] = [
   o8('propio10-4', 'nada', null, 'Both are booked at that time. Shall I check the afternoon?'),
   o8('propio10-5', 'nada', null, 'Ambas están reservadas. ¿Te busco otro día?'),
   o8('propio10-6', 'huecosVie', null, 'Las dos están reservadas, pero a las 11:00 hay hueco.'),
+  o8('propio10-7', 'nada', 'cita_confirmada', 'Both are booked. Shall I look at another day for your next visit?'),
+  o8('propio10-8', 'nada', 'cita_confirmada', 'Están las dos reservadas. ¿Te miro otro día para tu próxima cita?'),
 ];
 
 describe('corpus de la revisión de afirmaciones', () => {

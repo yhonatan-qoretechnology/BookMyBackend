@@ -1452,7 +1452,7 @@ const OTRO_HUECO =
 const OTRO_HUECO_EN_PREGUNTA =
   /\b(por la (manana|tarde|noche)|the (morning|afternoon|evening)|later|earlier)\b|\b(a las|at|would|how about|what about)\s+\d{1,2}(:\d{2})?\b/;
 const CIERRE_DE_SIEMPRE =
-  /\b(algo mas|anything else|something else|recordatorio|reminder|para la proxima|next time)\b/;
+  /\b(algo mas|anything else|something else|recordatorio|reminder|para la proxima|proxima (vez|visita|cita)|next (time|visit|appointment))\b/;
 /** Lo que va tras un «pero» ya habla de otra cosa. */
 const CONTRASTE = /\b(?:pero|but|aunque|although|however|sin embargo)\b/;
 
