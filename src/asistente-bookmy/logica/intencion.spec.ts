@@ -1788,6 +1788,42 @@ describe('herramientaObligada', () => {
       },
     );
 
+    /* Ronda 8, R7-HORA-DEL-SEGUNDO-SERVICIO: el corte acaba a las 10:30 y
+       la manicura empieza a esa hora. Las 10:30 solo son de la manicura
+       dichas junto a ella y con las 10:00 también dichas; si no, pueden ser
+       la hora de toda la reserva, y el «sí» es a otra hora. */
+    it.each([
+      /* F-06, F-07 y F-11 de la revisión */
+      '¿Te reservo el corte y la manicura para mañana a las 10:30 con Lucía?',
+      'Te he preparado el corte de pelo de mañana a las 10:30 con Lucía, y luego la manicura. ¿Lo confirmo?',
+      'Te he preparado el corte y la manicura de mañana a las 10:30 con Lucía en Demo Playa. ¿Lo confirmo?',
+      'Te he preparado el corte y la manicura con Lucía para mañana a las 11:15. ¿Te lo reservo?',
+      /* junto a la manicura, pero sin la hora del corte */
+      'Te he preparado el corte y la manicura a las 10:30. ¿Lo confirmo?',
+      'Te he preparado el corte con Lucía y la manicura a las 10:30. ¿Lo confirmo?',
+      '¿Te reservo para mañana a las 10:30 la manicura y el corte?',
+      'Shall I book your haircut and manicure tomorrow at 10:30?',
+      "I've prepared your haircut and manicure for tomorrow at 10:30 with Lucía. Shall I book it?",
+      /* junto a la manicura, a una hora que no es la suya */
+      'Te he preparado la manicura a las 11:00 y el corte a las 10:00. ¿Lo confirmo?',
+    ])('ronda 8, dos servicios: «Sí» a «%s» → nada', (texto) => {
+      expect(siA(DOS_SERVICIOS, texto)).toBeNull();
+    });
+
+    it.each([
+      /* P-06, F-14 y F-18 de la revisión */
+      'Te he preparado el corte a las 10:00 y la manicura a las 10:30, mañana con Lucía. ¿Te lo reservo?',
+      '¿Te reservo el corte de mañana de 10:00 a 10:30 y la manicura de 10:30 a 11:15 con Lucía?',
+      'Te he preparado el corte y la manicura de mañana con Lucía, de 10:00 a 11:15. ¿Lo confirmo?',
+      'Te he preparado el corte de mañana a las 10:00 con Lucía y la manicura justo después, a las 10:30. ¿Te lo reservo?',
+      'Te he preparado el corte con Lucía a las 10:00 y la manicura con Lucía a las 10:30, mañana. ¿Te lo reservo?',
+      'Te he preparado el corte y la manicura de mañana a las 10:00 con Lucía. ¿Te lo reservo?',
+      'Corte de pelo: 10:00. Manicura semipermanente: 10:30. Mañana con Lucía. ¿Lo confirmo?',
+      "I've prepared your haircut tomorrow at 10:00 and your manicure at 10:30 with Lucía. Shall I book it?",
+    ])('ronda 8, dos servicios: «Sí» a «%s» → confirmar', (texto) => {
+      expect(siA(DOS_SERVICIOS, texto)).toBe('confirmar');
+    });
+
     /* Ronda 7, CONFIRMAR-alternativa-relativa: otra hora u otro día dicho
        sin nombrarlo, en otra frase. */
     const P = 'Te he preparado el corte de mañana a las 10:00 con Lucía. ';

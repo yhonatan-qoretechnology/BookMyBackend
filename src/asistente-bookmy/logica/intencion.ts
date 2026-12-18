@@ -1609,6 +1609,33 @@ function minutosDe(hhmm: string | null | undefined): number | null {
 }
 
 /**
+ * La hora, en minutos, de empezar (`inicio`) o de acabar (`fin`) cada
+ * servicio de una reserva, en su orden; null la que no se sabe. Con la
+ * hora de la propuesta para leer las que vienen en ISO.
+ */
+function horasDeCadaTramo(
+  propuesta: PropuestaGuardada,
+  cual: 'inicio' | 'fin',
+): Array<number | null> {
+  const base = minutosDe(propuesta.hora ?? propuesta.cita?.hora);
+  if (base === null) return [];
+  const tramos =
+    propuesta.tipo === 'RESERVA' && Array.isArray(propuesta.tramos)
+      ? propuesta.tramos
+      : [];
+  const empieza = Date.parse(tramos[0]?.inicio ?? '');
+  return tramos.map((tramo) => {
+    const instante = tramo?.[cual];
+    const hhmm = minutosDe(instante);
+    if (hhmm !== null) return hhmm;
+    const ms = Date.parse(instante ?? '');
+    if (!Number.isFinite(ms) || !Number.isFinite(empieza)) return null;
+    const minutos = base + Math.round((ms - empieza) / 60_000);
+    return ((minutos % 1440) + 1440) % 1440;
+  });
+}
+
+/**
  * Las horas de la propuesta, en minutos, de empezar (`inicio`) o de acabar
  * (`fin`) cada servicio de una reserva. Las de empezar llevan además la de
  * la propuesta, que va la primera.
@@ -1620,20 +1647,8 @@ function horasDeLosTramos(
   const base = minutosDe(propuesta.hora ?? propuesta.cita?.hora);
   if (base === null) return [];
   const horas = new Set<number>(cual === 'inicio' ? [base] : []);
-  const tramos =
-    propuesta.tipo === 'RESERVA' && Array.isArray(propuesta.tramos)
-      ? propuesta.tramos
-      : [];
-  const empieza = Date.parse(tramos[0]?.inicio ?? '');
-  for (const tramo of tramos) {
-    const instante = tramo?.[cual];
-    const hhmm = minutosDe(instante);
-    const ms = Date.parse(instante ?? '');
-    if (hhmm !== null) horas.add(hhmm);
-    else if (Number.isFinite(ms) && Number.isFinite(empieza)) {
-      const minutos = base + Math.round((ms - empieza) / 60_000);
-      horas.add(((minutos % 1440) + 1440) % 1440);
-    }
+  for (const hora of horasDeCadaTramo(propuesta, cual)) {
+    if (hora !== null) horas.add(hora);
   }
   return [...horas];
 }
@@ -1742,6 +1757,71 @@ const esSuHora = (h: HoraDicha, suyas: number[]) =>
       h.minutos === s ||
       (!h.exacta && h.minutos < 13 * 60 && h.minutos + 12 * 60 === s),
   );
+
+/** Las palabras de un servicio, también en el otro idioma («manicure»). */
+function palabrasDeUnServicio(servicio: string | null | undefined): string[] {
+  const suyas = new Set(palabrasDeServicio(servicio ?? ''));
+  for (const grupo of GLOSARIO) {
+    if (grupo.some((p) => suyas.has(p))) grupo.forEach((p) => suyas.add(p));
+  }
+  return [...suyas];
+}
+
+/**
+ * Lo que puede ir entre un servicio y su hora: «justo después», «a
+ * continuación», «right after».
+ */
+const DETRAS_DEL_OTRO = String.raw`(?:\s*,?\s*(?:justo\s+)?(?:despues|a\s+continuacion|(?:right|straight)\s+after(?:wards)?|afterwards))?`;
+/** «a las», «sobre las», «de», «desde», «at», «from»: lo que lleva a su hora. */
+const HACIA_SU_HORA = String.raw`(?:(?:(?:a|sobre|hacia)\s+las?|de|desde|at|around|from)\s+)?(?:las?\s+)?`;
+
+/**
+ * Las horas de empezar de los servicios que no son el primero, dichas
+ * justo detrás de su servicio: «la manicura a las 10:30», «la manicura de
+ * 10:30 a 11:15», «la manicura con Lucía a las 10:30», «manicure at
+ * 10:30». Solo así son suyas. Dichas sueltas pueden ser la hora de toda la
+ * reserva («el corte y la manicura a las 10:30»). Devuelve cuántas hay y
+ * el texto sin ellas.
+ */
+function horasDeLosOtrosServicios(
+  texto: string,
+  propuesta: PropuestaGuardada,
+): { cuantas: number; resto: string } {
+  const tramos =
+    propuesta.tipo === 'RESERVA' && Array.isArray(propuesta.tramos)
+      ? propuesta.tramos
+      : [];
+  const inicios = horasDeCadaTramo(propuesta, 'inicio');
+  const delPrimero = new Set(palabrasDeUnServicio(tramos[0]?.servicio));
+  let cuantas = 0;
+  let resto = texto;
+  tramos.forEach((tramo, i) => {
+    const inicio = inicios[i];
+    /* las palabras que comparte con el primero no dicen cuál es */
+    const suyas = palabrasDeUnServicio(tramo?.servicio).filter(
+      (p) => !delPrimero.has(p),
+    );
+    if (i === 0 || inicio === null || inicio === undefined) return;
+    if (suyas.length === 0) return;
+    const quien = palabrasDe(tramo?.profesional).filter((p) => p.length >= 3);
+    const conQuien =
+      quien.length > 0
+        ? String.raw`(?:\s+(?:con|with)\s+(?:${quien.join('|')})(?:\s+(?:${quien.join('|')}))?)?`
+        : '';
+    const junto = new RegExp(
+      String.raw`\b(?:${suyas.join('|')})\b${conQuien}${DETRAS_DEL_OTRO}\s*[,:]?\s*${HACIA_SU_HORA}(${UNA_HORA})(?![\d:])`,
+      'g',
+    );
+    resto = resto.replace(junto, (todo: string, hora: string) => {
+      const dichas = horasDe(`las ${hora}`).horas;
+      const leidas = dichas.length > 0 ? dichas : horasDe(`at ${hora}`).horas;
+      if (leidas.length !== 1 || !esSuHora(leidas[0], [inicio])) return todo;
+      cuantas += 1;
+      return ' ';
+    });
+  });
+  return { cuantas, resto };
+}
 
 /** Las palabras de un texto, sin signos ni números de más. */
 const palabrasDe = (texto: string | null | undefined) =>
@@ -1853,8 +1933,17 @@ function nombraAlgoMas(
   const acaba = horasDeAcabar(t);
   const finesSuyos = horasDeLosTramos(propuesta, 'fin');
   if (acaba.horas.some((h) => !esSuHora(h, finesSuyos))) return true;
-  const { horas, resto: sinHoras } = horasDe(acaba.resto);
-  if (horas.some((h) => !esSuHora(h, horasSuyas))) return true;
+  /* La de empezar otro servicio solo es suya dicha junto a él («la
+     manicura a las 10:30») y con la de la propuesta también dicha. Si no,
+     puede ser la de toda la reserva («el corte y la manicura a las
+     10:30»): un «sí» ahí es a otra hora. Las demás, la de la propuesta. */
+  const deOtros = horasDeLosOtrosServicios(acaba.resto, propuesta);
+  const { horas, resto: sinHoras } = horasDe(deOtros.resto);
+  const laSuya = horasSuyas.slice(0, 1);
+  if (horas.some((h) => !esSuHora(h, laSuya))) return true;
+  if (deOtros.cuantas > 0 && !horas.some((h) => esSuHora(h, laSuya))) {
+    return true;
+  }
   const hoy = esDiaValido(datos.hoy) ? datos.hoy : null;
   const suDia = diaDeLaPropuesta(propuesta, hoy);
   const { dias, resto } = diasDe(sinHoras);
