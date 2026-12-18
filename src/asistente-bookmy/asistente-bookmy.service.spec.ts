@@ -17,6 +17,7 @@ import {
   CONFIRMAR_REPETIDO,
   diasBuscados,
   extrasPendientes,
+  hechasEnMensajes,
   notaDeIdioma,
   notaDeIdiomaDelTurno,
   notaDeIdiomaDeToque,
@@ -52,6 +53,7 @@ import {
   ContextoConversacion,
   PerfilCliente,
   Tarjeta,
+  TarjetaCancelada,
   TarjetaConfirmada,
   TramoGuardado,
   TurnoEnCurso,
@@ -2562,11 +2564,13 @@ describe('respaldoDelTurno · los datos de cada reserva', () => {
       tarjeta: confirmada,
     };
     const r = respaldoDelTurno([confirmada, tarjetaHuecos], ctx, {}, AHORA);
+    /* El día y el precio, para decirlos en el idioma de la respuesta. */
     expect(r.confirmada).toEqual({
       citas: [{ servicio: 'Corte de pelo', hora: '10:00' }],
       importes: [18],
       total: '18 €',
-      dia: null,
+      precio: { importe: 18, moneda: 'EUR' },
+      dia: '2026-12-18',
       fecha: 'viernes 18 de diciembre',
       sede: 'Demo Centro',
     });
@@ -2623,6 +2627,406 @@ describe('respaldoDelTurno · los datos de cada reserva', () => {
       },
     ];
     expect(respaldoDelTurno([], ctx, {}, AHORA).opcionesAntes).toBe(true);
+  });
+});
+
+describe('respaldoDelTurno · cancelaciones, sus citas y lo hecho antes', () => {
+  const AHORA = Date.parse('2026-12-16T09:00:00Z');
+  const corte = {
+    servicio: 'Corte de pelo',
+    sede: 'Estudio Aura',
+    fecha: 'el miércoles 23',
+    hora: '10:30',
+  };
+  const datosDelCorte = {
+    citas: [{ servicio: 'Corte de pelo', hora: '10:30' }],
+    importes: [],
+    total: null,
+    dia: '2026-12-23',
+    fecha: 'el miércoles 23',
+    sede: 'Estudio Aura',
+  };
+  const cancelada: TarjetaCancelada = {
+    tipo: 'cancelada',
+    cita: corte,
+    prueba: false,
+  };
+  const reservada = (
+    citas: Array<{ servicio: string; hora: string }>,
+    total = '18 €',
+  ): TarjetaConfirmada => ({
+    tipo: 'confirmada',
+    citas: citas.map((c, i) => ({ id: 900 + i, profesional: 'Lucía', ...c })),
+    sede: 'Estudio Aura',
+    direccion: null,
+    fecha: 'miércoles 23 de diciembre',
+    total,
+    pago: 'Pagas en el local',
+    recordatorio: null,
+    prueba: false,
+    avisos: [],
+  });
+  const enMemoria = (id: number, resumen: string) => ({
+    ref: `c${id}`,
+    id,
+    resumen,
+  });
+
+  it('la cita preparada para cancelar: la de su tarjeta, la de la propuesta o la de la memoria', () => {
+    const tarjeta: Tarjeta = {
+      tipo: 'cancelacion',
+      propuesta: 'p5',
+      cita: { ...corte, profesional: 'Lucía' },
+      prueba: false,
+    };
+    expect(
+      respaldoDelTurno([tarjeta], contextoVacio(), {}, AHORA).cancelacion,
+    ).toEqual(datosDelCorte);
+    const ctx = contextoVacio();
+    ctx.propuesta = {
+      ref: 'p5',
+      tipo: 'CANCELACION',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00.000Z',
+      citaId: 870,
+      cita: { ...corte, profesional: 'Lucía' },
+    };
+    expect(respaldoDelTurno([], ctx, {}, AHORA).cancelacion).toEqual(
+      datosDelCorte,
+    );
+    /* Sin la cita en la propuesta: la de la memoria con ese id. */
+    delete ctx.propuesta.cita;
+    ctx.citas = [
+      enMemoria(
+        870,
+        'Corte de pelo en Estudio Aura, el miércoles 23 a las 10:30 con Lucía',
+      ),
+    ];
+    expect(respaldoDelTurno([], ctx, {}, AHORA).cancelacion).toEqual({
+      ...datosDelCorte,
+      fecha: null,
+    });
+    /* Si eligió otra cosa, la cancelación pendiente ya no cuenta. */
+    expect(
+      respaldoDelTurno([], ctx, { eligioAlgoNuevo: true }, AHORA).cancelacion,
+    ).toBeNull();
+  });
+
+  it('sus citas: las de su tarjeta, las de la memoria y la que sigue tras cancelar otra, sin la cancelada ahora', () => {
+    const ctx = contextoVacio();
+    ctx.citas = [
+      enMemoria(
+        871,
+        'Manicura en Estudio Aura, el lunes 21 a las 17:00 con Andrea',
+      ),
+      enMemoria(
+        870,
+        'Corte de pelo en Estudio Aura, el miércoles 23 a las 10:30 con Lucía',
+      ),
+    ];
+    const citas: Tarjeta = {
+      tipo: 'citas',
+      citas: [
+        {
+          ref: 'c1',
+          id: 872,
+          servicio: 'Pedicura',
+          sede: 'Estudio Aura',
+          fecha: 'el viernes 18',
+          hora: '12:00',
+          profesional: 'Andrea',
+          estado: 'Confirmada',
+        },
+      ],
+    };
+    const r = respaldoDelTurno(
+      [citas, cancelada],
+      ctx,
+      {
+        sigueReservada: {
+          ref: 'c2',
+          servicio: 'Manicura semipermanente',
+          dia: '2026-12-23',
+          hora: '11:30',
+        },
+      },
+      AHORA,
+    );
+    expect(r.cancelada).toEqual(datosDelCorte);
+    expect(r.conocidas).toEqual([
+      {
+        citas: [{ servicio: 'Pedicura', hora: '12:00' }],
+        importes: [],
+        total: null,
+        dia: '2026-12-18',
+        fecha: 'el viernes 18',
+        sede: 'Estudio Aura',
+      },
+      {
+        citas: [{ servicio: 'Manicura', hora: '17:00' }],
+        importes: [],
+        total: null,
+        dia: '2026-12-21',
+        fecha: null,
+        sede: 'Estudio Aura',
+      },
+      {
+        citas: [{ servicio: 'Manicura semipermanente', hora: '11:30' }],
+        importes: [],
+        total: null,
+        dia: '2026-12-23',
+        fecha: null,
+        sede: null,
+      },
+    ]);
+  });
+
+  it('lo reservado y cancelado antes: cada reserva entera y cita a cita, sin las canceladas después', () => {
+    const dos = reservada(
+      [
+        { servicio: 'Corte de pelo', hora: '10:30' },
+        { servicio: 'Manicura', hora: '11:00' },
+      ],
+      '43 €',
+    );
+    const enteras = respaldoDelTurno(
+      [],
+      contextoVacio(),
+      { hechasAntes: [dos] },
+      AHORA,
+    ).reservasHechas;
+    expect(enteras).toHaveLength(3);
+    expect(enteras?.[0]).toMatchObject({
+      total: '43 €',
+      precio: { importe: 43, moneda: 'EUR' },
+      dia: '2026-12-23',
+    });
+    /* Cada cita sola, sin el total de las dos. */
+    expect(enteras?.[2]).toEqual({
+      citas: [{ servicio: 'Manicura', hora: '11:00' }],
+      importes: [],
+      total: null,
+      dia: '2026-12-23',
+      fecha: 'miércoles 23 de diciembre',
+      sede: 'Estudio Aura',
+    });
+
+    /* El corte se canceló después: solo queda la manicura. */
+    const r = respaldoDelTurno(
+      [],
+      contextoVacio(),
+      { hechasAntes: [dos, cancelada] },
+      AHORA,
+    );
+    expect(r.reservasHechas).toEqual([enteras?.[2]]);
+    expect(r.cancelacionesHechas).toEqual([datosDelCorte]);
+
+    /* Cancelado en esta respuesta: tampoco cuenta como reservado. */
+    expect(
+      respaldoDelTurno(
+        [cancelada],
+        contextoVacio(),
+        {
+          hechasAntes: [
+            reservada([{ servicio: 'Corte de pelo', hora: '10:30' }]),
+          ],
+        },
+        AHORA,
+      ).reservasHechas,
+    ).toEqual([]);
+
+    /* Un confirmar que no salió en este turno: lo de antes no respalda. */
+    const sinExito = respaldoDelTurno(
+      [],
+      contextoVacio(),
+      { hechasAntes: [dos, cancelada], confirmarSinExito: true },
+      AHORA,
+    );
+    expect(sinExito.reservasHechas).toEqual([]);
+    expect(sinExito.cancelacionesHechas).toEqual([]);
+    /* Pero los textos fijos no dicen que aún no se ha hecho nada. */
+    expect(sinExito.hechoEnElChat).toEqual(['RESERVA', 'CANCELACION']);
+  });
+
+  it('«mañana» en una tarjeta de otro turno no dice qué día es; en la de esta respuesta, sí', () => {
+    const deManana: TarjetaCancelada = {
+      tipo: 'cancelada',
+      cita: { ...corte, fecha: 'mañana' },
+      prueba: false,
+    };
+    const ctx = contextoVacio();
+    ctx.ultimaEjecutada = {
+      ref: 'p5',
+      tipo: 'CANCELACION',
+      turno: 1,
+      tarjeta: deManana,
+    };
+    expect(
+      respaldoDelTurno([], ctx, { hechasAntes: [deManana] }, AHORA),
+    ).toMatchObject({
+      anterior: { dia: null, fecha: null },
+      cancelacionesHechas: [{ dia: null, fecha: null }],
+    });
+    expect(respaldoDelTurno([deManana], ctx, {}, AHORA)).toMatchObject({
+      cancelada: { dia: '2026-12-17', fecha: 'mañana' },
+      anterior: { dia: '2026-12-17', fecha: 'mañana' },
+    });
+  });
+
+  it('las sedes que salen en el chat: las de las tarjetas y las de la memoria', () => {
+    const ctx = contextoVacio();
+    ctx.ultimaSede = { id: 3, nombre: 'Estudio Aura' };
+    ctx.huecos = [
+      {
+        ref: 'h1',
+        sedeId: 4,
+        sede: 'Demo Centro',
+        dia: '2026-12-18',
+        hora: '10:00',
+        profesionalId: 10,
+        profesional: 'Lucía',
+        tramos: [],
+      },
+    ];
+    expect(
+      respaldoDelTurno([cancelada, tarjetaHuecos], ctx, {}, AHORA).sedes,
+    ).toEqual(['Estudio Aura', 'Demo Centro']);
+  });
+
+  it('hechasEnMensajes: las tarjetas de lo reservado y lo cancelado, de la más antigua a la última', () => {
+    const una = reservada([{ servicio: 'Corte de pelo', hora: '10:30' }]);
+    expect(
+      hechasEnMensajes([
+        { rol: 'user', tarjetas: [una] },
+        { rol: 'assistant', tarjetas: [tarjetaHuecos, una] },
+        { rol: 'assistant', tarjetas: null },
+        { rol: 'assistant', tarjetas: [cancelada] },
+      ]),
+    ).toEqual([una, cancelada]);
+  });
+});
+
+describe('AsistenteBookmyService · la revisión mira lo hecho antes y los botones', () => {
+  const texto = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+  const reservadaAntes: TarjetaConfirmada = {
+    tipo: 'confirmada',
+    citas: [
+      {
+        id: 900,
+        servicio: 'Corte de pelo',
+        profesional: 'Lucía',
+        hora: '10:30',
+      },
+    ],
+    sede: 'Estudio Aura',
+    direccion: null,
+    fecha: 'miércoles 23 de diciembre',
+    total: '18 €',
+    pago: 'Pagas en el local',
+    recordatorio: null,
+    prueba: false,
+    avisos: [],
+  };
+  const conHistorial = () => {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    const m = montar({ contexto: ctx, turnos: 6 });
+    /* Del más reciente al más antiguo: la reserva se hizo hace dos turnos. */
+    m.prisma.asistenteMensaje.findMany.mockResolvedValue([
+      { rol: 'assistant', texto: '¿Te ayudo con algo más?', tarjetas: null },
+      { rol: 'user', texto: 'Gracias', tarjetas: null },
+      {
+        rol: 'assistant',
+        texto: '¡Hecho! Te esperamos.',
+        tarjetas: [reservadaAntes],
+      },
+      { rol: 'user', texto: 'Confirmar', tarjetas: null },
+    ]);
+    return m;
+  };
+
+  it('una reserva de hace varios turnos (su tarjeta en el historial) respalda «tu corte está confirmado» con sus datos', async () => {
+    const { servicio, anthropic } = conHistorial();
+    anthropic.chat.mockResolvedValue(
+      texto('Sí, tu corte de pelo de las 10:30 está confirmado.'),
+    );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Entonces quedo así?',
+      conversacionId: 'conv-1',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(1);
+    expect(r.mensaje.texto).toBe(
+      'Sí, tu corte de pelo de las 10:30 está confirmado.',
+    );
+  });
+
+  it('con otra hora, se revisa una vez', async () => {
+    const { servicio, anthropic } = conHistorial();
+    anthropic.chat
+      .mockResolvedValueOnce(
+        texto('Sí, tu corte de pelo de las 11:30 está confirmado.'),
+      )
+      .mockResolvedValueOnce(
+        texto('Sí, tu corte de pelo de las 10:30 está confirmado.'),
+      );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: '¿Entonces quedo así?',
+      conversacionId: 'conv-1',
+    });
+
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    expect(r.mensaje.texto).toBe(
+      'Sí, tu corte de pelo de las 10:30 está confirmado.',
+    );
+  });
+
+  it('si solo sobra la frase de un botón que no hay, se quita esa frase y lo demás se queda', async () => {
+    const ctx = contextoVacio();
+    ctx.perfil = { ...perfil };
+    ctx.etiquetaClienteMostrada = true;
+    ctx.propuesta = {
+      ref: 'p4',
+      tipo: 'RESERVA',
+      turno: 3,
+      expiraEn: '2099-01-01T00:00:00Z',
+    };
+    const { servicio, anthropic, herramientas } = montar({
+      contexto: ctx,
+      turnos: 3,
+    });
+    herramientas.ejecutar.mockResolvedValue({
+      datos: { ok: true },
+      tarjetas: [reservadaAntes],
+      resumen: 'reserva 900',
+    });
+    anthropic.chat.mockResolvedValue(
+      texto(
+        '¡Listo! Te he reservado el corte de pelo a las 10:30. Te dejo un botón para pagar con tarjeta.',
+      ),
+    );
+
+    const r = await servicio.chat(CLIENTE, {
+      texto: 'Confirmar',
+      conversacionId: 'conv-1',
+      accion: { tipo: 'confirmar', ref: 'p4' },
+    });
+
+    /* Una revisión y, como lo sigue diciendo, fuera esa frase. */
+    expect(anthropic.chat).toHaveBeenCalledTimes(2);
+    expect(r.mensaje.texto).toBe(
+      '¡Listo! Te he reservado el corte de pelo a las 10:30.',
+    );
+    expect(r.mensaje.tarjetas).toEqual(
+      expect.arrayContaining([expect.objectContaining({ tipo: 'confirmada' })]),
+    );
   });
 });
 

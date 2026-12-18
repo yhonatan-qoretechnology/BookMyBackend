@@ -36,6 +36,7 @@ import {
   PropuestaGuardada,
   RespuestaChat,
   Tarjeta,
+  TarjetaCancelacion,
   TarjetaCancelada,
   TarjetaCitas,
   TarjetaConfirmada,
@@ -46,9 +47,12 @@ import { ChatAsistenteDto } from './dto/chat-asistente.dto';
 import {
   afirmacionSinRespaldo,
   DatosDeReserva,
+  datosDeCitaGuardada,
+  diaDeFecha,
   diceQueEsPrueba,
   importesEn,
   notaDeRevision,
+  precioDeTotal,
   Respaldo,
   textoSinRespaldo,
 } from './logica/afirmaciones';
@@ -222,12 +226,12 @@ const ELECCIONES_NUEVAS = new Set([
 
 /**
  * Lo que respalda lo que diga el texto de un turno: sus tarjetas, la
- * propuesta que sigue pendiente y lo último que se ejecutó en este chat
- * (en cualquier turno).
+ * propuesta que sigue pendiente, lo que ya se hizo en este chat y las
+ * citas que de verdad tiene.
  *  · Si en esta respuesta se eligió algo nuevo (tocó un hueco, una opción
  *    o el extra) o se enseñaron opciones, huecos o un extra, la propuesta
  *    de antes no respalda «te la he preparado»: la frase habla de lo nuevo.
- *  · Si en esta respuesta un confirmar no salió, lo ejecutado antes no
+ *  · Si en esta respuesta un confirmar no salió, lo hecho antes no
  *    respalda «tu cita está confirmada»: puede hablar de la que falló.
  *  · Los huecos enseñados en esta respuesta (sus días y sus horas): el
  *    texto no puede ponerlos en otro día.
@@ -238,9 +242,12 @@ const ELECCIONES_NUEVAS = new Set([
  *  · Los precios que el chat ya enseña (las tarjetas de esta respuesta, lo
  *    elegido y lo elegido más cada extra ofrecido): «el total sería 33 €»
  *    no es un extra inventado.
- *  · Los datos (servicios, horas, importes) de la propuesta, de lo
- *    reservado en esta respuesta, de lo último ejecutado y de sus citas:
- *    lo que el texto diga de ellos tiene que coincidir.
+ *  · Los datos (servicio, día, hora, sede e importe) de la propuesta, de
+ *    lo reservado o cancelado en esta respuesta y antes, de la cita
+ *    preparada para cancelar y de las citas que de verdad tiene (la
+ *    tarjeta de mis_citas, las de la memoria del chat y la que sigue tras
+ *    cancelar otra): lo que el texto diga de ellos tiene que coincidir, y
+ *    los textos fijos los dicen tal cual.
  */
 export function respaldoDelTurno(
   tarjetas: Tarjeta[],
@@ -259,6 +266,10 @@ export function respaldoDelTurno(
     zona?: string;
     /** importes de los extras ofrecidos antes y aún sin contestar */
     extrasPendientes?: number[];
+    /** la otra cita de una reserva con extra, que sigue tras cancelar una */
+    sigueReservada?: CitaQueSigue | null;
+    /** las tarjetas de lo reservado y lo cancelado en turnos anteriores, en orden */
+    hechasAntes?: Array<TarjetaConfirmada | TarjetaCancelada>;
   } = {},
   ahora = Date.now(),
 ): Respaldo {
@@ -277,6 +288,13 @@ export function respaldoDelTurno(
   const confirmada = tarjetas.find(
     (t): t is TarjetaConfirmada => t.tipo === 'confirmada',
   );
+  const cancelacion = tarjetas.find(
+    (t): t is TarjetaCancelacion => t.tipo === 'cancelacion',
+  );
+  const canceladaAhora = datosDeTarjeta(
+    tarjetas.find((t): t is TarjetaCancelada => t.tipo === 'cancelada'),
+    hoy,
+  );
   const citas = tarjetas.filter((t): t is TarjetaCitas => t.tipo === 'citas');
   const extras = [
     ...tarjetas
@@ -284,10 +302,26 @@ export function respaldoDelTurno(
       .flatMap((t) => importesEn(t.precio)),
     ...(turno.extrasPendientes ?? []),
   ];
+  /* Lo de antes, si un confirmar no salió ahora, tampoco respalda nada. */
+  const hechas = turno.confirmarSinExito
+    ? { reservas: [], cancelaciones: [] }
+    : lasHechas(
+        Array.isArray(turno.hechasAntes) ? turno.hechasAntes : [],
+        hoy,
+        canceladaAhora,
+      );
+  const sedes = sedesDelChat(tarjetas, ctx);
+  /* «mañana» en una tarjeta de otro turno puede ser otro día: sin día. */
+  const anteriorDeAhora =
+    !!ejecutada &&
+    tarjetas.some(
+      (t) => JSON.stringify(t) === JSON.stringify(ejecutada.tarjeta),
+    );
   return {
     tarjetas: tipos,
     pendiente,
     ejecutada: ejecutada?.tipo ?? null,
+    hoy,
     huecos: huecos.length
       ? {
           dias: [...new Set(turno.diasDeHuecos ?? [])],
@@ -304,9 +338,30 @@ export function respaldoDelTurno(
       (pendiente === 'RESERVA' || tipos.has('resumen'))
         ? datosDePropuesta(p)
         : null,
-    confirmada: datosDeTarjeta(confirmada),
-    anterior: datosDeTarjeta(ejecutada?.tarjeta),
+    confirmada: datosDeTarjeta(confirmada, hoy),
+    anterior: datosDeTarjeta(ejecutada?.tarjeta, hoy, anteriorDeAhora),
     susCitas: citas.length ? datosDeSusCitas(citas) : null,
+    /* La de la tarjeta de esta respuesta o la de la cancelación pendiente. */
+    cancelacion: cancelacion
+      ? datosDeCita(cancelacion.cita, hoy)
+      : pendiente === 'CANCELACION' && p
+        ? (datosDeCita(p.cita, hoy) ??
+          citaDeLaMemoria(ctx, p.citaId, hoy, sedes))
+        : null,
+    cancelada: canceladaAhora,
+    conocidas: citasConocidas(
+      citas,
+      ctx,
+      turno.sigueReservada ?? null,
+      [canceladaAhora, ...hechas.cancelaciones],
+      hoy,
+      sedes,
+    ),
+    reservasHechas: hechas.reservas,
+    cancelacionesHechas: hechas.cancelaciones,
+    /* Aunque ahora no respalde nada: los textos fijos no lo niegan. */
+    hechoEnElChat: hechoEnElChat(ctx, turno.hechasAntes),
+    sedes,
     busqueda: turno.diasBuscados
       ? { dias: [...new Set(turno.diasBuscados)], hoy }
       : null,
@@ -325,6 +380,24 @@ const citaDe = (
   typeof c?.servicio === 'string' && typeof c?.hora === 'string'
     ? [{ servicio: c.servicio, hora: c.hora }]
     : [];
+
+/** «hoy», «mañana», «today», «tomorrow»: dependen del día en que se escribió. */
+const FECHA_RELATIVA =
+  /^\s*(hoy|mañana|manana|pasado mañana|today|tomorrow)\b/i;
+
+/**
+ * El día de una fecha escrita en una tarjeta. La de otro turno, si es
+ * «hoy» o «mañana», no se sabe: el chat pudo seguir otro día.
+ */
+function fechaDeTarjeta(
+  fecha: string | null,
+  hoy: string,
+  deAhora: boolean,
+): { dia: string | null; fecha: string | null } {
+  if (!fecha) return { dia: null, fecha: null };
+  if (!deAhora && FECHA_RELATIVA.test(fecha)) return { dia: null, fecha: null };
+  return { dia: diaDeFecha(fecha, hoy), fecha };
+}
 
 /**
  * Los datos de una propuesta de reserva: cada servicio a su hora (la del
@@ -365,36 +438,67 @@ function datosDePropuesta(p: PropuestaGuardada): DatosDeReserva {
   };
 }
 
-/** Los datos de una reserva hecha o de una cita cancelada (su tarjeta). */
+/**
+ * Los datos de una reserva hecha o de una cita cancelada (su tarjeta).
+ * `deAhora`: la tarjeta es de esta respuesta (su «mañana» es mañana).
+ */
 function datosDeTarjeta(
   t: TarjetaConfirmada | TarjetaCancelada | null | undefined,
+  hoy: string,
+  deAhora = true,
 ): DatosDeReserva | null {
   if (t?.tipo === 'confirmada') {
     const citas = (Array.isArray(t.citas) ? t.citas : []).flatMap(citaDe);
     const total = textoSiHay(t.total);
+    const precio = precioDeTotal(total);
     return {
       citas,
       /* Con varias citas la tarjeta solo trae el total: el importe de cada
          servicio no se sabe y no se mira. */
       importes: total && citas.length <= 1 ? importesEn(total) : [],
       total,
-      dia: null,
-      fecha: textoSiHay(t.fecha),
+      ...(precio ? { precio } : {}),
+      ...fechaDeTarjeta(textoSiHay(t.fecha), hoy, deAhora),
       sede: textoSiHay(t.sede),
     };
   }
-  if (t?.tipo === 'cancelada') {
-    const fecha = textoSiHay(t.cita?.fecha);
-    return {
-      citas: citaDe(t.cita),
-      importes: [],
-      total: null,
-      dia: esDiaValido(fecha) ? fecha : null,
-      fecha: esDiaValido(fecha) ? null : fecha,
-      sede: textoSiHay(t.cita?.sede),
-    };
-  }
+  if (t?.tipo === 'cancelada') return datosDeCita(t.cita, hoy, deAhora);
   return null;
+}
+
+/** Los datos de una cita (la cancelada, la preparada para cancelar). */
+function datosDeCita(
+  c:
+    | { servicio?: unknown; hora?: unknown; fecha?: unknown; sede?: unknown }
+    | null
+    | undefined,
+  hoy: string,
+  deAhora = true,
+): DatosDeReserva | null {
+  if (!c || typeof c !== 'object') return null;
+  const fecha = textoSiHay(c.fecha);
+  return {
+    citas: citaDe(c),
+    importes: [],
+    total: null,
+    ...(esDiaValido(fecha)
+      ? { dia: fecha, fecha: null }
+      : fechaDeTarjeta(fecha, hoy, deAhora)),
+    sede: textoSiHay(c.sede),
+  };
+}
+
+/** La cita de la memoria del chat con ese id (la que se va a cancelar). */
+function citaDeLaMemoria(
+  ctx: ContextoConversacion,
+  id: number | undefined,
+  hoy: string,
+  sedes: string[],
+): DatosDeReserva | null {
+  const guardada = (Array.isArray(ctx.citas) ? ctx.citas : []).find(
+    (c) => c?.id === id,
+  );
+  return guardada ? datosDeCitaGuardada(guardada.resumen, hoy, sedes) : null;
 }
 
 /** Sus citas consultadas (la tarjeta de mis_citas): sus servicios y sus horas. */
@@ -409,6 +513,187 @@ function datosDeSusCitas(tarjetas: TarjetaCitas[]): DatosDeReserva {
     fecha: null,
     sede: null,
   };
+}
+
+/** ¿Es la misma cita? El mismo servicio a la misma hora, el mismo día si se sabe. */
+function mismaCita(a: DatosDeReserva, b: DatosDeReserva): boolean {
+  if (a.dia && b.dia && a.dia !== b.dia) return false;
+  return a.citas.some((x) =>
+    b.citas.some(
+      (y) =>
+        x.hora === y.hora &&
+        normalizarClave(x.servicio) === normalizarClave(y.servicio),
+    ),
+  );
+}
+
+/**
+ * Lo reservado y lo cancelado en turnos anteriores (sus tarjetas, en
+ * orden). Una reserva de varias citas cuenta entera y cita a cita; la que
+ * luego se canceló (también la cancelada en esta respuesta) ya no cuenta.
+ */
+function lasHechas(
+  tarjetas: Array<TarjetaConfirmada | TarjetaCancelada>,
+  hoy: string,
+  canceladaAhora: DatosDeReserva | null = null,
+): { reservas: DatosDeReserva[]; cancelaciones: DatosDeReserva[] } {
+  let reservas: Array<{ entera: DatosDeReserva; sueltas: DatosDeReserva[] }> =
+    [];
+  const cancelaciones: DatosDeReserva[] = [];
+  const quitar = (cancelada: DatosDeReserva) => {
+    reservas = reservas.map((r) => ({
+      entera: r.entera,
+      sueltas: r.sueltas.filter((s) => !mismaCita(s, cancelada)),
+    }));
+  };
+  for (const t of tarjetas) {
+    const datos = datosDeTarjeta(t, hoy, false);
+    if (!datos) continue;
+    if (t.tipo === 'cancelada') {
+      cancelaciones.push(datos);
+      quitar(datos);
+      continue;
+    }
+    /* Cada cita de una reserva de varias, sin el total: es de todas. */
+    reservas.push({
+      entera: datos,
+      sueltas:
+        datos.citas.length > 1
+          ? datos.citas.map((c) => ({
+              citas: [c],
+              importes: [],
+              total: null,
+              dia: datos.dia,
+              fecha: datos.fecha,
+              sede: datos.sede,
+            }))
+          : [datos],
+    });
+  }
+  if (canceladaAhora) quitar(canceladaAhora);
+  return {
+    reservas: reservas.flatMap((r) =>
+      r.sueltas.length === r.entera.citas.length
+        ? r.sueltas.length > 1
+          ? [r.entera, ...r.sueltas]
+          : [r.entera]
+        : r.sueltas,
+    ),
+    cancelaciones,
+  };
+}
+
+/**
+ * Las citas que de verdad tiene, una a una: las de la tarjeta de sus
+ * citas, las de la memoria del chat (la última vez que se miraron, sin las
+ * canceladas después) y la que sigue tras cancelar otra de su reserva.
+ */
+function citasConocidas(
+  tarjetas: TarjetaCitas[],
+  ctx: ContextoConversacion,
+  sigue: CitaQueSigue | null,
+  canceladas: Array<DatosDeReserva | null>,
+  hoy: string,
+  sedes: string[],
+): DatosDeReserva[] {
+  const deTarjetas = tarjetas.flatMap((t) =>
+    (Array.isArray(t.citas) ? t.citas : []).flatMap((c) => {
+      const datos = datosDeCita(c, hoy);
+      return datos ? [datos] : [];
+    }),
+  );
+  const deMemoria = (Array.isArray(ctx.citas) ? ctx.citas : []).flatMap((c) => {
+    const datos = datosDeCitaGuardada(c?.resumen, hoy, sedes);
+    return datos ? [datos] : [];
+  });
+  const deSigue: DatosDeReserva[] =
+    sigue && typeof sigue.servicio === 'string'
+      ? [
+          {
+            citas: citaDe(sigue),
+            importes: [],
+            total: null,
+            dia: esDiaValido(sigue.dia) ? sigue.dia : null,
+            fecha: null,
+            sede: null,
+          },
+        ]
+      : [];
+  const quitadas = canceladas.filter((c): c is DatosDeReserva => !!c);
+  return [...deTarjetas, ...deMemoria, ...deSigue].filter(
+    (c) => c.citas.length > 0 && !quitadas.some((q) => mismaCita(c, q)),
+  );
+}
+
+/** Los nombres de las sedes que salen en el chat: las de las tarjetas y las de la memoria. */
+function sedesDelChat(
+  tarjetas: Tarjeta[],
+  ctx: ContextoConversacion,
+): string[] {
+  const lista = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x : []);
+  const nombres = tarjetas.flatMap((t): unknown[] => {
+    switch (t.tipo) {
+      case 'opciones':
+        return lista(t.opciones).map((o) => o?.sede);
+      case 'sede':
+        return [t.nombre];
+      case 'huecos':
+      case 'resumen':
+      case 'confirmada':
+        return [t.sede];
+      case 'cancelacion':
+      case 'cancelada':
+        return [t.cita?.sede];
+      case 'citas':
+        return lista(t.citas).map((c) => c?.sede);
+      default:
+        return [];
+    }
+  });
+  return [
+    ...new Set(
+      [
+        ...nombres,
+        ctx.propuesta?.sede,
+        ctx.propuesta?.cita?.sede,
+        ...lista(ctx.opciones).map((o) => o?.sede),
+        ...lista(ctx.huecos).map((h) => h?.sede),
+        ctx.ultimaSede?.nombre,
+        ctx.perfil?.ultimaVisita?.sede,
+      ].filter((x): x is string => typeof x === 'string' && !!x.trim()),
+    ),
+  ];
+}
+
+/** Lo que se ha hecho alguna vez en este chat: reservar, cancelar o las dos. */
+function hechoEnElChat(
+  ctx: ContextoConversacion,
+  hechasAntes: Array<TarjetaConfirmada | TarjetaCancelada> | undefined,
+): Array<'RESERVA' | 'CANCELACION'> {
+  const tipos = (Array.isArray(hechasAntes) ? hechasAntes : []).map((t) =>
+    t?.tipo === 'cancelada' ? 'CANCELACION' : 'RESERVA',
+  );
+  if (ctx.ultimaEjecutada?.tipo) tipos.push(ctx.ultimaEjecutada.tipo);
+  return [...new Set(tipos)];
+}
+
+/**
+ * Las tarjetas de lo reservado y lo cancelado en los mensajes del chat,
+ * del más antiguo al más reciente.
+ */
+export function hechasEnMensajes(
+  mensajes: Array<{ rol: string; tarjetas?: unknown }>,
+): Array<TarjetaConfirmada | TarjetaCancelada> {
+  const hechas: Array<TarjetaConfirmada | TarjetaCancelada> = [];
+  for (const m of mensajes) {
+    if (m.rol !== 'assistant' || !Array.isArray(m.tarjetas)) continue;
+    for (const t of m.tarjetas as Array<{ tipo?: unknown }>) {
+      if (t?.tipo === 'confirmada' || t?.tipo === 'cancelada') {
+        hechas.push(t as TarjetaConfirmada | TarjetaCancelada);
+      }
+    }
+  }
+  return hechas;
 }
 
 /** Días que mira buscar_huecos como mucho de una vez (con margen). */
@@ -1261,6 +1546,10 @@ export class AsistenteBookmyService {
       zona: perfil.zona,
       /* un extra ofrecido antes y aún sin contestar se puede repetir */
       extrasPendientes: extrasPendientes(anteriores),
+      /* la otra cita de una reserva con extra que sigue tras cancelar una */
+      sigueReservada,
+      /* lo reservado y cancelado en turnos anteriores, con sus datos */
+      hechasAntes: hechasEnMensajes(anteriores),
     };
 
     try {
@@ -1350,7 +1639,10 @@ export class AsistenteBookmyService {
             args = { ...args, pedido: pedidoEscrito };
           }
           const res = await this.herramientas.ejecutar(llamada.function.name, args, turnoHerramientas);
-          if (res.sigueReservada) sigueReservada = res.sigueReservada;
+          if (res.sigueReservada) {
+            sigueReservada = res.sigueReservada;
+            enEsteTurno.sigueReservada = res.sigueReservada;
+          }
           if (
             llamada.function.name === 'confirmar' &&
             !confirmarHizoAlgo(res.tarjetas)
@@ -1410,11 +1702,13 @@ export class AsistenteBookmyService {
           herramienta: 'revisión',
           resumen: `texto sustituido: decía «${sinRespaldo.tipo}» sin tarjeta`,
         });
-        /* En el idioma en que iba el texto (el de la conversación). */
+        /* En el idioma en que iba el texto (el de la conversación). Con
+           el texto: si solo sobra la frase de un botón, se quita esa. */
         textoLimpio = textoSinRespaldo(
           sinRespaldo,
           respaldo,
           idiomaDelTexto(textoLimpio) ?? idioma,
+          textoLimpio,
         );
       }
     }
