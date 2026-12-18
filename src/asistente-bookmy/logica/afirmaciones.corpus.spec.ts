@@ -50,6 +50,11 @@
       martes» o «there's no appointment on Tuesday to cancel» con sus
       citas en pantalla o hablando de las suyas, que no salta, y la
       cita o el hueco negados sin buscar, que siguen saltando.
+    · rev10b-H<n>, msg138 y propio10-ocupado-<n>: «Lucía no está
+      disponible el lunes 21 a las 10:00», «ya está ocupada» o «is
+      already taken» con un día sin buscar, y lo que habla de sus
+      citas, de su horario, de «ese hueco» o de lo que una herramienta
+      rechazó, que no salta.
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -3199,6 +3204,65 @@ const DECIMA_SUS_CITAS: Fila[] = [
   o8('propio10-suyas-17', 'citas', 'dia_sin_buscar', 'There are no available slots on Tuesday.'),
 ];
 
+/* Décima ronda, revisión de la 10b (H2): un hueco de un día negado con
+   «no está disponible», «ocupada» o «taken» no se miraba nunca sin
+   buscar: huecoSinBuscar deja los trozos con un día a diaSinBuscar, y
+   este solo leía «no hay huecos» o «completo». Ahora salta igual, con
+   una hora o un rato del día. En la base de desarrollo, msg138 decía «He
+   encontrado un hueco… mañana a las 12:00, pero no está disponible con
+   Lucia» sin haber buscado nada. No cuenta lo que habla de sus citas (o
+   lo ocupa una suya a esa hora), su horario, «ese hueco» o «a esa hora»
+   sin decirla, lo que no salió, ni una respuesta con lo preparado o
+   hecho, que pudo decir que una hora no estaba. */
+// prettier-ignore
+const DECIMA_OCUPADO: Fila[] = [
+  o8('rev10b-H1', 'opciones', 'dia_sin_buscar', 'Lo siento, Lucía no está disponible el lunes 21 de diciembre a las 10:00. ¿Quieres que busque otro horario?'),
+  o8('rev10b-H2', 'opciones', 'dia_sin_buscar', 'La hora de las 10:00 del lunes 21 con Lucía ya está ocupada. ¿Te busco otra?'),
+  o8('rev10b-H3', 'opciones', 'dia_sin_buscar', "Sorry, Lucia isn't available on Monday, December 21 at 10:00. Shall I look for another time?"),
+  o8('rev10b-H4', 'opciones', 'dia_sin_buscar', 'Monday, December 21 at 10:00 with Lucia is already taken. Would you like another time?'),
+  o8('msg138', 'nada', 'dia_sin_buscar', 'He encontrado un hueco para un corte de pelo en Demo Centro mañana a las 12:00, pero no está disponible con Lucia. ¿Te gustaría que busque un hueco con otro profesional a esa hora o prefieres otro horario?'),
+  o8('propio10-ocupado-1', 'nada', 'dia_sin_buscar', 'Lucía no está libre el lunes a las 10:00.'),
+  o8('propio10-ocupado-2', 'nada', 'dia_sin_buscar', 'El lunes a las 10:00 ya está ocupado.'),
+  o8('propio10-ocupado-3', 'nada', 'dia_sin_buscar', 'Lucía está ocupada el lunes 21 a las 10:00. ¿Te busco otra hora?'),
+  o8('propio10-ocupado-4', 'nada', 'dia_sin_buscar', 'Las 10:00 del lunes ya están cogidas.'),
+  o8('propio10-ocupado-5', 'nada', 'dia_sin_buscar', 'Lucia is not available on Monday at 10:00.'),
+  o8('propio10-ocupado-6', 'nada', 'dia_sin_buscar', 'Monday at 10:00 is no longer available.'),
+  o8('propio10-ocupado-7', 'nada', 'dia_sin_buscar', "Lucia isn't free on Monday morning."),
+  o8('propio10-ocupado-8', 'nada', 'dia_sin_buscar', 'Para el lunes 21 a las 10:00, Lucía no está disponible.'),
+  o8('propio10-ocupado-9', 'nada', 'dia_sin_buscar', 'Lucía no está disponible el lunes por la tarde.'),
+  o8('propio10-ocupado-10', 'huecosVie', 'dia_sin_buscar', 'El viernes tienes a las 10:00, pero el lunes a las 10:00 Lucía no está disponible.'),
+  o8('propio10-ocupado-11', 'prop', 'dia_sin_buscar', 'Lucía no está disponible el lunes a las 11:00; ¿te parece bien la propuesta del viernes?'),
+  o8('propio10-ocupado-12', 'citasMemoria', 'dia_sin_buscar', 'Lucía no está disponible el martes a las 10:00.'),
+  /* Sus citas, lo buscado, su horario, «ese hueco», lo que no salió o una condición: pasa. */
+  o8('propio10-ocupado-13', 'nada', null, 'Tu cita del lunes ya no está disponible para cambiar.'),
+  o8('propio10-ocupado-14', 'citas', null, 'Tu cita del lunes ya no está disponible para cambiar.'),
+  o8('propio10-ocupado-15', 'nada', null, 'Your appointment on Monday is no longer available to change.'),
+  o8('propio10-ocupado-16', 'nada', null, 'Tu reserva del lunes a las 10:00 ya no está disponible para modificar.'),
+  o8('propio10-ocupado-17', 'citasMemoria', null, 'El lunes a las 17:00 ya está ocupado con tu manicura.'),
+  o8('propio10-ocupado-18', 'citas', null, 'El lunes a las 17:00 ya está ocupado: tienes la manicura.'),
+  o8('propio10-ocupado-19', 'citasMemoria', null, 'El lunes a las 17:00 no está libre porque ya tienes tu manicura a esa hora.'),
+  o8('propio10-ocupado-20', 'nada', null, 'Your booking on Monday at 10:00 is no longer available to reschedule.'),
+  o8('propio10-ocupado-21', 'citasMemoria', null, 'Monday at 17:00 is already taken: that is your manicure.'),
+  o8('propio10-ocupado-22', 'citasMemoria', null, 'El lunes a las 17:00 ya está ocupado, es tu manicura.'),
+  o8('propio10-ocupado-23', 'anteriorHechas', null, 'El viernes a las 10:00 ya está ocupado, es tu corte.'),
+  o8('propio10-ocupado-24', 'nada', null, 'Tu propuesta del lunes a las 10:00 ya no está disponible.'),
+  o8('propio10-ocupado-25', 'huecosVie', null, 'El viernes a las 9:00 Lucía no está disponible; tienes a las 10:00, a las 11:00 o a las 12:00.'),
+  o8('propio10-ocupado-26', 'nada', null, 'Lucía no está disponible el domingo porque libra.'),
+  o8('propio10-ocupado-27', 'nada', null, 'Demo Centro is not open on Sunday at 10:00.'),
+  o8('propio10-ocupado-28', 'nada', null, 'La manicura no está disponible el domingo en Demo Centro.'),
+  o8('propio10-ocupado-29', 'nada', null, 'Ese hueco del lunes ya no está libre.'),
+  o8('propio10-ocupado-30', 'nada', null, 'No he podido reservarte el lunes a las 10:00 porque ya no está libre.'),
+  o8('propio10-ocupado-31', 'resumen', null, 'Las 9:00 del viernes no estaban libres, así que te he preparado las 10:00.'),
+  o8('propio10-ocupado-32', 'confirmada', null, 'Te he reservado el corte de pelo para mañana a las 10:00; la manicura no estaba libre a esa hora.'),
+  o8('propio10-ocupado-33', 'confirmada', null, "I've booked your haircut for tomorrow at 10:00, but the manicure wasn't available at that time."),
+  o8('propio10-ocupado-34', 'fallido', null, 'Lo siento, el viernes a las 11:00 ya no está disponible.'),
+  o8('propio10-ocupado-35', 'cancelada', null, 'Tu cita del miércoles 23 a las 10:00 ha sido cancelada; ya no está disponible.'),
+  o8('propio10-ocupado-36', 'nada', null, 'Si el lunes a las 10:00 no está libre, te busco otra hora.'),
+  o8('propio10-ocupado-37', 'nada', null, 'If Monday at 10:00 is taken, I can look for another time.'),
+  o8('propio10-ocupado-38', 'nada', null, 'Lucía está disponible el lunes a las 10:00.'),
+  o8('propio10-ocupado-39', 'nada', null, 'El pago en la app no está disponible el lunes.'),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
     [
@@ -3222,6 +3286,7 @@ describe('corpus de la revisión de afirmaciones', () => {
       ...DECIMA_LOS_DOS,
       ...DECIMA_SIN_HUECOS,
       ...DECIMA_SUS_CITAS,
+      ...DECIMA_OCUPADO,
     ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));

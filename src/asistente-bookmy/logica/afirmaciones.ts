@@ -3283,7 +3283,10 @@ function diaDeOtrosHuecos(t: string, h: HuecosEnsenados): boolean {
    lo dice, en el de antes («Para el sábado 19, no hay disponibilidad»).
    Un día cerrado («el domingo está cerrado», «no abren, así que no
    hay huecos»: en toda la frase) o uno de siempre («los sábados no
-   hay») no es una búsqueda: lo dice su horario. */
+   hay») no es una búsqueda: lo dice su horario. Lo mismo con un hueco
+   de ese día negado con otras palabras («Lucía no está disponible el
+   lunes 21 a las 10:00», «ya está ocupada», «is already taken»), con
+   una hora o un rato del día (ver niegaUnHuecoDelDia). */
 
 /**
  * Lo que sigue a «cita» o «appointment» cuando habla de sus citas y no
@@ -3390,24 +3393,52 @@ function diaSinBuscar(
   b: { dias: string[]; hoy: string },
 ): string | null | undefined {
   const susCitas = conSusCitas(r);
+  /* «No está disponible», «ocupada», «taken» (NIEGA_UN_HUECO): no con la
+     tarjeta de sus citas, ni tras un confirmar que no salió, ni con lo
+     preparado o hecho en esta respuesta (su resumen, lo reservado o la
+     cancelación): preparar_reserva pudo decir que una hora no estaba. */
+  const otrasPalabras =
+    !susCitas &&
+    !r.canceladasAntes &&
+    !['resumen', 'confirmada', 'cancelacion', 'cancelada'].some((x) =>
+      r.tarjetas.has(x),
+    );
   for (const { texto: frase } of frasesDe(t)) {
     const trozos = trozosDe(frase);
     /* Los trozos de la frase que dan una razón de su horario, con sus días. */
     const porSuHorario = trozos
       .filter((trozo) => POR_SU_HORARIO.test(trozo))
       .map((trozo) => diasNombrados(trozo));
+    const noSalio = NO_SALIO.test(frase);
     for (let k = 0; k < trozos.length; k++) {
       const trozo = trozos[k];
-      const niega = niegaHuecos(trozo, susCitas);
+      const porHuecos = niegaHuecos(trozo, susCitas);
+      const porOtras =
+        !porHuecos && otrasPalabras && !noSalio && NIEGA_UN_HUECO.test(trozo);
       /* «Si el viernes está completo, te busco otro»: aún no lo dice. */
-      if (!niega || SI_O_CUANDO.test(trozo)) continue;
+      if ((!porHuecos && !porOtras) || SI_O_CUANDO.test(trozo)) continue;
       const delDia =
         diasNombrados(trozo).length === 0 && k > 0 ? trozos[k - 1] : trozo;
+      if (
+        porOtras &&
+        (HABLA_DE_SUS_CITAS.test(delDia) ||
+          !niegaUnHuecoDelDia(trozo, delDia, trozos[k + 1]))
+      ) {
+        continue;
+      }
       const dias = diasNombrados(delDia);
       const sinBuscar = dias.find(
         (d) => !d.habitual && !b.dias.some((dia) => esEseDia(d, dia, b.hoy)),
       );
       if (!sinBuscar) continue;
+      /* «El lunes a las 10:00 ya está ocupado, es tu corte»: lo ocupa una
+         cita suya de verdad, ese día y a esa hora. */
+      if (
+        porOtras &&
+        ocupadoPorUnaSuya(sinBuscar, [trozo, delDia, trozos[k + 1]], r, b.hoy)
+      ) {
+        continue;
+      }
       /* «Los domingos no abren, así que el domingo no hay huecos»: lo dice
          su horario, en un trozo de la frase sin día o con ese mismo día.
          «El sábado no hay huecos y el domingo cierra» no: es otro día. */
@@ -3474,6 +3505,72 @@ const NO_ES_UN_HUECO =
  */
 const DE_UN_HUECO =
   /\b(huecos?|horas? libres?|horas?|horarios?|turnos?|slots?|openings?|times?|manana|tarde|morning|afternoon|evening)\b/;
+/** Lo mismo con un día: «mañana» sola es el día; «por la mañana», un rato. */
+const UN_RATO_DEL_DIA =
+  /\b(huecos?|horas? libres?|horas?|horarios?|turnos?|slots?|openings?|times?|tarde|morning|afternoon|evening)\b|\b(la|esta|una)\s+manana\b/;
+/**
+ * Habla de sus citas, no de un hueco: «tu cita del lunes ya no está
+ * disponible para cambiar», «… está ocupado con tu manicura», «your
+ * booking on Monday is no longer available to reschedule».
+ */
+const HABLA_DE_SUS_CITAS =
+  /\b(tu|tus|su|sus|your)\s+(\w+\s+)?(citas?|reservas?|propuestas?|appointments?|bookings?|reservations?|proposals?)\b|\b(con|por|with|by)\s+(tu|tus|your)\b|\b(para|to)\s+(cambiar\w*|modificar\w*|mover\w*|cancelar\w*|anular\w*|change|move|modify|cancel|reschedule)\b|\b(ya tienes|tienes otra|you already have|you have another)\b/;
+/** «Demo Centro is not open on Sunday»: lo dice su horario. */
+const ABIERTO = /\b(open|abiert[oa]s?)\b/;
+
+/**
+ * ¿Es la hora negada la de una cita que de verdad tiene ese día? Sus
+ * citas: las de la memoria, lo reservado antes en el chat y lo último
+ * ejecutado.
+ */
+function ocupadoPorUnaSuya(
+  d: DiaNombrado,
+  trozos: Array<string | undefined>,
+  r: Respaldo,
+  hoy: string,
+): boolean {
+  const horas = new Set(trozos.flatMap((x) => (x ? horasEn(x) : [])));
+  const suyas = [
+    ...(r.conocidas ?? []),
+    ...(r.reservasHechas ?? []),
+    ...(r.ejecutada === 'RESERVA' && r.anterior ? [r.anterior] : []),
+  ];
+  return suyas.some(
+    (f) => mismoDia(d, f, hoy) && f.citas.some((c) => horas.has(c.hora)),
+  );
+}
+
+/** «Monday, December 21 at 10:00»: tras la coma sigue la fecha. */
+const SIGUE_LA_FECHA = new RegExp(String.raw`^\s*(${NOMBRES_MES}|\d)`);
+
+/**
+ * Un día con un hueco negado con otras palabras (NIEGA_UN_HUECO): «Lucía
+ * no está disponible el lunes 21 a las 10:00», «Monday at 10:00 is
+ * already taken». Como sin día (huecoSinBuscar), con una hora o un rato
+ * del día (en su trozo, en el del día o en el resto de la fecha tras una
+ * coma), y no si habla de sus citas, de lo que cuesta, de un horario («is
+ * not open») o de «ese hueco» sin hora.
+ */
+function niegaUnHuecoDelDia(
+  trozo: string,
+  delDia: string,
+  siguiente = '',
+): boolean {
+  if (
+    !NIEGA_UN_HUECO.test(trozo) ||
+    NO_ES_UN_HUECO.test(trozo) ||
+    HABLA_DE_SUS_CITAS.test(trozo) ||
+    ABIERTO.test(trozo)
+  ) {
+    return false;
+  }
+  /* «La manicura no estaba libre a esa hora»: la que una herramienta
+     acaba de rechazar, aunque el trozo de antes diga el día y la hora. */
+  if (ESE_HUECO.test(trozo) && horasEn(trozo).length === 0) return false;
+  const fecha = SIGUE_LA_FECHA.test(siguiente) ? siguiente : '';
+  if ([trozo, delDia, fecha].some((x) => horasEn(x).length > 0)) return true;
+  return UN_RATO_DEL_DIA.test(trozo);
+}
 
 /**
  * La hora (o '' si no la dice) de un hueco que el texto niega sin haber
