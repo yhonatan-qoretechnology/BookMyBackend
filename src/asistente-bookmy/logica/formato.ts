@@ -59,6 +59,21 @@ const PALABRAS_PT = new Set(
     .split(' '),
 );
 
+/* Palabras corrientes del francés, el italiano, el alemán y el
+   neerlandés que no se escriben igual en español, inglés ni portugués:
+   lo que delata otro idioma aunque lleve nombres de servicios o palabras
+   como «de» o «un». Fuera las que el inglés también usa («pour», «est»). */
+const PALABRAS_OTRAS = new Set(
+  [
+    'bonjour bonsoir je vous nous voudrais voudrait veux peux suis une avec demain matin soir aujourd hui merci beaucoup oui prendre plait rendez coupe cheveux coiffure coiffeur',
+    'ciao vorrei prenotare taglio capelli domani oggi grazie buongiorno buonasera appuntamento sono della alle parrucchiere',
+    'ich mochte morgen einen einem termin haarschnitt guten bitte danke und nicht heute buchen friseur frisur moglich',
+    'ik wil graag afspraak een voor kapper knippen',
+  ]
+    .join(' ')
+    .split(' '),
+);
+
 /** Las palabras de un texto, en minúscula y sin tildes. */
 function palabrasDe(texto: string | null | undefined): string[] {
   return (texto ?? '')
@@ -94,6 +109,17 @@ export function pareceEnPortugues(texto: string | null | undefined): boolean {
 }
 
 /**
+ * ¿Está en francés, italiano, alemán o neerlandés? Dos palabras distintas
+ * o más que solo son de esos idiomas («Je voudrais un rendez-vous»). Una
+ * sola no basta: un «Merci», un «Ciao», el nombre de un salón.
+ */
+export function pareceDeOtroIdioma(texto: string | null | undefined): boolean {
+  return (
+    new Set(palabrasDe(texto).filter((p) => PALABRAS_OTRAS.has(p))).size >= 2
+  );
+}
+
+/**
  * El idioma en que está escrito un texto, si se ve claro (español o
  * inglés); si no (un «ok», «Confirmar», un nombre), null.
  */
@@ -110,11 +136,12 @@ export function idiomaDelTexto(
  * Como idiomaDelTexto, pero solo si no hay duda: al menos dos palabras de
  * un idioma más que del otro («Can you find me a haircut?» sí; «yes»,
  * «Hola, can you?» no). Para cambiar el idioma de la conversación. Lo
- * escrito en portugués no es de ninguno de los dos, aunque comparta
- * palabras con el español.
+ * escrito en portugués, francés, italiano, alemán o neerlandés no es de
+ * ninguno de los dos, aunque comparta palabras con el español («Je
+ * voudrais un rendez-vous de coiffure» lleva «un» y «de»).
  */
 export function idiomaClaro(texto: string | null | undefined): Idioma | null {
-  if (pareceEnPortugues(texto)) return null;
+  if (pareceEnPortugues(texto) || pareceDeOtroIdioma(texto)) return null;
   const { es, en } = contarIdiomas(texto);
   if (es - en >= 2) return 'es';
   if (en - es >= 2) return 'en';

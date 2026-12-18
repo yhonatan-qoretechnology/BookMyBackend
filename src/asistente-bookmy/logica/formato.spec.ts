@@ -7,6 +7,7 @@ import {
   idiomaClaro,
   idiomaDelTexto,
   metrosMostrados,
+  pareceDeOtroIdioma,
   pareceEnPortugues,
   textoPlano,
   unirListas,
@@ -221,6 +222,38 @@ describe('el portugués', () => {
     expect(
       idiomaClaro('¿Podemos cambiar la cita del viernes a las 10:00?'),
     ).toBe('es');
+  });
+});
+
+describe('el francés, el italiano, el alemán y el neerlandés', () => {
+  /* «Je voudrais un rendez-vous de coiffure» lleva «un» y «de»: contadas,
+     lo hacían español. Sus propias palabras dicen que es otro idioma. */
+  it('con dos palabras distintas que solo son de esos idiomas, no es de ningún idioma claro', () => {
+    for (const texto of [
+      'Je voudrais un rendez-vous de coiffure demain matin',
+      'Bonjour, je voudrais une coupe de cheveux demain à 10h',
+      'Ciao, vorrei prenotare un taglio di capelli per domani',
+      'Hallo, ich möchte morgen einen Haarschnitt buchen',
+      'Ik wil graag een afspraak bij de kapper',
+    ]) {
+      expect([texto, pareceDeOtroIdioma(texto)]).toEqual([texto, true]);
+      expect([texto, idiomaClaro(texto)]).toEqual([texto, null]);
+    }
+  });
+
+  it('una sola no basta, y lo escrito en español o en inglés no lo parece', () => {
+    for (const texto of [
+      'Merci',
+      'Gracias, ciao',
+      'Quiero un corte mañana por la tarde con Lucía',
+      'Quiero balayage, keratina y botox capilar',
+      'Can you find me a haircut for tomorrow?',
+      'Reserva en Coiffure Marbella para el sábado',
+      null,
+    ]) {
+      expect([texto, pareceDeOtroIdioma(texto)]).toEqual([texto, false]);
+    }
+    expect(idiomaClaro('Quiero balayage, keratina y botox capilar')).toBe('es');
   });
 });
 
