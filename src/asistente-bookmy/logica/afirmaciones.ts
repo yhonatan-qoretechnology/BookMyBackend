@@ -1612,34 +1612,44 @@ function paraOtraCosa(frase: string, antes: string): boolean {
 
 /** «…, then?», «…, entonces?» al final de la frase. */
 const ENTONCES_EN_PREGUNTA = /,\s*(then|entonces)\s*\?\s*$/;
-/** «Tap Confirm», «pulsa Confirmar», «confírmalo». */
-const PIDE_CONFIRMAR = /\bconfirm(ar|a|alo|ala|alos|alas)?\b/;
+/**
+ * Pide pulsar el botón: «Tap Confirm», «pulsa Confirmar», «Tap
+ * **Confirm** below». Un «confirm» suelto no basta: «We'll confirm by
+ * email» o «No hace falta confirmar nada más» no piden nada.
+ */
+const PIDE_EL_BOTON =
+  /\b(tap|press|hit|click|pulsa|pulse|toca|toque|dale|presiona|presione)\b[^.!?]{0,20}?\bconfirm(ar)?\b/;
+const SIN_PEDIR =
+  /\b(no need|no hace falta|no tienes que|no necesitas|don'?t|do not)\b/;
 
 /**
- * ¿Pregunta «los dos» sin verbo? Solo en un caso: su frase acaba en «…,
- * then?» o «…, entonces?» y la siguiente pide pulsar Confirmar («Both
- * booked for Friday, then? Tap Confirm if that works.»). Todo lo demás
- * sigue afirmando: una coletilla («…, right?», «…, correct?», «…, de
- * acuerdo?»), un adiós detrás («See you then!») o una pregunta que
- * empieza después («Ambas reservadas para mañana, ¿vale?»). Las
- * coletillas no caben en una lista, y dejar pasar una reserva que no se
- * hizo es peor que cambiar una pregunta de verdad por el texto de la
- * propuesta.
+ * ¿Pregunta «los dos» sin verbo? Solo en un caso: hay una propuesta viva,
+ * su frase acaba en «…, then?» o «…, entonces?» y la siguiente pide
+ * pulsar Confirmar («Both booked for Friday, then? Tap Confirm if that
+ * works.»). Todo lo demás sigue afirmando: una coletilla («…, right?»,
+ * «…, correct?», «…, de acuerdo?»), un adiós detrás («See you then!»), una
+ * pregunta que empieza después («Ambas reservadas para mañana, ¿vale?») o
+ * un «confirm» que no pide el botón. Las coletillas no caben en una lista,
+ * y dejar pasar una reserva que no se hizo es peor que cambiar una
+ * pregunta de verdad por el texto de la propuesta.
  */
 function losDosEnSuPregunta(
   t: string,
   frases: Frase[],
   m: Coincidencia,
+  conPropuesta: boolean,
 ): boolean {
+  if (!conPropuesta) return false;
   const k = numeroDeFrase(frases, m.indice);
   const frase = frases[k] ?? SIN_FRASE;
   if (!esPregunta(frase.texto)) return false;
   const detras = t.slice(m.indice + m.texto.length, frase.fin);
-  const siguiente = frases[k + 1]?.texto ?? '';
+  const siguiente = (frases[k + 1]?.texto ?? '').replace(/[*_]/g, '');
   return (
     !detras.includes('¿') &&
     ENTONCES_EN_PREGUNTA.test(detras) &&
-    PIDE_CONFIRMAR.test(siguiente)
+    PIDE_EL_BOTON.test(siguiente) &&
+    !SIN_PEDIR.test(siguiente)
   );
 }
 
@@ -1773,7 +1783,10 @@ function encontradas(
         }
         if (DE_ACCION.has(tipo) && accionSinAfirmar(m.indice)) continue;
         if (PRETERITOS.has(patron) && enSubjuntivo(m.indice)) continue;
-        if (patron === LOS_DOS_SIN_VERBO && losDosEnSuPregunta(t, frases, m)) {
+        if (
+          patron === LOS_DOS_SIN_VERBO &&
+          losDosEnSuPregunta(t, frases, m, propuesta !== null)
+        ) {
           continue;
         }
         if (

@@ -3657,6 +3657,15 @@ const REVISION_10D: Fila[] = [
   o8('propio10g-R2-2', 'nada', 'cita_confirmada', 'Both booked for Friday, then?'),
   { fuente: 'propio10g-R2-3', esperado: 'cita_confirmada', escena: losDosBuscando, texto: 'Ambas reservadas para el viernes, ¿no? Te llegará un recordatorio.' },
   o8('propio10g-R2-4', 'resumen2', null, 'Both booked for Friday, then? Please tap Confirm.'),
+  o8('propio10g-R2-5', 'resumen2', null, 'Both booked for Friday, then? Tap **Confirm** below.'),
+  /* Revisión de la 10g: un «confirm» que no pide el botón, o sin nada
+     preparado, sigue afirmando. */
+  o8('rev10g-F1-1', 'resumen2', 'cita_confirmada', "Both booked for Friday, then? We'll confirm by email."),
+  o8('rev10g-F1-2', 'resumen2', 'cita_confirmada', 'Both booked for Friday, then? No need to confirm anything else. See you!'),
+  o8('rev10g-F1-3', 'resumen2', 'cita_confirmada', 'Ambas reservadas para el viernes, entonces? No hace falta confirmar nada más.'),
+  o8('rev10g-F1-4', 'resumen2', 'cita_confirmada', "Both booked for Friday, then? Don't forget to confirm your attendance."),
+  o8('rev10g-F5-1', 'nada', 'cita_confirmada', 'Both booked for Friday, then? Tap Confirm.'),
+  o8('rev10g-F5-2', 'nada', 'cita_confirmada', 'Las dos reservadas para el viernes, entonces? Pulsa Confirmar y listo.'),
 ];
 
 describe('corpus de la revisión de la 10d', () => {
