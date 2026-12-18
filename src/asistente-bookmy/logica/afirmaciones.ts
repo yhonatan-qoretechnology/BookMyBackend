@@ -1648,14 +1648,20 @@ function mismaHora(a: string, b: string): boolean {
 /* Los servicios por lo que son, en los dos idiomas: «Corte de pelo» y
    «haircut» son un corte; «Lucía te corta el pelo», también. */
 const SERVICIOS: Array<[string, RegExp]> = [
-  ['corte', /\b(corte|cortes|cortar|corta|haircuts?|cut|trim)\b/],
-  ['manicura', /\b(manicuras?|manicures?|nails)\b/],
+  /* «beard trim» es la barba y «acrylic nails pedicure», la pedicura:
+     «trim» y «nails» van con el servicio que tienen al lado. */
+  [
+    'corte',
+    /\b(corte|cortes|cortar|corta|haircuts?|cut|(?<!\b(beard|eyebrow|brow|nail)\s)trim)\b/,
+  ],
+  ['manicura', /\b(manicuras?|manicures?|nails(?!\s+pedicures?\b))\b/],
   ['pedicura', /\b(pedicuras?|pedicures?)\b/],
   ['masaje', /\b(masajes?|massages?)\b/],
   ['barba', /\b(barbas?|beards?)\b/],
   ['tinte', /\b(tintes?|colou?r|coloracion|dye|tint)\b/],
   ['mechas', /\b(mechas|highlights|balayage)\b/],
-  ['depilacion', /\b(depilacion|waxing|wax)\b/],
+  /* «con cera» («Diseño Cejas Henna con Cera») es «with wax» */
+  ['depilacion', /\b(depilacion|waxing|wax|cera)\b/],
   ['facial', /\b(facial|faciales|facials?)\b/],
   ['peinado', /\b(peinados?|blowout|blow ?dry|styling)\b/],
   ['keratina', /\b(keratina|keratin)\b/],

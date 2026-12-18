@@ -2806,6 +2806,32 @@ const OCTAVA: Fila[] = [
   o8('rev8-E01', 'citas', null, 'Estas son tus citas. Dime si quieres que cancele cualquiera de ellas.'),
   o8('rev8-E06', 'huecosVie', null, 'Estos son los huecos del viernes. Avísame si quieres que te confirme cualquiera de ellos.'),
   o8('propio8-46', 'citas', null, 'Estas son tus citas. Dime si quieres que cancele una de ellas.'),
+  /* «trim», «wax» y «nails» junto al servicio de la tarjeta son ese servicio. */
+  {
+    fuente: 'rev8-B14',
+    esperado: null,
+    texto: 'Your beard trim is booked for tomorrow at 10:00.',
+    escena: hechaAhora(R.confirmada(eur(20), [['Arreglo de barba', '10:00']])),
+  },
+  {
+    fuente: 'rev8-B16',
+    esperado: null,
+    texto: 'Your henna eyebrow design with wax is booked for tomorrow at 10:00.',
+    escena: hechaAhora(
+      R.confirmada(eur(20), [['Diseño Cejas Henna con Cera', '10:00']]),
+    ),
+  },
+  {
+    fuente: 'rev8-B19',
+    esperado: null,
+    texto: "Done! I've booked your acrylic nails pedicure for tomorrow at 10:00.",
+    escena: hechaAhora(
+      R.confirmada(eur(20), [['Pedicura uñas en acrílico o polygel', '10:00']]),
+    ),
+  },
+  /* Sin la barba o la pedicura en la tarjeta, sigue siendo otro servicio. */
+  o8('propio8-47', 'confirmada', 'detalle_distinto', 'Your haircut and beard trim are booked for tomorrow at 10:00.'),
+  o8('propio8-48', 'confirmada', 'detalle_distinto', 'Your haircut and nails are booked for tomorrow at 10:00.'),
 ];
 
 describe('corpus de la revisión de afirmaciones', () => {
