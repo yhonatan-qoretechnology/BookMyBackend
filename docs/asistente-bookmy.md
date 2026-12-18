@@ -419,19 +419,38 @@ ejecuta lo que la persona ya vio:
   respuesta, y en el panel los botones de las tarjetas de antes ya no se
   pulsan: la persona daba vueltas (en la prueba en directo, cuatro
   conversaciones). Por eso, con una propuesta viva, si la respuesta no
-  trae ninguna tarjeta (salvo «Cliente habitual»), no se sustituyó, en
-  este turno no se eligió nada nuevo y pide confirmar lo preparado («dime
-  "sí"», «confírmala», «¿Lo confirmo?»), o `confirmar` se bloqueó en este
-  turno, sin ofrecer otra cosa ni dejarlo para luego («cuando quieras»,
-  «tómate tu tiempo», «take your time»), va su tarjeta
-  (`vuelveAPedirElSi`, `logica/intencion.ts`). Si con ella un «Sí» ya
-  confirmaría (la misma regla de arriba), el texto se queda; si no, va la
-  pregunta fija de la revisión con sus datos («Te lo he preparado así: …
+  trae ninguna tarjeta (salvo «Cliente habitual»), no se sustituyó y en
+  este turno no se eligió nada nuevo, puede volver su tarjeta
+  (`vuelveAPedirElSi`, `logica/intencion.ts`). Desde la décima ronda solo
+  vuelve si se cumplen dos cosas. Primera: lo que la persona escribió en
+  ese turno (no un botón) es cortesía sola, de una lista cerrada («ok»,
+  «okay», «vale», «gracias», «muchas gracias», «perfecto», «genial»,
+  «estupendo», «bien», «muy bien», «de acuerdo», «entendido», «claro»,
+  «dale», «thanks», «thank you», «great», «perfect», «cool», «fine»,
+  «nice», «sounds good», «got it», «alright», con emojis y signos pero sin
+  «?»), o es un «sí» claro que `esSoloUnSi` acepta para esa propuesta.
+  Segunda: tras la cortesía, la respuesta pide el «sí» («dime "sí"»,
+  «confírmala», «¿Lo confirmo?») con palabras de su tipo (de cancelar
+  solo para una cancelación), o de cualquier tipo si `confirmar` se
+  bloqueó en ese turno; tras un «sí» claro, basta con que `confirmar` se
+  bloqueara o con que la respuesta pida confirmar algo de su tipo. Una
+  respuesta que lo niega («no la confirmo», «I won't book it») no cuenta
+  como pedirlo. Nunca vuelve tras un «no», «lo pienso», un cambio («Sí,
+  pero a las 11», «mejor el sábado», «sin la manicura»), otra petición o
+  una pregunta («¿Cuánto cuesta?» → «Son 18 €. ¿Lo confirmo?»): ahí la
+  respuesta del modelo se guarda tal cual, sin tarjeta, y el «Sí» de
+  después no reserva ni cancela nada. Tampoco vuelve si la respuesta lo
+  deja para luego («cuando quieras», «tómate tu tiempo», «si decides
+  confirmarla», «take your time», «let me know if you'd like») o nombra
+  otra hora, día, profesional, servicio u opción. Cuando vuelve, nunca se
+  guarda el texto del modelo: va la pregunta fija de la revisión con los
+  datos de verdad de la propuesta y su tarjeta («Te lo he preparado así: …
   ¿Lo confirmo?», «Esta es la cita que te he preparado para cancelar: …
   ¿La cancelo?»), y si ni esa obligaría, el texto que pide pulsar
-  **Confirmar**. Un «no-sí» sigue sin reservar ni cancelar nada, y el «Sí»
-  claro de después confirma una vez. Pasa igual con «¿Cuánto cuesta?» →
-  «Son 18 €. ¿Lo confirmo?» sin tarjeta.
+  **Confirmar**. Así, «la cambio a esa hora, ¿lo confirmo?» con la tarjeta
+  de antes ya no hace que un «Sí» reserve lo de antes. Un «no-sí» sigue
+  sin reservar ni cancelar nada, y el «Sí» claro de después confirma una
+  vez.
 - El botón **Confirmar** de la tarjeta (`accion` `confirmar` con su
   referencia) se ejecuta antes de llamar al modelo, y esas tres últimas
   reglas no le afectan.
@@ -477,11 +496,20 @@ hablan de sus citas o sus servicios: un servicio, «citas», «appointments»,
 «reservas» o «tu/tus/your» antes en su frase o en la de antes. Con horas o
 personas de sujeto («I checked 10:00 and 10:30, but they're both booked»,
 «Esas dos horas están ambas reservadas», «Lucía y Paula están las dos
-reservadas a esa hora») dicen que no hay hueco y pasan. Sin sujeto, una
-disculpa o una alternativa en su frase o en la siguiente
-(«Unfortunately…», «Shall I look at another day?», «¿Te va bien a las
-11:00?») dice lo mismo. «Your haircut and manicure are both booked» y
-«Están los dos reservados» sin más siguen saltando. Entre «tu/tus/your …»
+reservadas a esa hora») dicen que no hay hueco y pasan. Sin sujeto, solo
+dicen que no hay sitio si ofrecen otro hueco en su frase o en la
+siguiente: otra hora, otro día, otro momento o un hueco libre («Shall I
+look at another day?», «¿Te va bien a las 11:00?», «The closest free
+times are 11:00 and 12:00»). Un cierre de siempre no lo ofrece: «anything
+else», «¿algo más?», un recordatorio, «para la próxima», «tu próxima
+cita». Una disculpa sola tampoco: «Unfortunately both of them are booked»
+salta. Una señal de hecho cuenta siempre, antes que el sujeto: «Done!»,
+«Perfecto», «great news», «listo», «all set», «¡Reservados!» justo antes,
+un «!» justo detrás, o un día y una hora detrás de la afirmación y antes
+de un «pero» («booked for tomorrow at 10:00»). «Ya» y «already» cuentan
+después del sujeto y solo hasta el final de la afirmación (décima ronda).
+«Your haircut and manicure are both booked» y «Están los dos reservados»
+sin más siguen saltando. Entre «tu/tus/your …»
 y el verbo cabe una aposición entre comas: «Tus dos citas del miércoles,
 el corte y la manicura, están canceladas», «Your two appointments on
 Wednesday, the haircut and the manicure, are cancelled». Como mucho una,
@@ -890,8 +918,8 @@ citas que tiene y lo cancelado antes aparte (`canceladasAntes`), con lo
 de esas citas («Tu masaje del lunes a las 14:00 ya está cancelado»). Los
 textos fijos tampoco niegan lo de antes.
 
-Un corpus de 1.328 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
-y lo que no. 1.252 pasan por la revisión, cada uno en su escena: frases de la
+Un corpus de 1.349 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
+y lo que no. 1.273 pasan por la revisión, cada uno en su escena: frases de la
 revisión, de chats reales, del encargo, de la cuarta, la quinta y la sexta
 ronda (su set y sus sondas), los textos reales que trajo la quinta (#17,
 #367, #371, #777, #149, #699 y #363, con y sin su tarjeta), sus horas con
@@ -899,7 +927,10 @@ ronda (su set y sus sondas), los textos reales que trajo la quinta (#17,
 de la séptima ronda (`rev8-…`), casos propios de la octava (`propio8-1` a
 `propio8-48`), los textos de la prueba en directo de la novena (#1179,
 #1251 y #1299), el set de la octava ronda (`rev9-ocupados-…`,
-`rev9-n2b-…`) y casos propios de la novena (`propio9-1` a `propio9-26`).
+`rev9-n2b-…`), casos propios de la novena (`propio9-1` a `propio9-26`),
+el set de «los dos» de la novena ronda (`rev10-ambos-1` a
+`rev10-ambos-13`) y casos propios de la décima (`propio10-1` a
+`propio10-8`).
 Otros
 27 son tablas aparte: si el texto ya dice que la otra cita sigue
 (`yaDiceQueSigue`) y el idioma escrito de un mensaje. Y 49 fijan el texto
@@ -1461,11 +1492,11 @@ Lo que sigue sin resolver, a propósito o por falta de tiempo. Ante la duda,
 todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
 
 - Un «Sí» escrito solo confirma justo después de la tarjeta. Si en medio hubo
-  otra respuesta que no pide confirmarla («¿Cuánto cuesta?» → «Son 18 €.»;
-  si la pide, va su tarjeta: ver [Herramientas
-  obligadas](#herramientas-obligadas)), ese «Sí» no confirma: el modelo
-  tiene que volver a preparar la propuesta para enseñarla, o pedirle que
-  pulse **Confirmar**. Lo mismo con las preguntas de
+  otra respuesta sin su tarjeta («¿Cuánto cuesta?» → «Son 18 €.», también
+  «Son 18 €. ¿Lo confirmo?»: tras una pregunta la tarjeta no vuelve, ver
+  [Herramientas obligadas](#herramientas-obligadas)), ese «Sí» no
+  confirma: el modelo tiene que volver a preparar la propuesta para
+  enseñarla, o pedirle que pulse **Confirmar**. Lo mismo con las preguntas de
   confirmar que no obligan por el lado seguro: con una invitación aparte
   («¿Lo confirmo? Si prefieres otra hora, dímelo», «Shall I book it? Let me
   know if you'd prefer another time»), «¿Te reservo los dos servicios?» o
@@ -1516,13 +1547,23 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   que fue sin profesional), pasarlo a la revisión y, si la frase que niega
   habla de un profesional que no se buscó, pedir `buscar_huecos` con su
   `profesional_id`.
-- La revisión y «los dos»: una reserva de verdad con una disculpa al lado
-  («Lo siento por la espera, ya están los dos reservados») no salta, y
-  «Lucía, tu estilista, y Paula están las dos reservadas» salta por el
-  «tu». Dos aposiciones seguidas, o una de más de 60 letras, entre «tu/tus/
-  your …» y el verbo siguen sin verse.
-- Tras un `confirmar` bloqueado, una respuesta que no habla de otra cosa
-  («De acuerdo.») también lleva la tarjeta de lo preparado y la pregunta
+- Un cambio («Sí, pero a las 11», «mejor el sábado», «sin la manicura»)
+  al que el modelo responde solo con texto y «¿Lo confirmo?», sin volver
+  a preparar la propuesta, no trae tarjeta: el «Sí» de después no reserva
+  ni cancela nada. Hace falta el botón **Confirmar** o una tarjeta nueva:
+  que el modelo vuelva a preparar la propuesta. Es a propósito: con la
+  tarjeta de antes, ese «Sí» reservaría lo de antes y no el cambio.
+- La revisión y «los dos»: «They're both booked. Shall I check the
+  afternoon for a pedicure?», con nada reservado todavía, pasa, porque
+  ofrece otro momento. «Both are already booked. Shall I look at another
+  day?», dicho de dos horas ocupadas, salta y cuesta una llamada de
+  revisión. El día y la hora que cuentan siempre son cualquiera detrás de
+  la afirmación, no los de la propuesta. «Lucía, tu estilista, y Paula
+  están las dos reservadas» salta por el «tu». Dos aposiciones seguidas, o
+  una de más de 60 letras, entre «tu/tus/your …» y el verbo siguen sin
+  verse.
+- Tras un «sí» claro y un `confirmar` bloqueado, una respuesta que no
+  habla de otra cosa («De acuerdo.») también lleva la tarjeta de lo preparado y la pregunta
   fija: si el modelo llamó a `confirmar` tras un «Sí» a otra pregunta
   («¿Quieres que mire si hay hueco a las 11:00?»), la persona ve de nuevo
   la propuesta de antes con «¿Lo confirmo?». No reserva nada sin otro «sí»
@@ -1833,7 +1874,11 @@ tarjeta cuando el modelo vuelve a pedir el «sí» sin ella, ningún «no-sí»
 que reserve tras ella ni tras el texto fijo de la revisión, el «Sí» que
 reserva una vez, y «a las 11:00 no hay disponibilidad» sin buscar, que pide
 la revisión y se guarda como el texto fijo que ofrece mirarlo, o tal cual
-si busca ese día), las afirmaciones sin respaldo (acción y
+si busca ese día; y los de la décima: un cambio, otra petición, una
+pregunta, un «no» o «lo pienso», cuya respuesta se guarda tal cual, sin
+tarjeta, y cuyo «Sí» de después no hace nada, y «ok, gracias» → pregunta
+fija → «Sí, gracias» y «ok thanks» → «Yes, thanks», que reservan o
+cancelan una vez), las afirmaciones sin respaldo (acción y
 estado, «he preparado» otra cosa con y sin su tarjeta, «he preparado los
 detalles de tu reserva», «¿Lo confirmo?» con datos de una reserva, la propuesta
 cambiada, el cambio con un solo paso hecho, huecos en otro día también en
@@ -1850,7 +1895,7 @@ una cancelación en pasiva, pedir confirmar sin «?», el aviso de un
 `confirmar` que no salió, los textos fijos con algo preparado y la memoria
 de sus citas leída desde el día en que las miró, lo hecho antes que respalda
 solo sus servicios, un aviso de hasta cuándo se puede cancelar, y el corpus
-de 1.328 casos), la búsqueda (ciudad sin tildes, cercanía con más de
+de 1.349 casos), la búsqueda (ciudad sin tildes, cercanía con más de
 40 sedes, orden con la distancia que se ve, servicios sede a sede, un
 negocio por su nombre,
 nombres de una sola palabra, «Salon Maria Belleza» sin tildes, su carta si no
