@@ -102,11 +102,19 @@ el historial. Con Anthropic, su API junta todas las notas de sistema en
   escritura (ruso, árabe, chino…; una «ß» suelta no basta), si está en
   portugués (dos palabras o más que solo son del portugués, como «quero»,
   «um», «amanhã» u «obrigado»: «Olá, quero marcar um corte de cabelo para
-  amanhã» lleva «corte», «de» y «para», que lo harían español) o si tiene
-  cinco palabras o más y menos de una de cada cuatro son conocidas
-  («Bonjour, je voudrais un rendez-vous demain»). Un «ok», un «10:30», un
-  nombre o un «Obrigado!» suelto no cuentan: van como un mensaje sin idioma
-  claro.
+  amanhã» lleva «corte», «de» y «para», que lo harían español), si está en
+  francés, italiano, alemán o neerlandés (`pareceDeOtroIdioma`: dos
+  palabras distintas o más que solo son de esos idiomas, como «je»,
+  «voudrais», «vorrei», «ich» o «afspraak»: «Je voudrais un rendez-vous de
+  coiffure», «Ciao, vorrei prenotare un taglio», «Ich möchte morgen einen
+  Termin») o si tiene cinco palabras o más, menos de una de cada cuatro son
+  conocidas y las que hay no dicen si es español o inglés («Dzień dobry,
+  chciałbym umówić wizytę na jutro»). Si las pocas conocidas sí lo dicen, el
+  resto son nombres de servicios o de marcas: «Quiero balayage, keratina y
+  botox capilar» es español y lleva su nota. Un «ok», un «10:30», un nombre
+  o una palabra suelta de otro idioma («Obrigado!», «Merci») no cuentan: van
+  como un mensaje sin idioma claro. Dos palabras de la lista sí: «Merci
+  beaucoup» va sin nota.
 - El mensaje escrito está claramente en un idioma (`idiomaClaro`: dos palabras
   o más de ventaja de un idioma sobre el otro): «IDIOMA DE ESTE MENSAJE:
   inglés. This message is in English: answer in English…» (o la de español).
@@ -138,17 +146,21 @@ idiomas («also», «add», «cancel», «morning», «monday», «tambien», «
 «cancela»…). No cuenta nombres de servicios en español ni palabras que salen
 en nombres de negocios («barber», «shop», «nails», «spa», «free»): «El Barber
 Shop de la calle Larios» es español y «Busca Nails Factory» no dice nada. Lo
-escrito en portugués no es de ninguno de los dos (`pareceEnPortugues`), aunque
-comparta palabras con el español.
+escrito en portugués, francés, italiano, alemán o neerlandés no es de ninguno
+de los dos (`pareceEnPortugues`, `pareceDeOtroIdioma`), aunque comparta
+palabras con el español: «Je voudrais un rendez-vous de coiffure» lleva «un»
+y «de».
 
 **Lo que aún no distingue.** El catalán y el gallego comparten tantas palabras
 con el español que se leen como español: «Bon dia, voldria una cita per
 divendres a la tarda» o «Ola, quero unha cita para mañá pola mañá» llevan la
-nota «IDIOMA DE ESTE MENSAJE: español». Después de un mensaje en otro idioma,
-el idioma guardado sigue siendo el de antes: si luego escribe «ok», la nota le
-pide seguir en ese (por ejemplo, en español). Y una palabra suelta de otro
-idioma («Merci», «Bonjour», «Danke schön», «Obrigado!») lleva la nota del
-idioma de la conversación.
+nota «IDIOMA DE ESTE MENSAJE: español». Al revés, un nombre de dos palabras
+de esas listas se lee como ese idioma: «Quiero reservar en la barbería Tudo
+Bem» cuenta como portugués y va sin nota. Después de un mensaje en otro
+idioma, el idioma guardado sigue siendo el de antes: si luego escribe «ok»,
+la nota le pide seguir en ese (por ejemplo, en español). Y una palabra suelta
+de otro idioma («Merci», «Bonjour», «Danke schön», «Obrigado!») lleva la nota
+del idioma de la conversación.
 
 ### Herramientas obligadas
 
@@ -165,22 +177,44 @@ manda la primera que encaja:
   - Hay una propuesta sin caducar y la respuesta anterior enseñó su tarjeta
     (`resumen` o `cancelacion`) con su misma referencia, y ninguna otra
     tarjeta salvo «Cliente habitual».
-  - Esa respuesta preguntaba, y cada pregunta solo pide confirmar esa
-    propuesta (`pideSoloConfirmar`): lleva su verbo («¿Te la reservo?»,
+  - Esa respuesta hace **una sola pregunta** (`pideSoloConfirmar`): desde
+    el punto, la exclamación, la interrogación o el salto de línea de antes
+    hasta el «?». Lo que va delante del «¿» o de una coma también es de la
+    pregunta: «Si prefieres a las 12:00, ¿te la reservo?» o «Para dos
+    personas, ¿te lo reservo?» no valen. Un texto sin pregunta (un aviso, el
+    texto fijo de un turno cortado) tampoco: un «vale» ahí no es un «sí».
+  - En **toda** la respuesta no sale nada que no sea de la propuesta: ni
+    otra hora (también en letra o en 12 horas; «a las 4», sin «am», «pm» ni
+    franja, vale por las 16:00), ni otro día (dicho como «hoy», «mañana»,
+    «el sábado», «18/12», «18 de diciembre» o «December 18th», con el hoy
+    de su huso: pasada la medianoche, «mañana» ya es otro día), ni una
+    franja que no incluya su hora («¿Te la reservo por la tarde?» con la
+    propuesta a las 10:00), ni otro servicio, ni un nombre con mayúscula en
+    mitad de una frase que no es de la propuesta («con Ana», «en Demo
+    Centro»), ni una sede, un servicio o un profesional que ya salió en la
+    conversación (los huecos, las opciones, sus citas, lo último reservado o
+    cancelado, su perfil, lo último que buscó) y que la propuesta no lleva,
+    aunque vaya en minúscula o abra la frase. Tampoco otra cita («sigue
+    reservada», «la otra», «your other appointment»), otra persona («para tu
+    hijo», «your son») ni otra opción, una condición o algo que se añade
+    («o», «otra», «también», «además», «pero», «si prefieres», «si
+    quieres», «en lugar de», «instead», «if you want», «also», «too»,
+    «plus»…): con «¿O prefieres otra hora?» o «¿Quieres que te reserve
+    también una manicura…?» no vale. Sí valen su sede, su dirección, sus
+    servicios, sus profesionales, su día (dicho largo o como «mañana»), su
+    año, su precio y el nombre de la persona («¿Lo confirmo, Ana?»).
+  - La pregunta no habla de dejarla como está («¿La dejo así?», «¿La
+    mantengo?», «¿Te la quedas?», «keep», «leave», «stay»…): con un «sí»
+    ahí quiere quedársela. «¿Lo dejo reservado?» tampoco obliga.
+  - La pregunta solo pide confirmar: lleva su verbo («¿Te la reservo?»,
     «¿Cancelo tu reserva del lunes?», «Shall I cancel it?») o pide
     confirmar («¿Lo confirmo?», «¿Procedo?», «¿Te parece bien?», «Is that
     ok?», «Shall I book it?»), y lo demás son palabras de esa pregunta o de
-    la propuesta (su sede, sus servicios, sus profesionales, su día dicho
-    largo o como «mañana», su año, el nombre de la persona: «¿Lo confirmo,
-    Ana?»). Las horas tienen que ser la suya, también en 12 horas («a las 4»
-    por las 16:00), y una franja tiene que incluirla («¿Te la reservo por la
-    tarde?» con la propuesta a las 10:00 no vale). Los precios no cuentan.
-    En toda la respuesta no puede haber nada que añada («también»,
-    «además», «also», «too», «plus», «as well») ni otra persona («para tu
-    hijo», «your son»), salvo que sea una palabra de la propuesta. Con «¿o
-    prefieres otra hora?» o «¿Quieres que te reserve también una
-    manicura…?» no vale, y un texto sin pregunta (un aviso, el texto fijo de
-    un turno cortado) tampoco: un «vale» ahí no es un «sí».
+    la propuesta. Los precios no cuentan.
+  - En una cancelación, la pregunta nombra la cancelación («¿La cancelo?»,
+    «¿Confirmas la cancelación?») y es de una sola cita: «¿Lo confirmo?» a
+    secas no dice qué se confirma, y «¿Las cancelo?» o «¿Cancelo las dos?»
+    hablan de varias.
   - El mensaje es un «sí» a secas, de ocho palabras como mucho y sin
     interrogación (`esSoloUnSi`): «sí», «vale», «ok», «dale», «claro»,
     «perfecto», «adelante», «hazlo», «de acuerdo», «claro que sí», «yes»,
@@ -191,8 +225,10 @@ manda la primera que encaja:
     cancela la cita» a una cancelación. «Confirmo la cita» no confirma una
     cancelación: puede querer decir que se la queda.
 
-  Con cualquier otra cosa lo decide el modelo: «Sí, pero a las 11», «¿Sí?»,
-  «Sí, y añade una manicura» u «Ok, gracias» (puede ser despedirse).
+  Ante la duda no se obliga: lo decide el modelo, y la revisión de lo que
+  dice sigue igual. Con cualquier otra cosa también lo decide el modelo:
+  «Sí, pero a las 11», «¿Sí?», «Sí, y añade una manicura» u «Ok, gracias»
+  (puede ser despedirse).
 - **`sugerir_extra`**: pide añadir un servicio con la hora ya elegida (una
   reserva preparada sin caducar, un extra ofrecido en la respuesta anterior o
   un hueco de la lista elegido, en el mensaje anterior o en este: «A las
@@ -201,16 +237,29 @@ manda la primera que encaja:
   lavado», «ponme un masaje», «Y una manicura también, ¿cuánto sería?»,
   «también quiero una pedicura», «also add a relaxing massage», «add a
   massage too», «I also want a manicure», «and a pedicure too». Lo pedido se
-  corta donde empieza otra cosa («justo después», «a las 11», «por favor»…) y
-  son cinco palabras como mucho. No cuentan buscar («busca también una
-  peluquería»), cambiar una cosa por otra («una manicura en vez del corte»,
-  «a manicure instead»), un mensaje con «no» («no añadas una manicura»), lo
-  que no es un servicio (una nota, una persona, otra cita, la hora, el
-  profesional, el nombre o una propina: «añade una nota», «ponme otro
-  profesional», «pon la de las 10»), «pon» sin «también» ni «un» o «una»
-  («Ponme el corte a las 11») ni el servicio que ya va a reservar (el de la
-  reserva preparada, el de los huecos enseñados o el último que buscó:
-  «Añade también un corte» con el corte preparado). Si el modelo llama a
+  corta donde empieza otra cosa («justo después», «a las 11», «el mismo
+  día», «por favor»…; con «en», solo delante de un sitio: «una manicura |
+  en el mismo hueco», pero «masaje en pareja» es un servicio) y son cinco
+  palabras como mucho. No cuentan buscar («busca también una peluquería»),
+  cambiar una cosa por otra («una manicura en vez del corte», «a manicure
+  instead»), un mensaje con «no» («no añadas una manicura»), lo que no es un
+  servicio (una nota, una persona, otra cita, la hora, el profesional, el
+  nombre o una propina: «añade una nota», «ponme otro profesional», «pon la
+  de las 10»), «pon» sin «también» ni «un» o «una» («Ponme el corte a las
+  11») ni el servicio que ya va a reservar (el de la reserva preparada, el
+  de los huecos enseñados o el último que buscó: «Añade también un corte»
+  con el corte preparado). Tampoco lo que pide para otro día, otra sede,
+  otro profesional u otra persona, porque eso no es un extra justo después
+  de lo elegido: un día o una fecha («…el sábado», «…mañana», «…el
+  19/12»), una sede («en otra sede», «en Demo Centro», las palabras «sede»,
+  «local» o «salón», o una sede que ya salió en la conversación aunque vaya
+  en minúscula), otro profesional («con Ana», «con otra profesional»,
+  «with someone else», o uno que ya salió) u otra persona («para mi hija»,
+  «el corte de mi hijo», «for my daughter», «para 2 personas»). La sede y
+  los profesionales de lo elegido sí valen («…con Lucía», «…en Demo
+  Playa»), igual que «el mismo día» o «en el mismo hueco»; «corte de
+  mujer», «peinado de novia», «masaje en pareja» o «kids manicure» son
+  nombres de servicio, no otra persona. Si el modelo llama a
   `sugerir_extra` sin `pedido`, el servidor le pone lo que `pideAnadir` lee
   en el mensaje escrito, en cualquier vuelta del turno y aunque no la haya
   obligado; el servicio que ya va a reservar, tampoco ahí.
@@ -286,7 +335,16 @@ inventado y el botón.
 Lo hecho se reconoce dicho de muchas formas: «Se ha reservado tu cita», «Ya
 tienes hora», «¡Reservado!», «Te esperamos el viernes a las 10:00», «Lucía te
 espera mañana a las 10:00», «See you on Friday!», «You're booked», «I've
-scheduled you for tomorrow», «Listo, cancelada.»… No afirman nada:
+scheduled you for tomorrow», «Listo, cancelada.»… También con un adverbio en
+medio («Tu cita ya está correctamente reservada», «Your appointment has been
+successfully booked», «has just been booked», «has already been
+cancelled»), con «is complete», «is completed» o «is finalized» («Your
+booking is complete»), con hasta dos palabras delante de «appointment»,
+«booking» o «reservation» («Your haircut appointment on Wednesday the 23rd
+at 10:00 has been successfully canceled») y con «Tu reserva está lista» o
+«Tu cita ya está lista para mañana a las 10:00». «Lista para confirmar»,
+«lista para que la confirmes» o «lista cuando la confirmes» no la dan por
+hecha. No afirman nada:
 
 - Una frase negada: «Aún no está confirmada».
 - Una acción en una pregunta, detrás de «si» o en subjuntivo: «¿Te he
@@ -309,16 +367,16 @@ de este turno; «el chat», lo hecho antes en esta conversación:
 |---|---|---|
 | `reserva_hecha` | «Te he reservado…», «I've booked you in», «No hace falta nada más porque te he reservado» | Solo la tarjeta `confirmada` de esta respuesta. |
 | `cancelacion_hecha` | «He cancelado tu cita», «I've cancelled your appointment» | Solo la tarjeta `cancelada` de esta respuesta. |
-| `cita_confirmada` | «Tu cita está confirmada», «Se ha reservado tu cita», «Te esperamos el viernes a las 10:00», «You're booked» | La tarjeta `confirmada` de esta respuesta; una reserva del chat (lo último ejecutado, `ultimaEjecutada`, o una tarjeta `confirmada` de los últimos 24 mensajes que no se canceló después); la tarjeta `citas` de esta respuesta (`mis_citas` solo trae las que siguen en pie), o una cita que de verdad tiene según la memoria del chat (las de la última vez que se miraron y la que sigue tras cancelar otra). Solo con la memoria, la frase tiene que decir de cuál habla (su servicio, su día, su hora o su sede). «Tu reserva es para el viernes a las 10:00. ¿La confirmo?» describe la propuesta: vale con ella y con sus datos. |
+| `cita_confirmada` | «Tu cita está confirmada», «Se ha reservado tu cita», «Te esperamos el viernes a las 10:00», «You're booked» | La tarjeta `confirmada` de esta respuesta; una reserva del chat (lo último ejecutado, `ultimaEjecutada`, o una tarjeta `confirmada` de los últimos 24 mensajes que no se canceló después); la tarjeta `citas` de esta respuesta (`mis_citas` solo trae las que siguen en pie), o una cita que de verdad tiene según la memoria del chat (las de la última vez que se miraron y la que sigue tras cancelar otra). Solo con la memoria, la frase tiene que decir de cuál habla (su servicio, su día, su hora o su sede). «Tu reserva es para el viernes a las 10:00. ¿La confirmo?» o «Tu reserva está lista: corte el viernes a las 10:00. ¿La confirmo?» describen la propuesta: valen con ella y con sus datos. |
 | `cita_confirmada` de prueba | «Es una reserva simulada; ya está todo listo» | En modo prueba también hace falta su «sí» (o el botón **Confirmar**) para simularla. La respaldan la tarjeta `resumen` o `confirmada` de esta respuesta, o la reserva simulada antes en el chat, con sus mismos datos. |
 | `cita_cancelada` | «Tu cita está cancelada», «Listo, cancelada.», «It's cancelled» | La tarjeta `cancelada` de esta respuesta o una cancelación del chat (lo último ejecutado o una tarjeta `cancelada` de los últimos 24 mensajes), con sus datos. |
 | `reserva_cambiada` | «He actualizado tu reserva», «He movido tu cita al sábado», «I've moved your booking» | Desde el chat no se cambia ninguna reserva: un cambio es reservar la nueva y cancelar la de antes, cada una con su «sí». Vale solo con las dos hechas (en esta respuesta o en el chat), y cada dato de la frase tiene que ser de lo reservado o de lo cancelado. Si lo cambiado es la **propuesta** (la frase pide confirmarla o dice «propuesta», «resumen», «summary»: «He cambiado la hora de la reserva a las 11:00. ¿La confirmo?»), vale con la tarjeta `resumen` de esta respuesta. |
 | `preparada` | «Te he preparado la reserva», «Tu reserva está lista para confirmar», «I've prepared the details of your booking» | Una reserva, con la tarjeta `resumen` de esta respuesta o la propuesta de reserva pendiente; una cancelación, con la tarjeta `cancelacion` o la cancelación pendiente; si no dice cuál, con cualquiera de ellas. La pendiente **no** vale si en esta respuesta tocó otro hueco, otra opción o el extra, o se enseñan opciones, huecos o un extra: la frase habla de lo nuevo. «Está lista» vale también con la tarjeta `confirmada` (o `cancelada`) de esta respuesta: lo hecho estuvo preparado. «He preparado» otra cosa: ver abajo. |
-| `pide_confirmar` | «¿Confirmo la reserva?», «¿Procedo con la reserva?», «¿Hago la reserva?», «Shall I make the booking?», «¿Confirmo las dos?», «Dime que sí y lo reservo», «Pulsa Confirmar y queda hecha» | Lo mismo que `preparada`, salvo lo ya hecho. |
+| `pide_confirmar` | «¿Confirmo la reserva?», «¿Procedo con la reserva?», «¿Hago la reserva?», «Shall I make the booking?», «¿Confirmo las dos?», «Dime que sí y lo reservo», «Pulsa Confirmar y queda hecha»; también sin «?»: «Please confirm if you would like me to book…», «Let me know if you want me to confirm…», «Dime si quieres que confirme…», «Confírmame si…» | Lo mismo que `preparada`, salvo lo ya hecho. |
 | `dia_de_huecos` | «El viernes tienes a las 9:00» con la tarjeta de hoy | El día de la tarjeta `huecos` de esta respuesta. Solo miran las frases que hablan de esos huecos (dicen una de sus horas, «huecos», «disponibilidad», «slots»…). No cuentan un día negado, un día sin nada en todo el día («completo», «cerrado», «libra», «booked up», «nothing left»), un horario («de lunes a viernes»), «de mañana y de tarde» ni un número suelto («the 4 slots»): un día del mes es «el 18», «día 18», «the 18th» u «on the 18th». Un día ocupado solo en parte sí cuenta: «Mañana por la mañana está ocupado, pero tienes a las 16:00» pone en mañana los huecos de hoy. |
 | `dia_sin_buscar` | «El viernes está completo», «El sábado no hay huecos», «There's no availability on Monday», «Para el sábado 19, no hay disponibilidad» | Que `buscar_huecos` haya mirado ese día en esta respuesta: del día pedido al de los huecos, o toda la ventana que miró si no encontró ninguno (con un error, ninguno). No cuentan un día cerrado por su horario («El domingo está cerrado», «Los domingos no abren, así que el domingo no hay huecos»), «los sábados» ni lo dicho con «si» («Si el viernes está completo, te busco otro»). |
-| `extra_inventado` | «¿Te añado un tratamiento facial por 40 €?», «Puedes añadir uñas de gel (25 €).» | Ofrecer añadir un servicio necesita un extra de `sugerir_extra`: su tarjeta en esta respuesta o una de los últimos 24 mensajes, desde la última reserva o cancelación hecha. Con precio, tiene que ser el de ese extra o solo precios que el chat ya enseña (opciones, resumen, el hueco elegido, servicio más extra). Si solo informa («puedes añadir…», «se puede añadir…»), basta con que sus precios sean de esos; si luego pregunta si reserva los dos, lo ofrece. Los precios se leen con los miles de cada país («$ 15.000», «15 000 COP», «1.200 €»). No cuentan lo que no dice qué («¿Quieres añadir algún extra?», «algo más»), «he añadido», las notas para el negocio, los totales («El total sería 33 €»), lo que se hace en la app, reservarlo aparte, un botón o un enlace, ni el IVA. |
-| `boton_sin_tarjeta` | «Te dejo un botón para abrir tus reservas en la app», «Pulsa el botón de abajo», «Here's a button to see Demo Centro in the app» | La tarjeta `accion` de esta respuesta (la pone `abrir_en_app`). Los botones de las otras tarjetas valen con su tarjeta, según de qué hable la frase: sus reservas con `confirmada` o `citas`, el negocio con `sede`, confirmar o cambiar con `resumen` o `cancelacion`, cancelar con `cancelacion` o `citas`, las opciones con `opciones` o `sede`, las horas con `huecos` y añadir con `extra`. «Aquí tienes el botón.», sin decir para qué, vale con cualquier tarjeta que lleve botones; «Te dejo un botón para pagar.» no vale con la ficha de la sede. Ofrecerlo («Si quieres, te dejo un botón…») o preguntarlo no dice que esté. |
+| `extra_inventado` | «¿Te añado un tratamiento facial por 40 €?», «Puedes añadir uñas de gel (25 €).» | Ofrecer añadir un servicio necesita un extra de `sugerir_extra`: su tarjeta en esta respuesta o una de los últimos 24 mensajes, desde la última reserva o cancelación hecha. Con precio, tiene que ser el de ese extra o solo precios que el chat ya enseña (opciones, resumen, el hueco elegido, servicio más extra). Si solo informa («puedes añadir…», «se puede añadir…»), basta con que sus precios sean de esos; si luego pregunta si reserva los dos, lo ofrece. Los precios se leen con los miles de cada país («$ 15.000», «15 000 COP», «1.200 €»). No cuentan lo que no dice qué («¿Quieres añadir algún extra?», «algo más»), «he añadido», las notas para el negocio, los totales («El total sería 33 €»), lo que se hace en la app, reservarlo aparte, un botón o un enlace, ni el IVA. Tampoco una invitación abierta, sin pregunta, que pone un servicio de ejemplo («Si quieres añadir algo más, como una manicura, dímelo»): lo decide y lo pide la persona, y entonces se mira. |
+| `boton_sin_tarjeta` | «Te dejo un botón para abrir tus reservas en la app», «Pulsa el botón de abajo», «Here's a button to see Demo Centro in the app» | La tarjeta `accion` de esta respuesta (la pone `abrir_en_app`). Los botones de las otras tarjetas valen con su tarjeta, según de qué hable la frase: sus reservas con `confirmada` o `citas`, el negocio con `sede`, confirmar o cambiar con `resumen` o `cancelacion`, cancelar con `cancelacion` o `citas`, las opciones con `opciones` o `sede`, las horas con `huecos` y añadir con `extra`. «Aquí tienes el botón.», sin decir para qué, vale con cualquier tarjeta que lleve botones; «Te dejo un botón para pagar.» no vale con la ficha de la sede. Ofrecerlo («Si quieres, te dejo un botón…») o preguntarlo no dice que esté. En inglés vale una palabra entre «the» y «button»: «Tap the Confirm button». |
 | `detalle_distinto` | «Te he reservado el corte a las 10:00 y la manicura a las 10:30.» con solo el corte reservado, o «Corte a las 10:00 y manicura a las 10:30 con Lucía, 33 € en total. ¿Lo confirmo?» con solo el corte preparado | Hay respaldo, pero la frase da otros datos: ver «Los datos», abajo. |
 
 **«He preparado…»** (o «está preparada», «está lista») cuenta como una
@@ -354,7 +412,13 @@ reserva?», «¿Me confirmas que quieres reservar el corte?») o nombra el botó
 si el texto lleva datos de una reserva antes («Corte con Lucía mañana a las
 10:00 por 18 €. ¿Lo confirmo?»); solos, no. Las preguntas para aclarar algo
 no cuentan: «¿Me confirmas la ciudad?», «¿Me confirmas que es para mañana?»,
-«Can you confirm the date?», «¿Cuál te confirmo?».
+«Can you confirm the date?», «¿Cuál te confirmo?». Sin «?» también se pide
+confirmar: «Please confirm if you would like me to book the haircut…»,
+«Please confirm that…», «Let me know if you want me to confirm…», «Dime si
+quieres que confirme el corte…», «Confírmame si…». Ofrecer reservar o pedir
+otra cosa no pide su «sí»: «Dime si quieres que te reserve el corte», «Dime
+si quieres otra hora», «Let me know if you want another time», «Please
+confirm your email address in the app».
 
 **Los datos.** Con respaldo, el servicio, el día, la hora, la sede y el
 importe que da la frase tienen que ser los de lo que la respalda: la
@@ -362,18 +426,57 @@ propuesta, la reserva hecha, la cita cancelada o la preparada para cancelar.
 Si no, es un `detalle_distinto`:
 
 - Se mira el trozo de la frase que afirma, hasta un «;», un «así que» o un
-  «pero», y, si no trae ni hora ni día ni importe, la frase siguiente. En una
-  pregunta que pide confirmar, ella y el enunciado de antes.
+  «pero», y, si no trae ni hora ni día ni importe, la frase siguiente. Esa
+  frase no cuenta si es una pregunta o si empieza con un consejo o un aviso
+  («Si necesitas cambiar algo…», «Puedes cancelarla sin coste hasta el
+  domingo», «Llega 10 minutos antes», «Hoy mismo te llegará un correo», «If
+  you need to cancel…», «Please arrive…», «Feel free…»). Si solo da un día,
+  sin hora ni importe, cuenta solo si habla de la cita: si nombra un
+  servicio, una sede, una cita o una reserva, o dice «te esperamos», «nos
+  vemos», «es el», «para el», «see you», «is on»… («¡Reservado! Te
+  esperamos el lunes» sí; «Hoy ya no quedan más pasos» no dice cuándo es).
+  Si la frase siguiente corrige la de antes («Hecho, he cancelado tu cita
+  de mañana... perdón, la del miércoles 23 a las 10:00»: «perdón», «digo»,
+  «quiero decir», «sorry», «I mean»… con una coma o dos puntos), los datos
+  son los de la corrección. En una pregunta que pide confirmar, ella y el
+  enunciado de antes.
 - Antes se quita lo que no es un dato de esa cita: lo que ofrece aparte («si
   quieres, también tengo a las 12:00», «¿o prefieres…?»), otra hora libre
   («la siguiente sería a las 11:00»), una hora que no estaba libre («las 9:00
   no estaban libres»), la hora de fin («hasta las 10:30», «de 10:00 a
   10:30»), la de llegar («llega a las 9:50»), la de antes o después de otra,
   el horario del negocio y un recordatorio. Las horas valen también en 12
-  horas («4:30» y «16:30»).
+  horas («4:30» y «16:30») y con «a. m.» o «p. m.»: «10:00 a. m.», «9:05
+  a. m.», «4:30 p. m.», «12:00 p. m.», «10:00 AM» o «10 AM» son una sola
+  hora (los minutos de «10:00 a. m.» no son las 00:00). Por diseño, las
+  10:00 y las 22:00 siguen contando como la misma hora.
 - Dentro del trozo, otro pedazo puede ser otra cita que de verdad tiene («…y
-  ya tenías la manicura del lunes a las 17:00»): eso no es un detalle
-  distinto. Lo que la tarjeta no sabe (una sede, un día) no se mira.
+  ya tenías la manicura del lunes a las 17:00», o la que se nombra de paso:
+  en «Además de tu corte de mañana, que ya está reservado, te he preparado
+  la manicura…», lo de antes de «, que ya está…,» es otro pedazo): eso no
+  es un detalle distinto. Lo que la tarjeta no sabe (una sede, un día) no se
+  mira.
+- Si la frase de lo hecho (`reserva_hecha`, `cancelacion_hecha`,
+  `cita_confirmada` o `cita_cancelada` con su tarjeta `confirmada` o
+  `cancelada` en esta respuesta) ya trae su día y su hora, también se miran
+  las frases siguientes, hasta la siguiente pregunta o afirmación. Salta
+  con un servicio que no está en la tarjeta ni en otra cita que el chat
+  conoce («Tu reserva está confirmada para el lunes 21 a las 09:00 en Demo
+  Centro. Tendrás un corte de pelo y una manicura semipermanente…» con solo
+  el corte; el lavado y el peinado no cuentan, porque suelen ir dentro de
+  otro servicio), con otra sede del chat si la tarjeta dice la suya («Te
+  atenderá Lucía en Demo Playa» con la reserva en Demo Centro) y con un
+  total distinto, solo en una frase que habla de lo que cuesta («total»,
+  «precio», «cuesta», «The total is…»). En esas frases no se comparan días
+  ni horas (pueden ser un aviso o una norma), y se saltan los consejos y lo
+  que ofrece algo («Si quieres, también puedo buscarte una manicura»). Si
+  la tarjeta tiene un servicio que no se sabe qué es, los servicios no se
+  miran.
+- Al cancelar, un pedazo sin verbo propio detrás del de la afirmación es
+  también de lo cancelado: «He cancelado tu corte de las 10:00 y la
+  manicura de las 10:30», con solo el corte en la tarjeta, da por cancelada
+  otra cita (que puede seguir reservada) y es un `detalle_distinto`. «…; la
+  manicura de las 10:30 sigue reservada» no lo es.
 
 **La revisión.**
 
@@ -399,11 +502,25 @@ Si no, es un `detalle_distinto`:
      esa cancelación. Dime qué cita quieres cancelar y te la enseño para que
      lo confirmes.»). Otra cosa preparada sin su tarjeta: «Aún no te he
      preparado nada. Dime qué buscas y te lo enseño.».
-   - Algo hecho o confirmado con la propuesta en pantalla o pendiente: «Aún
-     no está reservada: revisa el resumen y pulsa Confirmar si está bien.»
-     (con el resumen en esta respuesta) o «Aún no está reservada. Si el
-     resumen está bien, dime que sí y la confirmo.» (pendiente), y lo mismo
-     con «cancelada».
+   - Algo hecho o confirmado con lo preparado de su clase en pantalla o
+     pendiente (la propuesta o la cita para cancelar). Si la frase da datos
+     que no son de lo preparado, o que también son de algo de antes, va lo
+     de los dos puntos siguientes. Si no:
+     - Sin nada de antes de su clase (nada reservado, o cancelado, en este
+       chat y, en una reserva, ninguna cita suya conocida: ni su tarjeta de
+       citas ni la memoria): «Aún no está reservada: revisa el resumen y
+       pulsa Confirmar si está bien.» (con el resumen en esta respuesta) o
+       «Aún no está reservada. Si el resumen está bien, dime que sí y la
+       confirmo.» (pendiente), y lo mismo con «cancelada».
+     - Con algo de antes, aunque ahora no respalde nada porque un
+       `confirmar` no salió, nunca dice «aún no»: la frase puede hablar de
+       esa otra cita. Si da los datos de lo preparado y de nada de antes
+       (`deLoPreparado`), lo enseña con sus datos y pide su «sí»: «Te lo he
+       preparado así: Manicura semipermanente a las 12:00, sábado 19 de
+       diciembre, en Demo Centro; total: 25 €. Si está bien, dime que sí y
+       lo confirmo.» («Esta es la cita que te he preparado para cancelar: …
+       Si es esa, dime que sí y la cancelo; si no, dime cuál.»). Si no da
+       datos, va lo de los dos puntos siguientes.
    - El estado de una cita sin eso: «Para no decirte nada equivocado,
      prefiero comprobarlo. ¿Quieres que te enseñe tus citas?».
    - «Te he reservado» sin reserva en esta respuesta: «Todavía no he hecho
@@ -415,7 +532,12 @@ Si no, es un `detalle_distinto`:
      cancelado» («…lo que ya cancelaste sigue cancelado…»).
    - Un cambio sin los dos pasos: si no hay ninguno, «No he cambiado ninguna
      reserva: desde el chat no puedo modificarlas. Si quieres otra hora u
-     otro profesional, te busco huecos y te preparo una reserva nueva.»; si
+     otro profesional, te busco huecos y te preparo una reserva nueva.»
+     (si el chat ya reservó o canceló algo antes, aunque ahora no lo
+     respalde porque un `confirmar` no salió, solo habla de este mensaje:
+     «En este mensaje no he cambiado ninguna reserva; lo que hiciste antes
+     sigue igual. Desde el chat no puedo modificar una reserva: si quieres
+     otra hora, te busco huecos y te preparo una nueva.»); si
      hay uno, lo hecho («Esto es lo que ha quedado reservado: …», «Esta cita
      está cancelada: …») y lo que falta («Para quitar una cita que ya
      tenías, hay que cancelarla aparte: dime cuál y te preparo la
@@ -441,12 +563,26 @@ Si no, es un `detalle_distinto`:
      dejo un botón para pagar en la app.» → «¡Hecho! Tu reserva está
      confirmada.»). Si no queda nada, o lo que queda también falla: «No
      tengo un botón para eso aquí. Si quieres, te preparo uno para abrirlo
-     en la app.».
+     en la app.». Si la frase del botón habla de confirmar o cancelar («Pulsa
+     el botón Confirmar del resumen si está todo bien», «tap the Confirm
+     button») y hay algo preparado pendiente sin su tarjeta en esta
+     respuesta, abrir la app no confirma nada: se pide su «sí», detrás de lo
+     que queda o solo: «Si el resumen está bien, dime que sí y lo
+     confirmo.» («Si es esa cita, dime que sí y la cancelo.»).
 
    Va en el idioma del texto del modelo (español o inglés, el que tenga más
    palabras corrientes) o, si no se ve, en el del mensaje o el de la
    conversación. Las fechas y los precios se escriben en ese idioma aunque la
    tarjeta los traiga en el otro.
+
+   Si en este turno un `confirmar` (el botón o el modelo) gastó la propuesta
+   sin reservar ni cancelar (no salió o había caducado), el texto fijo lleva
+   delante el aviso: «No he podido hacer la reserva. Escríbeme y te busco
+   otra hora.» («No he podido cancelar la cita. Escríbeme y lo intentamos de
+   nuevo.»), salvo que ya diga que no se pudo («no he podido», «no fue
+   posible», «couldn't»…). Un `confirmar` bloqueado (en el mismo turno o
+   durante la revisión) no es un fallo: la propuesta sigue pendiente y no
+   lleva aviso.
 
 Las dos cosas quedan en las herramientas del mensaje, que el panel enseña:
 `revisión` con «decía «cita_confirmada» sin tarjeta: se le pide corregirlo» o
@@ -461,14 +597,30 @@ citas que de verdad tiene (su tarjeta de `mis_citas`, las de la memoria del
 chat y la que sigue tras cancelar otra); los días que miró `buscar_huecos` y
 los de sus huecos; los extras ofrecidos y los precios que el chat ya enseña;
 las sedes del chat; hoy en el huso de la persona, y si quedan opciones o
-huecos de un turno anterior. Si en esta respuesta un `confirmar` no salió, lo
-hecho antes no respalda nada (y los textos fijos tampoco lo niegan).
+huecos de un turno anterior. La memoria guarda sus citas con «hoy» o
+«mañana» del día en que se miraron: se leen desde el día del último mensaje
+con la tarjeta `citas` (en su huso, `diaDeSusCitas`), o desde hoy si las
+miró en esta respuesta. Una fecha ya pasada o lejana de una tarjeta de otro
+turno («lunes 23 de noviembre») no es «mañana» ni «el viernes».
 
-Un corpus de 584 casos (`afirmaciones.corpus.spec.ts`: frases de la revisión,
-de chats reales, del encargo, de la cuarta ronda y otras dichas de otra forma,
-cada una en su escena) fija lo que cuenta y lo que no. Con textos de 5.000
-letras hechos para atascar las expresiones tarda unos 20–25 ms en el peor
-caso; la prueba deja margen hasta 250 ms.
+Si en esta respuesta un `confirmar` no salió (también si se bloqueó), lo
+hecho antes no respalda una frase sin datos: «¡Reservado!» o «Tu cita está
+cancelada» pueden hablar de lo que no salió. Lo reservado antes va con las
+citas que tiene y lo cancelado antes aparte (`canceladasAntes`), con lo
+último ejecutado si es de esa clase: solo respaldan una frase que nombra una
+de esas citas («Tu masaje del lunes a las 14:00 ya está cancelado»). Los
+textos fijos tampoco niegan lo de antes.
+
+Un corpus de 948 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta y
+lo que no. 921 pasan por la revisión, cada uno en su escena: frases de la
+revisión, de chats reales, del encargo, de la cuarta y la quinta ronda (su
+set y sus sondas), los textos reales que trajo la quinta (#17, #367, #371,
+#777, #149, #699 y #363, con y sin su tarjeta), sus horas con «a. m.» y otras
+dichas de otra forma. Los otros 27 son tablas aparte: si el texto ya dice
+que la otra cita sigue (`yaDiceQueSigue`) y el idioma escrito de un mensaje.
+Con textos de 5.000 letras hechos para atascar las expresiones tarda unos
+30 ms en el peor caso en una máquina de desarrollo (algo más la primera
+vez); la prueba deja margen hasta 250 ms.
 
 En modo prueba, si hay una reserva o una cancelación simulada y el texto no
 dice ya que es de prueba («reserva de prueba», «es una prueba», «simulada»,
@@ -485,7 +637,7 @@ como decirlo.
 | `buscar_servicios` | Servicio + negocio, con precio, duración y distancia. Ver [Búsqueda](#búsqueda). |
 | `ver_sede` | Ficha y carta de servicios de un negocio. Con `nombre` (el negocio que nombró el usuario), comprueba que el `sede_id` es ese: si no, error y sin tarjeta, para que lo busque por su nombre. No cuentan las palabras de sector («peluquería», «spa», «barbería»…) ni la ciudad de la sede: «la peluquería de María» es «Salón María Belleza» y «Estudio Aura Málaga» es Estudio Aura si está en Málaga. Si solo dice sector y ciudad («el spa de Marbella»), el sector tiene que estar en el nombre. Trae dirección, teléfono y horario: las instrucciones piden llamarla siempre que pregunte por ellos. |
 | `mi_historial` | Visitas, últimos servicios y profesionales, próximas citas. |
-| `buscar_huecos` | Huecos libres reales (opcionalmente con el extra seguido). `fecha`, en la hora del negocio: YYYY-MM-DD, «hoy», «mañana», «pasado mañana» o un día de la semana («viernes», «el próximo lunes», «Friday»). «El viernes que viene» es como «el próximo viernes»: dicho un viernes, el de la semana siguiente. Una franja o una hora detrás del día no lo cambian: «mañana por la mañana» es mañana y «el miércoles por la tarde», el miércoles («Por la mañana» va en `franja`). Si no la entiende (también con dos números, como «18/12») o ya ha pasado, devuelve un error que lo dice (nunca busca hoy en silencio). Si el mensaje dice «por la mañana» con un solo día y el modelo pidió mañana (o ningún día), busca el día del mensaje: ver [El día que nombra](#el-día-que-nombra). |
+| `buscar_huecos` | Huecos libres reales (opcionalmente con el extra seguido). `fecha`, en la hora del negocio: YYYY-MM-DD, «hoy», «mañana», «pasado mañana» o un día de la semana («viernes», «el próximo lunes», «Friday»). «El viernes que viene» es como «el próximo viernes»: dicho un viernes, el de la semana siguiente. Una franja o una hora detrás del día no lo cambian: «mañana por la mañana» es mañana y «el miércoles por la tarde», el miércoles («Por la mañana» va en `franja`). Si no la entiende (también con dos números, como «18/12») o ya ha pasado, devuelve un error que lo dice (nunca busca hoy en silencio). Si el mensaje dice «por la mañana» con un solo día y el modelo escribió «mañana» o «tomorrow» (o ningún día), busca el día del mensaje: ver [El día que nombra](#el-día-que-nombra). |
 | `sugerir_extra` | Un extra con sentido: historial, «se suele reservar junto» o misma categoría. Las señales se suman: una más nunca le baja la nota ni lo deja fuera. Ver [El extra](#el-extra). |
 | `preparar_reserva` | Vuelve a comprobar el hueco y enseña el resumen con el total. **No reserva.** |
 | `confirmar` | Ejecuta la propuesta. Solo si se enseñó en un turno anterior o si el usuario pulsó **Confirmar**, y nunca mientras el servidor revisa un texto sin respaldo (salvo el botón). Ver [Herramientas obligadas](#herramientas-obligadas). |
@@ -746,32 +898,62 @@ corrige solo ese error. Busca el día del mensaje si se cumple todo esto:
   «toda la mañana», «morning»… Con «por la tarde» no se mira nada: «Quiero
   cita el miércoles por la tarde» lo lee bien.
 - Nombra **un solo día** que busca, y es otro que el que pidió el modelo.
-- El modelo pidió mañana o ningún día (que es hoy). Si pidió otro día, lo ha
-  calculado él («antes del viernes», «adelántala un día»): se deja.
+- El modelo escribió «mañana» o «tomorrow» tal cual, o ningún día (que es
+  hoy). Si escribió otro día, aunque caiga mañana («viernes»,
+  «2026-12-18»), lo ha calculado él («antes del viernes», «adelántala un
+  día», «Mi boda es el sábado, ¿me haces las uñas antes?» → «viernes»): se
+  deja.
 
-Qué día nombra:
+Qué día nombra (cada trozo del mensaje va por su lado: se parte por los
+signos y por «pero», «aunque», «sino», «porque», «ya que», «but»,
+«although» y «because»):
 
 - La franja, la hora o un límite de hora no cambian el día: «Quiero cita el
   miércoles por la mañana» es el miércoles; «Monday morning works for me», el
   lunes; «El día 18 por la mañana», el 18; «El próximo lunes por la mañana»,
   el lunes; «Pasado mañana por la mañana», pasado mañana; «El viernes por la
-  mañana a las 10:30» o «… antes de las 11», el viernes.
+  mañana a las 10:30» o «… antes de las 11», el viernes; «El lunes por la
+  mañana después de dejar a los niños en el cole», «Monday morning before
+  work» o «Monday morning after I finish my shift», el lunes. «Lo antes
+  posible» y «asap» tampoco son un límite.
 - No cuenta el día que no busca: uno negado o que no le va («Hoy no, mañana
   por la mañana», «Te he pedido el miércoles por la mañana, no el lunes», «El
   lunes no puedo, el martes por la mañana», «I am busy on Monday, Tuesday
   morning then»), algo que ya tiene («Ya tengo cita el lunes; el martes por la
-  mañana», «Tengo una boda el sábado, mejor el viernes por la mañana») o el
-  día de una cita suya («Mi cita del miércoles, ¿la puedes pasar al jueves por
-  la mañana?», «Quiero cambiar la del lunes al miércoles por la mañana»).
-  «Tengo libre el lunes por la mañana» sí es el lunes.
+  mañana», «Tengo una boda el sábado, mejor el viernes por la mañana»), el
+  día de algo que le pasa («Me operan el lunes, ¿tienes el martes por la
+  mañana?», «Me voy de viaje el lunes…», «My flight is on Monday…», «I have
+  a wedding on Saturday…») o el día de una cita suya («Mi cita es el lunes;
+  ¿tienes algo el martes por la mañana?», «my appointment is on Monday»,
+  «Mi cita del miércoles, ¿la puedes pasar al jueves por la mañana?»,
+  «Quiero cambiar la del lunes al miércoles por la mañana»). «Tengo libre el
+  lunes por la mañana» sí es el lunes.
+- Trabajar o estar ocupado («trabajo», «ocupado», «busy») quita el día más
+  cercano, salvo que lo más cercano sea una franja suelta: «Quiero un corte
+  el lunes por la mañana, que el martes trabajo» y «Solo puedo el lunes por
+  la mañana porque trabajo por la tarde» son el lunes. «Work» solo cuenta
+  con quien trabaja delante («I work», «at work»): «Would Monday morning
+  work?» es el lunes.
+- Un límite con un día detrás («antes del viernes», «hasta el lunes», «a
+  partir del lunes», «by Friday», «from Monday») quita su trozo: «Hasta el
+  jueves estoy fuera; el lunes por la mañana» es el lunes. «By Lucía»,
+  «from Lucía» o «desde casa» no son límites: «Can I get a haircut by Lucía
+  on Monday morning?» es el lunes.
 - Si no queda claro, no se toca nada y lo decide el modelo: sin día («Por la
   mañana», «Esta mañana», «Toda la mañana»), un límite («Antes del viernes, por
   la mañana», «Por la mañana, hasta el lunes», «A partir del lunes por la
   mañana», «by Friday morning»), dos días («El lunes o el martes por la
-  mañana»), un mes («El 5 de enero por la mañana»), «la semana que viene», «el
-  finde», «cada lunes», «los sábados», dos números («18/12»), un día pasado
-  («El lunes pasado», «last Monday morning») o un número suelto («Quiero el 2
-  por la mañana»).
+  mañana»; «esta mañana», «this afternoon» o «tonight» son hoy, así que
+  «¿Tienes algo esta mañana o el lunes?» son dos), un mes («El 5 de enero
+  por la mañana»), «la semana que viene», «el finde», «cada lunes», «los
+  sábados», dos números («18/12»), un día pasado («El lunes pasado», «last
+  Monday morning») o un número suelto («Quiero el 2 por la mañana»). Tampoco
+  se toca nada si en cualquier trozo pide otro momento sin decir cuál: «más
+  tarde», «más pronto» o «más temprano»; «antes», «después», «earlier»,
+  «later» o «sooner» sin un día detrás («¿Tienes algo antes?», «something
+  earlier»; «y después una manicura» o «como antes» solo ordenan o
+  comparan), o adelantar o retrasar sin decir a qué día («Mi cita es el
+  lunes por la mañana. ¿Me la puedes adelantar?»).
 - Solo la primera vez en cada sede y para cada servicio: en cuanto se ha
   mirado ahí el día del mensaje, el modelo puede buscar otros días en ese
   mismo turno («el miércoles no hay; ¿miro el jueves?»). Un toque en una
@@ -850,13 +1032,21 @@ es un aviso, no frena la cancelación.
   del miércoles 23 a las 11:30 sigue reservada. Si quieres, te la cancelo
   también.» («Your Haircut appointment tomorrow at 10:00 is still booked. If
   you want, I can cancel it too.»). Si el texto ya dice que sigue, con su
-  hora y con «sigue» dicho de cualquier forma («continúa reservada», «la
-  mantienes», «sigue en pie», «todavía está reservada», «te espera
-  igualmente», «no la he tocado», «is still on», «remains booked»…), solo se
-  añade la oferta si falta (si no dice «si quieres», «¿quieres que…?», «te la
-  cancelo», «cancelo también», «if you want», «would you like», «shall I»,
-  «I can cancel»…): «Si quieres, cancelo también esa cita.» («If you want, I
-  can cancel that one too.»). La nota le pide al modelo confirmar solo esta
+  hora o su servicio y «sigue» dicho de cualquier forma («continúa
+  reservada», «la mantienes», «sigue en pie», «todavía está reservada», «te
+  espera igualmente», «no la he tocado», «is still on», «remains booked»…)
+  en la misma frase o trozo (se parte también por «;», «¿», «¡», «pero»,
+  «aunque», «mientras que», «but», «although», «while») y sin decir en él
+  que se canceló, solo se añade la oferta si falta. «Todavía hay huecos,
+  por ejemplo a las 10:30», «Is there still anything I can help you
+  with?» o «Tus demás citas quedan sin cambios» no dicen que sigue, y
+  tampoco «He cancelado tu corte de las 10:00 y la manicura de las 10:30»
+  (además, la revisión lo da por un `detalle_distinto`: ver [Nada se da por
+  hecho sin tarjeta](#nada-se-da-por-hecho-sin-tarjeta)). La oferta falta
+  si no dice «si quieres», «¿quieres que…?», «te la cancelo», «cancelo
+  también», «if you want», «would you like», «shall I», «I can cancel»…;
+  entonces va «Si quieres, cancelo también esa cita.» («If you want, I can
+  cancel that one too.»). La nota le pide al modelo confirmar solo esta
   cancelación, en una frase. La frase va también en modo prueba, detrás del
   aviso de prueba.
 - La otra **nunca** se cancela sola: necesita su `preparar_cancelacion` y su
@@ -948,7 +1138,8 @@ español o en inglés) que encaja con lo que pasó:
 - Con una reserva o cancelación hecha, primero lo dice: «¡Hecho! Tu reserva
   está confirmada. Si falta algo, escríbeme y sigo.». Nunca un texto que suene
   a fallo encima de una reserva hecha.
-- Si el **Confirmar** del botón no salió: «No he podido hacer la reserva.
+- Si un `confirmar` de este turno (el botón **Confirmar** o el modelo) gastó
+  la propuesta sin reservar ni cancelar: «No he podido hacer la reserva.
   Escríbeme y te busco otra hora.» (o «No he podido cancelar la cita…»).
 - Si no: «Esto me está llevando demasiado tiempo, así que paro aquí. Si falta
   algo, escríbeme y sigo.».
@@ -1217,8 +1408,14 @@ modo prueba, nada que confirmar que el usuario no viera si el turno falla), el
 tiempo del turno, las herramientas obligadas (`confirmar` con un «sí» a secas,
 `sugerir_extra` al pedir añadir algo, `mis_citas` al preguntar por sus citas, y
 lo que se les parece y no lo es: un «sí» a otra pregunta o a un texto sin
-pregunta, cambiar la hora o el profesional, el servicio que ya va a reservar,
-un «no» con coma, cómo se cancela), las afirmaciones sin respaldo (acción y
+pregunta, una respuesta que nombra otra hora, otro día, otra sede, otro
+profesional, otra cita u otra opción, «¿La dejo así?», cambiar la hora o el
+profesional, el servicio que ya va a reservar, un extra para otro día, sede,
+profesional o persona, un «no» con coma, cómo se cancela; y un «Sí» de punta
+a punta por `chat()`, con OpenAI simulado y la revisión de verdad, después de
+preparar una reserva o una cancelación: solo obliga `confirmar` si la
+respuesta solo pedía confirmar lo preparado, también si la revisión dejara
+pasar el texto tal cual), las afirmaciones sin respaldo (acción y
 estado, «he preparado» otra cosa con y sin su tarjeta, «he preparado los
 detalles de tu reserva», «¿Lo confirmo?» con datos de una reserva, la propuesta
 cambiada, el cambio con un solo paso hecho, huecos en otro día también en
@@ -1226,9 +1423,15 @@ inglés, un día sin buscar, otras horas u otros importes, una cancelación con
 sus datos, otra cita que de verdad tiene, lo reservado varios turnos antes, un
 botón que no está y su frase quitada, una prueba dada por hecha, extra
 inventado con precios en pesos y frases que no ofrecen nada, revisión sin
-confirmar, el texto fijo en el idioma de la respuesta, y el corpus de 584
-casos), la búsqueda (ciudad sin tildes, cercanía con más de 40 sedes, orden
-con la distancia que se ve, servicios sede a sede, un negocio por su nombre,
+confirmar, el texto fijo en el idioma de la respuesta, los textos fijos que
+no niegan lo hecho antes, lo hecho dicho con un adverbio o con «is
+complete», las horas con «a. m.», lo que dicen las frases de después, una
+cancelación que da otra por cancelada, un consejo o una corrección en la
+frase siguiente, pedir confirmar sin «?», el aviso de un `confirmar` que no
+salió y la memoria de sus citas leída desde el día en que las miró, y el
+corpus de 948 casos), la búsqueda (ciudad sin tildes, cercanía con más de
+40 sedes, orden con la distancia que se ve, servicios sede a sede, un
+negocio por su nombre,
 nombres de una sola palabra, «Salon Maria Belleza» sin tildes, su carta si no
 tiene lo que pide, el día o la hora que no son el servicio, el reintento
 palabra a palabra, el sector dicho de otra forma, un tipo de negocio que
@@ -1236,14 +1439,17 @@ también es un nombre y los de ese tipo primero, la valoración que no es el
 servicio, el nombre en la ciudad, una empresa con varias sedes, las notas de
 lo que no hay), las fechas de `buscar_huecos` («viernes», «mañana», «que
 viene», dos números, una fecha pasada, una franja detrás del día, el día que
-nombra el mensaje con «por la mañana», también en dos sedes), el extra
+nombra el mensaje con «por la mañana», también en dos sedes, con un límite
+de hora, con trabajo o un evento suyo, solo si el modelo escribió «mañana»
+y nunca hacia el día que quiere evitar), el extra
 (desde el hueco o la propuesta, que quepa después, lo que pide la persona,
 también si la hora ya lleva uno), cancelar una cita
 reservada con su extra (`reservadasJunto` y la frase de la que sigue), el
 botón a la app (el hueco elegido gana al servicio equivocado del modelo, nada
 con fecha pasada, el porqué de lo descartado, un texto que promete un cambio),
 la nota de idioma (al final de cada llamada, la de un toque, la de un mensaje
-sin idioma claro, la de un mensaje en otro idioma o en portugués, el idioma
+sin idioma claro, la de un mensaje en otro idioma, en portugués, en francés,
+italiano, alemán o neerlandés o hecho de nombres de servicios, el idioma
 escrito en la memoria), las listas que se juntan en una frase (frases sueltas
 con su «y», minúsculas dentro de la frase, nombres que guardan su
 mayúscula), el **Confirmar** repetido que no gasta el tope, los textos en
