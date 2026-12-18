@@ -19,6 +19,7 @@ interface AdminCreationParams {
   role: Role;
   empresaId: number;
   sedeId?: number | null;
+  photoFile?: Express.Multer.File;
 }
 
 @Injectable()
@@ -232,6 +233,41 @@ export class AdminManagementService {
       adminProfileUpdate.firstName = dto.firstName;
     if (dto.lastName !== undefined) adminProfileUpdate.lastName = dto.lastName;
     if (dto.phone !== undefined) adminProfileUpdate.phone = dto.phone;
+    /* Reasignar un administrador de sede a otra sede de la misma empresa
+       (el dueño organiza quién lleva cada sede). */
+    if (dto.sedeId !== undefined && dto.sedeId !== target.AdminProfile.sedeId) {
+      if (target.role !== Role.BRANCH_ADMIN) {
+        throw new BadRequestException(
+          'Solo los administradores de sede se asignan a una sede.',
+        );
+      }
+      const sede = await this.prisma.sede.findUnique({
+        where: { id: dto.sedeId },
+        select: { id: true, empresaId: true },
+      });
+      if (!sede) {
+        throw new NotFoundException(`La sede con ID ${dto.sedeId} no existe.`);
+      }
+      const empresaDelAdmin = target.AdminProfile.empresaId;
+      if (empresaDelAdmin != null && sede.empresaId !== empresaDelAdmin) {
+        throw new BadRequestException(
+          'La sede no pertenece a la empresa del administrador.',
+        );
+      }
+      if (
+        user.role === Role.COMPANY_ADMIN &&
+        (!user.empresaId || user.empresaId !== sede.empresaId)
+      ) {
+        throw new ForbiddenException(
+          'No puedes asignar administradores a sedes de otra empresa.',
+        );
+      }
+      adminProfileUpdate.sede = { connect: { id: sede.id } };
+      if (empresaDelAdmin == null) {
+        adminProfileUpdate.empresa = { connect: { id: sede.empresaId } };
+      }
+    }
+
     if (dto.photoFile !== undefined && dto.photoFile !== null) {
       const oldPhotoUrl = target.AdminProfile?.photoUrl;
       if (oldPhotoUrl) {
@@ -336,7 +372,7 @@ export class AdminManagementService {
       );
     }
 
-    return this.createAdmin({ dto, role: Role.COMPANY_ADMIN, empresaId });
+    return this.createAdmin({ dto, role: Role.COMPANY_ADMIN, empresaId, photoFile });
   }
 
   async createBranchAdmin(
@@ -374,6 +410,7 @@ export class AdminManagementService {
       role: Role.BRANCH_ADMIN,
       empresaId: sede.empresaId,
       sedeId: sede.id,
+      photoFile,
     });
   }
 
@@ -419,6 +456,7 @@ export class AdminManagementService {
       role: Role.EMPLOYEE,
       empresaId: sede.empresaId,
       sedeId: sede.id,
+      photoFile,
     });
   }
 
@@ -427,6 +465,7 @@ export class AdminManagementService {
     role,
     empresaId,
     sedeId,
+    photoFile,
   }: AdminCreationParams) {
     if (dto.role && dto.role !== role) {
       throw new BadRequestException(`El rol proporcionado debe ser ${role}.`);
@@ -446,6 +485,8 @@ export class AdminManagementService {
     }
 
     const hashedPassword = await this.hashService.hash(dto.password);
+    /* La foto elegida en el alta (antes se descartaba) */
+    const photoUrl = photoFile ? await this.storeAdminImage(photoFile) : null;
     const idioma = dto.idioma ?? 'es';
     const gender = dto.gender ?? 'no especificado';
     const clientType = dto.clientType ?? ClientType.business;
@@ -483,7 +524,7 @@ export class AdminManagementService {
               firstName: dto.firstName,
               lastName: dto.lastName,
               phone: dto.phone,
-              photoUrl: null, // TODO: Implementar upload de archivo y guardar URL
+              photoUrl,
               empresaId,
               sedeId: sedeId ?? undefined,
             },

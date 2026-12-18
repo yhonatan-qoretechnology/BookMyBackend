@@ -5,6 +5,7 @@ import { EstadoPagoPlan, PlanEmpresa } from '@prisma/client';
 import { BOOKMY_EVENTS } from '../../common/events/event-names';
 import { MailService } from '../email/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { NotificationService } from '../notification/notification.service';
 
 /** Días antes del vencimiento de la prueba en que se manda el aviso. */
 const DIAS_ANTES_DE_AVISAR_TRIAL = 3;
@@ -24,6 +25,7 @@ export class EmpresaPlanPagoCron implements OnApplicationBootstrap {
     private readonly prisma: PrismaService,
     private readonly mailService: MailService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly notificaciones: NotificationService,
   ) {}
 
   /* Si el servidor estaba apagado o se reinició a las 8:00, los vencidos de
@@ -63,6 +65,14 @@ export class EmpresaPlanPagoCron implements OnApplicationBootstrap {
             vence: pago.vence.toLocaleDateString('es-ES'),
           });
         }
+
+        /* Además del correo, en la campana del panel (llega aunque no haya correo) */
+        await this.notificaciones.notificarDuenosEmpresa(pago.empresaId, {
+          tipo: 'pro.pago_vencido',
+          titulo: 'Tu pago de Bookmy CRM Pro ha vencido',
+          cuerpo: `El pago de ${pago.monto.toFixed(2)} que vencía el ${pago.vence.toLocaleDateString('es-ES')} sigue pendiente. Actualiza tu pago para no perder las funciones Pro.`,
+          datos: { ruta: '/plan/pagar', pagoId: pago.id },
+        });
 
         this.eventEmitter.emit(BOOKMY_EVENTS.PLAN_PAGO_VENCIDO, {
           empresaId: pago.empresaId,
@@ -110,6 +120,13 @@ export class EmpresaPlanPagoCron implements OnApplicationBootstrap {
             diasRestantes,
           });
         }
+
+        await this.notificaciones.notificarDuenosEmpresa(empresa.id, {
+          tipo: 'pro.prueba_por_vencer',
+          titulo: diasRestantes <= 1 ? 'Tu prueba de Pro termina mañana' : `Tu prueba de Pro termina en ${diasRestantes} días`,
+          cuerpo: 'Contrata Bookmy CRM Pro para seguir usando la facturación, las estadísticas, el stock y las campañas.',
+          datos: { ruta: '/plan/pagar' },
+        });
 
         this.eventEmitter.emit(BOOKMY_EVENTS.TRIAL_POR_VENCER, {
           empresaId: empresa.id,

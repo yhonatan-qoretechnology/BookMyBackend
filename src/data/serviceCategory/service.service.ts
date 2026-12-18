@@ -545,7 +545,17 @@ export class ServiceService {
   }
 
   // 🟠 Obtener un servicio por ID
-  async findOne(id: number, language: string = 'es') {
+  /** Para rutas que no pasan por update(): imágenes del servicio. */
+  async verificarGestion(id: number, user?: AuthenticatedUser) {
+    await this.accessControlService.ensureServiceAccessForUser(id, user);
+  }
+
+  async findOne(id: number, language: string = 'es', user?: AuthenticatedUser) {
+    /* Panel: un negocio no ve el detalle de los servicios de otros */
+    const alcance = this.alcanceDeServicios(user);
+    if (alcance && !(await this.prisma.service.count({ where: { id, ...alcance } }))) {
+      throw new NotFoundException('Servicio no encontrado.');
+    }
     const service = await this.prisma.service.findUnique({
       where: { id },
       include: {
@@ -658,9 +668,10 @@ export class ServiceService {
   }
 
   // 🔹 Listar servicios por categoría con idioma filtrado
-  async findByCategory(categoryId: number, language: string = 'es') {
+  async findByCategory(categoryId: number, language: string = 'es', user?: AuthenticatedUser) {
     const services = await this.prisma.service.findMany({
-      where: { categoryId, interno: false },
+      /* Clientes de la app: todos. Panel: solo los de su empresa o sede */
+      where: { categoryId, interno: false, ...this.alcanceDeServicios(user) },
       include: {
         translations: {
           where: { language },
@@ -737,10 +748,12 @@ export class ServiceService {
   }
 
   // 🔹 Obtener todos los servicios de una sede específica
-  async findBySede(sedeId: number, language: string = 'es') {
+  async findBySede(sedeId: number, language: string = 'es', user?: AuthenticatedUser) {
     // 1️⃣ Buscar todos los servicios relacionados a la sede
+    //    (en el panel, una sede de otra empresa sale vacía)
     const services = await this.prisma.service.findMany({
       where: {
+        ...this.alcanceDeServicios(user),
         serviceSedeProfesional: {
           some: { sedeId },
         },

@@ -74,4 +74,13 @@ export class UpdateAdminUserDto {
   @IsOptional()
   @IsIn([Role.COMPANY_ADMIN, Role.BRANCH_ADMIN])
   role?: Role;
+
+  @ApiPropertyOptional({
+    example: 3,
+    description: 'Mover un administrador de sede a otra sede de su empresa',
+  })
+  @IsOptional()
+  @IsInt()
+  @Type(() => Number)
+  sedeId?: number;
 }

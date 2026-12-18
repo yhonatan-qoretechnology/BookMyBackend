@@ -5,6 +5,7 @@ import { UsoProService } from './uso-pro.service';
 import { AuthModule } from '../../auth/auth.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { MailModule } from '../email/mail.module';
+import { NotificationModule } from '../notification/notification.module';
 import { WiseModule } from '../wise/wise.module';
 import { EmpresaController } from './empresa.controller';
 import { EmpresaCuentaPagoService } from './empresa-cuenta-pago.service';
@@ -23,7 +24,8 @@ import { RegistroNegocioService } from './registro-negocio.service';
      plan de la empresa al iniciar sesión. */
   // WiseModule: al guardar la cuenta de cobro se valida creando el
   // destinatario en Wise.
-  imports: [PrismaModule, forwardRef(() => AuthModule), MailModule, WiseModule],
+  // NotificationModule: los avisos de Pro llegan también a la campana del panel.
+  imports: [PrismaModule, forwardRef(() => AuthModule), MailModule, WiseModule, NotificationModule],
   controllers: [EmpresaController],
   providers: [
     EmpresaService,

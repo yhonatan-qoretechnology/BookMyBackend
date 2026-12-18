@@ -191,7 +191,9 @@ export class MarketingService {
       const st = porUsuario.get(u.id) ?? { reservas: 0, ultima: null, desde: null };
       const nac = d?.birthdate ?? null;
 
-      if (c.genero && normalizar(d?.gender || '') !== normalizar(c.genero)) continue;
+      /* El filtro manda female/male/other y los perfiles guardan «Femenino»,
+         «Masculino», «Otro» (o lo que se escribió a mano): se comparan por código */
+      if (c.genero && generoCanonico(d?.gender || '') !== generoCanonico(c.genero)) continue;
       if (c.idioma && !normalizar(d?.idioma || '').startsWith(normalizar(c.idioma))) continue;
       if (c.edadMin != null || c.edadMax != null) {
         if (!nac) continue;
@@ -677,6 +679,15 @@ export class MarketingService {
 
 function normalizar(v: string) {
   return v.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+}
+
+/** Cualquier forma de escribir el género → 'female' | 'male' | 'other' | '' (sin especificar). */
+function generoCanonico(v: string) {
+  const g = normalizar(v);
+  if (['female', 'femenino', 'femenina', 'mujer', 'f'].includes(g)) return 'female';
+  if (['male', 'masculino', 'hombre', 'varon', 'm'].includes(g)) return 'male';
+  if (['other', 'otro', 'otra', 'otros', 'no binario'].includes(g)) return 'other';
+  return '';
 }
 
 function edadEn(nac: Date, hoy: Date) {

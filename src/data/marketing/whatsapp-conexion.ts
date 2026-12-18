@@ -43,14 +43,14 @@ function clave(secreto: string): Buffer {
   return createHash('sha256').update(`bookmy-whatsapp:${secreto}`).digest();
 }
 
-export function cifrar(datos: Credenciales, secreto: string): string {
+export function cifrar(datos: object, secreto: string): string {
   const iv = randomBytes(12);
   const c = createCipheriv('aes-256-gcm', clave(secreto), iv);
   const cuerpo = Buffer.concat([c.update(JSON.stringify(datos), 'utf8'), c.final()]);
   return ['v1', iv.toString('base64'), c.getAuthTag().toString('base64'), cuerpo.toString('base64')].join('.');
 }
 
-export function descifrar<T extends Credenciales>(texto: string, secreto: string): T {
+export function descifrar<T>(texto: string, secreto: string): T {
   const [v, iv, tag, cuerpo] = texto.split('.');
   if (v !== 'v1' || !iv || !tag || !cuerpo) throw new Error('Credenciales con formato desconocido');
   const d = createDecipheriv('aes-256-gcm', clave(secreto), Buffer.from(iv, 'base64'));

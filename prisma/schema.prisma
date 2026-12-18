@@ -405,6 +405,7 @@ model Empresa {
   campanasClientes CampanaCliente[]
   plantillasMensaje PlantillaMensaje[]
   conexionWhatsapp ConexionWhatsapp?
+  cuentasMarketplace CuentaMarketplace[]
   codigoReferido    CodigoReferido?
   referidosHechos   Referido[]         @relation("ReferidosHechos")
   referidoPor       Referido?          @relation("ReferidoPor")
@@ -1402,6 +1403,9 @@ model Insumo {
   conVariantes     Boolean  @default(false) @map("con_variantes")
   /// Orden en la web: de menor a mayor, y los que no tienen, al final.
   ordenWeb         Int?     @map("orden_web")
+  /// Referencia del producto en Amazon / eBay: con ella se le manda el
+  /// stock al sincronizar. Sin SKU no se sincroniza.
+  sku              String?  @db.VarChar(60)
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -1414,6 +1418,35 @@ model Insumo {
   @@unique([empresaId, nombre])
   @@index([empresaId])
   @@map("insumos")
+}
+
+/// Cuenta de vendedor del negocio en una tienda online (Amazon, eBay) a la
+/// que se le manda el stock desde Stock → Tiendas online.
+model CuentaMarketplace {
+  id                   Int       @id @default(autoincrement())
+  empresaId            Int       @map("empresa_id")
+  /// AMAZON | EBAY
+  plataforma           String    @db.VarChar(10)
+  /// Nombre para reconocerla en el panel ("Amazon España")
+  alias                String    @db.VarChar(80)
+  /// Seller ID de Amazon o usuario de eBay
+  vendedorId           String    @map("vendedor_id") @db.VarChar(80)
+  /// Marketplace de Amazon (A1RKKUPIHCS9HS) o de eBay (EBAY_ES)
+  mercado              String    @db.VarChar(40)
+  /// Client ID, secret y refresh token cifrados (AES-256-GCM); nunca salen al panel
+  credenciales         String
+  activa               Boolean   @default(true)
+  ultimaSincronizacion DateTime? @map("ultima_sincronizacion")
+  /// Resumen de la última sincronización (o el error)
+  ultimoResultado      String?   @map("ultimo_resultado") @db.VarChar(500)
+  ultimoOk             Boolean?  @map("ultimo_ok")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId])
+  @@map("cuentas_marketplace")
 }
 
 /// Lo que queda de un insumo en una sede concreta.
