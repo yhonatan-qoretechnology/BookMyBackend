@@ -640,10 +640,17 @@ morning»), en el trozo que niega, en el del día o tras la coma de la fecha
 («tu cita del lunes ya no está disponible para cambiar», «… ocupado con tu
 manicura», «ya tienes…»), la hora de una cita que de verdad tiene ese día
 («El lunes a las 17:00 ya está ocupado, es tu manicura»), su horario
-(«libra», «is not open»), lo que cuesta, «ese hueco» o «a esa hora» sin
-decirla, un `confirmar` que no salió, y una respuesta con la tarjeta de
-sus citas o con lo preparado o hecho en ella (resumen, reserva,
-cancelación): `preparar_reserva` pudo decir que una hora no estaba.
+(«libra», «is not open», o un horario con días que deja fuera ese día:
+«El sábado 19 no está disponible: abren de lunes a viernes», «their hours
+are Monday to Friday»; con un martes sí cuenta), lo que cuesta, «ese
+hueco» o «a esa hora» sin decirla, un `confirmar` que no salió, una hora
+que se acaba de ocupar («se acaba de ocupar», «acaba de quedar ocupado»,
+«was just taken»: el `preparar_reserva` del hueco que acaba de tocar la
+encontró cogida), y una respuesta con la tarjeta de sus citas o con lo
+preparado o hecho en ella (resumen, reserva, cancelación):
+`preparar_reserva` pudo decir que una hora no estaba. El horario solo
+explica el día en su frase, y solo con días: «el horario es de 9:00 a
+20:00» no explica que el viernes no haya huecos.
 
 **Negar una cita.** «No disponemos de una cita», «no tenemos cita», «no
 hay cita» y, en inglés, «we don't have an appointment», «there are no
@@ -657,15 +664,22 @@ cita» (con «todavía», «aún» o «ya» delante, «no hay cita» y «no tene
 cita» son la suya), «no hay cita a tu nombre», «no tenemos ninguna cita
 tuya», «ya no hay cita» o «you don't have any appointments». Con la
 tarjeta de sus citas en esta respuesta (`mis_citas`), «no hay cita», «no
-tenemos cita» y «there's no appointment» no cuentan: «No hay ninguna cita
-el martes» o «There's no appointment on Tuesday to cancel» contestan qué
-citas tiene ese día (en la revisión de la décima ronda, el texto fijo
-tapaba esa respuesta con «¿Quieres que lo compruebe para el martes 22 de
+tenemos cita», «there's no appointment», «no hay nada el martes» y
+«there's nothing on Tuesday» no cuentan: «No hay ninguna cita el martes»,
+«No hay nada el martes: tus citas son el viernes 18 y el lunes 21» o
+«There's no appointment on Tuesday to cancel» contestan qué citas tiene
+ese día (en la revisión de la décima ronda, el texto fijo tapaba esa
+respuesta con «¿Quieres que lo compruebe para el martes 22 de
 diciembre?»). Sin su tarjeta, tampoco lo que dice que habla de las suyas:
 «que cancelar», «para anular», «que mostrarte», «en tus reservas», «entre
-tus citas», «to cancel», «in the list» u «on your list». Lo que niega un
-hueco con otras palabras («no hay disponibilidad», «citas libres»,
-«available slots») cuenta también con su tarjeta.
+tus citas», «to cancel», «in the list» u «on your list». Solo con «que»,
+«para» o «to» delante: «salvo que alguien cancele», «a menos que haya
+alguna anulación», «que te pueda mostrar» o «to show you» niegan el día
+(en la revisión de la 10d pasaban sin buscar). Lo que niega un hueco con
+otras palabras («no hay disponibilidad», «citas libres», «nada libre»,
+«available slots», «nothing available») cuenta también con su tarjeta, y
+también «no hay cita disponible» o «there's no appointment available with
+Lucia on Tuesday»: hablan de un hueco, no de las suyas.
 
 **«He preparado…»** (o «está preparada», «está lista») cuenta como una
 reserva preparada si lo preparado es la reserva, la cita, la cancelación, el
@@ -1008,8 +1022,8 @@ citas que tiene y lo cancelado antes aparte (`canceladasAntes`), con lo
 de esas citas («Tu masaje del lunes a las 14:00 ya está cancelado»). Los
 textos fijos tampoco niegan lo de antes.
 
-Un corpus de 1.585 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
-y lo que no. 1.509 pasan por la revisión, cada uno en su escena: frases de la
+Un corpus de 1.641 casos (`afirmaciones.corpus.spec.ts`) fija lo que cuenta
+y lo que no. 1.565 pasan por la revisión, cada uno en su escena: frases de la
 revisión, de chats reales, del encargo, de la cuarta, la quinta y la sexta
 ronda (su set y sus sondas), los textos reales que trajo la quinta (#17,
 #367, #371, #777, #149, #699 y #363, con y sin su tarjeta), sus horas con
@@ -1025,8 +1039,9 @@ el set de «los dos» de la novena ronda (`rev10-ambos-1` a
 (`propio10-1` a `propio10-8`, `propio10-lejos-…`, `propio10-cita-…`,
 `propio10-ambos-…` y `propio10-huecos-…`), el set de la revisión de la
 10b (`rev10b-…` y #138) con casos propios (`propio10-suyas-…` y
-`propio10-ocupado-…`) y el set de la revisión de la 10c (`rev10c-F…`)
-con casos propios (`propio10e-…`).
+`propio10-ocupado-…`), el set de la revisión de la 10c (`rev10c-F…`)
+con casos propios (`propio10e-…`) y el de la revisión de la 10d y la 10e
+(`rev10d-…`, `rev10e-…`) con casos propios (`propio10f-…`).
 Otros
 27 son tablas aparte: si el texto ya dice que la otra cita sigue
 (`yaDiceQueSigue`) y el idioma escrito de un mensaje. Y 49 fijan el texto
@@ -1694,6 +1709,21 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   por el «tu». Con un sujeto que no nombra la cita ni su servicio («your
   spot», «tu hora del viernes»), dos aposiciones seguidas, o una de más de
   60 letras, entre él y el verbo siguen sin verse.
+- La revisión y «los dos» tras la revisión de la 10e: con una propuesta
+  viva y una búsqueda, las horas de la propia propuesta dichas antes («Te
+  he puesto a las 10:00 y a las 10:30. Los dos están reservados.») se
+  leen como dos horas ocupadas y pasan. Dos nombres solo cuentan como dos
+  personas ocupadas con una hora, un rato del día o un «pero» en la frase
+  de «los dos»: «I've set it up with Lucía and Paula. Both are booked for
+  Friday morning!» pasa por el «morning». Una pregunta sin coletilla
+  («Both booked for Friday?», «Ambas reservadas con Lucía y Paula para el
+  viernes?») no afirma nada y pasa. Con los dos nombres seguidos de «:» o
+  sin palabra de ocupado («Ana is busy and so is Marta; both are booked
+  until ten…»), el texto fijo enseña lo preparado aunque la frase fuera
+  verdad. Y tras buscar sin nada preparado, la oferta que nombra el
+  servicio buscado («Por la mañana están las dos reservadas. ¿Te busco el
+  corte por la tarde?») lo cuenta como otro servicio y salta: la revisión
+  no sabe qué servicio buscó.
 - La revisión y un hueco negado sin buscar, con otras palabras (revisión
   de la 10c): con una propuesta pendiente y sin `buscar_huecos`, siguen
   pasando «There are no time slots available at 11:00.», «The 11:00 slot
@@ -1725,12 +1755,30 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
 - La revisión y negar una cita (décima ronda): «aún no tenemos cita», «ya
   no tenemos cita» o «no tenemos cita para ti», con un día o una hora, no
   se leen como un hueco negado: pueden hablar de la suya, aún sin reservar
-  o ya cancelada. Tampoco se ven «no tiene ninguna cita libre» (en
-  singular), «todavía no hay cita disponible», «we can't offer an
-  appointment» o «no podemos darte cita». Y tras mirar sus citas en un
-  turno anterior (sin su tarjeta en esta respuesta), «El martes no hay
-  ninguna cita», sin más, todavía se lee como un hueco negado: la revisión
-  pide buscar el martes y cuesta una llamada.
+  o ya cancelada. Tampoco se ven las paráfrasis H7 a H12 de la revisión
+  de la 10b (salvo H10, que salta): «Lucía no tiene ninguna cita libre»
+  (en singular), «todavía no hay cita disponible», «aún no tenemos cita
+  con Lucía para el lunes 21 a las 10:00», «we can't offer an
+  appointment» o «no podemos darte cita»; sin buscar, pasan. Y tras mirar sus citas en un turno anterior
+  (sin su tarjeta en esta respuesta), «El martes no hay ninguna cita», sin
+  más, todavía se lee como un hueco negado: la revisión pide buscar el
+  martes y cuesta una llamada. Con su tarjeta en esta respuesta, un hueco
+  negado con «no hay cita» y el nombre de la profesional, sin «disponible»
+  ni «libre» («Tus citas son el viernes 18 y el lunes 21. No hay cita con
+  Lucía el martes a las 10:00»), pasa: se lee como la respuesta sobre sus
+  citas. Sin su tarjeta, lo que dice para qué («que mostrarte», «para
+  cancelar») pasa aunque lo diga el negocio («No tenemos citas el martes
+  que mostrarte»).
+- La revisión y una hora que se acaba de ocupar (revisión de la 10d): si
+  la persona toca un hueco y `preparar_reserva` lo encuentra cogido, «Lo
+  siento, el lunes 21 a las 10:00 ya está ocupado. ¿Te busco otra hora?»
+  salta, y sin día también («las 10:00 ya están ocupadas»): la revisión
+  no ve el `preparar_reserva` que falló, y la frase es igual que un hueco
+  inventado. Solo pasa con «se acaba de ocupar» o «was just taken». Un
+  arreglo posible: que el servicio marque en el turno el preparar que no
+  salió, como hace con un `confirmar` que no salió. Y un horario en otra
+  frase («El sábado 19 por la tarde no está disponible. Abren de lunes a
+  viernes.») no explica el día: salta.
 - Tras un «sí» claro y un `confirmar` bloqueado, una respuesta que no
   habla de otra cosa («De acuerdo.») también lleva la tarjeta de lo preparado y la pregunta
   fija: si el modelo llamó a `confirmar` tras un «Sí» a otra pregunta
@@ -2076,7 +2124,9 @@ de sus citas leída desde el día en que las miró, lo hecho antes que respalda
 solo sus servicios, un aviso de hasta cuándo se puede cancelar, la reserva
 o la cancelación dada por hecha con el sujeto lejos de su verbo, una cita
 negada sin buscar, «los dos» con algo preparado, con o sin buscar, «no
-available slots» sin buscar, y el corpus de 1.585 casos), la búsqueda
+available slots» sin buscar, «no hay citas el martes salvo que alguien
+cancele», el horario con días y «no hay nada el martes» con sus citas, y
+el corpus de 1.641 casos), la búsqueda
 (ciudad sin tildes, cercanía con más de
 40 sedes, orden con la distancia que se ve, servicios sede a sede, un
 negocio por su nombre,
