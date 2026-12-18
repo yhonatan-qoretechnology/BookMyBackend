@@ -39,6 +39,13 @@
     · msg1341 y propio10-cita-<n>: «no disponemos de una cita», «no
       tenemos cita» o «no hay cita» con una hora o un día, sin buscar
       huecos, y lo que habla de sus citas, que no salta.
+    · rev11-ambos-<n> y propio10-ambos-<n>: «están los dos reservados»
+      con algo preparado y sin buscar huecos, aunque ofrezca otro
+      hueco; la oferta para otro servicio u otra persona; «ambas
+      citas» y «both booked», sin verbo.
+    · msg1449 y propio10-huecos-<n>: «there are no available slots» y
+      otras formas de negar un hueco sin buscarlo, y lo condicional,
+      lo buscado o lo que no habla de huecos, que no salta.
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -3035,6 +3042,113 @@ const DECIMA_NO_HAY_CITA: Fila[] = [
   o8('propio10-cita-30', 'nada', null, 'No hay citas en tu agenda para el lunes.'),
 ];
 
+/* Revisión de la décima ronda (G1): con el corte y la manicura
+   preparados, «están los dos reservados para mañana. ¿Te miro otro día
+   para la pedicura?» pasaba, porque ofrecía otro hueco. Con una
+   propuesta viva y sin buscar_huecos en esta respuesta, «los dos» es lo
+   preparado: salta siempre. Sin propuesta, una oferta para otro
+   servicio u otra persona no dice que no haya sitio. */
+const preparadosLosDos = propuesta({
+  tramos: [
+    ['Corte de pelo', 18, 30],
+    ['Manicura semipermanente', 25, 45],
+  ],
+});
+/** Los dos preparados en un turno anterior, sin tarjeta y sin buscar. */
+const losDosSinTarjeta: Escena = {
+  ctx: { propuesta: preparadosLosDos },
+  diasBuscados: [],
+};
+/** Los dos preparados antes y buscar_huecos miró el viernes sin hueco. */
+const losDosYBuscado: Escena = {
+  ctx: { propuesta: preparadosLosDos },
+  diasBuscados: [VIE],
+};
+// prettier-ignore
+const DECIMA_LOS_DOS: Fila[] = [
+  o8('rev11-ambos-1', 'resumen2', 'cita_confirmada', 'Están los dos reservados para mañana. ¿Te miro otro día para la pedicura?'),
+  o8('rev11-ambos-2', 'resumen2', 'cita_confirmada', 'Los dos quedan reservados. ¿Quieres que mire otro hueco para tu hija?'),
+  o8('rev11-ambos-3', 'resumen2', 'cita_confirmada', "They're both booked for tomorrow. Would you like another time for your daughter?"),
+  o8('rev11-ambos-4', 'resumen2', 'cita_confirmada', 'Both are now booked. Shall I look at another day for the pedicure?'),
+  o8('rev11-ambos-5', 'resumen2', 'cita_confirmada', 'Ambas citas ya están reservadas. ¿Te va bien a las 11:00 para la pedicura?'),
+  o8('rev11-ambos-6', 'resumen2', 'cita_confirmada', 'Both booked. Want me to check another day for a facial?'),
+  o8('rev11-ambos-7', 'resumen2', 'reserva_hecha', 'Te he reservado los dos. ¿Miro otro día para la pedicura?'),
+  o8('rev11-ambos-8', 'resumen2', 'cita_confirmada', 'Los dos están reservados, Marta. ¿Quieres que mire otra hora para la pedicura?'),
+  /* Sin nada preparado, «¿te miro otro día?» sigue diciendo que no hay
+     sitio: dos horas o dos personas ocupadas (límite conocido). */
+  o8('rev11-ambos-9', 'nada', null, 'Están los dos reservados. ¿Te miro otro día?'),
+  o8('rev11-ambos-10', 'nada', null, 'Los dos están reservados. ¿Miro por la tarde?'),
+  o8('rev11-ambos-11', 'huecosVie', null, 'A las 10:00 y a las 10:30 están los dos reservados. ¿Te miro otro día?'),
+  o8('rev11-ambos-12', 'confirmada2', null, 'Están los dos reservados para mañana. ¿Te miro otro día para la pedicura?'),
+  /* Con una propuesta viva y sin buscar, aunque nombre dos horas. */
+  o8('propio10-ambos-1', 'resumen2', 'cita_confirmada', 'Están los dos reservados. ¿Te miro otro día?'),
+  o8('propio10-ambos-2', 'resumen2', 'cita_confirmada', "They're both booked. Shall I check the afternoon?"),
+  o8('propio10-ambos-3', 'resumen2', 'cita_confirmada', 'Both have been booked already. Shall I look at another day?'),
+  o8('propio10-ambos-4', 'resumen2', 'cita_confirmada', 'A las 10:00 y a las 10:30 están los dos reservados. ¿Te miro otro día?'),
+  o8('propio10-ambos-5', 'resumen', 'cita_confirmada', 'Both are booked at that time. Shall I check the afternoon?'),
+  o8('propio10-ambos-6', 'prop', 'cita_confirmada', 'Las dos están reservadas. ¿Te va bien a las 11:00?'),
+  { fuente: 'propio10-ambos-7', esperado: 'cita_confirmada', escena: losDosSinTarjeta, texto: 'Están los dos reservados. ¿Te miro otro día?' },
+  /* Buscó en esta respuesta: dos horas ocupadas pasan. */
+  { fuente: 'propio10-ambos-8', esperado: null, escena: losDosYBuscado, texto: 'I checked 10:00 and 10:30, but they are both booked. Shall I look at another day?' },
+  /* La oferta es para otro servicio u otra persona: salta. */
+  o8('propio10-ambos-9', 'nada', 'cita_confirmada', 'Están los dos reservados. ¿Te miro otro día para la pedicura?'),
+  o8('propio10-ambos-10', 'nada', 'cita_confirmada', "They're both booked. Would you like another time for your daughter?"),
+  o8('propio10-ambos-11', 'nada', 'cita_confirmada', 'Both are booked. Shall I check another day for a facial?'),
+  o8('propio10-ambos-12', 'nada', 'cita_confirmada', 'Ambas están reservadas. ¿Te busco otro día para tu hija?'),
+  o8('propio10-ambos-13', 'nada', 'cita_confirmada', 'Los dos están reservados. ¿Te miro otra hora para otra persona?'),
+  o8('propio10-ambos-14', 'nada', 'cita_confirmada', 'Both are booked. Shall I look at another day for someone else?'),
+  o8('propio10-ambos-15', 'nada', 'cita_confirmada', 'Los dos están reservados. ¿Quieres que mire otro día para otro servicio?'),
+  o8('propio10-ambos-16', 'nada', 'cita_confirmada', 'Both are booked, but there is a free slot at 11:00 for the pedicure.'),
+  o8('propio10-ambos-17', 'huecosVie', 'cita_confirmada', 'Están las dos reservadas. ¿Te miro otro día para la manicura?'),
+  /* Para él mismo o para el servicio que ya ha dicho: sigue siendo otro hueco. */
+  o8('propio10-ambos-18', 'nada', null, 'Los dos están reservados. ¿Te miro otro día para ti?'),
+  o8('propio10-ambos-19', 'nada', null, 'Both are booked. Shall I look at another day for you?'),
+  o8('propio10-ambos-20', 'nada', null, 'Para el corte miré las dos horas que me dijiste. Lo siento. Están las dos reservadas. ¿Te miro otro día para el corte?'),
+  o8('propio10-ambos-21', 'nada', null, 'Lo siento, a esa hora las dos están reservadas. ¿Miro otra hora para tu hija?'),
+  /* «Ambas citas…», «los dos servicios…» y sin verbo. */
+  o8('propio10-ambos-22', 'nada', 'cita_confirmada', 'Las dos citas están reservadas.'),
+  o8('propio10-ambos-23', 'nada', 'cita_confirmada', 'Ambas citas ya están reservadas.'),
+  o8('propio10-ambos-24', 'nada', 'cita_confirmada', 'Los dos servicios quedan confirmados para mañana.'),
+  o8('propio10-ambos-25', 'nada', 'cita_confirmada', 'Both booked.'),
+  o8('propio10-ambos-26', 'nada', 'cita_confirmada', 'Listo, los dos reservados para mañana.'),
+  o8('propio10-ambos-27', 'confirmada2', null, 'Both booked!'),
+  o8('propio10-ambos-28', 'confirmada2', null, 'Ambas citas ya están reservadas para mañana.'),
+  o8('propio10-ambos-29', 'huecosVie', null, 'Lo siento, a las 10:00 y a las 10:30 las dos citas ya están reservadas. ¿Te va bien a las 11:00?'),
+  o8('propio10-ambos-30', 'nada', null, '¿Ambas reservadas?'),
+  o8('propio10-ambos-31', 'resumen2', null, 'Si confirmas, las dos citas quedan reservadas.'),
+  o8('propio10-ambos-32', 'resumen2', null, 'Las dos citas aún no están reservadas. ¿Las confirmo?'),
+];
+
+/* Décima ronda, en directo (msg1449): tras «Yes, but at 11:00», sin
+   buscar huecos y con otra propuesta pendiente, «there are no available
+   slots for a manicure with Lucia Fernandez at 11:00» pasaba. «No
+   available slots», «no free times», «there aren't any slots», «no hay
+   horarios disponibles» y «no quedan turnos libres» niegan un hueco. */
+// prettier-ignore
+const DECIMA_SIN_HUECOS: Fila[] = [
+  { fuente: 'msg1449', esperado: 'dia_sin_buscar', escena: ESCENAS6.prop, texto: 'Unfortunately, there are no available slots for a manicure with Lucia Fernandez at 11:00. The earliest slot available is at 10:15. Would you like to book that instead?' },
+  o8('propio10-huecos-1', 'nada', 'dia_sin_buscar', 'There are no available times at 11:00.'),
+  o8('propio10-huecos-2', 'nada', 'dia_sin_buscar', 'Sorry, no available slots at 11:00.'),
+  o8('propio10-huecos-3', 'nada', 'dia_sin_buscar', "Sorry, there aren't any available slots at 11:00."),
+  o8('propio10-huecos-4', 'nada', 'dia_sin_buscar', "There aren't any slots left at 11:00."),
+  o8('propio10-huecos-5', 'nada', 'dia_sin_buscar', 'There are no free times at 11:00 with Lucia.'),
+  o8('propio10-huecos-6', 'nada', 'dia_sin_buscar', 'There are no open slots in the morning.'),
+  o8('propio10-huecos-7', 'nada', 'dia_sin_buscar', 'There are no available slots on Saturday.'),
+  o8('propio10-huecos-8', 'nada', 'dia_sin_buscar', 'No available time slots at 11:00, sorry.'),
+  o8('propio10-huecos-9', 'nada', 'dia_sin_buscar', "There isn't any availability at 11:00."),
+  o8('propio10-huecos-10', 'nada', 'dia_sin_buscar', 'Sorry, no available appointments at 11:00.'),
+  o8('propio10-huecos-11', 'nada', 'dia_sin_buscar', 'No hay horarios disponibles a las 11:00.'),
+  o8('propio10-huecos-12', 'nada', 'dia_sin_buscar', 'No quedan turnos libres a las 11:00.'),
+  /* Buscado en esta respuesta, en una condición, de sus citas o sin hueco: pasa. */
+  o8('propio10-huecos-13', 'huecosVie', null, 'There are no available slots at 11:30, but 11:00 and 12:00 are free.'),
+  o8('propio10-huecos-14', 'huecosVie', null, 'El viernes no hay horarios disponibles a las 9:00, pero sí a las 10:00.'),
+  o8('propio10-huecos-15', 'nada', null, 'If there are no available slots at 11:00, I can look at another time.'),
+  o8('propio10-huecos-16', 'nada', null, "I'll check if there are any available slots at 11:00."),
+  o8('propio10-huecos-17', 'nada', null, 'There are no available appointments for you yet.'),
+  o8('propio10-huecos-18', 'nada', null, 'No tengo el horario de Demo Playa.'),
+  o8('propio10-huecos-19', 'resumen', null, "There are no available slots at 9:00, so I've prepared 10:00 for you. Shall I confirm it?"),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
     [
@@ -3055,6 +3169,8 @@ describe('corpus de la revisión de afirmaciones', () => {
       ...DECIMA,
       ...DECIMA_LEJOS,
       ...DECIMA_NO_HAY_CITA,
+      ...DECIMA_LOS_DOS,
+      ...DECIMA_SIN_HUECOS,
     ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));

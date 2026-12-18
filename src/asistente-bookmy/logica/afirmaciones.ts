@@ -566,6 +566,21 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
         String.raw`\b(los dos|las dos|ambos|ambas)\s+(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
       ),
     ),
+    /* «Ambas citas ya están reservadas», «los dos servicios quedan confirmados» */
+    marcar(
+      DE_LOS_DOS,
+      new RegExp(
+        String.raw`\b(los dos|las dos|ambos|ambas)\s+(citas|reservas|servicios)\s+(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
+      ),
+    ),
+    /* Sin verbo, al empezar la frase: «Both booked.», «Listo, ambas
+       reservadas para mañana». */
+    marcar(
+      DE_LOS_DOS,
+      new RegExp(
+        String.raw`${TRAS_PAUSA}(both|los dos|las dos|ambos|ambas)\s+((now|already|ya)\s+)?(booked|confirmed|scheduled|reserved|(confirmad|reservad|agendad)[ao]s)${SUELTA}`,
+      ),
+    ),
     new RegExp(
       String.raw`\btanto\s+${ENTRE}como\s+${ENTRE}(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
     ),
@@ -1499,7 +1514,6 @@ interface Encontrada {
   cosa?: string;
 }
 
-/** Lo que afirma el texto (sin mirar si es verdad), en su orden. */
 /* ── «They're both booked»: ¿sus citas, o dos horas o dos personas? ──
    Con sus citas o sus servicios de sujeto («los dos», «your haircut
    and manicure… both») dicen que reservó. Con dos horas o dos
@@ -1515,7 +1529,14 @@ interface Encontrada {
    Sin nada de eso, dice que no hay sitio solo si ofrece otro hueco en su
    frase o en la siguiente: otra hora, otro día, otro momento o un hueco
    libre. Un cierre de siempre no lo ofrece: «Shall I look up anything
-   else?», «¿algo más?», un recordatorio, «para la próxima». */
+   else?», «¿algo más?», un recordatorio, «para la próxima». Tampoco un
+   hueco para otro servicio o para otra persona («¿Te miro otro día para
+   la pedicura?», «another time for your daughter?»): lo que da por
+   reservado sigue siendo lo suyo.
+   Y con una propuesta de reserva viva (su resumen en esta respuesta o la
+   pendiente) sin buscar huecos en esta respuesta, «los dos» es siempre lo
+   preparado: sin buscar no sabe qué horas están ocupadas (ver
+   propuestaSinBuscar). */
 const DE_SUS_CITAS_O_SERVICIOS = new RegExp(
   String.raw`\b(tus?|your|citas?|appointments?|reservas?|bookings?|reservations?|servicios?|services?|${UN_SERVICIO})\b`,
 );
@@ -1538,12 +1559,50 @@ const CIERRE_DE_SIEMPRE =
   /\b(algo mas|anything else|something else|recordatorio|reminder|para la proxima|proxima (vez|visita|cita)|next (time|visit|appointment))\b/;
 /** Lo que va tras un «pero» ya habla de otra cosa. */
 const CONTRASTE = /\b(?:pero|but|aunque|although|however|sin embargo)\b/;
+/** Para qué o para quién es la oferta: las palabras tras «para» o «for». */
+const PARA_QUE = /\b(?:para|for)\s+((?:[a-z0-9]+\s+){0,2}[a-z0-9]+)/g;
+/** «Para tu hija», «for someone else»: otra persona. */
+const OTRA_PERSONA =
+  /^(?:(?:tu|tus|su|sus|your|their)\s+(?:hij[oa]s?|madre|padre|mama|papa|pareja|marido|espos[oa]|mujer|novi[oa]|amig[oa]s?|herman[oa]s?|abuel[oa]s?|niet[oa]s?|sobrin[oa]s?|prim[oa]s?|companer[oa]s?|daughters?|sons?|kids?|children|mother|mom|mum|father|dad|parents?|partner|husband|wife|boyfriend|girlfriend|friends?|sisters?|brothers?|grandmother|grandfather|grandma|grandpa|niece|nephew|cousin|colleague)|otra persona|otras personas|alguien mas|someone else|somebody else|another person|other people)\b/;
+/** «Para otro servicio», «for another treatment». */
+const OTRO_SERVICIO =
+  /^(?:otros?|otras?|another|other)\s+(?:servicios?|services?|tratamientos?|treatments?)\b/;
 
-const ofreceOtroHueco = (frase: string): boolean =>
+/**
+ * ¿Es la oferta para otro servicio (uno que no sale en `antes`, lo dicho
+ * justo antes de la afirmación) o para otra persona? Entonces no dice que
+ * «los dos» fueran dos horas ocupadas.
+ */
+function paraOtraCosa(frase: string, antes: string): boolean {
+  for (const m of frase.matchAll(PARA_QUE)) {
+    const que = m[1];
+    if (OTRA_PERSONA.test(que) || OTRO_SERVICIO.test(que)) return true;
+    const servicios = serviciosEn(que);
+    if (servicios.length === 0) continue;
+    const nombrados = serviciosEn(antes);
+    if (servicios.some((s) => !nombrados.includes(s))) return true;
+  }
+  return false;
+}
+
+const ofreceOtroHueco = (frase: string, antes: string): boolean =>
   !CIERRE_DE_SIEMPRE.test(frase) &&
   (HUECO_LIBRE.test(frase) ||
     OTRO_HUECO.test(frase) ||
-    (esPregunta(frase) && OTRO_HUECO_EN_PREGUNTA.test(frase)));
+    (esPregunta(frase) && OTRO_HUECO_EN_PREGUNTA.test(frase))) &&
+  !paraOtraCosa(frase, antes);
+
+/**
+ * Una propuesta de reserva viva (su resumen en esta respuesta o la
+ * pendiente) y ningún buscar_huecos en esta respuesta: «Están los dos
+ * reservados» con el corte y la manicura preparados es una reserva que no
+ * se ha hecho, aunque luego ofrezca otro hueco.
+ */
+function propuestaSinBuscar(r: Respaldo): boolean {
+  const conPropuesta = r.tarjetas.has('resumen') || r.pendiente === 'RESERVA';
+  const busco = r.tarjetas.has('huecos') || (r.busqueda?.dias.length ?? 0) > 0;
+  return conPropuesta && !busco;
+}
 
 function losDosSinSerSusCitas(
   t: string,
@@ -1571,10 +1630,24 @@ function losDosSinSerSusCitas(
   if (HORAS_O_PERSONAS.test(previa)) return true;
   if (/\b(ya|already)\b/.test(t.slice(frase.inicio, fin))) return false;
   const siguiente = frases[k + 1]?.texto ?? '';
-  return ofreceOtroHueco(frase.texto) || ofreceOtroHueco(siguiente);
+  /* Lo dicho justo antes, para ver si el servicio de la oferta ya salió
+     (un trozo: un texto largo no se recorre entero desde cada afirmación). */
+  const dicho = t.slice(Math.max(0, m.indice - 400), m.indice);
+  return (
+    ofreceOtroHueco(frase.texto, dicho) || ofreceOtroHueco(siguiente, dicho)
+  );
 }
 
-function encontradas(t: string, frases: Frase[]): Encontrada[] {
+/**
+ * Lo que afirma el texto (sin mirar si es verdad), en su orden. Con una
+ * propuesta sin buscar (ver propuestaSinBuscar), «los dos están
+ * reservados» cuenta siempre.
+ */
+function encontradas(
+  t: string,
+  frases: Frase[],
+  conPropuestaSinBuscar = false,
+): Encontrada[] {
   const lista: Encontrada[] = [];
   /* Una de cada tipo por frase. */
   const vistas = new Set<string>();
@@ -1632,7 +1705,11 @@ function encontradas(t: string, frases: Frase[]): Encontrada[] {
         }
         if (DE_ACCION.has(tipo) && accionSinAfirmar(m.indice)) continue;
         if (PRETERITOS.has(patron) && enSubjuntivo(m.indice)) continue;
-        if (DE_LOS_DOS.has(patron) && losDosSinSerSusCitas(t, frases, m)) {
+        if (
+          DE_LOS_DOS.has(patron) &&
+          !conPropuestaSinBuscar &&
+          losDosSinSerSusCitas(t, frases, m)
+        ) {
           continue;
         }
         /* «tienes tu corte»: solo con un día o una hora en su frase. */
@@ -2609,7 +2686,7 @@ function contextoDe(t: string, frases: Frase[], r: Respaldo): Contexto {
     t,
     frases,
     r,
-    lista: encontradas(t, frases),
+    lista: encontradas(t, frases, propuestaSinBuscar(r)),
     hoy: r.hoy ?? r.busqueda?.hoy ?? r.huecos?.hoy ?? null,
     sedes,
     conocidas,
@@ -3217,7 +3294,9 @@ const ES_UNA_CITA_SUYA = String.raw`[^,;.!?]{0,40}?\b(?:reservad|confirmad|regis
 
 const NO_HAY_HUECOS = new RegExp(
   [
-    String.raw`\bno\s+((me|nos|le|les|te)\s+)?(hay|queda|quedan|tengo|tenemos|tiene|tienen|encuentro|he encontrado|hemos encontrado|veo|dispongo|disponemos|dispone|disponen|sale|salen)\b[^,;.!?]{0,40}?\b(disponibilidad|huecos?|horas?|citas? libres|sitio|plazas?|nada)\b`,
+    /* «Horarios» o «turnos» solos no: «no tengo el horario de la sede»
+       no niega ningún hueco. */
+    String.raw`\bno\s+((me|nos|le|les|te)\s+)?(hay|queda|quedan|tengo|tenemos|tiene|tienen|encuentro|he encontrado|hemos encontrado|veo|dispongo|disponemos|dispone|disponen|sale|salen)\b[^,;.!?]{0,40}?\b(disponibilidad|huecos?|horas?|citas? libres|(horarios?|turnos?)\s+(disponibles?|libres?)|sitio|plazas?|nada)\b`,
     /* «ya no hay citas con Lucía» (no «no hay citas en tu agenda») */
     String.raw`\bno\s+(hay|quedan|queda)\s+(mas\s+)?citas\b(?!\s+(en tu|en su|pendientes|proximas|reservadas))`,
     /* En directo, sin buscar y con la hora libre: «todavía no disponemos
@@ -3237,6 +3316,12 @@ const NO_HAY_HUECOS = new RegExp(
     String.raw`\bno\s+appointments?\s+((are|is)\s+)?(available|free|left|open)\b`,
     String.raw`\bsin\s+(disponibilidad|huecos?|horas? libres|sitio)\b`,
     String.raw`\bno\s+(availability|free slots|slots|openings|spots)\b`,
+    /* En directo, sin buscar nada y con otra propuesta pendiente: «there
+       are no available slots for a manicure with Lucia Fernandez at
+       11:00». También «no free times», «there aren't any slots left». */
+    String.raw`\bno\s+(available|free|open)\s+(time\s+)?(slots?|times?|openings?|spots?)\b`,
+    String.raw`\bno\s+(available|free|open)\s+appointments?\b(?!${ES_UNA_CITA_SUYA})`,
+    String.raw`\b(arent|are not|isnt|is not|wasnt|was not|werent|were not)\s+any\s+(availability|((available|free|open)\s+)?(time\s+)?(slots?|times?|openings?|spots?))\b`,
     String.raw`\bnothing\s+(available|free|left|open)\b`,
     String.raw`\b(there is|theres|there was)\s+nothing\s+(on|for|left)\b`,
     String.raw`\b(fully booked|booked up|booked solid|completely booked|is full|are full|totally full)\b`,
