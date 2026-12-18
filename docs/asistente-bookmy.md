@@ -516,9 +516,24 @@ Wednesday, the haircut and the manicure, are cancelled». Como mucho una,
 de hasta 60 letras y sin comas dentro, así que el tiempo sigue creciendo
 en línea con el largo del texto (20 000 letras de comas seguidas: 14 ms).
 Una condición no es aposición: «Tu cita, si la confirmas, está
-reservada…» no salta por esto. «Lista para confirmar»,
-«lista para que la confirmes» o «lista cuando la confirmes» no la dan por
-hecha. Con el resumen en pantalla, «Tu reserva está lista» tampoco salta si
+reservada…» no salta por esto. Si el sujeto nombra la cita o su servicio
+(«tu reserva», «la cita», «tus dos citas», «your booking», «the
+appointment», «tu corte», «your haircut»), el verbo cuenta en todo su
+trozo de frase, con las comas que haga falta: «Your reservation for a
+haircut at Demo Centro on Monday, December 21 at 10:00 with Lucia
+Fernandez is all set», sin nada reservado, salta (en directo, el mensaje
+1324; décima ronda). El trozo acaba en el punto (no en el de «9.30»), en
+un «;», en «pero», «porque» o «because», en una condición («si», «once»)
+o en otro sujeto como él, así que la negación, la pregunta y la
+condición se miran igual que con el sujeto cerca. Los sujetos son los de
+antes: en plural, solo los suyos («Las citas de Lucía están reservadas
+hasta las 12:00» habla de su agenda y pasa). Con un servicio, el verbo de
+un inciso es de paso («Además de tu corte de mañana, que ya está
+reservado, te he preparado…»). El tiempo sigue en línea con el largo del
+texto (20 000 letras de sujetos sin verbo: unos 6 ms). «Lista para
+confirmar», «lista para que la confirmes» o «lista cuando la confirmes»
+no la dan por hecha. Con el resumen en pantalla, «Tu reserva está lista»
+tampoco salta si
 la misma frase o la siguiente piden su «sí» («solo falta tu confirmación»,
 «confírmala», «pulsa Confirmar», «confirm it»); sin propuesta, sí. No
 afirman nada:
@@ -551,7 +566,7 @@ de este turno; «el chat», lo hecho antes en esta conversación:
 | `preparada` | «Te he preparado la reserva», «Tu reserva está lista para confirmar», «I've prepared the details of your booking» | Una reserva, con la tarjeta `resumen` de esta respuesta o la propuesta de reserva pendiente; una cancelación, con la tarjeta `cancelacion` o la cancelación pendiente; si no dice cuál, con cualquiera de ellas. La pendiente **no** vale si en esta respuesta tocó otro hueco, otra opción o el extra, o se enseñan opciones, huecos o un extra: la frase habla de lo nuevo. «Está lista» vale también con la tarjeta `confirmada` (o `cancelada`) de esta respuesta: lo hecho estuvo preparado. «He preparado» otra cosa: ver abajo. |
 | `pide_confirmar` | «¿Confirmo la reserva?», «¿Procedo con la reserva?», «¿Hago la reserva?», «Shall I make the booking?», «¿Confirmo las dos?», «Dime que sí y lo reservo», «Pulsa Confirmar y queda hecha»; también sin «?»: «Please confirm if you would like me to book…», «Let me know if you want me to confirm…», «Dime si quieres que confirme…», «Confírmame si…» | Lo mismo que `preparada`, salvo lo ya hecho. |
 | `dia_de_huecos` | «El viernes tienes a las 9:00» con la tarjeta de hoy | El día de la tarjeta `huecos` de esta respuesta. Solo miran las frases que hablan de esos huecos (dicen una de sus horas, «huecos», «disponibilidad», «slots»…). No cuentan un día negado, un día sin nada en todo el día («completo», «cerrado», «libra», «booked up», «nothing left»), un horario («de lunes a viernes»), «de mañana y de tarde» ni un número suelto («the 4 slots»): un día del mes es «el 18», «día 18», «the 18th» u «on the 18th». Un día ocupado solo en parte sí cuenta: «Mañana por la mañana está ocupado, pero tienes a las 16:00» pone en mañana los huecos de hoy. |
-| `dia_sin_buscar` | «El viernes está completo», «El sábado no hay huecos», «There's no availability on Monday», «Para el sábado 19, no hay disponibilidad»; sin día, «A las 11:00 no hay disponibilidad» o «11:00 is not available» | Que `buscar_huecos` haya mirado ese día en esta respuesta: del día pedido al de los huecos, o toda la ventana que miró si no encontró ninguno (con un error, ninguno). No cuentan un día cerrado por su horario («El domingo está cerrado», «Los domingos no abren, así que el domingo no hay huecos»), «los sábados» ni lo dicho con «si» («Si el viernes está completo, te busco otro»). Una hora o un rato del día negados sin día, solo si `buscar_huecos` corrió en esta respuesta (ver «Negar un hueco sin día», abajo). |
+| `dia_sin_buscar` | «El viernes está completo», «El sábado no hay huecos», «There's no availability on Monday», «Para el sábado 19, no hay disponibilidad», «No disponemos de una cita el lunes a las 10:00»; sin día, «A las 11:00 no hay disponibilidad» o «11:00 is not available» | Que `buscar_huecos` haya mirado ese día en esta respuesta: del día pedido al de los huecos, o toda la ventana que miró si no encontró ninguno (con un error, ninguno). No cuentan un día cerrado por su horario («El domingo está cerrado», «Los domingos no abren, así que el domingo no hay huecos»), «los sábados» ni lo dicho con «si» («Si el viernes está completo, te busco otro»). Una hora o un rato del día negados sin día, solo si `buscar_huecos` corrió en esta respuesta (ver «Negar un hueco sin día», abajo). |
 | `extra_inventado` | «¿Te añado un tratamiento facial por 40 €?», «Puedes añadir uñas de gel (25 €).» | Ofrecer añadir un servicio necesita un extra de `sugerir_extra`: su tarjeta en esta respuesta o una de los últimos 24 mensajes, desde la última reserva o cancelación hecha. Con precio, tiene que ser el de ese extra o solo precios que el chat ya enseña (opciones, resumen, el hueco elegido, servicio más extra). Si solo informa («puedes añadir…», «se puede añadir…»), basta con que sus precios sean de esos; si luego pregunta si reserva los dos, lo ofrece. Los precios se leen con los miles de cada país («$ 15.000», «15 000 COP», «1.200 €»). No cuentan lo que no dice qué («¿Quieres añadir algún extra?», «algo más»), «he añadido», las notas para el negocio, los totales («El total sería 33 €»), lo que se hace en la app, reservarlo aparte, un botón o un enlace, ni el IVA. Tampoco una invitación abierta, sin pregunta, que pone un servicio de ejemplo («Si quieres añadir algo más, como una manicura, dímelo»): lo decide y lo pide la persona, y entonces se mira. |
 | `boton_sin_tarjeta` | «Te dejo un botón para abrir tus reservas en la app», «Pulsa el botón de abajo», «Here's a button to see Demo Centro in the app» | La tarjeta `accion` de esta respuesta (la pone `abrir_en_app`). Los botones de las otras tarjetas valen con su tarjeta, según de qué hable la frase: sus reservas con `confirmada` o `citas`, el negocio con `sede`, confirmar o cambiar con `resumen` o `cancelacion`, cancelar con `cancelacion` o `citas`, las opciones con `opciones` o `sede`, las horas con `huecos` y añadir con `extra`. «Aquí tienes el botón.», sin decir para qué, vale con cualquier tarjeta que lleve botones; «Te dejo un botón para pagar.» no vale con la ficha de la sede. Ofrecerlo («Si quieres, te dejo un botón…») o preguntarlo no dice que esté. En inglés vale una palabra entre «the» y «button»: «Tap the Confirm button». |
 | `detalle_distinto` | «Te he reservado el corte a las 10:00 y la manicura a las 10:30.» con solo el corte reservado, o «Corte a las 10:00 y manicura a las 10:30 con Lucía, 33 € en total. ¿Lo confirmo?» con solo el corte preparado | Hay respaldo, pero la frase da otros datos: ver «Los datos», abajo. |
@@ -576,6 +591,18 @@ sin decirla (la que una herramienta acaba de rechazar), un `confirmar` que no
 salió («no he podido reservar… porque ese hueco ya no está libre») y una
 respuesta con su resumen (`preparar_reserva` pudo decir que esa hora no
 estaba).
+
+**Negar una cita.** «No disponemos de una cita», «no tenemos cita», «no
+hay cita» y, en inglés, «we don't have an appointment», «there are no
+appointments» o «no appointments are available» niegan un hueco igual que
+«no hay disponibilidad»: con un día lo mira `diaSinBuscar` y con una hora,
+`huecoSinBuscar`. En directo (mensaje 1341, décima ronda), «todavía no
+disponemos de una cita con Lucia en Demo Centro para el lunes 21 de
+diciembre a las 10:00» salió sin buscar y con esa hora libre. No cuenta lo
+que habla de sus citas: «todavía no hay cita reservada», «aún no tenemos
+cita» (con «todavía», «aún» o «ya» delante, «no hay cita» y «no tenemos
+cita» son la suya), «no hay cita a tu nombre», «no tenemos ninguna cita
+tuya», «ya no hay cita» o «you don't have any appointments».
 
 **«He preparado…»** (o «está preparada», «está lista») cuenta como una
 reserva preparada si lo preparado es la reserva, la cita, la cancelación, el
@@ -1559,9 +1586,20 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   day?», dicho de dos horas ocupadas, salta y cuesta una llamada de
   revisión. El día y la hora que cuentan siempre son cualquiera detrás de
   la afirmación, no los de la propuesta. «Lucía, tu estilista, y Paula
-  están las dos reservadas» salta por el «tu». Dos aposiciones seguidas, o
-  una de más de 60 letras, entre «tu/tus/your …» y el verbo siguen sin
-  verse.
+  están las dos reservadas» salta por el «tu». Con un sujeto que no nombra
+  la cita ni su servicio («your spot», «tu hora del viernes»), dos
+  aposiciones seguidas, o una de más de 60 letras, entre él y el verbo
+  siguen sin verse.
+- La revisión y el sujeto lejos (décima ronda): con un servicio de sujeto,
+  el verbo de un inciso no cuenta aunque no haya nada reservado («Tu corte
+  de pelo con Lucía, que ya está reservado, es el lunes a las 10:00»
+  pasa), porque se lee como «Además de tu corte de mañana, que ya está
+  reservado, te he preparado la manicura…», que habla de paso de otra
+  cita. Con «tu reserva» o «tu cita» sí salta, como antes.
+- La revisión y negar una cita (décima ronda): «aún no tenemos cita», «ya
+  no tenemos cita» o «no tenemos cita para ti», con un día o una hora, no
+  se leen como un hueco negado: pueden hablar de la suya, aún sin reservar
+  o ya cancelada.
 - Tras un «sí» claro y un `confirmar` bloqueado, una respuesta que no
   habla de otra cosa («De acuerdo.») también lleva la tarjeta de lo preparado y la pregunta
   fija: si el modelo llamó a `confirmar` tras un «Sí» a otra pregunta
@@ -1894,8 +1932,10 @@ frase siguiente, un consejo que nombra la cita, cada servicio de lo hecho,
 una cancelación en pasiva, pedir confirmar sin «?», el aviso de un
 `confirmar` que no salió, los textos fijos con algo preparado y la memoria
 de sus citas leída desde el día en que las miró, lo hecho antes que respalda
-solo sus servicios, un aviso de hasta cuándo se puede cancelar, y el corpus
-de 1.349 casos), la búsqueda (ciudad sin tildes, cercanía con más de
+solo sus servicios, un aviso de hasta cuándo se puede cancelar, la reserva
+o la cancelación dada por hecha con el sujeto lejos de su verbo, una cita
+negada sin buscar, y el corpus de 1.410 casos), la búsqueda (ciudad sin
+tildes, cercanía con más de
 40 sedes, orden con la distancia que se ve, servicios sede a sede, un
 negocio por su nombre,
 nombres de una sola palabra, «Salon Maria Belleza» sin tildes, su carta si no
