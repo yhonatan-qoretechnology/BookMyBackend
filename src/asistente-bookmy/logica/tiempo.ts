@@ -493,9 +493,97 @@ const ORDENA_DETRAS = new Set([
   'a',
   'an',
 ]);
-/** Esto no es un límite aunque lo parezca: se quita antes de mirar. */
+/** «Earlier», «later», «sooner»: siempre piden otro momento. */
+const COMPARA = new Set(['earlier', 'later', 'sooner']);
+/**
+ * Lo que sigue a «antes» o «después» cuando piden otro hueco («¿antes o
+ * después?», «antes, si puede ser», «después en el día»).
+ */
+const SIGUE_PIDIENDO = new Set([
+  'o',
+  'u',
+  'y',
+  'or',
+  'and',
+  'no',
+  'not',
+  'si',
+  'if',
+  'mejor',
+  'better',
+  'please',
+  'porfa',
+  'por',
+  'posible',
+  'possible',
+  'tambien',
+  'also',
+  'too',
+  'que',
+  'en',
+  'in',
+  'on',
+]);
+/** «antes de eso», «after that»: otro hueco respecto a lo que ya se dijo. */
+const ESO = new Set([
+  'eso',
+  'esa',
+  'ese',
+  'esto',
+  'esta',
+  'este',
+  'that',
+  'this',
+  'then',
+  'it',
+]);
+/**
+ * Lo que va delante de «antes» o «después» cuando piden otro hueco
+ * («¿tienes algo antes?», «un poco después», «¿puede ser antes?»,
+ * «anything before?»).
+ */
+const PIDE_DELANTE = new Set([
+  'algo',
+  'nada',
+  'hueco',
+  'huecos',
+  'hora',
+  'horas',
+  'rato',
+  'poco',
+  'cita',
+  'ser',
+  'puedes',
+  'puede',
+  'podeis',
+  'pueden',
+  'podrias',
+  'podria',
+  'hay',
+  'tienes',
+  'teneis',
+  'tiene',
+  'tienen',
+  'mas',
+  'something',
+  'anything',
+  'nothing',
+  'slot',
+  'slots',
+  'time',
+  'bit',
+  'little',
+  'slightly',
+  'any',
+  'more',
+]);
+/**
+ * Esto no es un límite aunque lo parezca: la hora que prefiere ese día
+ * («lo antes posible», «lo más pronto que se pueda», «the earlier the
+ * better», «as early as possible»). Se quita antes de mirar.
+ */
 const NO_ES_LIMITE =
-  /\b(?:lo|cuanto)\s+(?:mas\s+)?antes(?:\s+posible)?\b|\bantes\s+que\s+nada\b|\bas\s+soon\s+as\s+(?:possible|you\s+can)\b|\basap\b/g;
+  /\b(?:lo|cuanto)\s+(?:mas\s+)?(?:antes|pronto|temprano|tarde)(?:\s+(?:posible|que\s+(?:se\s+)?(?:pueda|puedas|podais|puedan|sea\s+posible)))?\b|\bantes\s+que\s+nada\b|\bas\s+(?:soon|early|late)\s+as\s+(?:possible|you\s+can|i\s+can)\b|\bthe\s+(?:earlier|sooner|later)\s+the\s+better\b|\basap\b/g;
 /** «Más tarde», «más pronto»: pide otro momento que no nombra. */
 const MAS_TARDE = /\bmas\s+(?:tarde|pronto|temprano)\b/;
 
@@ -531,16 +619,100 @@ const LO_TIENE_LIBRE =
 /**
  * El día de otra cosa suya: un evento («mi boda es el sábado», «me voy de
  * viaje el lunes», «me operan el lunes», «my flight is on Monday») o su
- * cita («mi cita es el lunes», «my appointment is on Monday»).
+ * cita («mi cita es el lunes», «my appointment is on Monday»). Estas son
+ * las palabras de un evento; esDiaDeUnEvento mira si ese día es el suyo.
  */
-const EVENTO = new RegExp(
+const EVENTO = new Set([
+  'boda',
+  'bodas',
+  'viaje',
+  'vuelo',
+  'operacion',
+  'cirugia',
+  'intervencion',
+  'examen',
+  'entrevista',
+  'cumpleanos',
+  'cumple',
+  'fiesta',
+  'evento',
+  'comunion',
+  'bautizo',
+  'graduacion',
+  'reunion',
+  'juicio',
+  'funeral',
+  'entierro',
+  'vacaciones',
+  'concierto',
+  'wedding',
+  'trip',
+  'flight',
+  'surgery',
+  'operation',
+  'exam',
+  'interview',
+  'birthday',
+  'party',
+  'event',
+  'graduation',
+  'meeting',
+  'holiday',
+  'holidays',
+  'vacation',
+]);
+/** Lo que le pasa ese día dicho con el verbo («me operan el lunes», «I fly on Monday»). */
+const LE_PASA = new RegExp(
   [
-    String.raw`\b(?:boda|bodas|viaje|vuelo|operacion|cirugia|intervencion|examen|entrevista|cumpleanos|cumple|fiesta|evento|comunion|bautizo|graduacion|reunion|juicio|funeral|entierro|vacaciones|concierto|wedding|trip|flight|surgery|operation|exam|interview|birthday|party|event|graduation|meeting|holiday|holidays|vacation)\b`,
     String.raw`\b(?:me\s+operan|me\s+opero|me\s+caso|nos\s+casamos|me\s+marcho|me\s+mudo|viajo|im\s+(?:flying|leaving|travell?ing|getting\s+married)|i\s+(?:fly|leave|travel)|(?:having|have)\s+surgery|get(?:ting)?\s+married)\b`,
     /* «me voy el lunes», no «me voy a cortar el pelo el lunes» */
     String.raw`\b(?:me|nos)\s+(?:voy|vamos)\b(?!\s+a\s+[a-z]+(?:ar|er|ir)\b)`,
   ].join('|'),
 );
+/** «para mi boda», «para la comunión de mi hija», «for my wedding»: para qué lo quiere. */
+const PARA = new Set(['para', 'for']);
+const DE_QUIEN = new Set([
+  'mi',
+  'mis',
+  'tu',
+  'su',
+  'sus',
+  'nuestra',
+  'nuestro',
+  'un',
+  'una',
+  'el',
+  'la',
+  'los',
+  'las',
+  'my',
+  'our',
+  'his',
+  'her',
+  'their',
+  'a',
+  'an',
+  'the',
+]);
+
+/**
+ * ¿La frase dice que ese día es el de un evento? «Mi boda es el sábado»,
+ * «tengo una boda el sábado», «la boda del sábado», «me operan el lunes».
+ * Un evento que solo dice para qué lo quiere, sin un día detrás («el
+ * sábado por la mañana para mi boda», «para la comunión de mi hija»), no:
+ * ese día es el que busca.
+ */
+function esDiaDeUnEvento(palabras: string[], dias: DiaDeLaFrase[]): boolean {
+  if (LE_PASA.test(palabras.join(' '))) return true;
+  return palabras.some((p, i) => {
+    if (!EVENTO.has(p)) return false;
+    let j = i - 1;
+    while (j >= i - 2 && DE_QUIEN.has(palabras[j] ?? '')) j--;
+    const soloParaQue =
+      PARA.has(palabras[j] ?? '') && !dias.some((d) => d.pos > i);
+    return !soloParaQue;
+  });
+}
 const ES_SU_CITA =
   /\b(?:mi|mis|tu|tus|su|sus|la|el|my|our|your|the)\s+(?:cita|citas|reserva|reservas|appointment|appointments|booking|bookings|reservation|reservations)\s+(?:es|son|sera|seran|esta|estan|era|eran|is|are|was|were|will)\b/;
 
@@ -593,12 +765,12 @@ const ARTICULO_DEL_DIA = new Set([
  * ¿La frase no busca su día? Lo niega o no le va, ya tiene algo ese día,
  * o es el día de un evento o de una cita suya.
  */
-function fraseQueNoBusca(palabras: string[]): boolean {
+function fraseQueNoBusca(palabras: string[], dias: DiaDeLaFrase[]): boolean {
   const frase = palabras.join(' ');
   return (
     palabras.some((p) => NIEGA.has(p)) ||
     (YA_TIENE.test(frase) && !LO_TIENE_LIBRE.test(frase)) ||
-    EVENTO.test(frase) ||
+    esDiaDeUnEvento(palabras, dias) ||
     ES_SU_CITA.test(frase)
   );
 }
@@ -697,10 +869,41 @@ function diasDeLaFrase(palabras: string[], hoy: string): DiaDeLaFrase[] | null {
 }
 
 /**
+ * ¿Pide otro hueco este «antes», «después», «before» o «after» sin día?
+ * Sí al final de la frase («¿tienes algo antes?»), con «o», «si» o «de
+ * eso» detrás, o con «algo», «un poco» o «¿puede ser…?» delante.
+ * «Earlier», «later» y «sooner», siempre. No si habla de otra cosa: lo que
+ * hacía («antes iba con Lucía») o lo que hará después de la cita
+ * («después del médico», «después tengo que trabajar», «after my yoga
+ * class»).
+ */
+function pideOtroHueco(palabras: string[], i: number): boolean {
+  if (COMPARA.has(palabras[i]) || respectoAEso(palabras, i)) return true;
+  const detras = palabras[i + 1];
+  if (detras === undefined || SIGUE_PIDIENDO.has(detras)) return true;
+  return PIDE_DELANTE.has(palabras[i - 1] ?? '');
+}
+
+/** «antes de eso», «después de esa», «earlier than that», «after that». */
+function respectoAEso(palabras: string[], i: number): boolean {
+  const detras = palabras[i + 1] ?? '';
+  if (ESO.has(detras)) return true;
+  return (
+    (detras === 'de' ||
+      detras === 'del' ||
+      detras === 'que' ||
+      detras === 'than') &&
+    ESO.has(palabras[i + 2] ?? '')
+  );
+}
+
+/**
  * ¿Hay un límite en la frase? 'del-dia' si va con uno de sus días
  * («antes del viernes»): esa frase no busca su día. 'sin-dia' si pide otro
  * día que no nombra («¿tienes algo antes?», «¿me la puedes adelantar?»):
- * entonces no se corrige nada en todo el mensaje.
+ * entonces no se corrige nada en todo el mensaje. Un «antes» o «después»
+ * que habla de otra cosa («antes iba con Lucía», «después del médico») no
+ * es un límite.
  */
 function limiteDeLaFrase(
   palabras: string[],
@@ -730,8 +933,11 @@ function limiteDeLaFrase(
       delDia = true;
     } else if (
       LIMITE_SIN_DIA.has(p) &&
-      !ORDENA_DELANTE.has(palabras[i - 1] ?? '') &&
-      !ORDENA_DETRAS.has(palabras[i + 1] ?? '')
+      /* «¿y antes de eso?» pide otro hueco aunque lleve «y» delante */
+      (respectoAEso(palabras, i) ||
+        (!ORDENA_DELANTE.has(palabras[i - 1] ?? '') &&
+          !ORDENA_DETRAS.has(palabras[i + 1] ?? '') &&
+          pideOtroHueco(palabras, i)))
     ) {
       return 'sin-dia';
     }
@@ -784,12 +990,14 @@ function diasOcupados(palabras: string[], dias: DiaDeLaFrase[]): Set<number> {
  * Monday»), algo que ya tiene («ya tengo cita el lunes», «tengo una boda
  * el sábado»), el día de un evento o de una cita suya («mi boda es el
  * sábado», «me operan el lunes», «mi cita es el lunes», «mi cita del
- * miércoles», «quiero cambiar la del lunes»). Cada frase va por su lado,
- * también tras «porque» o «because». Null si nombra dos días distintos,
- * ninguno, algo que no está claro (un mes, «la semana que viene», «los
- * lunes») o, en cualquier frase, un límite sin día («¿tienes algo
- * antes?», «something earlier», «¿me la puedes adelantar?»): entonces no
- * se corrige nada.
+ * miércoles», «quiero cambiar la del lunes»). «Para mi boda» sin un día
+ * detrás solo dice para qué lo quiere: ese día sí cuenta. Cada frase va
+ * por su lado, también tras «porque» o «because». Null si nombra dos días
+ * distintos, ninguno, algo que no está claro (un mes, «la semana que
+ * viene», «los lunes») o, en cualquier frase, un límite sin día que pide
+ * otro hueco («¿tienes algo antes?», «something earlier», «¿me la puedes
+ * adelantar?»): entonces no se corrige nada. «Lo más pronto posible»,
+ * «antes iba con Lucía» o «después del médico» no piden otro día.
  */
 export function diaNombrado(
   texto: string | null | undefined,
@@ -824,7 +1032,7 @@ export function diaNombrado(
     const limite = limiteDeLaFrase(palabras, dias);
     if (limite === 'sin-dia') return null;
     if (dias.length === 0 || limite === 'del-dia') continue;
-    if (fraseQueNoBusca(palabras)) continue;
+    if (fraseQueNoBusca(palabras, dias)) continue;
     const ocupados = diasOcupados(palabras, dias);
     const cambia = CAMBIA.test(palabras.join(' '));
     for (const { dia, pos, franja } of dias) {

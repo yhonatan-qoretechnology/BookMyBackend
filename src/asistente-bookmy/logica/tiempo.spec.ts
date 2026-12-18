@@ -328,4 +328,61 @@ describe('diaNombrado', () => {
   ])('«%s» → ninguno', (texto) => {
     expect(diaNombrado(texto, hoy)).toBeNull();
   });
+
+  /* Ronda 7, DIA-vetos-anchos: «lo más pronto posible» es la hora que
+     prefiere ese día; «antes» o «después» que hablan de otra cosa (lo que
+     hacía, lo que hará después) no piden otro día; y un evento que solo
+     dice para qué lo quiere («para mi boda») no quita el día. */
+  it.each([
+    ['El lunes por la mañana, lo más pronto posible', '2026-12-21'],
+    ['El lunes por la mañana, lo más temprano posible', '2026-12-21'],
+    ['El lunes por la mañana, lo más pronto que se pueda', '2026-12-21'],
+    ['El lunes por la mañana, lo más tarde posible', '2026-12-21'],
+    ['Monday morning, the earlier the better', '2026-12-21'],
+    ['Monday morning, the sooner the better', '2026-12-21'],
+    ['Monday morning, as early as possible', '2026-12-21'],
+    ['Quiero un peinado el sábado por la mañana para mi boda', '2026-12-19'],
+    ['Necesito maquillaje el sábado por la mañana para una boda', '2026-12-19'],
+    ['El sábado por la mañana para una boda', '2026-12-19'],
+    ['Saturday morning for my wedding', '2026-12-19'],
+    ['El lunes por la mañana para la comunión de mi hija', '2026-12-21'],
+    ['Quería cita el lunes por la mañana. Antes iba con Lucía', '2026-12-21'],
+    ['El lunes por la mañana. Antes me lo hacía Lucía', '2026-12-21'],
+    ['El lunes por la mañana, después del médico', '2026-12-21'],
+    [
+      'Me gustaría el lunes por la mañana, después tengo que trabajar',
+      '2026-12-21',
+    ],
+    ['El lunes por la mañana, después voy a trabajar', '2026-12-21'],
+    ['Monday morning after my yoga class', '2026-12-21'],
+    ['Monday morning, before the wedding', '2026-12-21'],
+  ])('«%s» → %s', (texto, dia) => {
+    expect(diaNombrado(texto, hoy)).toBe(dia);
+  });
+
+  it.each([
+    /* el evento es ese día */
+    'El sábado por la mañana tengo una boda, quiero peinarme antes',
+    'Tengo una boda el sábado por la mañana',
+    'La boda del sábado por la mañana, ¿me peinas antes?',
+    'Quiero un peinado para mi boda del sábado por la mañana',
+    'Necesito maquillaje para una boda el sábado por la mañana',
+    'For my wedding on Saturday morning',
+    'Me caso el sábado por la mañana',
+    /* pide otro hueco */
+    'El lunes por la mañana, ¿tienes algo antes?',
+    'El lunes por la mañana, ¿hay algo antes?',
+    'El lunes por la mañana, ¿puede ser antes?',
+    'El lunes por la mañana o un poco después',
+    'El lunes por la mañana, ¿antes o después?',
+    'El lunes por la mañana, ¿y antes de eso?',
+    'El lunes por la mañana, ¿tienes algo después?',
+    'Lunes por la mañana, y si no, después',
+    'Mi cita es el lunes por la mañana, ¿me la pones después?',
+    'Monday morning, or something earlier',
+    'Monday morning, earlier if possible',
+    'Monday morning or later',
+  ])('«%s» → ninguno', (texto) => {
+    expect(diaNombrado(texto, hoy)).toBeNull();
+  });
 });
