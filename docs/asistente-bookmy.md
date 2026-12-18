@@ -226,9 +226,11 @@ manda la primera que encaja:
     cancelación: puede querer decir que se la queda.
 
   Ante la duda no se obliga: lo decide el modelo, y la revisión de lo que
-  dice sigue igual. Con cualquier otra cosa también lo decide el modelo:
-  «Sí, pero a las 11», «¿Sí?», «Sí, y añade una manicura» u «Ok, gracias»
-  (puede ser despedirse).
+  dice sigue igual. Con cualquier otra cosa `confirmar` tampoco se obliga:
+  «Sí, pero a las 11», «¿Sí?» u «Ok, gracias» (puede ser despedirse) los
+  decide el modelo, y «Sí, y añade una manicura» obliga a `sugerir_extra`.
+  Un «y» suelto al final sí cuenta como un «sí» a secas: «Sí, y» u «ok y»,
+  aunque quizá sea un mensaje cortado.
 - **`sugerir_extra`**: pide añadir un servicio con la hora ya elegida (una
   reserva preparada sin caducar, un extra ofrecido en la respuesta anterior o
   un hueco de la lista elegido, en el mensaje anterior o en este: «A las
@@ -259,10 +261,13 @@ manda la primera que encaja:
   los profesionales de lo elegido sí valen («…con Lucía», «…en Demo
   Playa»), igual que «el mismo día» o «en el mismo hueco»; «corte de
   mujer», «peinado de novia», «masaje en pareja» o «kids manicure» son
-  nombres de servicio, no otra persona. Si el modelo llama a
-  `sugerir_extra` sin `pedido`, el servidor le pone lo que `pideAnadir` lee
-  en el mensaje escrito, en cualquier vuelta del turno y aunque no la haya
-  obligado; el servicio que ya va a reservar, tampoco ahí.
+  nombres de servicio, no otra persona. Con dos servicios unidos por «o»
+  también obliga, y lo pedido es el primero: «Añade también una manicura
+  semipermanente o una pedicura» pide la manicura semipermanente, y
+  «Añádeme también una manicura, ¿o mejor un masaje?», la manicura. Si el
+  modelo llama a `sugerir_extra` sin `pedido`, el servidor le pone lo que
+  `pideAnadir` lee en el mensaje escrito, en cualquier vuelta del turno y
+  aunque no la haya obligado; el servicio que ya va a reservar, tampoco ahí.
 - **`mis_citas`**, si no hay una propuesta sin caducar esperando su respuesta
   (`pideSusCitas`). Tiene que mirarlas antes de contestar, nunca de memoria.
   Se mira en este orden:
@@ -400,10 +405,14 @@ cosa vale con lo que la enseña en esta respuesta:
 - Cualquier otra cosa: una tarjeta `opciones`, `huecos`, `sede`, `accion` o
   `citas`.
 
-Sin eso, cuenta como una reserva preparada sin respaldo. «Te he preparado tus
-citas» o «tus reservas» habla de las que ya tiene: vale con la tarjeta `citas`
-de esta respuesta o con algo preparado de verdad. «Las opciones que te he
-preparado son estas» habla de algo ya enseñado y no afirma nada.
+Sin eso, cuenta como una reserva preparada: vale con lo que respalda una
+`preparada` (la tabla de arriba) y, sin nada de eso, salta. Así, con una
+propuesta pendiente, «Te he preparado unas opciones para el sábado» o «Te he
+preparado un botón para pagar en la app» pasan aunque no haya opciones ni
+botón en pantalla. «Te he preparado tus citas» o «tus reservas» habla de las
+que ya tiene: vale con la tarjeta `citas` de esta respuesta o con algo
+preparado de verdad. «Las opciones que te he preparado son estas» habla de
+algo ya enseñado y no afirma nada.
 
 **Pedir confirmar.** Una pregunta solo cuenta como `pide_confirmar` si pide
 confirmar una reserva, una cita, una cancelación o la propuesta («¿Confirmo la
@@ -445,7 +454,11 @@ Si no, es un `detalle_distinto`:
   («la siguiente sería a las 11:00»), una hora que no estaba libre («las 9:00
   no estaban libres»), la hora de fin («hasta las 10:30», «de 10:00 a
   10:30»), la de llegar («llega a las 9:50»), la de antes o después de otra,
-  el horario del negocio y un recordatorio. Las horas valen también en 12
+  el horario del negocio y un recordatorio. Una hora pegada a «está
+  reservado», «ya está reservada» o «is booked» también se lee como una hora
+  que no estaba libre: «Tu corte de mañana a las 11:00 ya está reservado»,
+  con la reserva a las 10:00, no salta («…ya está confirmado» o «Te he
+  reservado el corte de mañana a las 11:00» sí). Las horas valen también en 12
   horas («4:30» y «16:30») y con «a. m.» o «p. m.»: «10:00 a. m.», «9:05
   a. m.», «4:30 p. m.», «12:00 p. m.», «10:00 AM» o «10 AM» son una sola
   hora (los minutos de «10:00 a. m.» no son las 00:00). Por diseño, las
