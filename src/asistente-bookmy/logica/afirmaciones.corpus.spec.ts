@@ -2802,6 +2802,10 @@ const OCTAVA: Fila[] = [
   /* Si la hora dicha ya es la de la cita, puede decir cuándo es la cita. */
   o8('propio8-44', 'confirmada', null, '¡Tu cita está confirmada! Llega 10 minutos antes de tu cita, a las 10:00.'),
   o8('propio8-45', 'confirmada', 'detalle_distinto', '¡Reservado! Llega 10 minutos antes de tu cita, a las 10:30.'),
+  /* Ofrecer una de varias no pide confirmar nada. */
+  o8('rev8-E01', 'citas', null, 'Estas son tus citas. Dime si quieres que cancele cualquiera de ellas.'),
+  o8('rev8-E06', 'huecosVie', null, 'Estos son los huecos del viernes. Avísame si quieres que te confirme cualquiera de ellos.'),
+  o8('propio8-46', 'citas', null, 'Estas son tus citas. Dime si quieres que cancele una de ellas.'),
 ];
 
 describe('corpus de la revisión de afirmaciones', () => {

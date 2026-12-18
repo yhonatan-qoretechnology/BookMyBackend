@@ -660,12 +660,13 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
        confirme», «Confírmame si…». Ofrecer reservar («dime si quieres que
        te reserve…») no pide confirmar nada. */
     /* No lo es ofrecer elegir una de varias («dime si quieres que cancele
-       alguna», «…with cancelling any of them»), ofrecer buscar («…to
+       alguna», «…cualquiera de ellas», «…una de ellos», «…with
+       cancelling any of them»), ofrecer buscar («…to
        proceed with searching», un «…to proceed.» sin nada detrás) ni
        «please confirm that you'll be able to attend». */
     /\bplease\s+confirm\s+(if|that|whether)\b(?!\s+(youll|you will|you can|youre|you are)\s+(be able to\s+)?(attend|make it|come|be there)\b)/,
     /\b(let me know|tell me)\s+if\s+(you\s+(want|would like)|youd like)\s+(me\s+)?to\s+(confirm\b|(proceed|go ahead)\b(?!\s*([.!]|$)))(?![^.!?]{0,40}\b(any|one of|which|search\w*|look\w*)\b)/,
-    /\b(dime|dimelo|avisame)\s+si\s+quieres\s+que\s+((te|se|la|lo|las|los)\s+){0,2}(confirme|cancele|anule)\b(?!\s+(alguna|alguno|algunas|algunos|otra|otro|cual)\b)/,
+    /\b(dime|dimelo|avisame)\s+si\s+quieres\s+que\s+((te|se|la|lo|las|los)\s+){0,2}(confirme|cancele|anule)\b(?!\s+(alguna|alguno|algunas|algunos|otra|otro|cual|cualquiera|cualquier|ninguna|ninguno)\b)(?![^.!?]{0,30}?\bde\s+(ellas|ellos)\b)/,
     /\bconfirmame\s+(si|que)\b/,
   ],
 };
