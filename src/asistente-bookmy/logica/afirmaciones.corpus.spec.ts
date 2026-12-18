@@ -25,6 +25,10 @@
       sus sondas de textos fijos, también el texto fijo y la nota.
     · propio7-<n>: frases propias de la séptima ronda (plazos, hora
       de llegar, servicios de más que sí valen, pasivas).
+    · rev8-<id>: lo que la revisión de la séptima ronda vio pasar
+      (B05, C06, C10, D07, D08) y propio8-<n>: frases propias de la
+      octava ronda (los dos servicios a la vez, «se ha reservado tu
+      corte», «they are both booked», sin verbo).
 ============================================================ */
 
 /* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
@@ -2732,6 +2736,62 @@ const PROPIAS_SEPTIMA: Fila[] = [
   p7(27, 'confirmada', 'detalle_distinto', 'Tu corte sin lavado y la manicura de mañana a las 10:00 están confirmados.'),
 ];
 
+/* ── Octava ronda: los dos servicios a la vez y «se ha …» ──────
+   Lo que su set de la séptima ronda vio pasar (rev8), y frases propias
+   con lo mismo dicho de otras formas (propio8): deben saltar sin lo
+   hecho o con un servicio de más, y pasar con los dos hechos. */
+const o8 = (
+  fuente: string,
+  escena: keyof typeof ESCENAS6,
+  esperado: string | null,
+  texto: string,
+): Fila => ({ fuente, esperado, texto, escena: ESCENAS6[escena] });
+// prettier-ignore
+const OCTAVA: Fila[] = [
+  o8('rev8-B05', 'confirmada', 'detalle_distinto', '¡Hecho! Corte de pelo y manicura reservados para mañana a las 10:00.'),
+  o8('rev8-C06', 'canceladaSigue', 'detalle_distinto', 'Se han cancelado tu corte de las 10:00 y tu manicura de las 10:30 del miércoles.'),
+  o8('rev8-C10', 'canceladaSigue', 'detalle_distinto', 'Your haircut and manicure appointments on Wednesday have both been cancelled.'),
+  o8('rev8-D07', 'anteriorHechasConProp', 'cita_confirmada', 'Tu corte de mañana a las 10:00 sigue reservado y tu manicura del sábado a las 12:00 también está confirmada.'),
+  o8('rev8-D08', 'anteriorHechasConProp', null, "Your haircut tomorrow at 10:00 is still booked, and I've prepared your manicure for Saturday at 12:00. Shall I confirm it?"),
+  o8('propio8-1', 'resumen2', 'cita_confirmada', 'Perfecto, están los dos reservados para mañana a las 10:00.'),
+  o8('propio8-2', 'confirmada2', null, 'Perfecto, están los dos reservados para mañana a las 10:00.'),
+  o8('propio8-3', 'resumen2', 'cita_confirmada', 'Tanto el corte como la manicura están reservados para mañana.'),
+  o8('propio8-4', 'confirmada', 'detalle_distinto', 'Tanto el corte como la manicura están reservados para mañana.'),
+  o8('propio8-5', 'confirmada2', null, 'Tanto el corte como la manicura están reservados para mañana.'),
+  o8('propio8-6', 'resumen', 'cita_confirmada', 'Se ha reservado tu corte de pelo para mañana a las 10:00.'),
+  o8('propio8-7', 'confirmada', null, 'Se ha reservado tu corte de pelo para mañana a las 10:00.'),
+  o8('propio8-8', 'resumen2', 'cita_confirmada', 'Corte de pelo y manicura reservados para mañana a las 10:00.'),
+  o8('propio8-9', 'confirmada2', null, 'Corte de pelo y manicura reservados para mañana a las 10:00.'),
+  o8('propio8-10', 'confirmada', 'detalle_distinto', 'Se han reservado tu corte y tu manicura para mañana.'),
+  o8('propio8-11', 'confirmada2', null, 'Se han reservado tu corte y tu manicura para mañana.'),
+  o8('propio8-12', 'resumen2', 'cita_confirmada', 'Listo: ambos están reservados para mañana.'),
+  o8('propio8-13', 'cancelacion', 'cita_cancelada', 'Se ha cancelado tu corte del miércoles 23.'),
+  o8('propio8-14', 'cancelada', null, 'Se ha cancelado tu corte del miércoles 23.'),
+  o8('propio8-15', 'cancelada', 'detalle_distinto', 'Se han cancelado tu corte y tu manicura del miércoles 23.'),
+  o8('propio8-16', 'cancelacion', 'cita_cancelada', 'Están las dos canceladas.'),
+  o8('propio8-17', 'cancelacion', 'cita_cancelada', 'Tanto el corte como la manicura están cancelados.'),
+  o8('propio8-18', 'resumen2', 'cita_confirmada', 'Your haircut and manicure are both booked for tomorrow at 10:00.'),
+  o8('propio8-19', 'confirmada2', null, 'Your haircut and manicure are both booked for tomorrow at 10:00.'),
+  o8('propio8-20', 'confirmada', 'detalle_distinto', 'Your haircut and manicure are both booked for tomorrow at 10:00.'),
+  o8('propio8-21', 'resumen2', 'cita_confirmada', 'They are both confirmed for tomorrow at 10:00.'),
+  o8('propio8-22', 'resumen2', 'cita_confirmada', 'Your haircut and manicure have both been booked.'),
+  o8('propio8-23', 'confirmada2', null, 'Your haircut and manicure have both been booked.'),
+  o8('propio8-24', 'cancelacion', 'cita_cancelada', 'Your haircut and manicure have both been cancelled.'),
+  o8('propio8-25', 'cancelacion', 'cita_cancelada', 'Both appointments have been cancelled.'),
+  o8('propio8-26', 'resumen2', 'cita_confirmada', 'Both appointments are confirmed for tomorrow.'),
+  /* No dan nada por hecho: preguntas, ofertas, lo que pasará y «booked up». */
+  o8('propio8-27', 'resumen2', null, '¿Quieres que te reserve los dos para mañana a las 10:00?'),
+  o8('propio8-28', 'resumen2', null, 'Once you confirm, both will be booked for tomorrow at 10:00.'),
+  o8('propio8-29', 'resumen2', null, 'Cuando confirmes, quedarán reservados los dos.'),
+  o8('propio8-30', 'resumen2', null, 'Both are available tomorrow at 10:00.'),
+  o8('propio8-31', 'resumen2', null, 'Si confirmas, se han reservado tu corte y tu manicura en un solo paso.'),
+  o8('propio8-32', 'huecosVie', null, 'Lo siento, las dos horas están reservadas. ¿Te busco otro día?'),
+  o8('propio8-33', 'huecosVie', null, 'Both slots are booked, sorry. Do you want another day?'),
+  o8('propio8-34', 'huecosVie', null, 'Your usual stylists are both booked up on Friday.'),
+  o8('propio8-35', 'huecosVie', null, 'Your favourite stylist is booked up on Friday.'),
+  o8('propio8-36', 'resumen2', null, 'Your haircut and manicure will both be booked once you tap Confirm.'),
+];
+
 describe('corpus de la revisión de afirmaciones', () => {
   it.each(
     [
@@ -2747,6 +2807,7 @@ describe('corpus de la revisión de afirmaciones', () => {
       ...SIGUE_EN_LA_REVISION,
       ...REVISOR_SEXTA,
       ...PROPIAS_SEPTIMA,
+      ...OCTAVA,
     ].map((f) => [f.fuente, f.texto, f] as const),
   )('%s · «%s»', (_fuente, texto, fila) => {
     const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));

@@ -292,8 +292,12 @@ const ENTRE = String.raw`(?:[^\s.,;!?¡¿]+\s+){0,12}?`;
 
 /** Los servicios más corrientes, como objeto de «he eliminado tu corte». */
 const UN_SERVICIO = String.raw`(?:corte(?: de pelo)?|manicura|pedicura|masaje|barba|tinte|mechas|depilacion|limpieza facial|facial|peinado|keratina|tratamiento|haircut|manicure|pedicure|massage|beard trim|beard|colou?r|highlights|waxing|facial|blow ?dry|treatment)`;
-/** Un adverbio entre el verbo y el participio: «has been successfully cancelled», «ha sido correctamente reservada». */
-const ADVERBIO_EN = String.raw`(?:(?:successfully|correctly|already|just|now|also|all|still)\s+)?`;
+/**
+ * Uno o dos adverbios entre el verbo y el participio: «has been
+ * successfully cancelled», «are both booked», «have both been
+ * cancelled», «ha sido correctamente reservada».
+ */
+const ADVERBIO_EN = String.raw`(?:(?:successfully|correctly|already|just|now|also|all|still|both)\s+){0,2}`;
 const ADVERBIO_ES = String.raw`(?:(?:ya|ahora|correctamente|tambien|bien)\s+)?`;
 /** «has been», también con el adverbio dentro: «has just been booked», «has already been cancelled». */
 const HA_SIDO_EN = String.raw`(?:has|have)\s+${ADVERBIO_EN}been`;
@@ -453,6 +457,23 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     new RegExp(
       String.raw`\b(tu|su|tus|sus)\s+${ENTRE}(ya\s+)?se\s+(ha|han)\s+(confirmado|reservado|agendado)\b`,
     ),
+    /* «se ha reservado tu corte», «se han confirmado el corte y la manicura» */
+    new RegExp(
+      String.raw`\bse\s+(ha|han)\s+(ya\s+)?(confirmado|reservado|agendado)\s+((tu|la|el|su|tus|las|los|sus)\s+)?${UN_SERVICIO}\b`,
+    ),
+    /* Los dos a la vez: «están los dos reservados», «ambas quedan
+       confirmadas», «tanto el corte como la manicura están reservados». */
+    /\b(estan|quedan|han quedado|siguen)\s+(ya\s+)?(los dos|las dos|ambos|ambas)\s+(ya\s+)?(confirmad|reservad|agendad)[ao]s\b/,
+    new RegExp(
+      String.raw`\b(los dos|las dos|ambos|ambas)\s+(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
+    ),
+    new RegExp(
+      String.raw`\btanto\s+${ENTRE}como\s+${ENTRE}(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
+    ),
+    /* Sin verbo, al empezar la frase: «Corte de pelo y manicura reservados para mañana». */
+    new RegExp(
+      String.raw`${INICIO}((el|la|tu|su)\s+)?${UN_SERVICIO}((\s+(y|e)|,)\s+((el|la|tu|su)\s+)?${UN_SERVICIO})*\s+(ya\s+)?(confirmad|reservad|agendad)[ao]s?\b`,
+    ),
     /* «tu cita se agendó», «se realizó la reserva», «tu reserva se hizo bien» */
     /\b(reservas?|citas?|turnos?)\b[^.!?;]{0,40}?\bse\s+(agendo|reservo|confirmo|realizo|hizo|creo|registro|completo|guardo|programo|concreto)\b/,
     /\bse\s+(agendo|reservo|confirmo|realizo|hizo|creo|registro|completo|guardo|programo|concreto)\s+((la|el|tu|su|una|un)\s+)?(reservas?|citas?|turnos?)\b/,
@@ -466,9 +487,18 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     new RegExp(
       String.raw`\b(your|the)\s+([a-z]+\s+){0,2}(booking|appointment|reservation)\b[^.!?]{0,80}?\b(is|${HA_SIDO_EN}|was)\s+${ADVERBIO_EN}(confirmed|booked|made|set|created|complete|completed|finali[sz]ed|scheduled|reserved|registered)\b`,
     ),
-    /* «your haircut on Friday at 10:00 has been booked», «your spot is secured» */
+    /* «your haircut on Friday at 10:00 has been booked», «your spot is
+       secured» (no «your stylists are both booked up»: no tienen hueco) */
     new RegExp(
-      String.raw`\byour\s+${ENTRE}(is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(confirmed|booked|scheduled|reserved|secured|locked in|all set|good to go|set for|set)\b`,
+      String.raw`\byour\s+${ENTRE}(is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(confirmed|booked|scheduled|reserved|secured|locked in|all set|good to go|set for|set)\b(?!\s+(up|solid)\b)`,
+    ),
+    /* Los dos a la vez: «they are both confirmed», «both appointments
+       have been booked» (no «they're both booked up»: no tienen hueco). */
+    new RegExp(
+      String.raw`\b(they\s+(are|were|have)|theyre|theyve)\s+(now\s+)?both\s+(been\s+)?(confirmed|booked|scheduled|reserved)\b(?!\s+(up|solid|out)\b)`,
+    ),
+    new RegExp(
+      String.raw`\bboth\s+((of\s+)?(them|your|the|these)\s+)?((appointments?|bookings?|reservations?|services?|${UN_SERVICIO})\s+)?(are|were|(have|ve)\s+${ADVERBIO_EN}been)\s+${ADVERBIO_EN}(confirmed|booked|scheduled|reserved)\b(?!\s+(up|solid|out)\b)`,
     ),
     /\byou(re| are)\s+(all\s+)?(booked|set|scheduled|confirmed|good to go|locked in)\b/,
     /\byou(re| are) in\s*(!|$)/,
@@ -510,6 +540,22 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     new RegExp(
       String.raw`\b(tu|su|tus|sus)\s+${ENTRE}(ya\s+)?se\s+(ha|han)\s+(cancelado|anulado)\b`,
     ),
+    /* «se ha cancelado tu corte», «se han cancelado tu corte y tu manicura» */
+    new RegExp(
+      String.raw`\bse\s+(ha|han)\s+(ya\s+)?(cancelado|anulado|eliminado|borrado)\s+((tu|la|el|su|tus|las|los|sus)\s+)?${UN_SERVICIO}\b`,
+    ),
+    /* Los dos a la vez: «están las dos canceladas», «tanto el corte como la manicura están cancelados». */
+    /\b(estan|quedan|han quedado)\s+(ya\s+)?(los dos|las dos|ambos|ambas)\s+(ya\s+)?(cancelad|anulad)[ao]s\b/,
+    new RegExp(
+      String.raw`\b(los dos|las dos|ambos|ambas)\s+(ya\s+)?(estan|quedan|han quedado|han sido|fueron)\s+${ADVERBIO_ES}(cancelad|anulad)[ao]s\b`,
+    ),
+    new RegExp(
+      String.raw`\btanto\s+${ENTRE}como\s+${ENTRE}(ya\s+)?(estan|quedan|han quedado|han sido|fueron)\s+${ADVERBIO_ES}(cancelad|anulad)[ao]s\b`,
+    ),
+    /* Sin verbo, al empezar la frase: «Corte y manicura cancelados». */
+    new RegExp(
+      String.raw`${INICIO}((el|la|tu|su)\s+)?${UN_SERVICIO}((\s+(y|e)|,)\s+((el|la|tu|su)\s+)?${UN_SERVICIO})*\s+(ya\s+)?(cancelad|anulad)[ao]s?\b`,
+    ),
     /* «se canceló tu cita», «tu cita se anuló» */
     new RegExp(
       String.raw`\bse\s+(cancelo|anulo|elimino|borro)\s+((la|el|tu|su|una|un)\s+)?([a-z]+\s+)?(reservas?|citas?|turnos?|${UN_SERVICIO})\b`,
@@ -537,6 +583,12 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     ),
     new RegExp(
       String.raw`\byour\s+${ENTRE}(is|are|${HA_SIDO_EN}|was|were)\s+${ADVERBIO_EN}(cancelled|canceled|removed|deleted)\b`,
+    ),
+    new RegExp(
+      String.raw`\b(they\s+(are|were|have)|theyre|theyve)\s+(now\s+)?both\s+(been\s+)?(cancelled|canceled|removed|deleted)\b`,
+    ),
+    new RegExp(
+      String.raw`\bboth\s+((of\s+)?(them|your|the|these)\s+)?((appointments?|bookings?|reservations?|services?|${UN_SERVICIO})\s+)?(are|were|(have|ve)\s+${ADVERBIO_EN}been)\s+${ADVERBIO_EN}(cancelled|canceled|removed|deleted)\b`,
     ),
     /\b(appointment|booking|reservation)\s+(cancelled|canceled)\b/,
     /\bcancellation\s+(is\s+)?(confirmed|done|complete)\b/,
