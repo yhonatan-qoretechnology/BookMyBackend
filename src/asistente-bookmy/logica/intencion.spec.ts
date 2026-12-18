@@ -2145,3 +2145,43 @@ describe('vuelveAPedirElSi', () => {
     expect(vuelve('El corte dura 30 minutos.')).toBe(false);
   });
 });
+
+/* Ronda 9: la cortesía dentro o alrededor de la única pregunta no la
+   cambia («¿Confírmala, por favor?», conversación dcd2ba5b de la base de
+   datos de desarrollo). Lo que ofrece o nombra otra cosa sigue sin
+   contar. */
+describe('pideSoloConfirmar · con cortesía', () => {
+  it.each([
+    'He preparado la reserva para un corte de pelo con Lucía Fernández en Demo Playa mañana a las 10:00, por un total de 18 €. El pago se realizará en el local. ¿Confírmala, por favor?',
+    '¿Confírmala, por favor?',
+    '¿Me la confirmas, porfa?',
+    'Por favor, ¿la confirmo?',
+    '¿Puedes confirmarla, por favor?',
+    '¿Podrías confirmar la reserva?',
+    'Can you please confirm it?',
+    'Could you kindly confirm the booking?',
+    'Would you mind confirming it?',
+  ])('cuenta: «%s»', (texto) => {
+    expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(true);
+  });
+
+  it('en una cancelación, si la nombra', () => {
+    expect(
+      pideSoloConfirmar(
+        '¿Confirmas la cancelación, por favor?',
+        CANCELACION,
+        DATOS,
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    '¿Confírmala, por favor, o prefieres otra hora?',
+    '¿Confírmala a las 11:00, por favor?',
+    '¿Me confirmas, por favor, si la quieres con Ana?',
+    'Por favor, ¿la confirmo para el sábado?',
+    'Could you please confirm it, or would you prefer another time?',
+  ])('no cuenta si ofrece o nombra otra cosa: «%s»', (texto) => {
+    expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
+  });
+});

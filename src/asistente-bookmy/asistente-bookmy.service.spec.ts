@@ -5850,6 +5850,36 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
       }
     });
 
+    /* Ronda 9: la cortesía en la pregunta no la cambia. En el chat de
+       verdad (conversación dcd2ba5b), «¿Confírmala, por favor?» con el
+       resumen no contaba y el «Sí, gracias» de después se bloqueaba. */
+    const POR_FAVOR =
+      'He preparado la reserva para un corte de pelo con Lucía en Demo Playa mañana a las 10:00, por un total de 18 €. El pago se realizará en el local. ¿Confírmala, por favor?';
+    it.each(['Sí, gracias', 'Sí', 'Sí, confírmala'])(
+      '«¿Confírmala, por favor?» con su resumen, y «%s» reserva justo lo preparado',
+      async (si) => {
+        const x = await confirmaTras('reserva', POR_FAVOR, si);
+        expect(x.primera.texto).toBe(POR_FAVOR);
+        expect(tipos(x.primera.tarjetas as Tarjeta[])).toEqual(['resumen']);
+        reservoLoPreparado(x);
+      },
+    );
+    it.each(NO_SON_UN_SI)(
+      '«¿Confírmala, por favor?» con su resumen, y «%s» no reserva nada',
+      async (no) => {
+        noHizoNada(await confirmaTras('reserva', POR_FAVOR, no));
+      },
+    );
+    it('«¿Confírmala, por favor, o prefieres otra hora?»: un «Sí» no reserva nada', async () => {
+      noHizoNada(
+        await confirmaTras(
+          'reserva',
+          'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Confírmala, por favor, o prefieres otra hora?',
+          'Sí',
+        ),
+      );
+    });
+
     /* Ronda 9: tras un «no-sí», confirmar se bloquea y el modelo vuelve a
        pedir el «sí» solo con texto, sin la tarjeta (en el chat de verdad,
        #1202-#1208 y #1230-#1235). La respuesta guardada es la pregunta

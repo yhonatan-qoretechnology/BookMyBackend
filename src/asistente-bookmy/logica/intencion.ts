@@ -919,6 +919,12 @@ const PREGUNTA_DE_CONFIRMAR = new Set([
   'tienes',
   'resumen',
   'detalles',
+  /* cortesía: «¿Confírmala, por favor?», «¿Puedes confirmarla?» */
+  'favor',
+  'porfa',
+  'porfavor',
+  'puedes',
+  'podrias',
   /* inglés */
   'i',
   'you',
@@ -981,6 +987,9 @@ const PREGUNTA_DE_CONFIRMAR = new Set([
   'heres',
   'summary',
   'details',
+  /* cortesía: «Could you kindly confirm it?», «Would you mind confirming?» */
+  'kindly',
+  'mind',
 ]);
 /** Lo que pide confirmar: sin esto (o su verbo), la pregunta es de otra cosa. */
 const PIDE_CONFIRMAR =
