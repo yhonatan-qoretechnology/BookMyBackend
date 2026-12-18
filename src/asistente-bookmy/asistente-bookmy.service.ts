@@ -42,6 +42,7 @@ import {
   TarjetaConfirmada,
   TarjetaExtra,
   TarjetaHuecos,
+  TarjetaResumen,
 } from './asistente-bookmy.tipos';
 import { ChatAsistenteDto } from './dto/chat-asistente.dto';
 import {
@@ -55,11 +56,13 @@ import {
   notaDeRevision,
   precioDeTotal,
   Respaldo,
+  respuestaSinRespaldo,
   serviciosEn,
-  textoSinRespaldo,
 } from './logica/afirmaciones';
 import {
+  fechaLarga,
   fechaRelativa,
+  formatearPrecio,
   Idioma,
   idiomaClaro,
   idiomaDelTexto,
@@ -405,6 +408,94 @@ export function respaldoDelTurno(
     opcionesAntes:
       (Array.isArray(ctx.opciones) && ctx.opciones.length > 0) ||
       (Array.isArray(ctx.huecos) && ctx.huecos.length > 0),
+    /* La propuesta viva y nada más en pantalla: con su tarjeta, un «Sí» a
+       una pregunta que solo pide confirmarla la confirma. */
+    soloLaPropuesta:
+      !!p &&
+      vigente &&
+      tarjetas.every(
+        (t) =>
+          t.tipo === 'cliente' ||
+          (t.tipo === suTarjeta(p.tipo) && t.propuesta === p.ref),
+      ),
+  };
+}
+
+/** La tarjeta que enseña una propuesta de su clase. */
+const suTarjeta = (tipo: PropuestaGuardada['tipo']) =>
+  tipo === 'CANCELACION' ? 'cancelacion' : 'resumen';
+
+/**
+ * La tarjeta de la propuesta viva de esa clase, para un texto fijo que la
+ * enseña o la nombra: la de esta respuesta, si ya está; si no, la última
+ * que se enseñó en el chat (la que vio) o, si no se encuentra, una hecha
+ * con sus datos, como la de preparar_reserva o preparar_cancelacion. Null
+ * si no hay ninguna viva de esa clase o ya va en esta respuesta.
+ */
+export function tarjetaQueFalta(
+  sobre: 'RESERVA' | 'CANCELACION',
+  ctx: ContextoConversacion,
+  tarjetas: Tarjeta[],
+  anteriores: Array<{ tarjetas?: unknown }>,
+  p: { idioma: Idioma; modoPrueba: boolean; ahora?: number },
+): TarjetaResumen | TarjetaCancelacion | null {
+  const prop = ctx.propuesta;
+  if (
+    !prop ||
+    prop.tipo !== sobre ||
+    !(new Date(prop.expiraEn).getTime() > (p.ahora ?? Date.now()))
+  ) {
+    return null;
+  }
+  const tipo = suTarjeta(sobre);
+  const laSuya = (t: unknown): t is TarjetaResumen | TarjetaCancelacion =>
+    !!t &&
+    typeof t === 'object' &&
+    (t as { tipo?: unknown }).tipo === tipo &&
+    (t as { propuesta?: unknown }).propuesta === prop.ref;
+  if (tarjetas.some(laSuya)) return null;
+  for (const m of [...anteriores].reverse()) {
+    const vista = Array.isArray(m.tarjetas)
+      ? (m.tarjetas as unknown[]).find(laSuya)
+      : undefined;
+    if (vista) return vista;
+  }
+  if (sobre === 'CANCELACION') {
+    return prop.cita
+      ? {
+          tipo: 'cancelacion',
+          propuesta: prop.ref,
+          cita: prop.cita,
+          prueba: p.modoPrueba,
+        }
+      : null;
+  }
+  const tramos = Array.isArray(prop.tramos) ? prop.tramos : [];
+  if (!prop.dia || !prop.hora || tramos.length === 0) return null;
+  /* La hora de cada servicio, desde la de empezar (como preparar_reserva). */
+  const empieza = new Date(tramos[0].inicio).getTime();
+  const horaDe = (inicio: string) =>
+    hhmm(
+      minutosDeHHmm(prop.hora) +
+        Math.round((new Date(inicio).getTime() - empieza) / 60_000),
+    );
+  const moneda = prop.moneda ?? tramos[0].moneda;
+  const total = prop.total ?? tramos.reduce((s, x) => s + x.importe, 0);
+  return {
+    tipo: 'resumen',
+    propuesta: prop.ref,
+    sede: prop.sede ?? '',
+    direccion: prop.direccion ?? null,
+    fecha: fechaLarga(prop.dia, p.idioma),
+    lineas: tramos.map((x) => ({
+      servicio: x.servicio,
+      profesional: x.profesional,
+      hora: horaDe(x.inicio),
+      precio: formatearPrecio(x.importe, x.moneda, p.idioma),
+    })),
+    total: formatearPrecio(total, moneda, p.idioma),
+    pago: p.idioma === 'en' ? 'Pay at the venue' : 'Pagas en el local',
+    prueba: p.modoPrueba,
   };
 }
 
@@ -1859,19 +1950,66 @@ export class AsistenteBookmyService {
           resumen: `texto sustituido: decía «${sinRespaldo.tipo}» sin tarjeta`,
         });
         /* En el idioma en que iba el texto (el de la conversación). Con
-           el texto: si solo sobra la frase de un botón, se quita esa. */
+           el texto: si solo sobra la frase de un botón, se quita esa. Con
+           el aviso de un confirmar que no salió delante, el texto ya no
+           solo pregunta por lo preparado: no se le pide un «sí». */
         const idiomaTexto = idiomaDelTexto(textoLimpio) ?? idioma;
-        const fijo = textoSinRespaldo(
+        const respaldoFijo: Respaldo = confirmarFallido
+          ? { ...respaldo, soloLaPropuesta: false }
+          : respaldo;
+        let fijo = respuestaSinRespaldo(
           sinRespaldo,
-          respaldo,
+          respaldoFijo,
           idiomaTexto,
           textoLimpio,
         );
+        /* Si pregunta si lo confirma, un «Sí» después tiene que confirmarlo
+           de verdad: se mira con la misma regla que lo obliga, con su
+           tarjeta. Si no (un día que no se entiende, un nombre de la
+           conversación…), no se pregunta: que pulse Confirmar. */
+        if (fijo.tarjeta && respaldoFijo.soloLaPropuesta) {
+          const suya = tarjetaQueFalta(
+            fijo.tarjeta,
+            ctx,
+            tarjetas,
+            anteriores,
+            { idioma: perfil.idioma, modoPrueba },
+          );
+          const confirmaria =
+            herramientaObligada({
+              texto: 'Sí',
+              toque: false,
+              ctx,
+              anterior: {
+                texto: fijo.texto,
+                tarjetas: suya ? [...tarjetas, suya] : tarjetas,
+              },
+              mensajeAnterior: null,
+            }) === 'confirmar';
+          if (!confirmaria) {
+            fijo = respuestaSinRespaldo(
+              sinRespaldo,
+              { ...respaldoFijo, soloLaPropuesta: false },
+              idiomaTexto,
+              textoLimpio,
+            );
+          }
+        }
         /* Un confirmar que no salió en este turno: el aviso no se pierde. */
         textoLimpio =
-          confirmarFallido && !diceQueNoSalio(fijo)
-            ? `${textoConfirmarFallido(confirmarFallido, idiomaTexto)} ${fijo}`
-            : fijo;
+          confirmarFallido && !diceQueNoSalio(fijo.texto)
+            ? `${textoConfirmarFallido(confirmarFallido, idiomaTexto)} ${fijo.texto}`
+            : fijo.texto;
+        /* El texto enseña lo preparado (o dice que pulse Confirmar en
+           ello): su tarjeta va en la respuesta, para que un «Sí» o el
+           botón lo confirmen. */
+        const falta = fijo.tarjeta
+          ? tarjetaQueFalta(fijo.tarjeta, ctx, tarjetas, anteriores, {
+              idioma: perfil.idioma,
+              modoPrueba,
+            })
+          : null;
+        if (falta) tarjetas.push(falta);
       }
     }
 

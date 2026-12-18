@@ -51,7 +51,8 @@ import {
 import { afirmacionSinRespaldo, diceQueEsPrueba } from './logica/afirmaciones';
 import { contextoVacio, leerContexto } from './logica/memoria';
 import { fechaLarga, fechaRelativa, idiomaClaro } from './logica/formato';
-import { diaEnZona } from './logica/tiempo';
+import { diaEnZona, sumarDias } from './logica/tiempo';
+import { herramientaObligada, pideSoloConfirmar } from './logica/intencion';
 import {
   ContextoConversacion,
   HuecoGuardado,
@@ -1079,9 +1080,16 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     });
 
     expect(reservas.reservar).not.toHaveBeenCalled();
+    /* Sin pedir un «sí» que no confirmaría: lo preparado, con su tarjeta. */
     expect(r.mensaje.texto).toBe(
-      'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.',
+      'Aún no está reservada. Te lo he preparado así: Manicura semipermanente a las 16:30, viernes 27 de noviembre, en Estudio Aura. ¿Lo confirmo?',
     );
+    expect(
+      r.mensaje.tarjetas.map((t: Tarjeta) => [
+        t.tipo,
+        (t as { propuesta?: string }).propuesta,
+      ]),
+    ).toEqual([['resumen', 'p4']]);
   });
 
   it('si confirmar no sale, la reserva de antes nombrada sigue respaldada', async () => {
@@ -1500,6 +1508,296 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
         );
       },
     );
+  });
+
+  /* Ronda 8 (N1): el texto fijo que sustituye un «¡Listo, reservado!» sin
+     respaldo pedía «dime que sí y lo confirmo», pero ese «sí» no era claro
+     y confirmar se bloqueaba. Ahora enseña lo preparado y pregunta solo si
+     lo confirma, con su tarjeta: un «Sí» después lo confirma (la misma
+     regla que lo obliga); un «ok, gracias», no. */
+  describe('tras el texto fijo de la revisión, un «Sí» confirma lo preparado', () => {
+    /* La cita que se cancela, en tres días: su fecha se entiende hoy. */
+    const enTresDias = fechaLarga(
+      sumarDias(diaEnZona(new Date(), 'Europe/Madrid'), 3),
+      'es',
+    );
+    const CANCELACION_EN_TRES_DIAS: Tarjeta = {
+      ...CANCELACION_P4,
+      cita: { ...CANCELACION_P4.cita, fecha: enTresDias },
+    } as Tarjeta;
+    function conCancelacionEnTresDias() {
+      const m = conCancelacion();
+      const ctx = leerContexto(m.fila.contexto);
+      ctx.propuesta!.cita!.fecha = enTresDias;
+      m.fila.contexto = JSON.parse(JSON.stringify(ctx));
+      return m;
+    }
+    const escenas = [
+      {
+        caso: 'reserva',
+        tipo: 'RESERVA' as const,
+        montar: () => conPropuesta(),
+        tarjeta: RESUMEN_P4,
+        pregunta: '¿Confirmas la reserva?',
+        mensaje: '¿Ya está reservada?',
+        dicho: '¡Listo, reservado!',
+        fijo: 'Aún no está reservada. Te lo he preparado así: Manicura semipermanente a las 16:30, viernes 27 de noviembre, en Estudio Aura. ¿Lo confirmo?',
+        si: 'Sí',
+        listo: '¡Hecho! Te esperamos el viernes.',
+        hecha: 'confirmada',
+      },
+      {
+        caso: 'cancelación',
+        tipo: 'CANCELACION' as const,
+        montar: conCancelacionEnTresDias,
+        tarjeta: CANCELACION_EN_TRES_DIAS,
+        pregunta: '¿Confirmas la cancelación?',
+        mensaje: '¿Ya está cancelada?',
+        dicho: '¡Listo! Tu cita está cancelada.',
+        fijo: `Aún no está cancelada. Esta es la cita que te he preparado para cancelar: Manicura semipermanente a las 16:30, ${enTresDias}, en Estudio Aura. ¿La cancelo?`,
+        si: 'Sí',
+        listo: 'Hecho, la he cancelado.',
+        hecha: 'cancelada',
+      },
+      {
+        caso: 'reserva en inglés',
+        tipo: 'RESERVA' as const,
+        montar: () => conPropuesta(),
+        tarjeta: RESUMEN_P4,
+        pregunta: 'Shall I book it?',
+        mensaje: 'Is it booked?',
+        dicho: 'Done, it is booked!',
+        fijo: "It isn't booked yet. I've prepared it like this: Manicura semipermanente at 16:30, Friday 27 November, at Estudio Aura. Shall I book it?",
+        si: 'Yes',
+        listo: 'Done! See you on Friday.',
+        hecha: 'confirmada',
+      },
+    ];
+
+    /** El turno del «¡Listo!» sin respaldo: el modelo lo dice dos veces. */
+    async function textoFijo(e: (typeof escenas)[number]) {
+      const m = e.montar();
+      vioLaTarjeta(m, e.pregunta, e.tarjeta);
+      m.anthropic.chat.mockReset();
+      m.anthropic.chat.mockResolvedValue(final(e.dicho));
+      const r = await m.servicio.chat(CLIENTE, {
+        texto: e.mensaje,
+        conversacionId: 'conv-1',
+      });
+      /* Una sola revisión, y luego el texto fijo. */
+      expect(m.anthropic.chat).toHaveBeenCalledTimes(2);
+      return { m, r };
+    }
+
+    /** El turno siguiente: lo guardado, del más reciente al más antiguo. */
+    function vioElTextoFijo(
+      m: ReturnType<typeof conPropuesta>,
+      e: (typeof escenas)[number],
+    ) {
+      const creados = m.creados as {
+        rol: string;
+        texto: string;
+        tarjetas: unknown;
+      }[];
+      const guardado = creados.filter((c) => c.rol === 'assistant').at(-1)!;
+      m.prisma.asistenteMensaje.findMany.mockResolvedValue([
+        {
+          rol: 'assistant',
+          texto: guardado.texto,
+          tarjetas: guardado.tarjetas,
+        },
+        { rol: 'user', texto: e.mensaje, tarjetas: null },
+        { rol: 'assistant', texto: e.pregunta, tarjetas: [e.tarjeta] },
+        {
+          rol: 'user',
+          texto: 'Quiero la manicura del viernes',
+          tarjetas: null,
+        },
+      ]);
+    }
+
+    it.each(escenas)(
+      '$caso: el texto fijo enseña lo preparado, pregunta solo si lo confirma y lleva su tarjeta',
+      async (e) => {
+        const { m, r } = await textoFijo(e);
+        expect(r.mensaje.texto).toBe(e.fijo);
+        expect(r.mensaje.texto).not.toMatch(/dime que s[ií]|tell me yes/);
+        expect(
+          r.mensaje.tarjetas.map((t: Tarjeta) => [
+            t.tipo,
+            (t as { propuesta?: string }).propuesta,
+          ]),
+        ).toEqual([[e.tarjeta.tipo, 'p4']]);
+        expect(m.reservas.reservar).not.toHaveBeenCalled();
+        expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        expect(leerContexto(m.fila.contexto).propuesta?.ref).toBe('p4');
+        /* Con la regla de verdad: un «Sí» a eso obliga a confirmar esa
+           propuesta; un «ok, gracias», no. */
+        const ctx = leerContexto(m.fila.contexto);
+        const anterior = {
+          texto: r.mensaje.texto,
+          tarjetas: r.mensaje.tarjetas,
+        };
+        const obligada = (texto: string) =>
+          herramientaObligada({
+            texto,
+            toque: false,
+            ctx,
+            anterior,
+            mensajeAnterior: e.mensaje,
+          });
+        expect(obligada(e.si)).toBe('confirmar');
+        expect(obligada('ok, gracias')).toBeNull();
+        expect(
+          pideSoloConfirmar(r.mensaje.texto, ctx.propuesta!, {
+            hoy: diaEnZona(new Date(), 'Europe/Madrid'),
+          }),
+        ).toBe(true);
+      },
+    );
+
+    it.each(escenas)(
+      '$caso: un «Sí» después obliga a confirmar y hace justo lo preparado',
+      async (e) => {
+        const { m } = await textoFijo(e);
+        vioElTextoFijo(m, e);
+        m.anthropic.chat.mockReset();
+        m.anthropic.chat
+          .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+          .mockResolvedValue(final(e.listo));
+
+        const r = await m.servicio.chat(CLIENTE, {
+          texto: e.si,
+          conversacionId: 'conv-1',
+        });
+
+        expect(
+          llamadaAlModelo(m.anthropic.chat, 0).opciones.herramientaObligatoria,
+        ).toBe('confirmar');
+        if (e.tipo === 'RESERVA') {
+          expect(m.reservas.reservar).toHaveBeenCalledTimes(1);
+          const llamadas = m.reservas.reservar.mock.calls as unknown[][];
+          const { propuesta } = llamadas[0][0] as {
+            propuesta: { ref: string; tramos: unknown[] };
+          };
+          expect(propuesta.ref).toBe('p4');
+          expect(propuesta.tramos).toEqual([tramo]);
+          expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        } else {
+          expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+          const llamadas = m.reservas.cancelar.mock.calls as unknown[][];
+          expect(llamadas[0][0]).toMatchObject({ citaId: 44 });
+          expect(m.reservas.reservar).not.toHaveBeenCalled();
+        }
+        expect(leerContexto(m.fila.contexto).propuesta).toBeNull();
+        expect(r.mensaje.tarjetas.map((t: Tarjeta) => t.tipo)).toContain(
+          e.hecha,
+        );
+        expect(r.mensaje.texto).toBe(e.listo);
+      },
+    );
+
+    it.each(escenas)(
+      '$caso: un «ok, gracias» después no hace nada, aunque el modelo llame a confirmar',
+      async (e) => {
+        const { m } = await textoFijo(e);
+        vioElTextoFijo(m, e);
+        m.anthropic.chat.mockReset();
+        m.anthropic.chat
+          .mockResolvedValueOnce(pide('confirmar', { propuesta: 'p4' }))
+          .mockResolvedValue(final('¡De nada!'));
+
+        await m.servicio.chat(CLIENTE, {
+          texto: 'ok, gracias',
+          conversacionId: 'conv-1',
+        });
+
+        expect(
+          llamadaAlModelo(m.anthropic.chat, 0).opciones.herramientaObligatoria,
+        ).toBeUndefined();
+        const hecho = (await m.herramientas.ejecutar.mock.results[0].value) as {
+          resumen: string;
+        };
+        expect(hecho.resumen).toBe(
+          'confirmar p4: bloqueado (sin un «sí» claro)',
+        );
+        expect(m.reservas.reservar).not.toHaveBeenCalled();
+        expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        expect(leerContexto(m.fila.contexto).propuesta?.ref).toBe('p4');
+      },
+    );
+
+    it('con otra tarjeta en pantalla no pide un «sí»: que pulse Confirmar, con la tarjeta', async () => {
+      /* Busca huecos de otro día y dice que lo de antes ya está: los huecos
+         dan otra cosa a la que decir que sí. */
+      const m = conPropuesta();
+      vioLaTarjeta(m, '¿Confirmas la reserva?', RESUMEN_P4);
+      m.anthropic.chat.mockReset();
+      m.herramientas.ejecutar.mockResolvedValueOnce({
+        datos: { citas: [] },
+        tarjetas: [
+          {
+            tipo: 'citas',
+            citas: [
+              {
+                ref: 'c1',
+                id: 50,
+                servicio: 'Corte de pelo',
+                sede: 'Estudio Aura',
+                fecha: 'el lunes 30',
+                hora: '10:00',
+                profesional: 'Andrea',
+                estado: 'Confirmada',
+              },
+            ],
+          },
+        ],
+        resumen: 'mis citas: 1',
+      });
+      m.anthropic.chat
+        .mockResolvedValueOnce(pide('mis_citas', {}))
+        .mockResolvedValue(
+          final('¡Listo! Te he reservado la manicura del viernes a las 16:30.'),
+        );
+
+      const r = await m.servicio.chat(CLIENTE, {
+        texto: '¿Y mis citas?',
+        conversacionId: 'conv-1',
+      });
+
+      expect(r.mensaje.texto).toBe(
+        'Aún no está reservada. Te lo he preparado así: Manicura semipermanente a las 16:30, viernes 27 de noviembre, en Estudio Aura. Si está bien, pulsa Confirmar en el resumen.',
+      );
+      expect(r.mensaje.tarjetas.map((t: Tarjeta) => t.tipo).sort()).toEqual([
+        'citas',
+        'resumen',
+      ]);
+      expect(m.reservas.reservar).not.toHaveBeenCalled();
+    });
+
+    it('si un «Sí» no la confirmaría (un día que no se entiende), no pregunta: que pulse Confirmar', async () => {
+      /* «el viernes 27» sin mes no es ningún día cercano: la regla del
+         «sí» no lo daría por el de la cita. */
+      const m = conCancelacion();
+      vioLaTarjeta(m, '¿Confirmas la cancelación?', CANCELACION_P4);
+      m.anthropic.chat.mockReset();
+      m.anthropic.chat.mockResolvedValue(
+        final('¡Listo! Tu cita está cancelada.'),
+      );
+
+      const r = await m.servicio.chat(CLIENTE, {
+        texto: '¿Ya está cancelada?',
+        conversacionId: 'conv-1',
+      });
+
+      expect(r.mensaje.texto).toBe(
+        'Aún no está cancelada. Esta es la cita que te he preparado para cancelar: Manicura semipermanente a las 16:30, el viernes 27, en Estudio Aura. Si es esa, pulsa Confirmar en su tarjeta; si no, dime cuál.',
+      );
+      expect(r.mensaje.tarjetas.map((t: Tarjeta) => t.tipo)).toEqual([
+        'cancelacion',
+      ]);
+      expect(m.reservas.cancelar).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -5051,8 +5349,9 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
     },
     /* la tarjeta salió dos respuestas antes */
     { id: 'X-03', escena: 'reserva', texto: PREPARADO_10, extra: 'sinTarjeta' },
-    /* «gracias» también puede ser una despedida */
-    { id: 'S-01', escena: 'reserva', texto: PREPARADO_10, si: 'Sí, gracias' },
+    /* «gracias» sin un «sí» explícito puede ser una despedida («Sí,
+       gracias» ya es un «sí» claro desde la ronda 8) */
+    { id: 'S-01', escena: 'reserva', texto: PREPARADO_10, si: 'Ok, gracias' },
   ];
   /* Dudosos de la revisión: obligan, y la pregunta es solo de confirmar. */
   const DUDOSOS_QUE_OBLIGAN: Caso[] = [

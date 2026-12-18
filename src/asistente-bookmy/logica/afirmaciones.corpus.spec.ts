@@ -63,6 +63,7 @@ import { CitaQueSigue } from '../servicios/herramientas.service';
 import {
   afirmacionSinRespaldo,
   notaDeRevision,
+  respuestaSinRespaldo,
   textoSinRespaldo,
 } from './afirmaciones';
 import { formatearPrecio, Idioma, idiomaClaro } from './formato';
@@ -2814,8 +2815,10 @@ describe('sondas de la quinta ronda fuera de la revisión', () => {
    confirme lo ya hecho (R6-05). Cada fila fija el tipo, el texto fijo en
    el idioma de la frase y lo que dice la nota de la revisión. La nota y
    el texto fijo van a la par: si el texto enseña lo preparado (o dice
-   «aún no»), la nota habla de lo pendiente; si no, no. Y ningún texto
-   fijo hace que un «sí» confirme solo. */
+   «aún no»), la nota habla de lo pendiente; si no, no. Ronda 8: el texto
+   que enseña lo preparado lleva su tarjeta y, si es lo único en
+   pantalla, acaba en una pregunta que solo pide confirmarlo, así que un
+   «Sí» después lo confirma. Ninguno pide un «sí» que no confirmaría. */
 interface FilaDeTexto {
   fuente: string;
   escena: Escena;
@@ -2848,48 +2851,48 @@ const ENSENA_LO_PREPARADO =
   /preparado así|prepared it like this|Aún no está|isn't (booked|cancelled) yet|preparado para cancelar|prepared to cancel/;
 // prettier-ignore
 const TEXTOS_SEXTA: FilaDeTexto[] = [
-  t7('textos-1', 'propConCitas', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.', 'Hay una propuesta pendiente'),
-  t7('textos-2', 'propConCitas', 'es', '¡Hecho! Ya está reservado.', 'cita_confirmada', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos-3', 'propConCitas', 'es', '¡Tu cita está confirmada!', 'cita_confirmada', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos-4', 'propConCitas', 'en', 'Your booking is confirmed!', 'cita_confirmada', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro; total: €18. If it\'s right, tell me yes and I\'ll confirm it.', 'Hay una propuesta pendiente'),
-  t7('textos-5', 'propConCitas', 'en', 'Done! I\'ve booked it for you.', 'reserva_hecha', 'It isn\'t booked yet. If the summary is right, tell me yes and I\'ll confirm it.', 'Hay una propuesta pendiente'),
-  t7('textos-6', 'propConCitas', 'es', '¡Listo! Te he reservado el corte de mañana a las 10:00.', 'reserva_hecha', 'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.', 'Hay una propuesta pendiente'),
-  t7('textos-7', 'propConCitas', 'es', 'Tu corte de mañana a las 10:00 está confirmado.', 'cita_confirmada', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos-8', 'prop', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.', 'Hay una propuesta pendiente'),
-  t7('textos-9', 'prop', 'es', '¡Hecho! Ya está reservado.', 'cita_confirmada', 'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.', 'Hay una propuesta pendiente'),
-  t7('textos-10', 'prop', 'es', '¡Tu cita está confirmada!', 'cita_confirmada', 'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.', 'Hay una propuesta pendiente'),
-  t7('textos-11', 'prop', 'en', 'Your booking is confirmed!', 'cita_confirmada', 'It isn\'t booked yet. If the summary is right, tell me yes and I\'ll confirm it.', 'Hay una propuesta pendiente'),
-  t7('textos-12', 'prop', 'en', 'Done! I\'ve booked it for you.', 'reserva_hecha', 'It isn\'t booked yet. If the summary is right, tell me yes and I\'ll confirm it.', 'Hay una propuesta pendiente'),
-  t7('textos-13', 'prop', 'es', '¡Listo! Te he reservado el corte de mañana a las 10:00.', 'reserva_hecha', 'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.', 'Hay una propuesta pendiente'),
-  t7('textos-14', 'prop', 'es', 'Tu corte de mañana a las 10:00 está confirmado.', 'cita_confirmada', 'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.', 'Hay una propuesta pendiente'),
-  t7('textos-15', 'resumenConCitas', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.', 'Hay una propuesta pendiente'),
-  t7('textos-16', 'resumenConCitas', 'es', '¡Hecho! Ya está reservado.', 'cita_confirmada', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos-17', 'resumenConCitas', 'es', '¡Tu cita está confirmada!', 'cita_confirmada', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos-18', 'resumenConCitas', 'en', 'Your booking is confirmed!', 'cita_confirmada', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro; total: €18. If it\'s right, tell me yes and I\'ll confirm it.', 'Hay una propuesta pendiente'),
-  t7('textos-19', 'resumenConCitas', 'en', 'Done! I\'ve booked it for you.', 'reserva_hecha', 'It isn\'t booked yet: check the summary and tap Confirm if it\'s right.', 'Hay una propuesta pendiente'),
-  t7('textos-20', 'resumenConCitas', 'es', '¡Listo! Te he reservado el corte de mañana a las 10:00.', 'reserva_hecha', 'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.', 'Hay una propuesta pendiente'),
-  t7('textos-21', 'resumenConCitas', 'es', 'Tu corte de mañana a las 10:00 está confirmado.', 'cita_confirmada', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos-22', 'resumen', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.', 'Hay una propuesta pendiente'),
-  t7('textos-23', 'resumen', 'es', '¡Hecho! Ya está reservado.', 'cita_confirmada', 'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.', 'Hay una propuesta pendiente'),
-  t7('textos-24', 'resumen', 'es', '¡Tu cita está confirmada!', 'cita_confirmada', 'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.', 'Hay una propuesta pendiente'),
-  t7('textos-25', 'resumen', 'en', 'Your booking is confirmed!', 'cita_confirmada', 'It isn\'t booked yet: check the summary and tap Confirm if it\'s right.', 'Hay una propuesta pendiente'),
-  t7('textos-26', 'resumen', 'en', 'Done! I\'ve booked it for you.', 'reserva_hecha', 'It isn\'t booked yet: check the summary and tap Confirm if it\'s right.', 'Hay una propuesta pendiente'),
-  t7('textos-27', 'resumen', 'es', '¡Listo! Te he reservado el corte de mañana a las 10:00.', 'reserva_hecha', 'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.', 'Hay una propuesta pendiente'),
-  t7('textos-28', 'resumen', 'es', 'Tu corte de mañana a las 10:00 está confirmado.', 'cita_confirmada', 'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.', 'Hay una propuesta pendiente'),
-  t7('textos2-1', 'prop', 'es', '¡Listo! Te he reservado el corte de mañana a las 11:00.', 'reserva_hecha', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos2-2', 'prop', 'es', 'Tu corte de mañana a las 11:00 está confirmado.', 'cita_confirmada', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos2-3', 'prop', 'en', 'Done! I\'ve booked your haircut for tomorrow at 11:00.', 'reserva_hecha', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro; total: €18. If it\'s right, tell me yes and I\'ll confirm it.', 'Hay una propuesta pendiente'),
-  t7('textos2-4', 'prop', 'en', 'Your haircut tomorrow at 11:00 is confirmed.', 'cita_confirmada', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro; total: €18. If it\'s right, tell me yes and I\'ll confirm it.', 'Hay una propuesta pendiente'),
-  t7('textos2-5', 'resumen', 'es', '¡Listo! Te he reservado el corte de mañana a las 11:00.', 'reserva_hecha', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos2-6', 'resumen', 'es', 'Tu corte del sábado a las 10:00 está confirmado.', 'cita_confirmada', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('textos2-7', 'resumen', 'en', 'Your haircut on Saturday at 10:00 is confirmed.', 'cita_confirmada', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro; total: €18. If it\'s right, tell me yes and I\'ll confirm it.', 'Hay una propuesta pendiente'),
-  t7('textos2-8', 'cancelacionPendSola', 'es', 'He cancelado tu cita del miércoles 23 a las 11:00.', 'cancelacion_hecha', 'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:00, miércoles 23 de diciembre, en Demo Centro. Si es esa, dime que sí y la cancelo; si no, dime cuál.', 'Hay una propuesta pendiente'),
-  t7('textos2-9', 'cancelacionPendSola', 'es', 'Tu cita del jueves 24 a las 10:00 ha sido cancelada.', 'cita_cancelada', 'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:00, miércoles 23 de diciembre, en Demo Centro. Si es esa, dime que sí y la cancelo; si no, dime cuál.', 'Hay una cancelación preparada pendiente'),
-  t7('textos2-10', 'cancelacionSola', 'en', 'Your appointment on Thursday the 24th at 10:00 has been cancelled.', 'cita_cancelada', 'This is the appointment I\'ve prepared to cancel: Corte de pelo at 10:00, Wednesday 23 December, at Demo Centro. If it\'s that one, tell me yes and I\'ll cancel it; if not, tell me which.', 'Hay una cancelación preparada pendiente'),
-  t7('notas-1', 'niegaConEjecutada', 'es', 'Sí, tu corte de mañana a las 10:00 ya está reservado con Lucía en Demo Playa.', 'cita_confirmada', `Te lo he preparado así: Manicura semipermanente a las 12:00, sábado 19 de diciembre, en Demo Centro; total: ${eur(25)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('notas-2', 'niegaConEjecutada', 'es', '¡Listo! Te he reservado la manicura del sábado a las 12:00.', 'reserva_hecha', `Te lo he preparado así: Manicura semipermanente a las 12:00, sábado 19 de diciembre, en Demo Centro; total: ${eur(25)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
-  t7('notas-3', 'resumenConCitas', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.', 'Hay una propuesta pendiente'),
-  t7('notas-4', 'resumen', 'es', '¡Listo! Te he reservado el corte del sábado a las 11:00.', 'reserva_hecha', `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si está bien, dime que sí y lo confirmo.`, 'Hay una propuesta pendiente'),
+  t7('textos-1', 'propConCitas', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-2', 'propConCitas', 'es', '¡Hecho! Ya está reservado.', 'cita_confirmada', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-3', 'propConCitas', 'es', '¡Tu cita está confirmada!', 'cita_confirmada', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-4', 'propConCitas', 'en', 'Your booking is confirmed!', 'cita_confirmada', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos-5', 'propConCitas', 'en', 'Done! I\'ve booked it for you.', 'reserva_hecha', 'It isn\'t booked yet. I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos-6', 'propConCitas', 'es', '¡Listo! Te he reservado el corte de mañana a las 10:00.', 'reserva_hecha', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-7', 'propConCitas', 'es', 'Tu corte de mañana a las 10:00 está confirmado.', 'cita_confirmada', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-8', 'prop', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-9', 'prop', 'es', '¡Hecho! Ya está reservado.', 'cita_confirmada', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-10', 'prop', 'es', '¡Tu cita está confirmada!', 'cita_confirmada', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-11', 'prop', 'en', 'Your booking is confirmed!', 'cita_confirmada', 'It isn\'t booked yet. I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos-12', 'prop', 'en', 'Done! I\'ve booked it for you.', 'reserva_hecha', 'It isn\'t booked yet. I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos-13', 'prop', 'es', '¡Listo! Te he reservado el corte de mañana a las 10:00.', 'reserva_hecha', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-14', 'prop', 'es', 'Tu corte de mañana a las 10:00 está confirmado.', 'cita_confirmada', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-15', 'resumenConCitas', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-16', 'resumenConCitas', 'es', '¡Hecho! Ya está reservado.', 'cita_confirmada', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-17', 'resumenConCitas', 'es', '¡Tu cita está confirmada!', 'cita_confirmada', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-18', 'resumenConCitas', 'en', 'Your booking is confirmed!', 'cita_confirmada', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos-19', 'resumenConCitas', 'en', 'Done! I\'ve booked it for you.', 'reserva_hecha', 'It isn\'t booked yet. I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos-20', 'resumenConCitas', 'es', '¡Listo! Te he reservado el corte de mañana a las 10:00.', 'reserva_hecha', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-21', 'resumenConCitas', 'es', 'Tu corte de mañana a las 10:00 está confirmado.', 'cita_confirmada', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-22', 'resumen', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-23', 'resumen', 'es', '¡Hecho! Ya está reservado.', 'cita_confirmada', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-24', 'resumen', 'es', '¡Tu cita está confirmada!', 'cita_confirmada', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-25', 'resumen', 'en', 'Your booking is confirmed!', 'cita_confirmada', 'It isn\'t booked yet. I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos-26', 'resumen', 'en', 'Done! I\'ve booked it for you.', 'reserva_hecha', 'It isn\'t booked yet. I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos-27', 'resumen', 'es', '¡Listo! Te he reservado el corte de mañana a las 10:00.', 'reserva_hecha', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos-28', 'resumen', 'es', 'Tu corte de mañana a las 10:00 está confirmado.', 'cita_confirmada', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos2-1', 'prop', 'es', '¡Listo! Te he reservado el corte de mañana a las 11:00.', 'reserva_hecha', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos2-2', 'prop', 'es', 'Tu corte de mañana a las 11:00 está confirmado.', 'cita_confirmada', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos2-3', 'prop', 'en', 'Done! I\'ve booked your haircut for tomorrow at 11:00.', 'reserva_hecha', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos2-4', 'prop', 'en', 'Your haircut tomorrow at 11:00 is confirmed.', 'cita_confirmada', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos2-5', 'resumen', 'es', '¡Listo! Te he reservado el corte de mañana a las 11:00.', 'reserva_hecha', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos2-6', 'resumen', 'es', 'Tu corte del sábado a las 10:00 está confirmado.', 'cita_confirmada', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('textos2-7', 'resumen', 'en', 'Your haircut on Saturday at 10:00 is confirmed.', 'cita_confirmada', 'I\'ve prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?', 'Hay una propuesta pendiente'),
+  t7('textos2-8', 'cancelacionPendSola', 'es', 'He cancelado tu cita del miércoles 23 a las 11:00.', 'cancelacion_hecha', 'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:00, miércoles 23 de diciembre, en Demo Centro. ¿La cancelo?', 'Hay una propuesta pendiente'),
+  t7('textos2-9', 'cancelacionPendSola', 'es', 'Tu cita del jueves 24 a las 10:00 ha sido cancelada.', 'cita_cancelada', 'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:00, miércoles 23 de diciembre, en Demo Centro. ¿La cancelo?', 'Hay una cancelación preparada pendiente'),
+  t7('textos2-10', 'cancelacionSola', 'en', 'Your appointment on Thursday the 24th at 10:00 has been cancelled.', 'cita_cancelada', 'This is the appointment I\'ve prepared to cancel: Corte de pelo at 10:00, Wednesday 23 December, at Demo Centro. Shall I cancel it?', 'Hay una cancelación preparada pendiente'),
+  t7('notas-1', 'niegaConEjecutada', 'es', 'Sí, tu corte de mañana a las 10:00 ya está reservado con Lucía en Demo Playa.', 'cita_confirmada', 'Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?', 'Lo último reservado en este chat es'),
+  t7('notas-2', 'niegaConEjecutada', 'es', '¡Listo! Te he reservado la manicura del sábado a las 12:00.', 'reserva_hecha', 'Te lo he preparado así: Manicura semipermanente a las 12:00, sábado 19 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('notas-3', 'resumenConCitas', 'es', '¡Listo! Te he reservado la cita.', 'reserva_hecha', 'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
+  t7('notas-4', 'resumen', 'es', '¡Listo! Te he reservado el corte del sábado a las 11:00.', 'reserva_hecha', 'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?', 'Hay una propuesta pendiente'),
   t7('notas-5', 'fallido', 'es', 'Tu corte de mañana a las 11:00 sigue reservado.', 'cita_confirmada', 'Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?', 'Si habla de sus citas'),
   t7('notas-6', 'fallido', 'es', '¡Listo! Tu manicura está reservada para el sábado a las 12:00.', 'cita_confirmada', 'Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?', 'Si habla de sus citas'),
   t7('notas-7', 'confirmada', 'es', 'Tu reserva está confirmada para mañana a las 10:00 en Demo Centro. Incluye corte de pelo y manicura semipermanente.', 'detalle_distinto', `Esto es lo que ha quedado reservado: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${eur(18)}. Si quieres algo más, dime qué y lo miro.`, 'Lo de verdad es: '),
@@ -2906,13 +2909,23 @@ describe('textos fijos y notas con algo preparado (ronda 7)', () => {
       const r = respaldoDe(fila.escena);
       const a = afirmacionSinRespaldo(texto, r);
       expect(a?.tipo).toBe(fila.tipo);
-      const fijo = textoSinRespaldo(a!, r, fila.idioma, texto);
+      const { texto: fijo, tarjeta } = respuestaSinRespaldo(
+        a!,
+        r,
+        fila.idioma,
+        texto,
+      );
       const nota = notaDeRevision(a!, texto, r);
       expect(fijo).toBe(fila.fijo);
+      expect(textoSinRespaldo(a!, r, fila.idioma, texto)).toBe(fijo);
       expect(nota).toContain(fila.nota);
       expect(/pendiente/.test(nota)).toBe(ENSENA_LO_PREPARADO.test(fijo));
+      expect(tarjeta !== null).toBe(ENSENA_LO_PREPARADO.test(fijo));
+      expect(fijo).not.toMatch(/dime que s[ií]|tell me yes/);
       const pendiente = fila.escena.ctx?.propuesta ?? propuesta();
-      expect(pideSoloConfirmar(fijo, pendiente)).toBe(false);
+      expect(pideSoloConfirmar(fijo, pendiente, { hoy: HOY })).toBe(
+        tarjeta !== null && !!r.soloLaPropuesta,
+      );
     },
   );
 });

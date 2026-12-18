@@ -8,6 +8,7 @@ import {
   diceQueEsPrueba,
   importesEn,
   notaDeRevision,
+  respuestaSinRespaldo,
   precioDeTotal,
   Respaldo,
   textoSinRespaldo,
@@ -965,11 +966,24 @@ describe('con respaldo, los datos tienen que ser los suyos', () => {
       fuente: 'propuesta',
     };
     const precio = (idioma: 'es' | 'en') => formatearPrecio(18, 'EUR', idioma);
-    expect(textoSinRespaldo(a, propuesta, 'es')).toBe(
-      `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${precio('es')}. Si está bien, dime que sí y lo confirmo.`,
-    );
+    /* Con más tarjetas en pantalla (o sin saberlo), un «sí» escrito no
+       confirmaría: que pulse Confirmar en el resumen, que va con el texto. */
+    expect(respuestaSinRespaldo(a, propuesta, 'es')).toEqual({
+      texto: `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${precio('es')}. Si está bien, pulsa Confirmar en el resumen.`,
+      tarjeta: 'RESERVA',
+    });
     expect(textoSinRespaldo(a, propuesta, 'en')).toBe(
-      `I've prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro; total: ${precio('en')}. If it's right, tell me yes and I'll confirm it.`,
+      `I've prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro; total: ${precio('en')}. If it's right, tap Confirm on the summary.`,
+    );
+    /* Sola en pantalla: una pregunta que solo pide confirmarla. */
+    const sola = { ...propuesta, soloLaPropuesta: true };
+    expect(respuestaSinRespaldo(a, sola, 'es')).toEqual({
+      texto:
+        'Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?',
+      tarjeta: 'RESERVA',
+    });
+    expect(textoSinRespaldo(a, sola, 'en')).toBe(
+      "I've prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?",
     );
   });
 });
@@ -1228,8 +1242,19 @@ describe('una cancelación, con sus datos', () => {
       'Esta es la cita que he cancelado: Corte de pelo a las 10:30, miércoles 23 de diciembre, en Estudio Aura. Si querías cancelar otra, dime cuál y te la enseño para que lo confirmes.',
     );
     expect(textoSinRespaldo(deCancelacion, preparada, 'en')).toBe(
-      "This is the appointment I've prepared to cancel: Corte de pelo at 10:30, Wednesday 23 December, at Estudio Aura. If it's that one, tell me yes and I'll cancel it; if not, tell me which.",
+      "This is the appointment I've prepared to cancel: Corte de pelo at 10:30, Wednesday 23 December, at Estudio Aura. If it's that one, tap Confirm on its card; if not, tell me which.",
     );
+    expect(
+      respuestaSinRespaldo(
+        deCancelacion,
+        { ...preparada, soloLaPropuesta: true },
+        'es',
+      ),
+    ).toEqual({
+      texto:
+        'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:30, miércoles 23 de diciembre, en Estudio Aura. ¿La cancelo?',
+      tarjeta: 'CANCELACION',
+    });
     for (const [a, r] of [
       [deCancelada, cancelada],
       [deCancelacion, preparada],
@@ -1615,14 +1640,16 @@ describe('notaDeRevision', () => {
 describe('textoSinRespaldo', () => {
   it('con el resumen en pantalla, dice que aún no está hecho y que pulse Confirmar', () => {
     expect(
-      textoSinRespaldo(
+      respuestaSinRespaldo(
         { tipo: 'reserva_hecha', sobre: 'RESERVA' },
         con({ tarjetas: new Set(['resumen']) }),
         'es',
       ),
-    ).toBe(
-      'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.',
-    );
+    ).toEqual({
+      texto:
+        'Aún no está reservada. Revisa el resumen y pulsa Confirmar si está bien.',
+      tarjeta: 'RESERVA',
+    });
   });
 
   it('sin nada preparado, pide elegir de nuevo, en el idioma pedido', () => {
@@ -1917,9 +1944,11 @@ describe('con algo preparado y algo hecho antes, el texto fijo no niega nada', (
 
   /* Con la manicura esperando su «sí», el texto fijo la enseña con sus
      datos (ronda 7): ni niega lo de antes ni se olvida de lo preparado. */
-  const MANICURA_PREPARADA = `Te lo he preparado así: Manicura semipermanente a las 12:00, sábado 19 de diciembre, en Demo Centro; total: ${formatearPrecio(25, 'EUR', 'es')}. Si está bien, dime que sí y lo confirmo.`;
+  const MANICURA_PREPARADA = `Te lo he preparado así: Manicura semipermanente a las 12:00, sábado 19 de diciembre, en Demo Centro; total: ${formatearPrecio(25, 'EUR', 'es')}. Si está bien, pulsa Confirmar en el resumen.`;
 
-  it('si habla de la de antes (aunque con un dato mal), enseña lo preparado sin negarla', () => {
+  /* Ronda 8 (N6): si solo habla de la de antes (aunque con un dato mal),
+     no se le contesta con la manicura preparada: se ofrece mirarlo. */
+  it('si habla de la de antes (aunque con un dato mal), no la niega ni contesta con lo preparado', () => {
     const texto =
       'Sí, tu corte de mañana a las 10:00 ya está reservado con Lucía en Demo Playa.';
     const a = afirmacionSinRespaldo(texto, conLaDeAntes);
@@ -1927,11 +1956,16 @@ describe('con algo preparado y algo hecho antes, el texto fijo no niega nada', (
       tipo: 'cita_confirmada',
       sobre: 'RESERVA',
       deLoPreparado: false,
+      deLoDeAntes: true,
     });
-    expect(textoSinRespaldo(a!, conLaDeAntes, 'es', texto)).toBe(
-      MANICURA_PREPARADA,
-    );
+    expect(respuestaSinRespaldo(a!, conLaDeAntes, 'es', texto)).toEqual({
+      texto: COMPROBARLO,
+      tarjeta: null,
+    });
     expect(textoSinRespaldo(a!, conLaDeAntes, 'en', texto)).not.toMatch(AUN_NO);
+    const nota = notaDeRevision(a!, texto, conLaDeAntes);
+    expect(nota).toContain('Lo último reservado en este chat es');
+    expect(nota).not.toContain('propuesta pendiente');
   });
 
   it('si da los datos de lo preparado, lo nombra por sus datos', () => {
@@ -1943,15 +1977,25 @@ describe('con algo preparado y algo hecho antes, el texto fijo no niega nada', (
       deLoPreparado: true,
     });
     expect(textoSinRespaldo(a!, conLaDeAntes, 'es', texto)).toBe(
-      `Te lo he preparado así: Manicura semipermanente a las 12:00, sábado 19 de diciembre, en Demo Centro; total: ${formatearPrecio(25, 'EUR', 'es')}. Si está bien, dime que sí y lo confirmo.`,
+      MANICURA_PREPARADA,
     );
     expect(textoSinRespaldo(a!, conLaDeAntes, 'en', texto)).toBe(
-      `I've prepared it like this: Manicura semipermanente at 12:00, Saturday 19 December, at Demo Centro; total: ${formatearPrecio(25, 'EUR', 'en')}. If it's right, tell me yes and I'll confirm it.`,
+      `I've prepared it like this: Manicura semipermanente at 12:00, Saturday 19 December, at Demo Centro; total: ${formatearPrecio(25, 'EUR', 'en')}. If it's right, tap Confirm on the summary.`,
+    );
+    expect(
+      textoSinRespaldo(
+        a!,
+        { ...conLaDeAntes, soloLaPropuesta: true },
+        'es',
+        texto,
+      ),
+    ).toBe(
+      'Te lo he preparado así: Manicura semipermanente a las 12:00, sábado 19 de diciembre, en Demo Centro. ¿Lo confirmo?',
     );
   });
 
   it('«te he reservado» otra cosa: enseña lo preparado, que espera su «sí»', () => {
-    const texto = 'Te he reservado el corte del viernes a las 11:00.';
+    const texto = 'Te he reservado la pedicura del viernes a las 11:00.';
     const a = afirmacionSinRespaldo(texto, conLaDeAntes);
     expect(a).toEqual({
       tipo: 'reserva_hecha',
@@ -1960,6 +2004,14 @@ describe('con algo preparado y algo hecho antes, el texto fijo no niega nada', (
     });
     expect(textoSinRespaldo(a!, conLaDeAntes, 'es', texto)).toBe(
       MANICURA_PREPARADA,
+    );
+    /* El corte del viernes es lo de antes: no se le contesta con la
+       manicura (N6), solo se habla de este mensaje. */
+    const elCorte = 'Te he reservado el corte del viernes a las 11:00.';
+    const b = afirmacionSinRespaldo(elCorte, conLaDeAntes);
+    expect(b).toMatchObject({ tipo: 'reserva_hecha', deLoDeAntes: true });
+    expect(textoSinRespaldo(b!, conLaDeAntes, 'es', elCorte)).toBe(
+      'En este mensaje no he hecho ninguna reserva nueva; lo que ya reservaste sigue igual. Si quieres reservar algo más, dime qué y cuándo.',
     );
     /* Sin nada preparado, solo habla de este mensaje. */
     const sinPreparar = con({
@@ -1984,8 +2036,19 @@ describe('con algo preparado y algo hecho antes, el texto fijo no niega nada', (
     );
     expect(a).toEqual({ tipo: 'cita_confirmada', sobre: 'RESERVA' });
     expect(textoSinRespaldo(a!, soloPreparada, 'es')).toBe(
-      'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.',
+      `Aún no está reservada. ${MANICURA_PREPARADA}`,
     );
+    expect(
+      respuestaSinRespaldo(
+        a!,
+        { ...soloPreparada, soloLaPropuesta: true },
+        'en',
+      ),
+    ).toEqual({
+      texto:
+        "It isn't booked yet. I've prepared it like this: Manicura semipermanente at 12:00, Saturday 19 December, at Demo Centro. Shall I book it?",
+      tarjeta: 'RESERVA',
+    });
   });
 
   it('cancelaciones: una cancelada antes y otra preparada', () => {
@@ -2008,11 +2071,11 @@ describe('con algo preparado y algo hecho antes, el texto fijo no niega nada', (
       tipo: 'cita_cancelada',
       sobre: 'CANCELACION',
       deLoPreparado: false,
+      deLoDeAntes: true,
     });
-    /* La del corte espera su «sí»: se enseña, sin negar la del masaje. */
-    expect(textoSinRespaldo(otra!, r, 'es')).toBe(
-      'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:30, miércoles 23 de diciembre, en Estudio Aura. Si es esa, dime que sí y la cancelo; si no, dime cuál.',
-    );
+    /* Habla del masaje cancelado antes: sin negarlo ni contestar con el
+       corte preparado, se ofrece mirarlo (N6). */
+    expect(textoSinRespaldo(otra!, r, 'es')).toBe(COMPROBARLO);
     expect(textoSinRespaldo(otra!, r, 'es')).not.toMatch(AUN_NO);
     const esta = afirmacionSinRespaldo(
       'Tu corte del miércoles 23 a las 10:30 ya está cancelado.',
@@ -2024,7 +2087,10 @@ describe('con algo preparado y algo hecho antes, el texto fijo no niega nada', (
       deLoPreparado: true,
     });
     expect(textoSinRespaldo(esta!, r, 'es')).toBe(
-      'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:30, miércoles 23 de diciembre, en Estudio Aura. Si es esa, dime que sí y la cancelo; si no, dime cuál.',
+      'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:30, miércoles 23 de diciembre, en Estudio Aura. Si es esa, pulsa Confirmar en su tarjeta; si no, dime cuál.',
+    );
+    expect(textoSinRespaldo(esta!, { ...r, soloLaPropuesta: true }, 'es')).toBe(
+      'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:30, miércoles 23 de diciembre, en Estudio Aura. ¿La cancelo?',
     );
   });
 
@@ -2094,17 +2160,24 @@ describe('con una propuesta pendiente y citas que ya tiene (ronda 7)', () => {
     hoy: '2026-12-17',
   });
   const enPantalla = con({ ...pendiente, tarjetas: new Set(['resumen']) });
-  const CORTE_PREPARADO = `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${formatearPrecio(18, 'EUR', 'es')}. Si está bien, dime que sí y lo confirmo.`;
+  const CORTE_PREPARADO = `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${formatearPrecio(18, 'EUR', 'es')}. Si está bien, pulsa Confirmar en el resumen.`;
 
   it('«te he reservado» sin datos: aún no está reservada (sus citas no son de este mensaje)', () => {
     const texto = '¡Listo! Te he reservado la cita.';
     const a = afirmacionSinRespaldo(texto, pendiente);
     expect(a?.tipo).toBe('reserva_hecha');
     expect(textoSinRespaldo(a!, pendiente, 'es', texto)).toBe(
-      'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.',
+      `Aún no está reservada. ${CORTE_PREPARADO}`,
     );
-    expect(textoSinRespaldo(a!, enPantalla, 'es', texto)).toBe(
-      'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.',
+    expect(
+      textoSinRespaldo(
+        a!,
+        { ...enPantalla, soloLaPropuesta: true },
+        'es',
+        texto,
+      ),
+    ).toBe(
+      'Aún no está reservada. Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro. ¿Lo confirmo?',
     );
     expect(notaDeRevision(a!, texto, pendiente)).toContain(
       'Hay una propuesta pendiente',
@@ -2384,7 +2457,9 @@ describe('una corrección en la frase siguiente', () => {
 });
 
 describe('«pulsa Confirmar» sin su tarjeta y con algo pendiente', () => {
-  it('pide su «sí» en vez de ofrecer un botón para la app', () => {
+  /* Ronda 8: la tarjeta de lo preparado va con el texto (el chat la
+     pone), así que el botón sí está; sola en pantalla, se pregunta. */
+  it('enseña lo preparado con su tarjeta en vez de ofrecer un botón para la app', () => {
     const r = con({ pendiente: 'RESERVA', propuesta: corte });
     for (const texto of [
       'Pulsa el botón Confirmar del resumen si está todo bien.',
@@ -2392,13 +2467,24 @@ describe('«pulsa Confirmar» sin su tarjeta y con algo pendiente', () => {
     ]) {
       const a = afirmacionSinRespaldo(texto, r);
       expect(a?.tipo).toBe('boton_sin_tarjeta');
-      expect(textoSinRespaldo(a!, r, 'es', texto)).toBe(
-        'Si el resumen está bien, dime que sí y lo confirmo.',
-      );
-      expect(textoSinRespaldo(a!, r, 'en', texto)).toBe(
-        "If the summary is right, tell me yes and I'll confirm it.",
+      expect(respuestaSinRespaldo(a!, r, 'es', texto)).toEqual({
+        texto: `Te lo he preparado así: Corte de pelo a las 10:00, viernes 18 de diciembre, en Demo Centro; total: ${formatearPrecio(18, 'EUR', 'es')}. Si está bien, pulsa Confirmar en el resumen.`,
+        tarjeta: 'RESERVA',
+      });
+      expect(
+        textoSinRespaldo(a!, { ...r, soloLaPropuesta: true }, 'en', texto),
+      ).toBe(
+        "I've prepared it like this: Corte de pelo at 10:00, Friday 18 December, at Demo Centro. Shall I book it?",
       );
     }
+    /* Con más texto, se queda y se le dice que pulse Confirmar. */
+    const conMas =
+      'Te espera Lucía. Pulsa el botón Confirmar del resumen si está todo bien.';
+    const b = afirmacionSinRespaldo(conMas, r);
+    expect(respuestaSinRespaldo(b!, r, 'es', conMas)).toEqual({
+      texto: 'Te espera Lucía. Si el resumen está bien, pulsa Confirmar en él.',
+      tarjeta: 'RESERVA',
+    });
   });
 
   it('con una cancelación pendiente, la versión de cancelar', () => {
@@ -2407,11 +2493,15 @@ describe('«pulsa Confirmar» sin su tarjeta y con algo pendiente', () => {
       'Si es esa, pulsa el botón Confirmar de la tarjeta de cancelación.';
     const a = afirmacionSinRespaldo(texto, r);
     expect(a?.tipo).toBe('boton_sin_tarjeta');
-    expect(textoSinRespaldo(a!, r, 'es', texto)).toBe(
-      'Si es esa cita, dime que sí y la cancelo.',
-    );
-    expect(textoSinRespaldo(a!, r, 'en', texto)).toBe(
-      "If it's that appointment, tell me yes and I'll cancel it.",
+    expect(respuestaSinRespaldo(a!, r, 'es', texto)).toEqual({
+      texto:
+        'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:30, miércoles 23 de diciembre, en Estudio Aura. Si es esa, pulsa Confirmar en su tarjeta; si no, dime cuál.',
+      tarjeta: 'CANCELACION',
+    });
+    expect(
+      textoSinRespaldo(a!, { ...r, soloLaPropuesta: true }, 'en', texto),
+    ).toBe(
+      "This is the appointment I've prepared to cancel: Corte de pelo at 10:30, Wednesday 23 December, at Estudio Aura. Shall I cancel it?",
     );
   });
 

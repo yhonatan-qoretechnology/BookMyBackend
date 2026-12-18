@@ -124,6 +124,13 @@ export interface Afirmacion {
    * texto fijo nunca dice «aún no está reservada» de otra cita.
    */
   deLoPreparado?: boolean;
+  /**
+   * Con deLoPreparado false: nombra algo de lo reservado o cancelado antes
+   * (un servicio o su día) y nada de lo preparado («tu corte de mañana a
+   * las 11:00 sigue reservado» con el corte reservado antes y una
+   * manicura preparada). El texto fijo no le contesta con lo preparado.
+   */
+  deLoDeAntes?: boolean;
 }
 
 /**
@@ -220,6 +227,25 @@ export interface Respaldo {
   busqueda?: { dias: string[]; hoy: string } | null;
   /** Unas opciones o unos huecos de un turno anterior siguen en la memoria. */
   opcionesAntes?: boolean;
+  /**
+   * La propuesta guardada sigue viva y esta respuesta no enseña ninguna
+   * otra tarjeta que la suya («Cliente habitual» solo informa). Con su
+   * tarjeta, que el texto fijo lleva siempre, un «Sí» a una pregunta que
+   * solo pide confirmarla la confirma (herramientaObligada). Sin esto, el
+   * texto fijo nunca pide un «sí»: ese «sí» no se tomaría por claro y
+   * confirmar no se ejecutaría.
+   */
+  soloLaPropuesta?: boolean;
+}
+
+/**
+ * Un texto fijo y la tarjeta de lo preparado que tiene que ir con él (la
+ * propuesta o la cita preparada para cancelar): el texto la enseña con
+ * sus datos y pregunta si la confirma, o dice que pulse Confirmar en ella.
+ */
+export interface TextoFijo {
+  texto: string;
+  tarjeta: Sobre | null;
 }
 
 export interface HuecosEnsenados {
@@ -3201,14 +3227,38 @@ function hablaDeLoPreparado(
   e: Encontrada,
   c: Contexto,
   sobre: Sobre,
-): boolean | undefined {
+): Pick<Afirmacion, 'deLoPreparado' | 'deLoDeAntes'> | undefined {
   const preparado = loPreparadoDe(c.r, sobre);
   if (!preparado) return undefined;
   const { texto } = trozoDeLaAfirmacion(e, c.frases, [preparado], c.sedes);
   const dichos = dichosEn(texto, c.sedes);
   if (!hayDatos(dichos)) return undefined;
-  if (!encaja(dichos, preparado, c.hoy)) return false;
-  return !datosDeAntes(c.r, sobre).some((f) => encaja(dichos, f, c.hoy));
+  const antes = datosDeAntes(c.r, sobre);
+  if (!encaja(dichos, preparado, c.hoy)) {
+    const deAntes =
+      !nombraAlgoDe(dichos, preparado, c.hoy) &&
+      antes.some((f) => nombraAlgoDe(dichos, f, c.hoy));
+    return deAntes
+      ? { deLoPreparado: false, deLoDeAntes: true }
+      : { deLoPreparado: false };
+  }
+  return { deLoPreparado: !antes.some((f) => encaja(dichos, f, c.hoy)) };
+}
+
+/**
+ * ¿Nombra algo de esta cita? Con servicios, uno de los suyos («la
+ * pedicura del viernes» no es el corte del viernes); sin ellos, su día.
+ */
+function nombraAlgoDe(
+  d: Dichos,
+  f: DatosDeReserva,
+  hoy: string | null,
+): boolean {
+  if (d.servicios.length > 0) {
+    const suyos = tiposDeServicio([f]);
+    return d.servicios.some((s) => suyos.includes(s));
+  }
+  return !!(f.dia ?? f.fecha) && d.dias.some((x) => mismoDia(x, f, hoy));
 }
 
 const DE_RESERVA_O_CANCELACION = new Set<TipoAfirmacion>([
@@ -3227,7 +3277,7 @@ function conLoQueNombra(
   if (!DE_RESERVA_O_CANCELACION.has(falla.tipo) || !falla.sobre) return falla;
   if (falla.simulada) return falla;
   const de = hablaDeLoPreparado(e, c, falla.sobre);
-  return de === undefined ? falla : { ...falla, deLoPreparado: de };
+  return de === undefined ? falla : { ...falla, ...de };
 }
 
 /** La primera afirmación del texto que nada respalda, o null. */
@@ -3444,13 +3494,14 @@ function describir(
   d: DatosDeReserva,
   idioma: Idioma,
   hoy: string | null = null,
+  conTotal = true,
 ): string {
   const en = idioma === 'en';
   const citas = d.citas
     .map((c) => `${c.servicio} ${en ? 'at' : 'a las'} ${c.hora}`.trim())
     .join(en ? ' and ' : ' y ');
   const fecha = fechaEn(d, idioma, hoy);
-  const precio = d.precio ?? precioDeTotal(d.total);
+  const precio = conTotal ? (d.precio ?? precioDeTotal(d.total)) : null;
   const total = precio
     ? formatearPrecio(precio.importe, precio.moneda, idioma)
     : null;
@@ -3553,8 +3604,11 @@ export function notaDeRevision(
       r.ejecutada === (cancelacion ? 'CANCELACION' : 'RESERVA')
         ? ` Si hablabas de ${cancelacion ? 'la cancelación' : 'la reserva'} que ya se hizo antes en este chat, dilo como algo ya hecho, sin decir que lo acabas de hacer.`
         : '';
+    /* Si hablaba de algo de antes, no se le empuja a lo preparado (como
+       el texto fijo, ver deLoDeAntes). */
     const pendiente =
-      r.pendiente === (cancelacion ? 'CANCELACION' : 'RESERVA')
+      r.pendiente === (cancelacion ? 'CANCELACION' : 'RESERVA') &&
+      !a.deLoDeAntes
         ? ' Hay una propuesta pendiente: pregúntale si la confirma.'
         : '';
     return `${inicio} decía que acabas de dejarlo ${hecho}, pero en esta respuesta no se ha ${hecho} nada. No lo afirmes.${antes}${pendiente} ${sinConfirmar}`;
@@ -3573,9 +3627,10 @@ export function notaDeRevision(
       r.ejecutada === suya && conCitas(r.anterior)
         ? ` Lo último ${a.tipo === 'cita_confirmada' ? 'reservado' : 'cancelado'} en este chat es: ${describir(r.anterior, 'es', hoy)}. Si hablabas de eso, da exactamente esos datos.`
         : '';
-    /* Lo mismo que dirá el texto fijo: lo preparado espera su «sí». */
+    /* Lo mismo que dirá el texto fijo: lo preparado espera su «sí» (si
+       no hablaba de algo de antes, ver deLoDeAntes). */
     const pendiente =
-      r.pendiente === suya
+      r.pendiente === suya && !a.deLoDeAntes
         ? ` Hay ${suya === 'RESERVA' ? 'una propuesta pendiente' : 'una cancelación preparada pendiente'}: no la des por hecha y pregúntale si la confirma.`
         : '';
     return `${inicio} decía que una cita está ${estado}, pero no lo respalda ninguna tarjeta de esta respuesta ni nada de lo ejecutado en este chat (o daba otros datos).${antes}${pendiente} Si habla de sus citas, míralas antes con mis_citas y di solo lo que salga (mis_citas solo trae las que siguen en pie). Si no, no lo afirmes. ${sinConfirmar}`;
@@ -3610,54 +3665,139 @@ export function notaDeRevision(
   return `${inicio} decía ${que[tipo]}, pero en esta respuesta no hay ninguna propuesta preparada ni tarjeta que la enseñe. No lo afirmes. ${como} Si falta algo, pregúntaselo sin dar nada por hecho. ${sinConfirmar}`;
 }
 
+/** ¿Hay algo de su clase preparado: su tarjeta en esta respuesta o pendiente de su «sí»? */
+function hayPreparado(r: Respaldo, cancelacion: boolean): boolean {
+  return cancelacion
+    ? r.tarjetas.has('cancelacion') || r.pendiente === 'CANCELACION'
+    : r.tarjetas.has('resumen') || r.pendiente === 'RESERVA';
+}
+
+/**
+ * Lo preparado de su clase (la propuesta o la cita preparada para
+ * cancelar), con sus datos, y lo que puede hacer con ello. Su tarjeta va
+ * siempre con el texto: el chat la pone si esta respuesta no la trae.
+ * Si es lo único que enseña la respuesta, acaba en una sola pregunta que
+ * solo pide confirmarla («¿Lo confirmo?», «¿La cancelo?»), sin nada más:
+ * un «Sí» después la confirma. Con otras tarjetas ese «Sí» no se tomaría
+ * por claro, así que se le dice que pulse Confirmar: nunca se le pide un
+ * «sí» que no confirmaría nada. Null si no hay nada de su clase preparado.
+ */
+function conLoPreparado(
+  r: Respaldo,
+  cancelacion: boolean,
+  idioma: Idioma,
+  aunNo = false,
+): TextoFijo | null {
+  if (!hayPreparado(r, cancelacion)) return null;
+  const en = idioma === 'en';
+  const d = cancelacion ? r.cancelacion : r.propuesta;
+  const tarjeta: Sobre = cancelacion ? 'CANCELACION' : 'RESERVA';
+  const pregunta = !!r.soloLaPropuesta;
+  const inicio = !aunNo
+    ? ''
+    : cancelacion
+      ? en
+        ? "It isn't cancelled yet. "
+        : 'Aún no está cancelada. '
+      : en
+        ? "It isn't booked yet. "
+        : 'Aún no está reservada. ';
+  if (!conCitas(d)) {
+    /* Sin sus datos, no se describe: se le manda a su tarjeta. */
+    const texto = cancelacion
+      ? en
+        ? 'Check the appointment and tap Confirm if you want to cancel it.'
+        : 'Revisa la cita y pulsa Confirmar si quieres cancelarla.'
+      : en
+        ? "Check the summary and tap Confirm if it's right."
+        : 'Revisa el resumen y pulsa Confirmar si está bien.';
+    return { texto: `${inicio}${texto}`, tarjeta };
+  }
+  /* Con la pregunta, sin el total (va en la tarjeta): una cifra suelta
+     («€18») puede leerse como otra hora, y el «Sí» ya no obligaría. */
+  const datos = describir(d, idioma, hoyDe(r), !pregunta);
+  if (cancelacion) {
+    const cual = en
+      ? `This is the appointment I've prepared to cancel: ${datos}.`
+      : `Esta es la cita que te he preparado para cancelar: ${datos}.`;
+    const despues = pregunta
+      ? en
+        ? 'Shall I cancel it?'
+        : '¿La cancelo?'
+      : en
+        ? "If it's that one, tap Confirm on its card; if not, tell me which."
+        : 'Si es esa, pulsa Confirmar en su tarjeta; si no, dime cuál.';
+    return { texto: `${inicio}${cual} ${despues}`, tarjeta };
+  }
+  const como = en
+    ? `I've prepared it like this: ${datos}.`
+    : `Te lo he preparado así: ${datos}.`;
+  const despues = pregunta
+    ? en
+      ? 'Shall I book it?'
+      : '¿Lo confirmo?'
+    : en
+      ? "If it's right, tap Confirm on the summary."
+      : 'Si está bien, pulsa Confirmar en el resumen.';
+  return { texto: `${inicio}${como} ${despues}`, tarjeta };
+}
+
+const sinTarjeta = (texto: string): TextoFijo => ({ texto, tarjeta: null });
+
 /** El texto fijo de un detalle distinto: lo de verdad, o se ofrece repasarlo. */
-function textoDeDetalles(a: Afirmacion, r: Respaldo, idioma: Idioma): string {
+function textoDeDetalles(
+  a: Afirmacion,
+  r: Respaldo,
+  idioma: Idioma,
+): TextoFijo {
   const en = idioma === 'en';
   const hoy = hoyDe(r);
-  const comprobarlo = en
-    ? "So I don't tell you anything wrong, I'd rather check first. Shall I show you your appointments?"
-    : 'Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?';
+  const comprobarlo = sinTarjeta(
+    en
+      ? "So I don't tell you anything wrong, I'd rather check first. Shall I show you your appointments?"
+      : 'Para no decirte nada equivocado, prefiero comprobarlo. ¿Quieres que te enseñe tus citas?',
+  );
   if (a.fuente === 'confirmada') {
     const d = r.confirmada;
     if (conCitas(d) && r.tarjetas.has('confirmada')) {
-      return en
-        ? `This is what has been booked: ${describir(d, 'en', hoy)}. If you want anything else, tell me what and I'll check.`
-        : `Esto es lo que ha quedado reservado: ${describir(d, 'es', hoy)}. Si quieres algo más, dime qué y lo miro.`;
+      return sinTarjeta(
+        en
+          ? `This is what has been booked: ${describir(d, 'en', hoy)}. If you want anything else, tell me what and I'll check.`
+          : `Esto es lo que ha quedado reservado: ${describir(d, 'es', hoy)}. Si quieres algo más, dime qué y lo miro.`,
+      );
     }
     return comprobarlo;
   }
   if (a.fuente === 'cancelada') {
     const d = r.cancelada;
     if (conCitas(d) && r.tarjetas.has('cancelada')) {
-      return en
-        ? `This is the appointment I've cancelled: ${describir(d, 'en', hoy)}. If you meant another one, tell me which and I'll show it to you to confirm.`
-        : `Esta es la cita que he cancelado: ${describir(d, 'es', hoy)}. Si querías cancelar otra, dime cuál y te la enseño para que lo confirmes.`;
+      return sinTarjeta(
+        en
+          ? `This is the appointment I've cancelled: ${describir(d, 'en', hoy)}. If you meant another one, tell me which and I'll show it to you to confirm.`
+          : `Esta es la cita que he cancelado: ${describir(d, 'es', hoy)}. Si querías cancelar otra, dime cuál y te la enseño para que lo confirmes.`,
+      );
     }
     return comprobarlo;
   }
   if (a.fuente === 'cancelacion') {
-    const d = r.cancelacion;
-    if (
-      conCitas(d) &&
-      (r.tarjetas.has('cancelacion') || r.pendiente === 'CANCELACION')
-    ) {
-      return en
-        ? `This is the appointment I've prepared to cancel: ${describir(d, 'en', hoy)}. If it's that one, tell me yes and I'll cancel it; if not, tell me which.`
-        : `Esta es la cita que te he preparado para cancelar: ${describir(d, 'es', hoy)}. Si es esa, dime que sí y la cancelo; si no, dime cuál.`;
-    }
-    return en
-      ? "So I don't tell you anything wrong, I'd rather go over it with you. Tell me which appointment you want to cancel and I'll show it to you to confirm."
-      : 'Para no decirte nada equivocado, prefiero repasarlo contigo. Dime qué cita quieres cancelar y te la enseño para que lo confirmes.';
+    return (
+      conLoPreparado(r, true, idioma) ??
+      sinTarjeta(
+        en
+          ? "So I don't tell you anything wrong, I'd rather go over it with you. Tell me which appointment you want to cancel and I'll show it to you to confirm."
+          : 'Para no decirte nada equivocado, prefiero repasarlo contigo. Dime qué cita quieres cancelar y te la enseño para que lo confirmes.',
+      )
+    );
   }
-  const d = r.propuesta;
-  if (conCitas(d) && (r.pendiente === 'RESERVA' || r.tarjetas.has('resumen'))) {
-    return en
-      ? `I've prepared it like this: ${describir(d, 'en', hoy)}. If it's right, tell me yes and I'll confirm it.`
-      : `Te lo he preparado así: ${describir(d, 'es', hoy)}. Si está bien, dime que sí y lo confirmo.`;
-  }
-  return en
-    ? "So I don't tell you anything wrong, I'd rather go over it with you. Shall I show you the summary?"
-    : 'Para no decirte nada equivocado, prefiero repasarlo contigo. ¿Quieres que te enseñe el resumen?';
+  /* Sin nada preparado no hay resumen que enseñar: que elija la hora. */
+  return (
+    conLoPreparado(r, false, idioma) ??
+    sinTarjeta(
+      en
+        ? "So I don't tell you anything wrong, I'd rather go over it with you. Choose the service and the time and I'll show you the summary to confirm."
+        : 'Para no decirte nada equivocado, prefiero repasarlo contigo. Elige el servicio y la hora y te enseño el resumen para que lo confirmes.',
+    )
+  );
 }
 
 /**
@@ -3767,10 +3907,89 @@ export function textoSinRespaldo(
   idioma: Idioma,
   original?: string,
 ): string {
+  return respuestaSinRespaldo(a, r, idioma, original).texto;
+}
+
+/**
+ * Lo mismo que textoSinRespaldo, con la tarjeta de lo preparado que el
+ * texto enseña o nombra: el chat la pone en la respuesta si no está.
+ */
+export function respuestaSinRespaldo(
+  a: Afirmacion,
+  r: Respaldo,
+  idioma: Idioma,
+  original?: string,
+): TextoFijo {
+  if (a.tipo === 'detalle_distinto') return textoDeDetalles(a, r, idioma);
+  if (a.tipo === 'boton_sin_tarjeta') {
+    const resto = original ? sinLosBotonesQueNoEstan(original, r) : null;
+    /* «Pulsa el botón Confirmar» con lo preparado pendiente pero sin su
+       tarjeta activa: abrir la app no confirma nada. Su tarjeta va con
+       el texto; sin nada más que decir, se enseña lo preparado. */
+    const deConfirmar =
+      !!original &&
+      !!r.pendiente &&
+      frasesConBotonSinTarjeta(normalizarTexto(original), r).some((f) =>
+        /\b(confirm\w*|cancel\w*|anul\w*)/.test(f.texto),
+      );
+    if (deConfirmar && r.pendiente) {
+      const cancelacion = r.pendiente === 'CANCELACION';
+      if (!resto) {
+        const preparado = conLoPreparado(r, cancelacion, idioma);
+        if (preparado) return preparado;
+      }
+      const en = idioma === 'en';
+      const pulsa = cancelacion
+        ? en
+          ? "If it's that appointment, tap Confirm on its card."
+          : 'Si es esa cita, pulsa Confirmar en su tarjeta.'
+        : en
+          ? 'If the summary is right, tap Confirm on it.'
+          : 'Si el resumen está bien, pulsa Confirmar en él.';
+      return {
+        texto: resto ? `${resto} ${pulsa}` : pulsa,
+        tarjeta: r.pendiente,
+      };
+    }
+  }
+  /* Hay algo de su clase preparado en pantalla o pendiente: aún no está
+     hecho, y el texto fijo lo enseña con sus datos (no se olvida de lo
+     que espera su «sí»). Si la frase puede hablar de otra cita (algo
+     reservado o cancelado antes en el chat, o una cita que tiene) o daba
+     otros datos, nunca se dice «aún no está reservada». Si habla de algo
+     de antes y no de lo preparado («tu corte de mañana sigue reservado»
+     con una manicura preparada), no se le contesta con lo preparado: se
+     ofrece mirarlo, como a quien no tiene nada preparado. */
+  if (
+    a.sobre &&
+    DE_RESERVA_O_CANCELACION.has(a.tipo) &&
+    !a.deOtraCosa &&
+    !a.deSusCitas &&
+    !a.deLoDeAntes
+  ) {
+    const otra =
+      a.deLoPreparado === false || hayAlgoDeAntes(r, a.sobre, a.tipo);
+    const preparado = conLoPreparado(
+      r,
+      a.sobre === 'CANCELACION',
+      idioma,
+      !otra,
+    );
+    if (preparado) return preparado;
+  }
+  return sinTarjeta(textoSinTarjeta(a, r, idioma, original));
+}
+
+/** Los textos fijos que no enseñan lo preparado (ver respuestaSinRespaldo). */
+function textoSinTarjeta(
+  a: Afirmacion,
+  r: Respaldo,
+  idioma: Idioma,
+  original?: string,
+): string {
   const en = idioma === 'en';
   const cancelacion = a.sobre === 'CANCELACION';
 
-  if (a.tipo === 'detalle_distinto') return textoDeDetalles(a, r, idioma);
   /* Sin negar ni afirmar que haya huecos: se ofrece mirarlo. */
   if (a.tipo === 'dia_sin_buscar') {
     const dia = a.dia ? fechaLarga(a.dia, idioma) : null;
@@ -3780,25 +3999,7 @@ export function textoSinRespaldo(
   }
   if (a.tipo === 'boton_sin_tarjeta') {
     const resto = original ? sinLosBotonesQueNoEstan(original, r) : null;
-    /* «Pulsa el botón Confirmar» con lo preparado pendiente pero sin su
-       tarjeta activa: abrir la app no confirma nada; con su «sí» basta. */
-    const deConfirmar =
-      !!original &&
-      !!r.pendiente &&
-      frasesConBotonSinTarjeta(normalizarTexto(original), r).some((f) =>
-        /\b(confirm\w*|cancel\w*|anul\w*)/.test(f.texto),
-      );
-    const conSuSi = !deConfirmar
-      ? null
-      : r.pendiente === 'CANCELACION'
-        ? en
-          ? "If it's that appointment, tell me yes and I'll cancel it."
-          : 'Si es esa cita, dime que sí y la cancelo.'
-        : en
-          ? "If the summary is right, tell me yes and I'll confirm it."
-          : 'Si el resumen está bien, dime que sí y lo confirmo.';
-    if (resto) return conSuSi ? `${resto} ${conSuSi}` : resto;
-    if (conSuSi) return conSuSi;
+    if (resto) return resto;
     return en
       ? "I don't have a button for that here. If you want, I can set one up to open it in the app."
       : 'No tengo un botón para eso aquí. Si quieres, te preparo uno para abrirlo en la app.';
@@ -3839,7 +4040,7 @@ export function textoSinRespaldo(
       r.tarjetas.has(hecha) &&
       conCitas(cancelacion ? r.cancelada : r.confirmada)
     ) {
-      return textoDeDetalles({ ...a, fuente: hecha }, r, idioma);
+      return textoDeDetalles({ ...a, fuente: hecha }, r, idioma).texto;
     }
     if (cancelacion) {
       return en
@@ -3849,49 +4050,6 @@ export function textoSinRespaldo(
     return en
       ? "I haven't prepared that booking yet. Choose the service and the time and I'll show you the summary to confirm."
       : 'Aún no he preparado esa reserva. Elige el servicio y la hora y te enseño el resumen para que lo confirmes.';
-  }
-
-  /* Hay algo de su clase preparado en pantalla o pendiente: aún no está
-     hecho, y el texto fijo lo dice con lo preparado (no se olvida de lo
-     que espera su «sí»). Si la frase puede hablar de otra cita (algo
-     reservado o cancelado antes en el chat, o una cita que tiene) o daba
-     otros datos, nunca se dice «aún no está reservada»: se enseña lo
-     preparado con sus datos y se pide su «sí», sin negar lo de antes. */
-  const preparado =
-    a.sobre &&
-    (cancelacion
-      ? r.tarjetas.has('cancelacion') || r.pendiente === 'CANCELACION'
-      : r.tarjetas.has('resumen') || r.pendiente === 'RESERVA');
-  if (
-    a.sobre &&
-    preparado &&
-    (a.deLoPreparado === false || hayAlgoDeAntes(r, a.sobre, a.tipo))
-  ) {
-    return textoDeDetalles(
-      { ...a, fuente: cancelacion ? 'cancelacion' : 'propuesta' },
-      r,
-      idioma,
-    );
-  }
-  if (preparado) {
-    if (!cancelacion && r.tarjetas.has('resumen')) {
-      return en
-        ? "It isn't booked yet: check the summary and tap Confirm if it's right."
-        : 'Aún no está reservada: revisa el resumen y pulsa Confirmar si está bien.';
-    }
-    if (cancelacion && r.tarjetas.has('cancelacion')) {
-      return en
-        ? "It isn't cancelled yet: check the appointment and tap Confirm if you want to cancel it."
-        : 'Aún no está cancelada: revisa la cita y pulsa Confirmar si quieres cancelarla.';
-    }
-    if (!cancelacion) {
-      return en
-        ? "It isn't booked yet. If the summary is right, tell me yes and I'll confirm it."
-        : 'Aún no está reservada. Si el resumen está bien, dime que sí y la confirmo.';
-    }
-    return en
-      ? "It isn't cancelled yet. If it's that appointment, tell me yes and I'll cancel it."
-      : 'Aún no está cancelada. Si es esa cita, dime que sí y la cancelo.';
   }
 
   /* Cómo está una cita: sin negar nada, se ofrece mirarlo. */
