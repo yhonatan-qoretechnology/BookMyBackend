@@ -18,6 +18,7 @@ import { AsistenteNegocioController } from './negocio/asistente-negocio.controll
 import { AsistenteNegocioService } from './negocio/asistente-negocio.service';
 import { HerramientasNegocioService } from './negocio/herramientas-negocio.service';
 import { TurnoNegocioService } from './negocio/turno-negocio.service';
+import { AdminNegociosAsistenteService } from './servicios/admin-negocios.service';
 import { AdminAsistenteService } from './servicios/admin.service';
 import { AgendaAsistenteService } from './servicios/agenda.service';
 import { CatalogoAsistenteService } from './servicios/catalogo.service';
@@ -67,6 +68,7 @@ import { ReservasAsistenteService } from './servicios/reservas.service';
     ReservasAsistenteService,
     HerramientasService,
     AdminAsistenteService,
+    AdminNegociosAsistenteService,
     RecordatoriosAsistenteCron,
     AsistenteThrottlerGuard,
     AsistenteNegocioService,

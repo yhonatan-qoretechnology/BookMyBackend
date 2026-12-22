@@ -1,19 +1,33 @@
 # Asistente Bookmy
 
-Chatbot de la app para los **clientes** (rol `CLIENT`). Busca servicios de
-cualquier sector (belleza, barbería, salud, veterinaria, reformas, hoteles…),
-ofrece **huecos reales** de la agenda, sugiere **un extra** según el historial y
-**reserva** con confirmación expresa. También consulta y cancela citas.
+Chatbot de Bookmy. Tiene dos caras:
 
-- Viene **apagado** para cada usuario: lo **activa** desde la app, en Ajustes o
-  en el propio chat (`PUT /asistente-bookmy/preferencia`). Para que venga
-  encendido, cambia `ACTIVO_POR_DEFECTO` en `servicios/config.service.ts`.
-- El **superadmin** lo gobierna desde el panel: interruptor general, saludo,
-  botones de arranque, topes, modelo y conversaciones. Y lo prueba allí en
-  **modo prueba**.
-- Los demás roles (negocio, sede, empleado) **no** pueden usarlo (ver
-  [Quién puede usarlo](#quién-puede-usarlo)).
-- Código: `src/asistente-bookmy/`. Tablas: migración `20261123200000_asistente_bookmy`.
+- **En la app**, para los **clientes** (rol `CLIENT`). Busca servicios de
+  cualquier sector (belleza, barbería, salud, veterinaria, reformas,
+  hoteles…), ofrece **huecos reales** de la agenda, sugiere **un extra** según
+  el historial y **reserva** con confirmación expresa. También consulta y
+  cancela citas.
+- **En el panel**, para el **dueño** (`COMPANY_ADMIN`) y el **administrador de
+  sede** (`BRANCH_ADMIN`) de un negocio con **Bookmy CRM Pro o Bookmy
+  Platino**. Reserva, cancela y mueve citas de sus clientes y da de alta
+  clientes nuevos, de verdad y siempre tras una confirmación (ver [Asistente
+  del negocio (panel)](#asistente-del-negocio-panel)).
+
+Además:
+
+- En la app viene **apagado** para cada usuario: lo **activa** desde la app, en
+  Ajustes o en el propio chat (`PUT /asistente-bookmy/preferencia`). Para que
+  venga encendido, cambia `ACTIVO_POR_DEFECTO` en `servicios/config.service.ts`.
+- El **superadmin** solo lo **controla** desde el panel: interruptores, saludo,
+  botones de arranque, topes, modelo, uso y gasto (también por negocio, con un
+  interruptor para cada uno) y conversaciones. **Ya no hay modo prueba** (ver
+  [Control del superadmin](#control-del-superadmin) y [Ya no hay modo
+  prueba](#ya-no-hay-modo-prueba)).
+- Los empleados (`EMPLOYEE`) no lo tienen (ver [Quién puede
+  usarlo](#quién-puede-usarlo)).
+- Código: `src/asistente-bookmy/` (lo del panel, en `negocio/` y
+  `logica/negocio/`). Tablas: migraciones `20261123200000_asistente_bookmy` y
+  `20261222120000_asistente_negocio`.
 
 ## Cómo funciona
 
@@ -1057,8 +1071,9 @@ Con textos de 5.000 letras hechos para atascar las expresiones tarda unos
 30 ms en el peor caso en una máquina de desarrollo (algo más la primera
 vez); la prueba deja margen hasta 250 ms.
 
-En modo prueba, si hay una reserva o una cancelación simulada y el texto no
-dice ya que es de prueba («reserva de prueba», «es una prueba», «simulada»,
+En el antiguo modo prueba (ya no se alcanza: ver [Ya no hay modo
+prueba](#ya-no-hay-modo-prueba)), si hay una reserva o una cancelación
+simulada y el texto no dice ya que es de prueba («reserva de prueba», «es una prueba», «simulada»,
 «es una simulación», «no se ha creado ninguna cita real», «no se ha reservado
 nada de verdad», «not real», «nothing real», «no real appointment», «test
 booking»…), se le añade el aviso en el idioma del texto. «Prueba a elegir otra
@@ -1502,8 +1517,8 @@ es un aviso, no frena la cancelación.
   también», «if you want», «would you like», «shall I», «I can cancel»…;
   entonces va «Si quieres, cancelo también esa cita.» («If you want, I can
   cancel that one too.»). La nota le pide al modelo confirmar solo esta
-  cancelación, en una frase. La frase va también en modo prueba, detrás del
-  aviso de prueba.
+  cancelación, en una frase. En el antiguo modo prueba, la frase iba también,
+  detrás del aviso de prueba.
 - La otra **nunca** se cancela sola: necesita su `preparar_cancelacion` y su
   «sí». Las instrucciones lo dicen («Un servicio y su extra son dos citas:
   cancelar una no cancela la otra, y cada una necesita su propio «sí».»).
@@ -1524,29 +1539,42 @@ app](#botón-a-la-app)).
 
 ### Quién puede usarlo
 
-| Rol | Qué pasa |
-|---|---|
-| `CLIENT` | Lo usa de verdad, si está encendido para la plataforma y para él. |
-| `SUPER_ADMIN` | **Modo prueba** (canal `PRUEBA`), también con el asistente apagado. Su tope diario por usuario cuenta igual y `restantesHoy` le dice cuántos mensajes le quedan. |
-| `COMPANY_ADMIN`, `BRANCH_ADMIN`, `EMPLOYEE` | `GET /estado` responde `disponible: false`, `activo: false` y `motivo: "solo_clientes"`. El resto de rutas de la app responde `403` «El Asistente Bookmy es solo para los clientes de la app.» (en inglés si la cuenta está en inglés), sin llamar a la IA ni escribir nada. |
+| Rol | En la app (`/asistente-bookmy`) | En el panel (`/asistente-bookmy/negocio`) |
+|---|---|---|
+| `CLIENT` | Lo usa de verdad, si está encendido para la plataforma y para él. | No (`403`). |
+| `COMPANY_ADMIN` (dueño) | `solo_clientes` (ver abajo). | El asistente del negocio, para todas las sedes de su empresa, si tiene Pro o Platino. |
+| `BRANCH_ADMIN` (admin de sede) | `solo_clientes`. | El asistente del negocio, solo para su sede, si su negocio tiene Pro o Platino. |
+| `EMPLOYEE` | `solo_clientes`. | No (`403`). |
+| `SUPER_ADMIN` | `solo_clientes`: ya no tiene modo prueba. | No chatea (`403`). Solo controla, desde las rutas `/admin` (ver [Control del superadmin](#control-del-superadmin)). |
 
-### Modo prueba
+`solo_clientes`: `GET /estado` responde `disponible: false`, `activo: false` y
+`motivo: "solo_clientes"`. El resto de rutas de la app responde `403` «El
+Asistente Bookmy es solo para los clientes de la app.» (en inglés si la cuenta
+está en inglés), sin llamar a la IA ni escribir nada. En el panel, un rol que no
+es `COMPANY_ADMIN` ni `BRANCH_ADMIN` recibe el `403` del `RolesGuard`.
 
-El superadmin (desde el panel) habla en **modo prueba**: el asistente hace todo
-igual, pero **no crea ni cancela citas de verdad**. El modo prueba funciona
-aunque el asistente esté apagado para la plataforma. Cuando «reserva» o
-«cancela», la respuesta siempre dice que es una prueba: si el modelo no lo
-dice, se añade «Es una prueba: no se ha creado ninguna cita de verdad.» (o
-«…cancelado…», en inglés si toca). En las herramientas del mensaje (lo que
-enseña el panel) se lee «reserva simulada (prueba)» o «cancelación simulada de
-la cita 870 (prueba)».
+### Ya no hay modo prueba
 
-Un **Confirmar repetido** de algo simulado también lo dice: «Esa reserva ya se
-hizo como prueba: no se ha creado ninguna cita de verdad.» / «That booking was
-already done as a test: no real appointment was created.» (o «Esa cancelación
-ya se hizo como prueba: no se ha cancelado ninguna cita de verdad.»). Si es el
-modelo quien intenta `confirmar` otra vez, la nota de `ya_hecha` le dice que
-fue en modo prueba y que lo diga (ver [Un turno a la vez](#un-turno-a-la-vez)).
+Antes, el superadmin probaba el asistente desde el panel en **modo prueba**
+(canal `PRUEBA`): hacía todo igual, pero no creaba ni cancelaba citas de
+verdad. Desde el 22/12/2026, no:
+
+- El superadmin solo **controla** (ver [Control del
+  superadmin](#control-del-superadmin)). En la app ve `solo_clientes`, como
+  los demás roles que no son `CLIENT`, y el panel ya no tiene chat de prueba.
+- No se crean conversaciones `PRUEBA`. Las que hay se ven en el historial de
+  conversaciones (filtro `canal=PRUEBA`) hasta que caducan con
+  `diasRetencion`. No cuentan para el tope de la plataforma ni para el
+  resumen.
+- `RespuestaChat.modoPrueba` y `ConversacionActual.modoPrueba` se siguen
+  enviando, siempre `false`, para que la app no cambie. El campo `prueba` de
+  las tarjetas, igual: siempre `false` (un mensaje viejo lo puede traer en
+  `true`).
+- El código del modo prueba sigue ahí, pero ya no se alcanza: el aviso «Es una
+  prueba: no se ha creado ninguna cita de verdad.», la «reserva simulada
+  (prueba)» de las herramientas, el texto de un **Confirmar** repetido de algo
+  simulado («Esa reserva ya se hizo como prueba…») y la nota de `ya_hecha` en
+  modo prueba. Lo que este documento dice del modo prueba describe ese código.
 
 ### Un turno a la vez
 
@@ -1573,11 +1601,11 @@ vuelve a intentar.
   el botón de una tarjeta vieja), se contesta **sin el modelo** y sin volver a
   reservar ni cancelar: «Esa reserva ya está hecha.» / «That booking is
   already done.» (o «Esa cita ya está cancelada.»), con la tarjeta
-  `confirmada` o `cancelada` otra vez, en el idioma de la conversación. Si
-  lo ejecutado era de prueba, el texto lo dice: «Esa reserva ya se hizo como
-  prueba: no se ha creado ninguna cita de verdad.». Si el modelo intenta
-  `confirmar` esa referencia, la herramienta le dice que ya está hecha
-  (`ya_hecha`; en modo prueba, que fue una prueba y que lo diga). Ese
+  `confirmada` o `cancelada` otra vez, en el idioma de la conversación. (En
+  el antiguo modo prueba, el texto decía que fue una prueba: «Esa reserva ya
+  se hizo como prueba: no se ha creado ninguna cita de verdad.».) Si el
+  modelo intenta `confirmar` esa referencia, la herramienta le dice que ya
+  está hecha (`ya_hecha`). Ese
   mensaje no gasta el tope del día (ver [Gasto y privacidad](#gasto-y-privacidad)).
 - Un turno que se pasa de su marca ya no puede escribir en cuanto otro reclama
   la conversación, y el que reclama nunca pisa con una copia vieja lo que el
@@ -1843,6 +1871,275 @@ todos van hacia el lado seguro: no se reserva ni se cancela nada sin su «sí».
   servidor lo acepta si se puede reservar. Y puede poner una ciudad que la
   persona no escribió (la de su huso horario): la búsqueda sale vacía.
 
+## Asistente del negocio (panel)
+
+El mismo asistente, en el panel del negocio. Lo usan el **dueño**
+(`COMPANY_ADMIN`), para todo su negocio, y el **administrador de sede**
+(`BRANCH_ADMIN`), solo para su sede, si el negocio tiene **Bookmy CRM Pro o
+Bookmy Platino** (`planEfectivo` `PRO`; Platino ya lo da). Trabaja para los
+**clientes** del negocio: «Reserva a Ana López un corte mañana a las 10 con
+Lucía». Todo es **de verdad**: no hay modo prueba.
+
+- Código: `negocio/` (rutas, quién entra, alcance, topes y conversaciones) y
+  `logica/negocio/` (el «sí» y las afirmaciones del panel). Sus
+  conversaciones van en el canal `NEGOCIO`, con la empresa (`empresa_id`) y,
+  si es un admin de sede, su sede (`sede_id`).
+- El saludo y los botones de arranque son fijos, en el idioma de la cuenta
+  (no se cambian desde el panel).
+
+### Qué hace
+
+Consulta la agenda y los huecos, reserva para un cliente, cancela citas, mueve
+citas (de día, de hora o de profesional) y da de alta clientes nuevos. Tiene
+sus propias herramientas (`HERRAMIENTAS_NEGOCIO`); las de la app no cambian.
+
+| Herramienta | Qué hace |
+|---|---|
+| `ver_negocio` | Sus sedes y sus profesionales. |
+| `buscar_servicio` | Los servicios que se pueden reservar en sus sedes. |
+| `buscar_cliente` | Su cartera de clientes (hasta 8). Con un email completo o un teléfono de 7 dígitos o más, también fuera de la cartera, pero solo si coincide exacto. |
+| `preparar_alta_cliente` | Propone dar de alta un cliente (nombre, teléfono y email). Si ya hay alguien con ese email o teléfono, no lo da de alta: si es un cliente, lo enseña como encontrado. |
+| `buscar_huecos` | Los huecos de la app, en sus sedes y desde «ahora» (sin los 30 minutos de antelación de la app). Para mover una cita: con su servicio y su duración, sin contarla como ocupada. |
+| `agenda` | Las citas de sus sedes: hoy si no dice otra cosa, hasta 14 días y 40 citas. |
+| `preparar_reserva`, `preparar_cancelacion`, `preparar_cambio` | Preparan la propuesta con su tarjeta. |
+| `confirmar` | La ejecuta (ver [Al confirmar](#al-confirmar)). |
+
+Una reserva es **un servicio**: sin extras. Para dos servicios, dos reservas.
+Las tarjetas propias del panel (`clientes`, `alta_cliente`, `cliente_creado`,
+`cambio` y `cambiada`) y el `cliente` de `resumen`, `confirmada`,
+`cancelacion`, `cancelada` y `citas` están en
+`negocio/asistente-negocio.tipos.ts`. La app no las recibe.
+
+### Siempre con confirmación
+
+Todo lo que cambia algo pasa por una propuesta con su tarjeta (`resumen`,
+`cancelacion`, `cambio` o `alta_cliente`). Solo se hace con el botón
+**Confirmar** o con un «sí» claro justo después de esa tarjeta: la misma
+puerta que en la app (nunca en el mismo turno en que se enseñó, 20 minutos de
+vigencia, una sola vez). Con una diferencia: el nombre del cliente de la
+propuesta cuenta como parte de ella. «Sí», «sí, para Ana», «Sí, resérvaselo a
+Ana López» o «confírmalo» confirman; «sí, pero para Marta», «sí, a las 11»,
+«sí y otra para mañana», «ok, gracias», «no» o «espera», no.
+
+El filtro de afirmaciones (ver [Nada se da por hecho sin
+tarjeta](#nada-se-da-por-hecho-sin-tarjeta)) tiene su versión del panel: las
+respuestas hablan del cliente en tercera persona («Le he reservado a Ana…»,
+«La cita de Ana queda cancelada») y nada se da por hecho sin su tarjeta.
+
+### Alcance
+
+Sale de la sesión, nunca del mensaje:
+
+- El dueño: todas las sedes de su empresa.
+- El admin de sede: solo su sede. La empresa sale de la sede; si la sesión
+  trae otra, no entra.
+- Sin empresa (dueño) o sin sede (admin de sede) en la sesión, con la empresa
+  bloqueada o sin sedes: `sin_alcance`.
+
+Cada herramienta comprueba el alcance antes de leer o escribir: una sede, un
+profesional, una cita o un cliente de fuera se rechazan antes de crear nada.
+
+### Quién entra
+
+Las puertas, en este orden. `GET /negocio/estado` responde siempre `200`, con
+el `motivo`. Las demás rutas responden `403`, con el texto en el idioma de la
+cuenta y el mismo `motivo` en el cuerpo.
+
+| `motivo` | Cuándo | Texto |
+|---|---|---|
+| `sin_alcance` | Ver [Alcance](#alcance). | «El asistente no está disponible para tu cuenta.» |
+| `sin_plan` | El negocio no tiene Pro ni Platino. | «El Asistente Bookmy es para negocios con Bookmy CRM Pro o Bookmy Platino.» |
+| `apagado` | El superadmin lo apagó para todos los negocios (`activoNegocios`). | «El asistente no está disponible ahora mismo.» |
+| `negocio_apagado` | El superadmin lo apagó para este negocio. | «El asistente está apagado para tu negocio. Si lo necesitas, escribe a Bookmy.» |
+| `sin_proveedor` | El servidor no tiene clave de IA. | «El asistente no está disponible ahora mismo. Vuelve a intentarlo en un rato.» |
+
+No se mira la preferencia de la app (`asistente_preferencias`): es la del
+cliente.
+
+### Al confirmar
+
+Todo en `negocio/acciones-negocio.service.ts`, siempre con la sesión de quien
+confirma y comprobando antes su alcance:
+
+- **Reserva**: `AppointmentService.create` a nombre del **cliente**. Se paga
+  **en el local** (`CASH`, importe = el precio), como en la app. El método de
+  pago se cambia luego en el panel. Las notas de la cita dicen «Reservada
+  desde el panel con el Asistente Bookmy».
+- **Cancelación**: `AppointmentService.cancel`, con el motivo «Cancelada desde
+  el panel con el Asistente Bookmy». Si la reservó el cliente con el asistente
+  de la app, su recordatorio ya no se manda (como cuando cancela él).
+- **Cambio**: si cambia el profesional, primero `reassign` y luego
+  `reschedule`; si `reschedule` falla, se deshace el `reassign`. El motivo:
+  «Movida desde el panel con el Asistente Bookmy».
+- **Alta de cliente**: `ClientManagementService.createClient`, la misma alta
+  que en el panel (también lo vincula al negocio), con el idioma de la cuenta
+  de quien confirma y el país de la empresa. La contraseña la genera el
+  servidor, fuerte y al azar: no se enseña a nadie ni se guarda en el chat. El
+  cliente entra con «¿Olvidaste tu contraseña?». Si entre medias apareció
+  alguien con ese email o teléfono, no se crea nada.
+
+Después:
+
+- **Avisos al cliente**: los mismos que con una cita hecha a mano en el panel.
+  Crear no le avisa; cancelar y mover, sí (ya lo hace `AppointmentService`).
+- **Sin recordatorio del asistente**: las reservas del panel no llevan el
+  recordatorio propio del Asistente Bookmy (su fila queda `OMITIDO`, sin
+  `recordatorio_para`).
+- **Registro de actividad**: cada acción llama a `ActividadService.registrar`
+  como la ruta del panel que imita (`POST /appointments`, `PATCH
+  /appointments/:id/cancel`, `PATCH /appointments/:id/reschedule`, `PATCH
+  /appointments/:id/reassign` o `POST /clients`). Así las automatizaciones, el
+  registro de actividad y el uso de Pro funcionan igual que a mano (el
+  interceptor de actividad ignora `/asistente-bookmy`).
+- **Una fila en `asistente_reservas`** por acción: `origen` `NEGOCIO`, su
+  `tipo` (`RESERVA`, `CANCELACION`, `CAMBIO` o `ALTA_CLIENTE`), `user_id` = el
+  **cliente** (nunca quien confirma), `creada_por_id` = quien confirma y
+  `empresa_id`. Solo las `RESERVA` llevan la cita (`appointment_id`): las demás
+  van sin ella, para no chocar con la fila de la reserva de esa misma cita. Es
+  lo que cuenta el control del superadmin.
+
+### Privacidad con la IA
+
+Al modelo (OpenAI, o el proveedor de IA que esté configurado) le llegan los
+**nombres de los clientes** y sus contactos **enmascarados** («…678»,
+«a***@gmail.com»), además de lo que escriba el propio usuario del panel (por
+ejemplo, el email y el teléfono completos de un alta). Nunca contraseñas.
+Conviene decirlo en la política de privacidad. El superadmin puede leer
+también estas conversaciones (ver [Conversaciones](#conversaciones)).
+
+### Topes del panel
+
+- 12 mensajes por minuto por usuario, como en la app.
+- `topeUsuarioDia` (80): los mensajes de esa persona hoy, en todos los canales.
+- `topeNegocioDia` (300): los del panel de **todo** el negocio hoy, sumando a
+  todos sus usuarios.
+- `topeDiario` (5000): los de toda la plataforma, app y panel.
+
+«Hoy» es el día UTC y los **Confirmar** repetidos no cuentan, como en la app.
+`restantesHoy` es lo que quede en el tope por usuario o en el del negocio (el
+menor). Un tope se pasa al superarlo: con 300, el mensaje 301. Ver también
+[Gasto y privacidad](#gasto-y-privacidad).
+
+### Rutas del panel
+
+`/asistente-bookmy/negocio`, solo `COMPANY_ADMIN` y `BRANCH_ADMIN`:
+
+| Método | Ruta | Respuesta |
+|---|---|---|
+| `GET` | `/estado` | `{ disponible, nombre, saludo, sugerencias, negocio, rol, motivo, restantesHoy }`. `negocio` es `{ empresaId, nombre, sedes }`, o `null` con `sin_alcance`. Siempre `200`. |
+| `GET` | `/conversacion` | `{ conversacionId, mensajes, restantesHoy }`: la abierta, con sus últimos 60 mensajes. |
+| `POST` | `/conversacion/nueva` | La misma forma, vacía: cierra la abierta. |
+| `POST` | `/chat` | `{ conversacionId, mensaje, restantesHoy }`. `409` si aún se responde otro mensaje de esa conversación; `429` con más de 12 por minuto. |
+
+Cuerpo del chat: `texto` (de 1 a 1000 caracteres, sin espacios alrededor),
+`conversacionId` (UUID, opcional) y `accion` (opcional): `{ tipo, ref }`, con
+`tipo` `elegir_hueco`, `elegir_cliente`, `confirmar`, `cancelar_cita` o
+`mover_cita`, y `ref` obligatoria (`h…` hueco, `k…` cliente, `c…` cita, `p…`
+propuesta, hasta 4 cifras). Sin `ubicacion`. Hay una conversación abierta por
+persona. Una que no es suya (de otro usuario, de otro negocio o sede, de la
+app o ya cerrada) no se toca: empieza otra.
+
+## Control del superadmin
+
+El superadmin ya no chatea. Desde el panel ve el uso y el gasto, lee las
+conversaciones y cambia la configuración y los interruptores. Sus rutas
+cuelgan de `/asistente-bookmy/admin` y exigen `SUPER_ADMIN`.
+
+### Interruptores y topes
+
+| Qué | Dónde se cambia | Qué hace |
+|---|---|---|
+| `activo` | Configuración | Apaga el asistente de la **app** para todos. |
+| `activoNegocios` | Configuración | Apaga el del **panel** en todos los negocios (`apagado`). |
+| El interruptor de un negocio | «Uso por negocio» (tabla `asistente_negocios`; sin fila = encendido) | Apaga el del panel de ese negocio (`negocio_apagado`). |
+| La preferencia de cada cliente | La app (`asistente_preferencias`) | Apaga su app. No toca el panel. |
+| `topeUsuarioDia` (80) | Configuración | Mensajes de una persona al día, en todos los canales. |
+| `topeNegocioDia` (300) | Configuración | Mensajes del panel de un negocio al día, sumando a todos sus usuarios. |
+| `topeDiario` (5000) | Configuración | Mensajes de toda la plataforma al día: app y panel (las pruebas viejas no cuentan). |
+
+### Resumen
+
+`GET admin/resumen?dias=7` (de 1 a 90 días). Los campos de siempre cuentan
+**solo la app** (canal `APP`; reservas de origen `APP`) y significan lo mismo
+que antes: `conversaciones`, `mensajes`, `usuarios`, `reservas`, `extras`,
+`conversion`, `importes`, `tokens`, `errores`, `usuariosConAsistenteActivo` y
+`recordatorios`. Antes, `tokens` y `errores` sumaban también las pruebas del
+superadmin; ahora no.
+
+Lo nuevo:
+
+- `negocio`: el panel de los negocios en el periodo. `conversaciones`
+  empezadas, `mensajes` de sus usuarios, `mensajesHoy`, `usuarios` (personas
+  que escribieron), `negociosConUso` (negocios con algún mensaje), lo que hizo
+  (`reservas`, `cancelaciones`, `cambios` y `altas`, de origen `NEGOCIO`),
+  `tokens` y `errores`.
+- `costeEstimado`: `{ app, negocio, moneda: "USD" }` (ver [Gasto
+  estimado](#gasto-estimado)).
+- `hoy`: `{ mensajes, tope }`. Ahora cuenta la app **y** el panel, frente a
+  `topeDiario`.
+- `serie`: cada día trae `mensajes` y `reservas` de la app y
+  `mensajesNegocio` y `reservasNegocio` del panel.
+
+`hoy` y `negocio.mensajesHoy` (día UTC) se cuentan como los topes: sin los
+**Confirmar** repetidos.
+
+### Uso por negocio
+
+`GET admin/negocios?dias=7&q=&pagina=1&limite=20`: `dias` de 1 a 365, `pagina`
+desde 1, `limite` de 1 a 100 y `q` hasta 80 caracteres (si no, `400`). Sin
+ellos: 7 días, la primera página y 20 filas. Salen **todas** las
+empresas, con o sin uso: primero las que más mensajes tienen en su panel en el
+periodo y luego por nombre. `q` busca en el nombre, sin distinguir mayúsculas.
+Responde `{ filas, total, pagina, limite }`. Cada fila:
+
+| Campo | Qué es |
+|---|---|
+| `empresaId`, `nombre` | La empresa. |
+| `plan` | `PLATINO` si Platino sigue activo; si no, `PRO` si tiene Pro (contratado, en prueba, regalado o pagado); si no, `FREE`. Es la regla de `PlanService`. |
+| `conPlan` | Puede usar el asistente del panel (Pro o Platino). |
+| `activo` | Su interruptor (sin fila = `true`). |
+| `mensajes`, `conversaciones`, `usuarios` | Su panel en el periodo: mensajes de sus usuarios, conversaciones empezadas y personas que escribieron. |
+| `reservas`, `cancelaciones`, `cambios`, `altas` | Lo que hizo su asistente en el periodo (origen `NEGOCIO`). |
+| `reservasDesdeApp` | Citas en sus sedes que reservó el **asistente de la app** en el periodo (también los extras). |
+| `tokensEntrada`, `tokensSalida`, `costeEstimadoUsd` | El gasto de su panel en el periodo. |
+| `ultimoUso` | El último mensaje de su panel (ISO), de cuando sea; `null` si nunca lo usó (o ya se borró). |
+
+La página se ordena en SQL y el resto se cuenta solo para sus empresas, con
+consultas agrupadas: nunca una consulta por empresa.
+
+`PUT admin/negocios/:empresaId` con `{ "activo": false }` (o `true`) guarda su
+fila en `asistente_negocios` con quién lo cambió (`actualizado_por_id`) y
+devuelve la fila del negocio. Acepta `?dias=` para que venga del mismo periodo
+que la tabla (7 si no se dice). `404` si la empresa no existe. Apagado, su
+panel responde `negocio_apagado`.
+
+### Conversaciones
+
+`GET admin/conversaciones` acepta `canal` = `APP`, `NEGOCIO` o `PRUEBA` (otro
+valor no filtra) y `empresaId` (solo las del panel de ese negocio). Cada fila,
+y la conversación completa (`GET admin/conversaciones/:id`), traen
+`empresa: { id, nombre }`, o `null` en las de la app y las pruebas viejas. En
+una conversación del panel, `tarjetas` puede traer también las tarjetas del
+negocio.
+
+### Gasto estimado
+
+Es un **estimado** en USD: los tokens guardados de cada respuesta por el
+precio de su modelo (`PRECIOS_USD_POR_MILLON`, en
+`servicios/admin.service.ts`).
+
+| Modelo | Entrada | Salida |
+|---|---|---|
+| `gpt-4o-mini` | 0,15 | 0,60 |
+| `gpt-4.1-mini` | 0,40 | 1,60 |
+
+En USD por millón de tokens. Vale también el nombre con la fecha que guarda
+OpenAI («gpt-4o-mini-2024-07-18»), pero no otro modelo que empiece igual
+(«gpt-4o-mini-audio-preview»). Si alguna respuesta con tokens es de un modelo
+que no está en la tabla (por ejemplo, uno de Anthropic), ese coste sale
+`null`, «sin estimación»: mejor nada que un total a medias. Se redondea a 4
+decimales. Para un modelo nuevo, basta una línea más en la tabla.
+
 ## Endpoints
 
 Todos exigen sesión (`Authorization: Bearer <token>`).
@@ -1854,9 +2151,15 @@ Todos exigen sesión (`Authorization: Bearer <token>`).
 | `GET` | `/asistente-bookmy/conversacion` | Conversación abierta (últimos 60 mensajes con tarjetas). |
 | `POST` | `/asistente-bookmy/conversacion/nueva` | Empezar de cero (botón ↻). |
 | `POST` | `/asistente-bookmy/chat` | Mandar un mensaje. |
+| `GET` | `/asistente-bookmy/negocio/estado` | Panel del negocio: ¿está disponible? Siempre `200`, con el `motivo` si no (ver [Asistente del negocio (panel)](#asistente-del-negocio-panel)). |
+| `GET` | `/asistente-bookmy/negocio/conversacion` | Panel del negocio: conversación abierta (últimos 60 mensajes con tarjetas). |
+| `POST` | `/asistente-bookmy/negocio/conversacion/nueva` | Panel del negocio: empezar de cero. |
+| `POST` | `/asistente-bookmy/negocio/chat` | Panel del negocio: mandar un mensaje. |
 | `GET/PUT` | `/asistente-bookmy/admin/config` | Superadmin: configuración. |
-| `GET` | `/asistente-bookmy/admin/resumen?dias=7` | Superadmin: uso, reservas, tokens, serie diaria. |
-| `GET` | `/asistente-bookmy/admin/conversaciones` | Superadmin: listado (`pagina`, `limite`, `canal`, `q`). |
+| `GET` | `/asistente-bookmy/admin/resumen?dias=7` | Superadmin: uso, reservas, tokens y coste estimado de la app y del panel, serie diaria. |
+| `GET` | `/asistente-bookmy/admin/negocios` | Superadmin: uso por negocio (`dias`, `q`, `pagina`, `limite`). |
+| `PUT` | `/asistente-bookmy/admin/negocios/:empresaId` | Superadmin: `{ "activo": false }`, el interruptor de un negocio. |
+| `GET` | `/asistente-bookmy/admin/conversaciones` | Superadmin: listado (`pagina`, `limite`, `canal`, `empresaId`, `q`). |
 | `GET` | `/asistente-bookmy/admin/conversaciones/:id` | Superadmin: una conversación con tarjetas y herramientas. |
 
 ### `POST /asistente-bookmy/chat`
@@ -1898,10 +2201,11 @@ Respuesta:
 ```
 
 `restantesHoy` es siempre un número: los mensajes que le quedan hoy con su
-tope por usuario (también al superadmin en modo prueba).
+tope por usuario. `modoPrueba` es siempre `false`: ya no hay modo prueba, y
+se sigue enviando para que la app no cambie.
 
 Errores: `403` asistente apagado (plataforma o usuario) o el rol no es
-`CLIENT` ni `SUPER_ADMIN` (en el idioma de la cuenta) · `409` aún se está
+`CLIENT`, también el superadmin (en el idioma de la cuenta) · `409` aún se está
 respondiendo el mensaje anterior de esa conversación (no reenviar solo; el
 mensaje va en el idioma del usuario) · `429` más de 12 mensajes por minuto ·
 `400` validación. Un turno puede tardar hasta unos 90 s.
@@ -1944,7 +2248,7 @@ voz…).
 | `huecos` | Chips de hora | Tocar uno → `elegir_hueco` |
 | `extra` | «Sugerencia según tu historial» (o «Lo has pedido» si lo pidió él) | Sí → `aceptar_extra` · No → `rechazar_extra` |
 | `resumen` | Resumen con total y forma de pago | **Confirmar** → `confirmar` · Cambiar → texto |
-| `confirmada` | Reserva hecha (o simulada en prueba) | — |
+| `confirmada` | Reserva hecha | — |
 | `citas` | Próximas citas (`estado` es un texto para leer: «Confirmada», «Pendiente» / «Confirmed», «Pending»…, no el enum) | Cancelar → `cancelar_cita` |
 | `cancelacion` / `cancelada` | Cancelación pendiente / hecha | Sí → `confirmar` |
 | `accion` | Botón a una pantalla de la app | Abre `pantalla` con `params` |
@@ -1995,8 +2299,11 @@ base de datos.
 
 | Campo | Límites |
 |---|---|
-| `topeUsuarioDia` | De 1 a 1000. |
-| `topeDiario` | De 1 a 1.000.000. |
+| `activo` | `true` o `false`: el asistente de la app, para todos. |
+| `activoNegocios` | `true` o `false`: el del panel, en todos los negocios. El de un negocio concreto va aparte (ver [Uso por negocio](#uso-por-negocio)). |
+| `topeUsuarioDia` | De 1 a 1000. Cuenta todos los canales de esa persona. |
+| `topeNegocioDia` | De 1 a 10.000. Los del panel de un negocio, sumando a todos sus usuarios. |
+| `topeDiario` | De 1 a 1.000.000. Cuenta la app y el panel. |
 | `diasRetencion` | De 7 a 3650. El borrado de cada noche nunca usa menos de 7, aunque la fila tenga otro valor. |
 | `modelo` | `null` o vacío = el modelo por defecto. Si no, el id del modelo, recortado: empieza por letra o número y sigue con letras, números o `. _ : / -` (sin espacios, 80 caracteres como mucho). |
 
@@ -2036,6 +2343,19 @@ el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
    tabla `empresas` falla, porque el código de esa rama pide la columna
    `platino`.
 
+   Y `20261222120000_asistente_negocio`, la del [asistente del
+   negocio](#asistente-del-negocio-panel). Solo añade: `activo_negocios`
+   (`true`) y `tope_negocio_dia` (300) en `asistente_bookmy_config`;
+   `empresa_id` y `sede_id` en `asistente_conversaciones`; `origen` (`APP`),
+   `tipo` (`RESERVA`), `creada_por_id` y `empresa_id` en `asistente_reservas`,
+   cuya cita (`appointment_id`) pasa a ser opcional; y la tabla
+   `asistente_negocios` (el interruptor de cada negocio). Las filas que ya hay
+   quedan como de la app. Va **antes** de desplegar el backend: el código nuevo
+   lee esas columnas, y sin ellas falla también el asistente de la app. En
+   producción, solo con el visto bueno del dueño, con la copia de seguridad y
+   con los mismos dos pasos (ensayo y `APLICAR=si`). En desarrollo se aplicó
+   con `psql`, en una sola transacción.
+
    Sin el script, lo mismo a mano: ejecuta el `migration.sql` en una sola
    transacción (`psql "<url>" -v ON_ERROR_STOP=1 --single-transaction -f
    migration.sql`) y apunta la fila en `_prisma_migrations` (`id` = un UUID
@@ -2056,6 +2376,14 @@ el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
    panel (Asistente Bookmy → Configuración) o desde la base de datos
    (`asistente_bookmy_config.activo`). Para cada usuario nace **apagado** hasta
    que lo activa en la app.
+
+   El del panel de los negocios también nace **encendido**
+   (`activo_negocios`), y cada negocio sin fila en `asistente_negocios` lo
+   tiene encendido: todo negocio con Pro o Platino lo ve en cuanto se
+   despliega. Si aún no se quiere abrir, apágalo después de la migración y
+   **antes** de desplegar:
+   `UPDATE asistente_bookmy_config SET activo_negocios = false WHERE id = 1;`
+   (o desde el panel, ya desplegado).
 4. La fila de configuración que crea la migración trae textos de varios
    sectores, los mismos que `SALUDO_POR_DEFECTO` y `SUGERENCIAS_POR_DEFECTO`
    (`servicios/config.service.ts`):
@@ -2071,13 +2399,17 @@ el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
 
 ## Gasto y privacidad
 
-- Topes: 12 mensajes/minuto por usuario, `topeUsuarioDia` (80) y `topeDiario`
-  (5000) para toda la plataforma. Pasado el tope, contesta sin llamar al modelo
-  (en el idioma en que escribe o, si no se ve claro, en el último en que
-  escribió claro o en el de la app). Sobre el `429` antes de tiempo, ver
+- Topes: 12 mensajes/minuto por usuario, `topeUsuarioDia` (80), `topeNegocioDia`
+  (300) para el panel de cada negocio y `topeDiario` (5000) para toda la
+  plataforma. Pasado el tope, contesta sin llamar al modelo (en el idioma en
+  que escribe o, si no se ve claro, en el último en que escribió claro o en el
+  de la app). Sobre el `429` antes de tiempo, ver
   [`POST /chat`](#post-asistente-bookmychat).
-  El tope por usuario cuenta también al superadmin en modo prueba; el de la
-  plataforma solo cuenta el canal `APP`.
+  El tope por usuario cuenta todos sus canales. El de la plataforma cuenta la
+  app y el panel (`APP` y `NEGOCIO`); las conversaciones `PRUEBA` que queden
+  no cuentan. Ver [Topes del panel](#topes-del-panel).
+- El gasto se ve en el control del superadmin: un **estimado** en USD de la
+  app, del panel y de cada negocio (ver [Gasto estimado](#gasto-estimado)).
 - Los topes diarios vuelven a cero a **medianoche UTC**: en España, a la 1:00
   (2:00 en verano); en Colombia, a las 19:00 del día anterior.
 - Un **Confirmar** repetido (el que se contesta sin el modelo) no cuenta para
@@ -2088,8 +2420,11 @@ el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
   turno paga sobre todo lo nuevo.
 - Las conversaciones se borran solas a los `diasRetencion` días (90; nunca
   menos de 7).
-- El superadmin puede leer las conversaciones: conviene mencionarlo en la
-  política de privacidad de la app.
+- El superadmin puede leer las conversaciones, también las del panel de los
+  negocios: conviene mencionarlo en la política de privacidad de la app y en
+  la del panel.
+- En el panel, al modelo le llegan los nombres de los clientes y sus
+  contactos enmascarados (ver [Privacidad con la IA](#privacidad-con-la-ia)).
 - Ni el chat (`/asistente-bookmy`) ni el asistente de voz (`/api/assistant`)
   cuentan como actividad del negocio en el panel (`RUTAS_IGNORADAS`).
 
@@ -2181,3 +2516,21 @@ inglés, el `429`, los recordatorios que siguen a la cita (también movida a má
 de un día; con el servicio de notificaciones de verdad), las instrucciones y
 los límites de la configuración. Todo con dobles en memoria: no tocan la base
 de datos.
+
+Del panel y del control, en specs aparte. El asistente del negocio
+(`negocio/`): quién entra (las puertas en orden, el alcance del dueño y del
+admin de sede, que no se fía de la empresa de la sesión, la empresa
+bloqueada o sin sedes), los topes por usuario, por negocio y de la
+plataforma (sin los **Confirmar** repetidos), su conversación (solo la
+suya y abierta; si no, otra nueva) y sus rutas y roles. El control del
+superadmin (`servicios/admin.service.spec.ts`,
+`servicios/admin-negocios.service.spec.ts`, `dto/admin-negocios.dto.spec.ts`
+y `asistente-bookmy.controller.spec.ts`): el resumen de la app sin el panel,
+el bloque `negocio`, `hoy` contado como el tope, la serie con las dos
+columnas nuevas, la tabla de precios con los nombres con fecha (y
+`null` con un modelo sin precio), las conversaciones por canal y por
+negocio con su empresa, el uso por negocio (todas las empresas, el orden en
+SQL, el plan con Pro regalado o con Platino caducado, una búsqueda con `%` o
+`_`, los límites de `dias`, `limite` y `q`), el interruptor de un negocio
+(`404` si no existe) y que solo el superadmin entra en sus rutas. También
+con dobles en memoria.
