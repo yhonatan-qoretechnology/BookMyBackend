@@ -49,6 +49,18 @@ type SedeConHorarios = Sede & {
   DiaCerradoSede: DiaCerradoSede[];
 };
 
+/**
+ * Opciones de reassign() para quien cambia también la hora (el asistente
+ * del negocio, que reprograma justo después). Sin ellas, todo sigue igual:
+ * se mira la franja que la cita tiene ahora y se avisa al cliente.
+ */
+export interface OpcionesReasignacion {
+  /** La franja en la que el nuevo profesional tiene que estar libre (la nueva). */
+  franja?: { horaInicio: Date; horaFin: Date };
+  /** false: no avisa al cliente (ya le avisará el paso que deja la cita como queda). */
+  avisar?: boolean;
+}
+
 @Injectable()
 export class AppointmentService {
   private readonly logger = new Logger(AppointmentService.name);
@@ -2284,11 +2296,16 @@ export class AppointmentService {
    * Mueve la cita a otro especialista que ofrezca el mismo servicio en la
    * misma sede y esté libre en ese horario exacto. Pensado como una de las
    * opciones para resolver el conflicto que devuelve extend().
+   *
+   * `opciones` (opcional): con `franja`, el nuevo profesional tiene que
+   * estar libre en esa franja y no en la de ahora (la cita se va a mover
+   * allí); con `avisar: false`, no se avisa al cliente.
    */
   async reassign(
     id: number,
     dto: ReassignAppointmentDto,
     user?: AuthenticatedUser,
+    opciones: OpcionesReasignacion = {},
   ) {
     const cita = await this.prisma.appointment.findUnique({ where: { id } });
     if (!cita) throw new NotFoundException('Cita no encontrada');
@@ -2310,6 +2327,11 @@ export class AppointmentService {
       );
     }
 
+    /* La franja donde tiene que estar libre: la nueva si se va a mover. */
+    const franja = opciones.franja ?? {
+      horaInicio: cita.horaInicio,
+      horaFin: cita.horaFin,
+    };
     const [nuevoProfesional, relacion, ocupado] = await Promise.all([
       this.prisma.profesional.findUnique({
         where: { id: dto.nuevoProfesionalId },
@@ -2326,8 +2348,8 @@ export class AppointmentService {
           id: { not: id },
           profesionalId: dto.nuevoProfesionalId,
           estado: { notIn: ESTADOS_SIN_FRANJA },
-          horaInicio: { lt: cita.horaFin },
-          horaFin: { gt: cita.horaInicio },
+          horaInicio: { lt: franja.horaFin },
+          horaFin: { gt: franja.horaInicio },
         },
       }),
     ]);
@@ -2363,10 +2385,12 @@ export class AppointmentService {
       dto.motivo,
     );
 
-    await this.notifyClientAboutChange(
-      { ...cita, profesionalId: dto.nuevoProfesionalId },
-      'REASSIGNED',
-    );
+    if (opciones.avisar !== false) {
+      await this.notifyClientAboutChange(
+        { ...cita, profesionalId: dto.nuevoProfesionalId },
+        'REASSIGNED',
+      );
+    }
 
     return actualizada;
   }

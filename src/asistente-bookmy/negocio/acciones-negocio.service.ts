@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { AppointmentStatus, PaymentMethod, Role } from '@prisma/client';
+import { AppointmentStatus, PaymentMethod, Prisma, Role } from '@prisma/client';
 import { CreateClientDto } from '../../auth/dto/client-management.dto';
 import { AccessControlService } from '../../auth/services/access-control/access-control.service';
 import { ClientManagementService } from '../../auth/services/client-management/client-management.service';
@@ -23,7 +23,8 @@ import {
 } from './alcance-negocio';
 import { SesionNegocio } from './asistente-negocio.tipos';
 import { PropuestaNegocio } from './memoria-negocio';
-import { contrasenaFuerte, formasDelTelefono } from './privacidad-negocio';
+import { contrasenaFuerte } from './privacidad-negocio';
+import { formasEnCifras, prefijoEnCifras } from './telefono-negocio';
 
 /** asistente_reservas.origen de todo lo que hace el panel. */
 export const ORIGEN_NEGOCIO = 'NEGOCIO';
@@ -123,9 +124,43 @@ export function motivoParaElDueno(
   return POR_DEFECTO[accion];
 }
 
+/** Qué dato coincidió, dicho llano: «ese email», «ese teléfono» o los dos. */
+export function datoQueCoincide(c: 'email' | 'telefono' | 'ambos'): string {
+  return c === 'ambos'
+    ? 'ese email y ese teléfono'
+    : c === 'email'
+      ? 'ese email'
+      : 'ese teléfono';
+}
+
+/** El alta no sigue: ese dato es de una cuenta que no es de cliente. */
+export function textoCuentaNoCliente(
+  c: 'email' | 'telefono' | 'ambos',
+): string {
+  return `${c === 'ambos' ? 'Ese email y ese teléfono ya son' : c === 'email' ? 'Ese email ya es' : 'Ese teléfono ya es'} de una cuenta de Bookmy que no es de cliente: con ${c === 'ambos' ? 'ellos' : 'él'} no se puede dar de alta. Pide otro.`;
+}
+
+/**
+ * Un cambio con otro profesional que no salió y que tampoco se pudo
+ * deshacer: cómo ha quedado la cita de verdad, para decírselo al dueño.
+ */
+export function textoCambioAMedias(p: PropuestaNegocio): string {
+  const nuevo = p.cambio?.nuevo.profesional ?? 'el nuevo profesional';
+  const antes = p.cita ? ` (${p.cita.fecha} a las ${p.cita.hora})` : '';
+  return `No se pudo mover la cita y tampoco se pudo dejar como estaba: ahora la atiende ${nuevo}, a la hora de antes${antes}. Revísala en el panel.`;
+}
+
 export type ResultadoAccion<T extends object = object> =
   | ({ ok: true } & T)
-  | { ok: false; motivo: string };
+  | {
+      ok: false;
+      motivo: string;
+      /**
+       * La cita quedó a medias (no se pudo deshacer un paso): el motivo
+       * dice cómo está y no hay que volver a intentarlo desde el chat.
+       */
+      aMedias?: boolean;
+    };
 
 /** Un cliente de la memoria, con cómo llegó al chat. */
 export interface ClienteParaAccion {
@@ -147,6 +182,9 @@ interface CitaDelAlcance {
   horaInicio: Date;
 }
 
+/** Por qué dato salió alguien que ya existe. */
+export type CoincidenciaContacto = 'email' | 'telefono' | 'ambos';
+
 /** Un usuario que ya existe con ese email o teléfono. */
 export interface UsuarioExistente {
   id: number;
@@ -154,6 +192,19 @@ export interface UsuarioExistente {
   nombre: string;
   telefono: string | null;
   email: string;
+  /** qué coincidió: el email, el teléfono o los dos */
+  coincide: CoincidenciaContacto;
+}
+
+/** Una fila de la búsqueda exacta por email o teléfono. */
+interface FilaContacto {
+  id: number;
+  email: string;
+  rol: string;
+  nombre: string | null;
+  telefono: string | null;
+  por_email: boolean | null;
+  por_telefono: boolean | null;
 }
 
 /**
@@ -168,6 +219,8 @@ export interface UsuarioExistente {
 @Injectable()
 export class AccionesNegocioService {
   private readonly logger = new Logger(AccionesNegocioService.name);
+  /** El prefijo de cada país («34»), leído una vez. */
+  private readonly prefijos = new Map<number, string | null>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -196,42 +249,98 @@ export class AccionesNegocioService {
     return !!fila;
   }
 
+  /** El prefijo del país («34» para +34), o null si no se sabe. */
+  async prefijoDelPais(countryId: number): Promise<string | null> {
+    if (this.prefijos.has(countryId)) return this.prefijos.get(countryId)!;
+    const pais = await this.prisma.country
+      .findUnique({
+        where: { id: countryId },
+        select: { dialingCode: true },
+      })
+      .catch(() => null);
+    const prefijo = prefijoEnCifras(pais?.dialingCode);
+    if (pais) this.prefijos.set(countryId, prefijo);
+    return prefijo;
+  }
+
+  /**
+   * Alguien de toda la base (no solo de la cartera) con ese email o ese
+   * teléfono ENTEROS. El email se compara igual, sin mirar mayúsculas y
+   * sin comodines: `LOWER(email) = LOWER($1)`, con el valor como
+   * parámetro («%» y «_» son letras, no patrones; ni LIKE ni ILIKE). El
+   * teléfono, por sus cifras, con y sin el prefijo del país de la empresa.
+   * Si salen varios, primero quien coincide en los dos datos, luego por el
+   * email y luego por el teléfono; a igualdad, los clientes y el más antiguo.
+   */
+  async usuarioPorContacto(p: {
+    email?: string | null;
+    telefono?: string | null;
+    countryId: number;
+    soloClientes: boolean;
+  }): Promise<UsuarioExistente | null> {
+    const email = p.email?.trim() || null;
+    const cifras = p.telefono?.trim()
+      ? formasEnCifras(p.telefono, await this.prefijoDelPais(p.countryId))
+      : [];
+    if (!email && cifras.length === 0) return null;
+
+    const porEmail = email
+      ? Prisma.sql`(LOWER(u.email) = LOWER(${email}) OR LOWER(ud.email) = LOWER(${email}))`
+      : Prisma.sql`FALSE`;
+    const porTelefono = cifras.length
+      ? Prisma.sql`(regexp_replace(COALESCE(ud.phone, ''), '[^0-9]', '', 'g') IN (${Prisma.join(cifras)}))`
+      : Prisma.sql`FALSE`;
+    const soloClientes = p.soloClientes
+      ? Prisma.sql`AND u.role::text = ${Role.CLIENT}`
+      : Prisma.empty;
+    const filas = await this.prisma.$queryRaw<FilaContacto[]>(Prisma.sql`
+      SELECT u.id, u.email, u.role::text AS rol, ud.name AS nombre,
+             ud.phone AS telefono,
+             ${porEmail} AS por_email, ${porTelefono} AS por_telefono
+      FROM users u
+      LEFT JOIN user_data ud ON ud.user_id = u.id
+      WHERE (${porEmail} OR ${porTelefono}) ${soloClientes}
+      ORDER BY u.id ASC
+      LIMIT 10
+    `);
+    const rango = (f: FilaContacto) =>
+      (f.por_email && f.por_telefono ? 0 : f.por_email ? 2 : 4) +
+      (f.rol === Role.CLIENT ? 0 : 1);
+    const mejor = [...(filas ?? [])].sort(
+      (x, y) => rango(x) - rango(y) || Number(x.id) - Number(y.id),
+    )[0];
+    if (!mejor) return null;
+    return {
+      id: Number(mejor.id),
+      esCliente: mejor.rol === Role.CLIENT,
+      nombre: mejor.nombre?.trim() || '',
+      telefono: mejor.telefono ?? null,
+      email: mejor.email,
+      coincide:
+        mejor.por_email && mejor.por_telefono
+          ? 'ambos'
+          : mejor.por_email
+            ? 'email'
+            : 'telefono',
+    };
+  }
+
   /**
    * Alguien que ya tiene ese email o ese teléfono (completos), sea o no
-   * cliente: el alta no se propone y, si es cliente, se usa ese.
+   * cliente: el alta no se propone y, si es cliente, se usa ese. El mismo
+   * teléfono con o sin el prefijo del país cuenta como el mismo.
    */
-  async usuarioExistente(
+  usuarioExistente(
     email: string,
     telefono: string,
+    countryId: number,
   ): Promise<UsuarioExistente | null> {
-    const telefonos = formasDelTelefono(telefono);
-    const u = await this.prisma.users.findFirst({
-      where: {
-        OR: [
-          /* Entero: igual sin mirar mayúsculas, nunca «contiene». */
-          { email: { equals: email, mode: 'insensitive' } },
-          { UserData: { email: { equals: email, mode: 'insensitive' } } },
-          ...(telefonos.length
-            ? [{ UserData: { phone: { in: telefonos } } }]
-            : []),
-        ],
-      },
-      orderBy: { id: 'asc' },
-      select: {
-        id: true,
-        role: true,
-        email: true,
-        UserData: { select: { name: true, phone: true } },
-      },
+    return this.usuarioPorContacto({
+      email,
+      telefono,
+      countryId,
+      soloClientes: false,
     });
-    if (!u) return null;
-    return {
-      id: u.id,
-      esCliente: u.role === Role.CLIENT,
-      nombre: u.UserData?.name?.trim() || '',
-      telefono: u.UserData?.phone ?? null,
-      email: u.email,
-    };
   }
 
   /** La fila de asistente_reservas de una acción (best-effort: no deshace la acción). */
@@ -441,11 +550,14 @@ export class AccionesNegocioService {
   }
 
   /**
-   * CAMBIO → si cambia el profesional, reassign y luego reschedule; si
-   * reschedule falla después de reassign, se deshace el reassign. Las
-   * dos avisan al cliente (como a mano). reschedule recibe la fecha y la
-   * hora UTC del nuevo inicio (las lee así) y pisa las notas de la cita
-   * (ya pasaba a mano).
+   * CAMBIO → si cambia el profesional, reassign y luego reschedule. El
+   * reassign mira que el nuevo profesional esté libre en la franja NUEVA
+   * (no en la de ahora) y no avisa al cliente: el único aviso es el de
+   * reschedule, con la cita ya como queda. Si reschedule falla, se deshace
+   * el reassign sin avisar a nadie; si ni eso sale, el dueño recibe cómo
+   * ha quedado la cita de verdad. reschedule recibe la fecha y la hora UTC
+   * del nuevo inicio (las lee así) y pisa las notas de la cita (ya pasaba
+   * a mano). La actividad solo se apunta si el cambio sale entero.
    */
   async mover(p: {
     sesion: SesionNegocio;
@@ -479,34 +591,35 @@ export class AccionesNegocioService {
 
     const anterior = cita.profesionalId;
     const cambiaProfesional = nuevo.profesionalId !== anterior;
+    let reasignada: unknown = null;
     if (cambiaProfesional) {
+      const finDado = new Date(nuevo.fin);
+      const fin = Number.isNaN(finDado.getTime())
+        ? new Date(inicio.getTime() + cambio.duracion * 60_000)
+        : finDado;
       try {
         await this.acceso.ensureProfessionalAccessForUser(
           nuevo.profesionalId,
           sesion.usuario,
         );
-        const reasignada = await this.citas.reassign(
+        reasignada = await this.citas.reassign(
           citaId,
           {
             nuevoProfesionalId: nuevo.profesionalId,
             motivo: MOTIVO_CAMBIO_NEGOCIO,
           },
           sesion.usuario,
-        );
-        await this.registrar(
-          sesion,
-          'PATCH',
-          `/appointments/${citaId}/reassign`,
-          reasignada,
+          { franja: { horaInicio: inicio, horaFin: fin }, avisar: false },
         );
       } catch (e) {
         return this.fallo('CAMBIO', e, `reasignar la cita ${citaId}`);
       }
     }
 
+    let movida: unknown;
     try {
       const iso = inicio.toISOString();
-      const movida = await this.citas.reschedule(
+      movida = await this.citas.reschedule(
         citaId,
         {
           fecha: iso.slice(0, 10),
@@ -515,17 +628,35 @@ export class AccionesNegocioService {
         },
         sesion.usuario,
       );
+    } catch (e) {
+      const fallo = this.fallo('CAMBIO', e, `reprogramar la cita ${citaId}`);
+      if (
+        cambiaProfesional &&
+        !(await this.deshacerReasignacion(sesion, citaId, anterior))
+      ) {
+        return {
+          ok: false,
+          aMedias: true,
+          motivo: textoCambioAMedias(propuesta),
+        };
+      }
+      return fallo;
+    }
+    /* Salió entero: ahora sí, lo mismo que a mano en la actividad. */
+    if (cambiaProfesional) {
       await this.registrar(
         sesion,
         'PATCH',
-        `/appointments/${citaId}/reschedule`,
-        movida,
+        `/appointments/${citaId}/reassign`,
+        reasignada,
       );
-    } catch (e) {
-      if (cambiaProfesional)
-        await this.deshacerReasignacion(sesion, citaId, anterior);
-      return this.fallo('CAMBIO', e, `reprogramar la cita ${citaId}`);
     }
+    await this.registrar(
+      sesion,
+      'PATCH',
+      `/appointments/${citaId}/reschedule`,
+      movida,
+    );
 
     await this.apuntar({
       sesion,
@@ -538,28 +669,29 @@ export class AccionesNegocioService {
     return { ok: true };
   }
 
-  /** Vuelve a poner el profesional de antes (si no se puede, queda en el log). */
+  /**
+   * Vuelve a poner el profesional de antes, en la franja de siempre y sin
+   * avisar al cliente (para él no ha cambiado nada). false si no se pudo:
+   * la cita se queda con el nuevo profesional a la hora de antes.
+   */
   private async deshacerReasignacion(
     sesion: SesionNegocio,
     citaId: number,
     profesionalId: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
-      const devuelta = await this.citas.reassign(
+      await this.citas.reassign(
         citaId,
         { nuevoProfesionalId: profesionalId, motivo: MOTIVO_DESHACER_CAMBIO },
         sesion.usuario,
+        { avisar: false },
       );
-      await this.registrar(
-        sesion,
-        'PATCH',
-        `/appointments/${citaId}/reassign`,
-        devuelta,
-      );
+      return true;
     } catch (e) {
       this.logger.error(
         `Asistente del negocio: no se pudo deshacer la reasignación de la cita ${citaId} (vuelta al profesional ${profesionalId}): ${mensajeDeError(e)}`,
       );
+      return false;
     }
   }
 
@@ -585,15 +717,15 @@ export class AccionesNegocioService {
     const alta = propuesta.alta;
     if (!alta) return { ok: false, motivo: POR_DEFECTO.ALTA_CLIENTE };
     try {
-      const ya = await this.usuarioExistente(alta.email, alta.telefono);
+      const ya = await this.usuarioExistente(
+        alta.email,
+        alta.telefono,
+        sesion.alcance.countryId,
+      );
       if (ya) {
         return ya.esCliente
           ? { ok: true, clienteId: ya.id, existente: ya }
-          : {
-              ok: false,
-              motivo:
-                'Ese email o ese teléfono ya son de una cuenta que no es de cliente. Pide otros.',
-            };
+          : { ok: false, motivo: textoCuentaNoCliente(ya.coincide) };
       }
       const dto = Object.assign(new CreateClientDto(), {
         name: alta.nombre,

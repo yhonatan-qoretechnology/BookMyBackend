@@ -172,6 +172,12 @@ export interface TarjetaCitas {
     estado: string;
     /** Solo en el panel: de quién es la cita. */
     cliente?: ClienteEnTarjeta;
+    /**
+     * Solo en el panel: si aún se puede cancelar o mover (pendiente o
+     * confirmada y sin empezar). false en las canceladas, terminadas, no
+     * presentadas o pasadas. La app no lo usa.
+     */
+    modificable?: boolean;
   }>;
 }
 

@@ -78,6 +78,16 @@ export interface ParametrosHuecos {
    * cuentan todas (la app).
    */
   ignorarCitaId?: number | null;
+  /**
+   * Solo estos profesionales pueden salir (los que gestiona quien busca,
+   * en el asistente del negocio). Sin él, todos los de la sede (la app).
+   */
+  profesionalesPermitidos?: readonly number[] | null;
+  /**
+   * Cómo se llaman, en quien busca, las herramientas que nombran los
+   * textos de error. Sin él, las de la app (ver_sede y buscar_servicios).
+   */
+  nombresHerramientas?: { verSede: string; buscarServicios: string } | null;
 }
 
 /**
@@ -188,20 +198,28 @@ export class AgendaAsistenteService {
       pro.servicios.add(r.serviceId);
       pro.buffers.set(r.serviceId, r.tiempoAdicionalMinutos ?? 0);
     }
-    const aptos = [...pros.values()].filter((x) => ids.every((id) => x.servicios.has(id)));
+    const todosLosAptos = [...pros.values()].filter((x) => ids.every((id) => x.servicios.has(id)));
+    const permitidos = p.profesionalesPermitidos ? new Set(p.profesionalesPermitidos) : null;
+    const aptos = permitidos ? todosLosAptos.filter((x) => permitidos.has(x.id)) : todosLosAptos;
+    if (aptos.length === 0 && todosLosAptos.length > 0) {
+      /* Lo hacen, pero nadie que pueda gestionar quien busca. */
+      return { ok: false, motivo: 'Ese servicio, en esa sede, solo lo hacen profesionales que no puedes gestionar.' };
+    }
     if (aptos.length === 0) {
       /* Con los nombres y los ids que llegaron: si el modelo mezcló el
          servicio de una sede con otra, lo ve y lo vuelve a buscar (y el
          panel lo enseña en el registro). */
       const elServicio = `«${servicio.nombre}» (servicio_id ${servicio.id})`;
       const laSede = `${sede.nombre} (sede_id ${sede.id})`;
+      const verSede = p.nombresHerramientas?.verSede ?? 'ver_sede';
+      const buscarServicios = p.nombresHerramientas?.buscarServicios ?? 'buscar_servicios';
       return {
         ok: false,
         motivo: p.profesionalId
-          ? `El profesional_id ${p.profesionalId} no hace ${elServicio} en ${laSede}. Búscalo sin profesional_id o mira con ver_sede quién lo hace.`
+          ? `El profesional_id ${p.profesionalId} no hace ${elServicio} en ${laSede}. Búscalo sin profesional_id o mira con ${verSede} quién lo hace.`
           : extra
             ? `En ${laSede} nadie hace ${elServicio} y «${extra.nombre}» (servicio_id ${extra.id}) seguidos.`
-            : `${elServicio} no se puede reservar en ${laSede}. Puede que esos ids no vayan juntos: vuelve a buscar el servicio con buscar_servicios y usa el sede_id y el servicio_id de la misma opción.`,
+            : `${elServicio} no se puede reservar en ${laSede}. Puede que esos ids no vayan juntos: vuelve a buscar el servicio con ${buscarServicios} y usa el sede_id y el servicio_id de la misma opción.`,
       };
     }
 

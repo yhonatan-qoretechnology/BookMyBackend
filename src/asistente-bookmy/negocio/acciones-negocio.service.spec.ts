@@ -14,7 +14,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
-import { AppointmentStatus, PaymentMethod, Role } from '@prisma/client';
+import { AppointmentStatus, PaymentMethod, Prisma, Role } from '@prisma/client';
 import { PASSWORD_REGEX } from '../../auth/common/validators/password.decorator';
 import { CreateClientDto } from '../../auth/dto/client-management.dto';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
@@ -184,6 +184,10 @@ function montar() {
   const prisma = {
     users: { findFirst: jest.fn().mockResolvedValue(null) },
     appointment: { findFirst: jest.fn().mockResolvedValue(CITA_77) },
+    country: {
+      findUnique: jest.fn().mockResolvedValue({ dialingCode: '+34' }),
+    },
+    $queryRaw: jest.fn().mockResolvedValue([]),
     asistenteReserva: {
       create: jest.fn().mockResolvedValue({ id: 1 }),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -212,6 +216,34 @@ function montar() {
 }
 
 const orden = (m: jest.Mock, i = 0) => m.mock.invocationCallOrder[i];
+
+/** Una fila de la búsqueda exacta por email o teléfono. */
+const fila = (
+  f: Partial<{
+    id: number;
+    email: string;
+    rol: string;
+    nombre: string | null;
+    telefono: string | null;
+    por_email: boolean;
+    por_telefono: boolean;
+  }> = {},
+) => ({
+  id: 40,
+  email: 'Luis.Gil@correo.es',
+  rol: 'CLIENT',
+  nombre: 'Luis Gil',
+  telefono: '+34600999111',
+  por_email: true,
+  por_telefono: true,
+  ...f,
+});
+
+/** La consulta que se mandó a la base (la última). */
+const consulta = (prisma: { $queryRaw: jest.Mock }): Prisma.Sql => {
+  const llamadas = prisma.$queryRaw.mock.calls as unknown[][];
+  return llamadas[llamadas.length - 1][0] as Prisma.Sql;
+};
 
 beforeAll(() => {
   jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -526,10 +558,18 @@ describe('AccionesNegocioService · mover', () => {
     expect(orden(acceso.ensureProfessionalAccessForUser)).toBeLessThan(
       orden(citas.reassign),
     );
+    /* libre en la franja NUEVA y sin aviso: el único es el de reschedule */
     expect(citas.reassign).toHaveBeenCalledWith(
       77,
       { nuevoProfesionalId: 22, motivo: MOTIVO_CAMBIO_NEGOCIO },
       DUENO,
+      {
+        franja: {
+          horaInicio: new Date('2026-12-24T16:30:00.000Z'),
+          horaFin: new Date('2026-12-24T17:15:00.000Z'),
+        },
+        avisar: false,
+      },
     );
     expect(orden(citas.reassign)).toBeLessThan(orden(citas.reschedule));
     expect(
@@ -540,7 +580,7 @@ describe('AccionesNegocioService · mover', () => {
   });
 
   it('si reschedule falla después de reassign, se deshace el reassign', async () => {
-    const { servicio, citas, prisma } = montar();
+    const { servicio, citas, prisma, actividad } = montar();
     citas.reschedule.mockRejectedValue(
       new BadRequestException(
         'El profesional no está disponible en el horario solicitado',
@@ -558,12 +598,43 @@ describe('AccionesNegocioService · mover', () => {
       motivo: 'El profesional no está disponible a esa hora.',
     });
     expect(citas.reassign).toHaveBeenCalledTimes(2);
+    /* la vuelta, en la franja de siempre y sin avisar a nadie */
     expect(citas.reassign).toHaveBeenLastCalledWith(
       77,
       { nuevoProfesionalId: 21, motivo: MOTIVO_DESHACER_CAMBIO },
       DUENO,
+      { avisar: false },
     );
     expect(prisma.asistenteReserva.create).not.toHaveBeenCalled();
+    /* no cambió nada: nada en la actividad */
+    expect(actividad.registrar).not.toHaveBeenCalled();
+  });
+
+  it('si tampoco se puede deshacer, el dueño sabe cómo ha quedado la cita de verdad', async () => {
+    const { servicio, citas } = montar();
+    citas.reschedule.mockRejectedValue(
+      new BadRequestException('La sede está cerrada ese día'),
+    );
+    citas.reassign
+      .mockResolvedValueOnce({ id: 77 })
+      .mockRejectedValueOnce(
+        new BadRequestException(
+          'El nuevo profesional ya tiene una cita en ese horario',
+        ),
+      );
+
+    const r = await servicio.mover({
+      sesion: SESION,
+      conversacionId: 'conv-1',
+      propuesta: cambio(22),
+    });
+
+    expect(r).toEqual({
+      ok: false,
+      aMedias: true,
+      motivo:
+        'No se pudo mover la cita y tampoco se pudo dejar como estaba: ahora la atiende Pablo, a la hora de antes (mañana a las 10:00). Revísala en el panel.',
+    });
   });
 
   it('si reschedule falla sin cambio de profesional, no hay nada que deshacer', async () => {
@@ -669,14 +740,11 @@ describe('AccionesNegocioService · dar de alta', () => {
     );
   });
 
-  it('si ya hay un cliente con ese email o ese teléfono, no se crea otro', async () => {
+  it('si ya hay un cliente con ese email o ese teléfono, no se crea otro (y se sabe qué coincidió)', async () => {
     const { servicio, clientes, prisma } = montar();
-    prisma.users.findFirst.mockResolvedValue({
-      id: 40,
-      role: Role.CLIENT,
-      email: 'Luis.Gil@correo.es',
-      UserData: { name: 'Luis Gil', phone: '+34600999111' },
-    });
+    prisma.$queryRaw.mockResolvedValue([
+      fila({ por_email: true, por_telefono: false }),
+    ]);
 
     const r = await servicio.darDeAlta({
       sesion: SESION,
@@ -693,35 +761,188 @@ describe('AccionesNegocioService · dar de alta', () => {
         nombre: 'Luis Gil',
         telefono: '+34600999111',
         email: 'Luis.Gil@correo.es',
+        coincide: 'email',
       },
     });
     expect(clientes.createClient).not.toHaveBeenCalled();
-    /* email entero (sin mirar mayúsculas) o teléfono entero, nunca un trozo */
-    expect(prisma.users.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          OR: [
-            { email: { equals: 'luis.gil@correo.es', mode: 'insensitive' } },
-            {
-              UserData: {
-                email: { equals: 'luis.gil@correo.es', mode: 'insensitive' },
-              },
-            },
-            { UserData: { phone: { in: ['+34600999111', '34600999111'] } } },
-          ],
-        },
+    /* Nada de equals + mode insensitive (en PostgreSQL es un ILIKE). */
+    expect(prisma.users.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('el email se compara entero: «%» y «_» son letras, nunca comodines', async () => {
+    const { servicio, prisma } = montar();
+
+    for (const email of ['%@ejemplo.com', 'a_b@ejemplo.com']) {
+      prisma.$queryRaw.mockClear();
+      await expect(
+        servicio.usuarioPorContacto({
+          email,
+          telefono: null,
+          countryId: 2,
+          soloClientes: true,
+        }),
+      ).resolves.toBeNull();
+
+      const sql = consulta(prisma);
+      expect(sql.text).toContain('LOWER(u.email) = LOWER($1)');
+      expect(sql.text).toContain('LOWER(ud.email) = LOWER($2)');
+      expect(sql.text).not.toMatch(/LIKE|SIMILAR|~/i);
+      /* El valor va como parámetro, tal cual: sin escapar ni recortar. */
+      expect(sql.values.slice(0, 2)).toEqual([email, email]);
+      expect(sql.values).toContain(Role.CLIENT);
+    }
+  });
+
+  it('en el alta, un email con «_» no choca con la cuenta de otro', async () => {
+    const { servicio, clientes, prisma } = montar();
+    const propuesta = alta();
+    propuesta.alta!.email = 'luis_gil@correo.es';
+
+    const r = await servicio.darDeAlta({
+      sesion: SESION,
+      conversacionId: 'c',
+      propuesta,
+    });
+
+    expect(r).toEqual({ ok: true, clienteId: 55, existente: null });
+    expect(clientes.createClient).toHaveBeenCalledTimes(1);
+    const sql = consulta(prisma);
+    expect(sql.text).toContain('LOWER(u.email) = LOWER($1)');
+    expect(sql.text).not.toMatch(/LIKE/i);
+    expect(sql.values).toContain('luis_gil@correo.es');
+    /* En el alta se mira toda la base, no solo a los clientes. */
+    expect(sql.values).not.toContain(Role.CLIENT);
+  });
+
+  it('el mismo teléfono con o sin prefijo es el mismo: «611 000 105» encuentra «+34611000105»', async () => {
+    const { servicio, clientes, prisma } = montar();
+    prisma.$queryRaw.mockResolvedValue([
+      fila({
+        id: 107,
+        email: 'carmen.diaz@example.com',
+        nombre: 'Carmen Díaz',
+        telefono: '+34611000105',
+        por_email: false,
+        por_telefono: true,
       }),
+    ]);
+    const propuesta = alta();
+    propuesta.alta = {
+      nombre: 'Carmen Díaz',
+      telefono: '611 000 105',
+      email: 'carmen.diaz.nueva@example.com',
+    };
+
+    const r = await servicio.darDeAlta({
+      sesion: SESION,
+      conversacionId: 'c',
+      propuesta,
+    });
+
+    expect(r).toEqual(
+      expect.objectContaining({
+        ok: true,
+        clienteId: 107,
+        existente: expect.objectContaining({ coincide: 'telefono' }) as unknown,
+      }),
+    );
+    expect(clientes.createClient).not.toHaveBeenCalled();
+    /* El prefijo, del país de la empresa (countryId 2 → +34). */
+    expect(prisma.country.findUnique).toHaveBeenCalledWith({
+      where: { id: 2 },
+      select: { dialingCode: true },
+    });
+    const sql = consulta(prisma);
+    expect(sql.text).toContain(
+      "regexp_replace(COALESCE(ud.phone, ''), '[^0-9]', '', 'g') IN (",
+    );
+    expect(sql.values).toEqual(
+      expect.arrayContaining(['611000105', '34611000105', '0034611000105']),
     );
   });
 
-  it('si ese email es de una cuenta que no es de cliente, no hay alta', async () => {
-    const { servicio, clientes, prisma } = montar();
-    prisma.users.findFirst.mockResolvedValue({
-      id: 9,
-      role: Role.COMPANY_ADMIN,
-      email: 'luis.gil@correo.es',
-      UserData: null,
+  it('y al revés: «+34 612 345 678» encuentra al que se guardó como «612345678»', async () => {
+    const { servicio, prisma } = montar();
+
+    await servicio.usuarioPorContacto({
+      email: null,
+      telefono: '+34 612 345 678',
+      countryId: 2,
+      soloClientes: false,
     });
+
+    const sql = consulta(prisma);
+    expect(sql.values).toEqual(
+      expect.arrayContaining(['612345678', '34612345678']),
+    );
+    /* Sin email no se compara ningún email. */
+    expect(sql.text).not.toContain('LOWER(u.email)');
+  });
+
+  it('un trozo de teléfono no busca nada', async () => {
+    const { servicio, prisma } = montar();
+
+    await expect(
+      servicio.usuarioPorContacto({
+        email: null,
+        telefono: '105',
+        countryId: 2,
+        soloClientes: true,
+      }),
+    ).resolves.toBeNull();
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('si salen varios, gana quien coincide en los dos datos; luego el email; luego los clientes', async () => {
+    const { servicio, prisma } = montar();
+    prisma.$queryRaw.mockResolvedValue([
+      fila({ id: 3, rol: 'CLIENT', por_email: false, por_telefono: true }),
+      fila({
+        id: 9,
+        rol: 'COMPANY_ADMIN',
+        por_email: true,
+        por_telefono: false,
+      }),
+      fila({ id: 12, rol: 'CLIENT', por_email: true, por_telefono: true }),
+    ]);
+
+    const r = await servicio.usuarioExistente(
+      'luis.gil@correo.es',
+      '+34600999111',
+      2,
+    );
+
+    expect(r).toEqual(expect.objectContaining({ id: 12, coincide: 'ambos' }));
+
+    prisma.$queryRaw.mockResolvedValue([
+      fila({ id: 3, rol: 'CLIENT', por_email: false, por_telefono: true }),
+      fila({
+        id: 9,
+        rol: 'COMPANY_ADMIN',
+        por_email: true,
+        por_telefono: false,
+      }),
+    ]);
+    await expect(
+      servicio.usuarioExistente('luis.gil@correo.es', '+34600999111', 2),
+    ).resolves.toEqual(
+      expect.objectContaining({ id: 9, esCliente: false, coincide: 'email' }),
+    );
+  });
+
+  it('si ese email es de una cuenta que no es de cliente, no hay alta (y dice qué dato es)', async () => {
+    const { servicio, clientes, prisma } = montar();
+    prisma.$queryRaw.mockResolvedValue([
+      fila({
+        id: 9,
+        rol: 'COMPANY_ADMIN',
+        email: 'luis.gil@correo.es',
+        nombre: null,
+        telefono: null,
+        por_email: true,
+        por_telefono: false,
+      }),
+    ]);
 
     const r = await servicio.darDeAlta({
       sesion: SESION,
@@ -729,7 +950,11 @@ describe('AccionesNegocioService · dar de alta', () => {
       propuesta: alta(),
     });
 
-    expect(r.ok).toBe(false);
+    expect(r).toEqual({
+      ok: false,
+      motivo:
+        'Ese email ya es de una cuenta de Bookmy que no es de cliente: con él no se puede dar de alta. Pide otro.',
+    });
     expect(clientes.createClient).not.toHaveBeenCalled();
   });
 });

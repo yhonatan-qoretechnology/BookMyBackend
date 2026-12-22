@@ -20,6 +20,7 @@ import {
   recortar,
 } from '../logica/formato';
 import { normalizarClave, resumenSemanal } from '../logica/horario';
+import { elegirHuecos } from '../logica/huecos';
 import { TipoPropuestaNegocio } from '../logica/negocio/consentimiento-negocio';
 import {
   diaEnZona,
@@ -41,7 +42,10 @@ import {
 import { ESTADOS_ANULADOS } from '../servicios/perfil.service';
 import {
   AccionesNegocioService,
+  CoincidenciaContacto,
+  datoQueCoincide,
   ESTADOS_QUE_SE_CAMBIAN,
+  textoCuentaNoCliente,
 } from './acciones-negocio.service';
 import {
   carteraDelAlcance,
@@ -62,12 +66,19 @@ import {
 } from './asistente-negocio.tipos';
 import { NOMBRES_HERRAMIENTAS_NEGOCIO } from './herramientas-negocio';
 import {
+  apuntarCitaAMover,
   CitaRecordada,
+  citaAMoverVigente,
+  clienteEnFoco,
   DatosDeCita,
   HuecoNegocio,
   MemoriaNegocio,
+  nombreEntreComillas,
+  olvidarCitaAMover,
   PropuestaNegocio,
   recordarCliente,
+  recordarProfesional,
+  recordarServicio,
   siguienteRefNegocio,
   VIGENCIA_PROPUESTA_NEGOCIO_MIN,
   zonaPrincipal,
@@ -75,10 +86,10 @@ import {
 import {
   contactoEnmascarado,
   emailCompleto,
-  formasDelTelefono,
   soloDigitos,
   telefonoCompleto,
 } from './privacidad-negocio';
+import { telefonoParaGuardar } from './telefono-negocio';
 import {
   avisoAltaCliente,
   pagoEnElLocal,
@@ -96,6 +107,11 @@ const MAX_DIAS_AGENDA = 14;
 const MAX_CITAS_AGENDA = 40;
 /** Servicios que devuelve una búsqueda como mucho. */
 const MAX_SERVICIOS = 12;
+/** Cómo se llaman aquí las herramientas que nombran los textos de la agenda. */
+const HERRAMIENTAS_PARA_LA_AGENDA = {
+  verSede: 'ver_negocio',
+  buscarServicios: 'buscar_servicio',
+} as const;
 
 /** Lo que necesita cada herramienta del negocio en un turno. */
 export interface TurnoHerramientasNegocio {
@@ -153,6 +169,92 @@ const error = (mensaje: string, resumen = mensaje): ResultadoNegocio => ({
   tarjetas: [],
   resumen,
 });
+
+/** Una sede_id que no es de su alcance: el error, con las que sí valen. */
+function sedeIncorrecta(a: AlcanceNegocio): string {
+  const una = a.sedes.length === 1;
+  return `${textoSedeAjena(a)} ${una ? 'Su sede' : 'Sus sedes'}: ${a.sedes
+    .map((s) => `${nombreEntreComillas(s.nombre)} = sede_id ${s.id}`)
+    .join('; ')}. ${una ? 'Usa ese sede_id.' : 'Usa uno de esos sede_id.'}`;
+}
+
+/** «Corte» = 11; «Tinte» = 12 … (como mucho 15). */
+const listaDeIds = (
+  lista: Array<{ id: number; nombre: string }>,
+  campo: 'servicio_id' | 'profesional_id',
+): string =>
+  lista
+    .slice(0, 15)
+    .map((x) => `${nombreEntreComillas(x.nombre)} = ${campo} ${x.id}`)
+    .join('; ');
+
+/**
+ * Un profesional_id que no es de nadie que pueda gestionar: el error es
+ * del id (inventado o de otro sitio), no del profesional.
+ */
+function profesionalIdIncorrecto(
+  id: number,
+  validos: Array<{ id: number; nombre: string }>,
+  donde: string,
+): string {
+  return `El profesional_id ${id} no es correcto: no es de ningún profesional que puedas gestionar${donde}. Es un error del id, no del profesional: NO le digas que ese profesional no existe, no trabaja ahí o no está disponible.${
+    validos.length
+      ? ` Los que valen: ${listaDeIds(validos, 'profesional_id')}. Usa uno de esos (o ninguno, para cualquiera).`
+      : ' Saca el profesional_id con ver_negocio o buscar_servicio.'
+  }`;
+}
+
+/** «su email completo», «su teléfono completo» o los dos. */
+const porSuDato = (c: CoincidenciaContacto): string =>
+  c === 'ambos'
+    ? 'su email y su teléfono completos'
+    : c === 'email'
+      ? 'su email completo'
+      : 'su teléfono completo';
+
+/**
+ * Alguien que salió fuera de la cartera por su email o su teléfono
+ * enteros: ya tiene cuenta en Bookmy y se puede reservar para él. Nunca
+ * «no es cliente» ni ofrecer el alta.
+ */
+function notaDeFuera(a: AlcanceNegocio, c: CoincidenciaContacto): string {
+  return `Salió por ${porSuDato(c)}: ya tiene cuenta en Bookmy, pero aún no tiene citas en ${a.sedeFija != null ? 'tu sede' : 'tu negocio'}. Se puede reservar para él tal cual: NO hace falta darlo de alta (no lo ofrezcas) y no digas que no es cliente.`;
+}
+
+/**
+ * Un alta de alguien que ya existe: qué dato coincidió y qué pasa con el
+ * otro (no se guarda nada de lo escrito). Sin ofrecer el alta.
+ */
+function notaYaExiste(
+  a: AlcanceNegocio,
+  c: CoincidenciaContacto,
+  deFuera: boolean,
+): string {
+  const otro =
+    c === 'email'
+      ? ' El teléfono que te dio no es el suyo: no se guarda.'
+      : c === 'telefono'
+        ? ' El email que te dio no es el suyo: no se guarda.'
+        : '';
+  const fuera = deFuera
+    ? ` Aún no tiene citas en ${a.sedeFija != null ? 'tu sede' : 'tu negocio'}, pero se puede reservar para él.`
+    : '';
+  return `Ya existe: hay un cliente en Bookmy con ${datoQueCoincide(c)} (coincide ${c === 'ambos' ? 'el email y el teléfono' : c === 'email' ? 'el email' : 'el teléfono'}).${otro}${fuera} No hace falta darlo de alta: díselo así, con el dato que coincidió, y sigue con él (queda en foco).`;
+}
+
+/** Un servicio que se puede reservar en una sede de su alcance. */
+interface ServicioDeSede {
+  sedeId: number;
+  sede: string;
+  servicioId: number;
+  /** en el idioma de las tarjetas */
+  nombre: string;
+  /** todos sus nombres (uno por traducción): se encuentra en cualquier idioma */
+  nombres: string[];
+  tarifa: Tarifa;
+  /** quién lo hace allí (de los que puede gestionar): id → nombre */
+  profesionales: Map<number, string>;
+}
 
 const PALABRAS_VACIAS = new Set([
   'de',
@@ -301,11 +403,122 @@ export class HerramientasNegocioService {
     alcance: AlcanceNegocio,
     profesionalId: number,
   ): Promise<boolean> {
-    const p = await this.prisma.profesional.findFirst({
+    return !!(await this.profesionalVisible(alcance, profesionalId));
+  }
+
+  /** El profesional, si es de los que puede gestionar (con su nombre). */
+  private async profesionalVisible(
+    alcance: AlcanceNegocio,
+    profesionalId: number,
+  ): Promise<{ id: number; nombre: string } | null> {
+    return this.prisma.profesional.findFirst({
       where: { id: profesionalId, ...profesionalesDelAlcance(alcance) },
-      select: { id: true },
+      select: { id: true, nombre: true },
     });
-    return !!p;
+  }
+
+  /** Los profesionales activos que puede gestionar en esas sedes (para dar opciones). */
+  private profesionalesDeSedes(
+    alcance: AlcanceNegocio,
+    sedeIds: number[],
+  ): Promise<Array<{ id: number; nombre: string; sedeId: number }>> {
+    return this.prisma.profesional.findMany({
+      where: {
+        AND: [
+          profesionalesDelAlcance(alcance),
+          { state: ClientState.enabled },
+          {
+            OR: [
+              { sedeId: { in: sedeIds } },
+              {
+                serviceSedeProfesional: { some: { sedeId: { in: sedeIds } } },
+              },
+            ],
+          },
+        ],
+      },
+      orderBy: { nombre: 'asc' },
+      take: 20,
+      select: { id: true, nombre: true, sedeId: true },
+    });
+  }
+
+  /**
+   * Lo que se puede reservar en esas sedes de su alcance: cada servicio con
+   * su tarifa base, todos sus nombres y quién lo hace (solo profesionales
+   * que puede gestionar). Ordenado por nombre.
+   */
+  private async catalogo(
+    a: AlcanceNegocio,
+    sedeIds: number[],
+    idioma: Idioma,
+  ): Promise<ServicioDeSede[]> {
+    const relaciones = await this.prisma.serviceSedeProfesional.findMany({
+      where: {
+        AND: [
+          RELACION_RESERVABLE,
+          {
+            sedeId: { in: sedeIds },
+            service: { is: { interno: false } },
+            profesional: { is: profesionalesDelAlcance(a) },
+          },
+        ],
+      },
+      take: 3000,
+      select: {
+        sedeId: true,
+        serviceId: true,
+        profesional: { select: { id: true, nombre: true } },
+        service: {
+          select: {
+            translations: { select: { language: true, name: true } },
+            prices: {
+              select: { amount: true, duration: true, currency: true },
+            },
+          },
+        },
+        sede: {
+          select: {
+            nombre: true,
+            empresa: { select: { country: { select: { moneda: true } } } },
+          },
+        },
+      },
+    });
+
+    const grupos = new Map<string, ServicioDeSede>();
+    for (const r of relaciones) {
+      if (!r.profesional) continue;
+      const clave = `${r.sedeId}-${r.serviceId}`;
+      let g = grupos.get(clave);
+      if (!g) {
+        const { base } = tarifaBase(
+          r.service.prices,
+          r.sede.empresa?.country?.moneda ?? 'EUR',
+        );
+        if (!base) continue;
+        g = {
+          sedeId: r.sedeId,
+          sede: r.sede.nombre,
+          servicioId: r.serviceId,
+          nombre: traducir(r.service.translations, idioma).nombre,
+          nombres: [
+            ...new Set(
+              r.service.translations
+                .map((x) => x.name?.trim())
+                .filter((n): n is string => !!n),
+            ),
+          ],
+          tarifa: base,
+          profesionales: new Map(),
+        };
+        grupos.set(clave, g);
+      }
+      g.profesionales.set(r.profesional.id, r.profesional.nombre);
+    }
+    return [...grupos.values()].sort(
+      (x, y) => x.nombre.localeCompare(y.nombre) || x.sedeId - y.sedeId,
+    );
   }
 
   private expira(): string {
@@ -324,7 +537,7 @@ export class HerramientasNegocioService {
     const pedida = num(args.sede_id);
     if (pedida != null && !sedeDelAlcance(a, pedida)) {
       return error(
-        textoSedeAjena(a),
+        sedeIncorrecta(a),
         `ver_negocio: sede ${pedida} fuera del alcance`,
       );
     }
@@ -381,6 +594,14 @@ export class HerramientasNegocioService {
       }),
     ]);
     const nombreSede = (id: number) => sedeDelAlcance(a, id)?.nombre ?? null;
+    /* Sus ids, para los turnos siguientes (que no los invente). */
+    for (const p of profesionales) {
+      recordarProfesional(t.ctx, {
+        id: p.id,
+        nombre: p.nombre,
+        sedeId: sedeDelAlcance(a, p.sedeId) ? p.sedeId : null,
+      });
+    }
     return {
       datos: {
         negocio: a.empresa,
@@ -413,82 +634,19 @@ export class HerramientasNegocioService {
     const pedida = num(args.sede_id);
     if (pedida != null && !sedeDelAlcance(a, pedida)) {
       return error(
-        textoSedeAjena(a),
+        sedeIncorrecta(a),
         `buscar_servicio: sede ${pedida} fuera del alcance`,
       );
     }
     const ids = pedida != null ? [pedida] : a.sedes.map((s) => s.id);
-    const relaciones = await this.prisma.serviceSedeProfesional.findMany({
-      where: {
-        AND: [
-          RELACION_RESERVABLE,
-          {
-            sedeId: { in: ids },
-            service: { is: { interno: false } },
-            profesional: { is: profesionalesDelAlcance(a) },
-          },
-        ],
-      },
-      take: 3000,
-      select: {
-        sedeId: true,
-        serviceId: true,
-        profesional: { select: { id: true, nombre: true } },
-        service: {
-          select: {
-            translations: { select: { language: true, name: true } },
-            prices: {
-              select: { amount: true, duration: true, currency: true },
-            },
-          },
-        },
-        sede: {
-          select: {
-            nombre: true,
-            empresa: { select: { country: { select: { moneda: true } } } },
-          },
-        },
-      },
-    });
-
-    interface Grupo {
-      sedeId: number;
-      sede: string;
-      servicioId: number;
-      nombre: string;
-      tarifa: Tarifa;
-      profesionales: Map<number, string>;
-    }
-    const grupos = new Map<string, Grupo>();
-    for (const r of relaciones) {
-      if (!r.profesional) continue;
-      const clave = `${r.sedeId}-${r.serviceId}`;
-      let g = grupos.get(clave);
-      if (!g) {
-        const { base } = tarifaBase(
-          r.service.prices,
-          r.sede.empresa?.country?.moneda ?? 'EUR',
-        );
-        if (!base) continue;
-        g = {
-          sedeId: r.sedeId,
-          sede: r.sede.nombre,
-          servicioId: r.serviceId,
-          nombre: traducir(r.service.translations, t.idioma).nombre,
-          tarifa: base,
-          profesionales: new Map(),
-        };
-        grupos.set(clave, g);
-      }
-      g.profesionales.set(r.profesional.id, r.profesional.nombre);
-    }
-    const todos = [...grupos.values()].sort(
-      (x, y) => x.nombre.localeCompare(y.nombre) || x.sedeId - y.sedeId,
-    );
-    let encajan = todos.filter((g) => encajaServicio(texto, g.nombre));
+    const todos = await this.catalogo(a, ids, t.idioma);
+    /* Con cualquiera de sus nombres: «pedicure» encuentra «Pedicura spa»
+       por su traducción («Spa pedicure»). */
+    const encaja = (g: ServicioDeSede, alguna = false) =>
+      [g.nombre, ...g.nombres].some((n) => encajaServicio(texto, n, alguna));
+    let encajan = todos.filter((g) => encaja(g));
     const parecidos = encajan.length === 0;
-    if (parecidos)
-      encajan = todos.filter((g) => encajaServicio(texto, g.nombre, true));
+    if (parecidos) encajan = todos.filter((g) => encaja(g, true));
 
     if (encajan.length === 0) {
       const nombres = [...new Set(todos.map((g) => g.nombre))].slice(0, 15);
@@ -505,6 +663,17 @@ export class HerramientasNegocioService {
       };
     }
     const elegidos = encajan.slice(0, MAX_SERVICIOS);
+    /* Sus ids, para los turnos siguientes (que no los invente). */
+    for (const g of elegidos) {
+      recordarServicio(t.ctx, {
+        id: g.servicioId,
+        nombre: g.nombre,
+        sedeId: g.sedeId,
+      });
+      for (const [id, nombre] of g.profesionales) {
+        recordarProfesional(t.ctx, { id, nombre, sedeId: g.sedeId });
+      }
+    }
     return {
       datos: {
         servicios: elegidos.map((g) => ({
@@ -590,29 +759,26 @@ export class HerramientasNegocioService {
     });
 
     /* Fuera de la cartera, solo con el email o el teléfono COMPLETOS y
-       exactos (la regla del panel): nunca por trozos. */
-    const telefonos = telefono ? formasDelTelefono(texto) : [];
-    const esElBuscado = (u: (typeof deLaCartera)[number]) =>
-      email
-        ? u.email.toLowerCase() === email
-        : telefonos.includes(u.UserData?.phone ?? '');
+       exactos (la regla del panel): nunca por trozos ni con comodines
+       (un «%» o un «_» del email son letras). El teléfono, por sus
+       cifras, con y sin el prefijo del país. */
     let deFuera: (typeof deLaCartera)[number] | null = null;
     let deFueraEnCartera = false;
-    if ((email || telefonos.length) && !deLaCartera.some(esElBuscado)) {
-      deFuera = await this.prisma.users.findFirst({
-        where: {
-          role: Role.CLIENT,
-          /* Entero: igual sin mirar mayúsculas, nunca «contiene». */
-          OR: email
-            ? [
-                { email: { equals: email, mode: 'insensitive' } },
-                { UserData: { email: { equals: email, mode: 'insensitive' } } },
-              ]
-            : [{ UserData: { phone: { in: telefonos } } }],
-        },
-        orderBy: { id: 'asc' },
-        select,
+    let coincide: CoincidenciaContacto | null = null;
+    if (email || telefono) {
+      const hallado = await this.acciones.usuarioPorContacto({
+        email,
+        telefono: email ? null : texto,
+        countryId: a.countryId,
+        soloClientes: true,
       });
+      if (hallado && !deLaCartera.some((u) => u.id === hallado.id)) {
+        deFuera = await this.prisma.users.findFirst({
+          where: { id: hallado.id, role: Role.CLIENT },
+          select,
+        });
+        coincide = hallado.coincide;
+      }
       if (deFuera) {
         deFueraEnCartera = await this.acciones.clienteAccesible(t.sesion, {
           id: deFuera.id,
@@ -645,7 +811,7 @@ export class HerramientasNegocioService {
         datos: {
           clientes: [],
           nota:
-            email || telefonos.length
+            email || telefono
               ? `Nadie en Bookmy tiene ese ${email ? 'email' : 'teléfono'}. Si es un cliente nuevo, ofrece darlo de alta: necesitas su nombre, su teléfono y su email.`
               : 'No hay ningún cliente así en tu cartera. Prueba con su email o su teléfono completos o, si es nuevo, ofrece darlo de alta (nombre, teléfono y email).',
         },
@@ -653,6 +819,13 @@ export class HerramientasNegocioService {
         resumen: 'clientes: ninguno',
       };
     }
+    const unoDeFuera =
+      recordados.length === 1 && recordados[0].c.deFuera
+        ? notaDeFuera(
+            t.sesion.alcance,
+            coincide ?? (email ? 'email' : 'telefono'),
+          )
+        : '';
     const tarjeta: TarjetaClientes = {
       tipo: 'clientes',
       titulo: tituloClientes(t.idioma),
@@ -674,9 +847,10 @@ export class HerramientasNegocioService {
           visitas,
           de_fuera: c.deFuera,
         })),
+        ...(unoDeFuera ? { encontrado_por: coincide ?? null } : {}),
         nota:
           recordados.length === 1
-            ? `Un cliente: queda en foco. Nómbralo y sigue.${recordados[0].c.deFuera ? ' Aún no es cliente de tu negocio (salió por su email o su teléfono completos), pero se puede reservar para él.' : ''}`
+            ? `Un cliente: queda en foco. Nómbralo y sigue.${unoDeFuera ? ` ${unoDeFuera}` : ''}`
             : 'Varios clientes, enseñados en una tarjeta: pregunta cuál es (sin repetir sus contactos completos).',
       },
       tarjetas: [tarjeta],
@@ -690,7 +864,12 @@ export class HerramientasNegocioService {
   ): Promise<ResultadoNegocio> {
     const nombre = str(args.nombre, 120)?.replace(/\s+/g, ' ') ?? null;
     const email = emailCompleto(str(args.email, 120));
-    const telefono = telefonoCompleto(str(args.telefono, 40));
+    /* Como lo guarda el alta a mano del panel: tal cual se escribió. */
+    const escrito = str(args.telefono, 40);
+    const telefono =
+      escrito && telefonoCompleto(escrito)
+        ? telefonoParaGuardar(escrito)
+        : null;
     const faltan = [
       !nombre || nombre.length < 2 ? 'su nombre' : null,
       !telefono ? 'un teléfono completo (7 cifras o más)' : null,
@@ -709,13 +888,19 @@ export class HerramientasNegocioService {
       );
     }
 
-    /* Si ya hay alguien con ese email o ese teléfono, no hay alta. */
-    const ya = await this.acciones.usuarioExistente(email, telefono);
+    /* Si ya hay alguien con ese email o ese teléfono (también el mismo
+       número con o sin el prefijo del país), no hay alta. */
+    const a = t.sesion.alcance;
+    const ya = await this.acciones.usuarioExistente(
+      email,
+      telefono,
+      a.countryId,
+    );
     if (ya) {
       if (!ya.esCliente) {
         return error(
-          'Ese email o ese teléfono ya son de una cuenta que no es de cliente. Pide otros.',
-          'alta: datos de una cuenta que no es de cliente',
+          textoCuentaNoCliente(ya.coincide),
+          `alta: ${ya.coincide} de una cuenta que no es de cliente`,
         );
       }
       const enCartera = await this.acciones.clienteAccesible(t.sesion, {
@@ -734,13 +919,14 @@ export class HerramientasNegocioService {
       return {
         datos: {
           ya_existe: true,
+          coincide: ya.coincide,
           cliente: {
             ref: c.ref,
             nombre: c.nombre,
             contacto: c.contacto,
             de_fuera: c.deFuera,
           },
-          nota: 'Ya hay un cliente con ese email o ese teléfono: no hace falta darlo de alta. Díselo y sigue con él (ya queda en foco).',
+          nota: notaYaExiste(a, ya.coincide, c.deFuera),
         },
         tarjetas: [
           {
@@ -758,7 +944,7 @@ export class HerramientasNegocioService {
             ],
           },
         ],
-        resumen: `alta: ya existía el cliente ${c.id}`,
+        resumen: `alta: ya existía el cliente ${c.id} (coincide ${ya.coincide})`,
       };
     }
 
@@ -773,6 +959,8 @@ export class HerramientasNegocioService {
       alta: { nombre, telefono, email },
     };
     t.ctx.propuesta = propuesta;
+    /* Otra cosa: ya no está moviendo una cita. */
+    olvidarCitaAMover(t.ctx);
     const tarjeta: TarjetaAltaCliente = {
       tipo: 'alta_cliente',
       propuesta: propuesta.ref,
@@ -873,65 +1061,135 @@ export class HerramientasNegocioService {
     t: TurnoHerramientasNegocio,
   ): Promise<ResultadoNegocio> {
     const a = t.sesion.alcance;
-    const citaRef = str(args.cita_ref, 8);
+    const ahora = Date.now();
+    const reservaNueva = args.reserva_nueva === true;
+    let citaRef = str(args.cita_ref, 8);
+    if (reservaNueva && citaRef) {
+      return error(
+        'O mueves una cita (cita_ref) o buscas para una reserva nueva (reserva_nueva): las dos cosas a la vez, no.',
+        'huecos: cita_ref y reserva_nueva a la vez',
+      );
+    }
+    /* Mientras quiera mover una cita, una búsqueda sin cita_ref es para
+       moverla (y lo dice), salvo que pida una reserva nueva. */
+    let aplicada = false;
+    if (reservaNueva) {
+      olvidarCitaAMover(t.ctx);
+    } else if (!citaRef) {
+      const pendiente = citaAMoverVigente(t.ctx, ahora);
+      if (pendiente) {
+        citaRef = pendiente;
+        aplicada = true;
+      }
+    }
     let sedeId = num(args.sede_id);
     let servicioId = num(args.servicio_id);
     let cita: CitaParaCambiar | null = null;
+    let deQuien = '';
     if (citaRef) {
       const recordada = t.ctx.citas.find((c) => c.ref === citaRef);
       if (!recordada) {
+        if (aplicada) olvidarCitaAMover(t.ctx);
         return error(
-          'Esa cita no está en la lista. Usa primero agenda.',
+          aplicada
+            ? `La cita ${citaRef} que quería mover ya no está en la lista: mira la agenda otra vez. Si ahora es una reserva nueva, busca con reserva_nueva: true.`
+            : 'Esa cita no está en la lista. Usa primero agenda.',
           `huecos: cita ${citaRef} desconocida`,
         );
       }
       const leida = await this.citaParaCambiar(t, recordada.id);
-      if ('error' in leida)
+      if ('error' in leida) {
+        if (citaRef === t.ctx.citaAMover) olvidarCitaAMover(t.ctx);
         return error(
-          leida.error,
+          aplicada
+            ? `La cita ${citaRef} que quería mover ya no se puede mover: ${leida.error} Si ahora es una reserva nueva, busca con reserva_nueva: true.`
+            : leida.error,
           `huecos: cita ${recordada.id}: ${leida.error}`,
         );
+      }
       cita = leida.cita;
+      deQuien = ` (de ${nombreEntreComillas(cita.cliente.nombre)})`;
       /* Mover no cambia el servicio ni la sede: salen de la cita. */
       sedeId = cita.sedeId;
       servicioId = cita.serviceId;
+      /* La intención de mover esta cita sigue (o empieza) aquí. */
+      apuntarCitaAMover(t.ctx, citaRef, ahora);
     }
     if (!sedeId || !servicioId) {
       return error(
-        'Faltan sede_id y servicio_id (o el cita_ref de la cita que se mueve).',
+        'Faltan sede_id y servicio_id (o el cita_ref de la cita que se mueve). Sácalos de buscar_servicio.',
       );
     }
-    if (!sedeDelAlcance(a, sedeId)) {
+    const sede = sedeDelAlcance(a, sedeId);
+    if (!sede) {
       return error(
-        textoSedeAjena(a),
+        sedeIncorrecta(a),
         `huecos: sede ${sedeId} fuera del alcance`,
       );
     }
-    const profesionalId = num(args.profesional_id);
-    if (
-      profesionalId != null &&
-      profesionalId !== cita?.profesionalId &&
-      !(await this.profesionalDelAlcance(a, profesionalId))
-    ) {
+
+    /* El servicio en esa sede, con quien lo hace y puede gestionar, antes
+       de mirar la agenda: un servicio_id equivocado (o de otro negocio)
+       no llega a la agenda ni se nombra. */
+    const deLaSede = await this.catalogo(a, [sede.id], t.idioma);
+    const servicio = deLaSede.find((g) => g.servicioId === servicioId);
+    if (!servicio && !cita) {
       return error(
-        'Ese profesional no es de tu negocio (o de tu sede).',
-        `huecos: profesional ${profesionalId} fuera del alcance`,
+        deLaSede.length
+          ? `El servicio_id ${servicioId} no es correcto para ${nombreEntreComillas(sede.nombre)} (sede_id ${sede.id}): no es un servicio que se pueda reservar allí. Es un error del id: NO le digas que ese servicio no existe ni que no se puede reservar. Los de esa sede: ${listaDeIds(
+              deLaSede.map((g) => ({ id: g.servicioId, nombre: g.nombre })),
+              'servicio_id',
+            )}. Usa uno de esos o búscalo con buscar_servicio.`
+          : `En ${nombreEntreComillas(sede.nombre)} no hay ahora mismo ningún servicio que se pueda reservar.`,
+        `huecos: servicio ${servicioId} no se reserva en la sede ${sede.id}`,
       );
     }
+    /* Quién puede salir: quien lo hace allí y puede gestionar (y, al
+       mover, el profesional que ya tiene la cita). */
+    const validos = new Map<number, string>(servicio?.profesionales ?? []);
+    if (cita) validos.set(cita.profesionalId, cita.datos.profesional);
+    const nombreServicio = servicio?.nombre ?? cita?.datos.servicio ?? '';
 
+    const pedido = num(args.profesional_id);
+    if (pedido != null && !validos.has(pedido)) {
+      const quien = await this.profesionalVisible(a, pedido);
+      const opciones = [...validos].map(([id, nombre]) => ({ id, nombre }));
+      return error(
+        quien
+          ? `${nombreEntreComillas(quien.nombre)} (profesional_id ${quien.id}) no hace ${nombreEntreComillas(nombreServicio)} en ${nombreEntreComillas(sede.nombre)}.${
+              opciones.length
+                ? ` Lo hacen: ${listaDeIds(opciones, 'profesional_id')}.`
+                : ''
+            } Díselo así y ofrece otro profesional u otra sede.`
+          : profesionalIdIncorrecto(
+              pedido,
+              opciones,
+              ` que haga ${nombreEntreComillas(nombreServicio)} en ${nombreEntreComillas(sede.nombre)}`,
+            ),
+        `huecos: profesional ${pedido} ${quien ? 'no hace ese servicio en esa sede' : 'fuera del alcance'}`,
+      );
+    }
+    const profesionalId = pedido;
+
+    const fecha = str(args.fecha, 40);
+    const horaPreferida = str(args.hora_preferida, 5);
+    const franja = str(args.franja, 10);
+    const soloEseDia = args.solo_ese_dia === true;
     const r = await this.agenda.buscarHuecos({
-      sedeId,
+      sedeId: sede.id,
       servicioId,
       profesionalId,
       profesionalPreferidoId: cita?.profesionalId ?? null,
-      fecha: str(args.fecha, 40),
-      soloEseDia: args.solo_ese_dia === true,
-      horaPreferida: str(args.hora_preferida, 5),
-      franja: str(args.franja, 10),
+      fecha,
+      soloEseDia,
+      horaPreferida,
+      franja,
       duracion: cita?.duracion ?? null,
       idioma: t.idioma,
-      /* De sobra: luego se quitan los de profesionales que no puede gestionar. */
-      maximo: MAX_HUECOS * 2,
+      maximo: MAX_HUECOS,
+      /* Solo los que puede gestionar: los que comprobará el Confirmar. */
+      profesionalesPermitidos: [...validos.keys()],
+      nombresHerramientas: HERRAMIENTAS_PARA_LA_AGENDA,
       /* El negocio reserva desde ahora mismo (la app, con 30 min). */
       antelacionMin: 0,
       /* La cita que se mueve no se ocupa a sí misma. */
@@ -945,41 +1203,81 @@ export class HerramientasNegocioService {
       );
     }
 
-    /* Solo profesionales que puede gestionar (los que comprobará el Confirmar). */
-    const ids = [...new Set(r.huecos.map((h) => h.profesionalId))];
-    const validos = new Set(
-      ids.length
-        ? (
-            await this.prisma.profesional.findMany({
-              where: { id: { in: ids }, ...profesionalesDelAlcance(a) },
-              select: { id: true },
-            })
-          ).map((p) => p.id)
-        : [],
+    /* Solo de los que puede gestionar y, de ellos, los más cercanos a la
+       hora pedida (la exacta siempre, si está libre) y luego por hora; sin
+       hora pedida, repartidos por el día. */
+    const preferidaMin = minutosDeHHmm(horaPreferida);
+    const huecos = elegirHuecos(
+      r.huecos.filter((h) => validos.has(h.profesionalId)),
+      {
+        preferidaMin: Number.isNaN(preferidaMin) ? null : preferidaMin,
+        profesionalPreferidoId: profesionalId ?? cita?.profesionalId ?? null,
+        maximo: MAX_HUECOS,
+      },
     );
-    if (cita) validos.add(cita.profesionalId);
-    const huecos = r.huecos
-      .filter((h) => validos.has(h.profesionalId))
-      .slice(0, MAX_HUECOS);
     const hoy = diaEnZona(new Date(), r.zona);
+
+    /* Lo que se ha mirado de verdad: los días, el profesional y la hora. */
+    const hasta = sumarDias(r.diaPedido, soloEseDia ? 0 : 13);
+    const conQuien =
+      profesionalId != null
+        ? (validos.get(profesionalId) ?? `el profesional_id ${profesionalId}`)
+        : null;
+    const textoBuscado = `${
+      soloEseDia ? `el ${r.diaPedido}` : `del ${r.diaPedido} al ${hasta}`
+    }, ${conQuien ? `con ${conQuien}` : 'con cualquier profesional'}${
+      horaPreferida ? `, cerca de las ${horaPreferida}` : ''
+    }${franja ? `, por la ${franja}` : ''}`;
+    const buscado = {
+      desde: r.diaPedido,
+      hasta,
+      profesional: conQuien ?? 'cualquiera',
+      ...(horaPreferida ? { hora_preferida: horaPreferida } : {}),
+      ...(franja ? { franja } : {}),
+      ...(fecha ? {} : { sin_fecha: true }),
+    };
+    const sinFecha = fecha
+      ? ''
+      : ` Sin fecha: se buscó desde hoy (${r.diaPedido}).${cita ? ' Si te dijo otro día, vuelve a buscar con esa fecha.' : ''}`;
+    const avisoMover = aplicada
+      ? `Sigue pendiente mover la cita ${citaRef}${deQuien}: esta búsqueda es para moverla (se le aplicó su cita_ref). Si en realidad pide una reserva nueva, vuelve a buscar con reserva_nueva: true. `
+      : '';
+    const ignorados =
+      cita &&
+      ((num(args.servicio_id) != null &&
+        num(args.servicio_id) !== cita.serviceId) ||
+        (num(args.sede_id) != null && num(args.sede_id) !== cita.sedeId))
+        ? ' El servicio_id y el sede_id que pasaste no cuentan: al mover salen de la cita.'
+        : '';
+    const paraMover = cita
+      ? {
+          para_mover: citaRef,
+          ...(aplicada ? { cita_ref_aplicada: citaRef } : {}),
+        }
+      : {};
 
     if (!r.dia || huecos.length === 0) {
       t.ctx.huecos = [];
-      const hasta = sumarDias(r.diaPedido, args.solo_ese_dia === true ? 0 : 13);
       return {
         datos: {
           huecos: [],
           dia_pedido: r.diaPedido,
-          nota:
-            args.solo_ese_dia === true
-              ? `No queda ningún hueco ${fechaRelativa(r.diaPedido, hoy, t.idioma)} para ${r.servicio.nombre} en ${r.sede.nombre}. Ofrece mirar otro día.`
-              : `No hay huecos para ${r.servicio.nombre} en ${r.sede.nombre} entre ${r.diaPedido} y ${hasta}. Ofrece otra franja u otro profesional.`,
+          buscado,
+          ...paraMover,
+          nota: `${avisoMover}${
+            soloEseDia
+              ? `No queda ningún hueco ${fechaRelativa(r.diaPedido, hoy, t.idioma)} (${r.diaPedido}) para ${r.servicio.nombre} en ${r.sede.nombre}${conQuien ? ` con ${conQuien}` : ''}. Ofrece mirar otro día.`
+              : `No hay huecos para ${r.servicio.nombre} en ${r.sede.nombre} ${textoBuscado}. Ofrece otra franja u otro profesional.`
+          }${sinFecha}${ignorados}`,
         },
         tarjetas: [],
-        resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre}: ninguno desde ${r.diaPedido}`,
+        resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre} (${textoBuscado}): ninguno${cita ? ` · para mover la cita ${cita.id}` : ''}`,
       };
     }
 
+    /* Cada hueco sabe para qué es: mover esta cita, o una reserva para el
+       cliente que estaba en foco al buscar (null si no había). */
+    const foco = cita ? null : clienteEnFoco(t.ctx);
     const guardados: HuecoNegocio[] = huecos.map((h) => {
       const tr = h.tramos[0];
       return {
@@ -1002,10 +1300,23 @@ export class HerramientasNegocioService {
           moneda: r.servicio.tarifa.moneda,
         },
         citaId: cita?.id ?? null,
+        clienteId: foco?.id ?? null,
       };
     });
     t.ctx.huecos = guardados;
-    if (cita && citaRef === t.ctx.citaAMover) t.ctx.citaAMover = null;
+    /* Sus ids, para los turnos siguientes (que no los invente). */
+    recordarServicio(t.ctx, {
+      id: r.servicio.id,
+      nombre: r.servicio.nombre,
+      sedeId: r.sede.id,
+    });
+    for (const h of guardados) {
+      recordarProfesional(t.ctx, {
+        id: h.profesionalId,
+        nombre: h.profesional,
+        sedeId: r.sede.id,
+      });
+    }
 
     const diaTexto = fechaRelativa(r.dia, hoy, t.idioma);
     const tarjeta: TarjetaHuecos = {
@@ -1024,6 +1335,10 @@ export class HerramientasNegocioService {
             : `${h.hora} con ${h.profesional}`,
       })),
     };
+    const otroDia =
+      r.dia !== r.diaPedido
+        ? ` El ${r.diaPedido} no queda hueco: estos son del ${r.dia}.`
+        : '';
     return {
       datos: {
         sede: r.sede.nombre,
@@ -1032,6 +1347,7 @@ export class HerramientasNegocioService {
         dia_texto: diaTexto,
         dia_pedido: r.diaPedido,
         dia_pedido_sin_hueco: r.dia !== r.diaPedido ? r.diaPedido : null,
+        buscado,
         huecos: guardados.map((h) => ({
           ref: h.ref,
           hora: h.hora,
@@ -1048,13 +1364,18 @@ export class HerramientasNegocioService {
           t.idioma,
         ),
         duracion: duracionLegible(r.servicio.tarifa.duracion),
-        ...(citaRef ? { para_mover: citaRef } : {}),
+        ...paraMover,
+        ...(cita ? {} : { para_cliente: foco?.ref ?? null }),
         nota: cita
-          ? `Huecos para mover la cita ${citaRef} (mismo servicio y misma duración), enseñados en una tarjeta. Menciona una o dos horas y pregunta cuál prefiere; luego preparar_cambio con cita_ref ${citaRef} y el hueco.`
-          : 'Enseñados en una tarjeta. Menciona una o dos horas y pregunta cuál prefiere; luego preparar_reserva con el hueco y el cliente.',
+          ? `${avisoMover}Huecos para mover la cita ${citaRef}${deQuien} (mismo servicio y misma duración), ${diaTexto} (${r.dia}), enseñados en una tarjeta. Buscado: ${textoBuscado}.${otroDia}${sinFecha}${ignorados} Menciona una o dos horas y pregunta cuál prefiere; luego preparar_cambio con cita_ref ${citaRef} y el hueco.`
+          : `Enseñados en una tarjeta: ${diaTexto} (${r.dia}). Buscado: ${textoBuscado}.${otroDia}${sinFecha} ${
+              foco
+                ? `Son para ${nombreEntreComillas(foco.nombre)} (${foco.ref}), el cliente en foco.`
+                : 'Aún no hay cliente elegido: pregunta para quién es.'
+            } Menciona una o dos horas y pregunta cuál prefiere; luego preparar_reserva con el hueco y el cliente.`,
       },
       tarjetas: [tarjeta],
-      resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre} ${r.dia}: ${guardados.map((h) => h.hora).join(', ')}${cita ? ` · para mover la cita ${cita.id}` : ''}`,
+      resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre} ${r.dia} (${textoBuscado}): ${guardados.map((h) => h.hora).join(', ')}${cita ? ` · para mover la cita ${cita.id}${aplicada ? ' (cita_ref aplicada sola)' : ''}` : ''}`,
     };
   }
 
@@ -1067,13 +1388,22 @@ export class HerramientasNegocioService {
     const una = pedida != null ? sedeDelAlcance(a, pedida) : null;
     if (pedida != null && !una) {
       return error(
-        textoSedeAjena(a),
+        sedeIncorrecta(a),
         `agenda: sede ${pedida} fuera del alcance`,
       );
     }
     const sedes = una ? [una] : a.sedes;
     const zona = sedes[0]?.zona ?? zonaPrincipal(t.sesion);
     const hoy = diaEnZona(new Date(), zona);
+    const clienteRef = str(args.cliente_ref, 8);
+    const cliente = clienteRef
+      ? (t.ctx.clientes.find((c) => c.ref === clienteRef) ?? null)
+      : null;
+    if (clienteRef && !cliente) {
+      return error(
+        'Ese cliente no está en la lista. Búscalo con buscar_cliente.',
+      );
+    }
     const fechaDada = str(args.fecha, 40);
     const desde = fechaDada ? resolverFecha(fechaDada, hoy) : hoy;
     if (!desde) {
@@ -1082,7 +1412,13 @@ export class HerramientasNegocioService {
       );
     }
     const hastaDada = str(args.hasta, 40);
-    let hasta = hastaDada ? resolverFecha(hastaDada, desde) : desde;
+    /* Las citas de un cliente sin fecha: los próximos 14 días, no solo hoy. */
+    const deUnCliente = !!cliente && !fechaDada && !hastaDada;
+    let hasta = hastaDada
+      ? resolverFecha(hastaDada, desde)
+      : deUnCliente
+        ? sumarDias(desde, MAX_DIAS_AGENDA - 1)
+        : desde;
     if (!hasta) {
       return error(
         `No entiendo la fecha «${hastaDada}». Usa YYYY-MM-DD, «hoy», «mañana» o un día de la semana.`,
@@ -1093,24 +1429,27 @@ export class HerramientasNegocioService {
     if (recortada) hasta = sumarDias(desde, MAX_DIAS_AGENDA - 1);
 
     const profesionalId = num(args.profesional_id);
-    if (
-      profesionalId != null &&
-      !(await this.profesionalDelAlcance(a, profesionalId))
-    ) {
-      return error(
-        'Ese profesional no es de tu negocio (o de tu sede).',
-        `agenda: profesional ${profesionalId} fuera del alcance`,
-      );
+    let profesional: { id: number; nombre: string } | null = null;
+    if (profesionalId != null) {
+      profesional = await this.profesionalVisible(a, profesionalId);
+      if (!profesional) {
+        const opciones = await this.profesionalesDeSedes(
+          a,
+          sedes.map((s) => s.id),
+        );
+        return error(
+          profesionalIdIncorrecto(
+            profesionalId,
+            opciones,
+            sedes.length === 1
+              ? ` en ${nombreEntreComillas(sedes[0].nombre)}`
+              : ' en tus sedes',
+          ),
+          `agenda: profesional ${profesionalId} fuera del alcance`,
+        );
+      }
     }
-    const clienteRef = str(args.cliente_ref, 8);
-    const cliente = clienteRef
-      ? (t.ctx.clientes.find((c) => c.ref === clienteRef) ?? null)
-      : null;
-    if (clienteRef && !cliente) {
-      return error(
-        'Ese cliente no está en la lista. Búscalo con buscar_cliente.',
-      );
-    }
+    const conCanceladas = args.incluir_canceladas === true;
 
     const filas = await this.prisma.appointment.findMany({
       where: {
@@ -1119,10 +1458,10 @@ export class HerramientasNegocioService {
           gte: horaLocalAInstante(desde, 0, zona),
           lt: horaLocalAInstante(sumarDias(hasta, 1), 0, zona),
         },
-        ...(args.incluir_canceladas === true
+        ...(conCanceladas
           ? {}
           : { estado: { not: AppointmentStatus.CANCELLED } }),
-        ...(profesionalId != null ? { profesionalId } : {}),
+        ...(profesional ? { profesionalId: profesional.id } : {}),
         ...(cliente ? { userId: cliente.id } : {}),
       },
       orderBy: [{ horaInicio: 'asc' }, { id: 'asc' }],
@@ -1147,6 +1486,7 @@ export class HerramientasNegocioService {
     });
     const hayMas = filas.length > MAX_CITAS_AGENDA;
     const sinNombre = t.idioma === 'en' ? 'No name' : 'Sin nombre';
+    const ahora = Date.now();
     const vistas = filas.slice(0, MAX_CITAS_AGENDA).map((c) => {
       const s = sedeDelAlcance(a, c.sedeId);
       const z = s?.zona ?? zona;
@@ -1163,6 +1503,10 @@ export class HerramientasNegocioService {
         servicio: traducir(c.service.translations, t.idioma).nombre,
         profesional: c.profesional.nombre,
         estado: estadoDeCita(c.estado, t.idioma),
+        /* La misma regla que citaParaCambiar: pendiente o confirmada y sin empezar. */
+        modificable:
+          ESTADOS_QUE_SE_CAMBIAN.includes(c.estado) &&
+          c.horaInicio.getTime() > ahora,
         cliente: {
           id: c.userId,
           nombre: c.user.UserData?.name?.trim() || sinNombre,
@@ -1193,16 +1537,53 @@ export class HerramientasNegocioService {
       ),
     ];
 
+    /* Lo que se ha mirado de verdad: sedes, fechas, profesional y cliente. */
     const rango = {
       desde,
       hasta,
       ...(recortada ? { recortado_a_14_dias: true } : {}),
     };
+    const mirado = {
+      sedes: sedes.map((s) => s.nombre),
+      ...(a.sedeFija != null
+        ? { solo_tu_sede: true }
+        : una
+          ? { solo_esa_sede: true }
+          : {}),
+      profesional: profesional?.nombre ?? 'todos',
+      ...(cliente ? { cliente: cliente.nombre } : {}),
+      desde,
+      hasta,
+      ...(deUnCliente ? { sin_fecha: 'los próximos 14 días' } : {}),
+      canceladas: conCanceladas ? 'incluidas' : 'no',
+    };
+    const textoMirado = `${
+      sedes.length === 1
+        ? `la sede ${nombreEntreComillas(sedes[0].nombre)} (${a.sedeFija != null ? 'la tuya' : 'solo esa'})`
+        : `tus ${sedes.length} sedes`
+    }, ${desde === hasta ? `el ${desde}` : `del ${desde} al ${hasta}`}, ${
+      profesional
+        ? `solo con ${nombreEntreComillas(profesional.nombre)}`
+        : 'con todos los profesionales'
+    }${cliente ? `, solo las de ${nombreEntreComillas(cliente.nombre)}` : ''}${
+      conCanceladas ? ', también las canceladas' : ''
+    }`;
+    const sinFecha = deUnCliente
+      ? ' Sin fecha: se miraron los próximos 14 días.'
+      : '';
+    const noNegar =
+      ' Si te habla de una cita que no sale aquí, NO digas que no existe: di qué has mirado y ofrece mirar otras fechas, otra sede u otro profesional.';
+    const resumen = `agenda ${desde}..${hasta} (sedes ${sedes.map((s) => s.id).join(', ')}${profesional ? `, profesional ${profesional.id}` : ''}${cliente ? `, cliente ${cliente.id}` : ''})`;
     if (vistas.length === 0) {
       return {
-        datos: { ...rango, citas: [], nota: 'No hay citas en esas fechas.' },
+        datos: {
+          ...rango,
+          mirado,
+          citas: [],
+          nota: `No hay citas en lo mirado: ${textoMirado}.${sinFecha}${noNegar}`,
+        },
         tarjetas: [],
-        resumen: `agenda ${desde}..${hasta}: ninguna`,
+        resumen: `${resumen}: ninguna`,
       };
     }
     const tarjeta: TarjetaCitas = {
@@ -1217,11 +1598,13 @@ export class HerramientasNegocioService {
         profesional: v.profesional,
         estado: v.estado,
         cliente: v.cliente,
+        modificable: v.modificable,
       })),
     };
     return {
       datos: {
         ...rango,
+        mirado,
         citas: vistas.map((v) => ({
           ref: v.ref,
           fecha: v.fecha,
@@ -1232,12 +1615,13 @@ export class HerramientasNegocioService {
           cliente: v.cliente.nombre,
           estado: v.estado,
           sede: v.sede,
+          se_puede_cambiar: v.modificable,
         })),
         hay_mas: hayMas,
-        nota: `Enseñadas en una tarjeta con los botones Cancelar y Mover. Resume lo esencial.${hayMas ? ` Hay más de ${MAX_CITAS_AGENDA}: pide acotar por día, sede o profesional.` : ''}`,
+        nota: `Enseñadas en una tarjeta con los botones Cancelar y Mover (solo en las que aún se pueden cambiar). Mirado: ${textoMirado}.${sinFecha} Resume lo esencial.${hayMas ? ` Hay más de ${MAX_CITAS_AGENDA}: pide acotar por día, sede o profesional.` : ''}${noNegar}`,
       },
       tarjetas: [tarjeta],
-      resumen: `agenda ${desde}..${hasta}: ${vistas.length}${hayMas ? '+' : ''} citas`,
+      resumen: `${resumen}: ${vistas.length}${hayMas ? '+' : ''} citas`,
     };
   }
 
@@ -1295,6 +1679,7 @@ export class HerramientasNegocioService {
       duracion: hueco.tramo.duracion,
       idioma: t.idioma,
       antelacionMin: 0,
+      nombresHerramientas: HERRAMIENTAS_PARA_LA_AGENDA,
     });
     if (!r.ok) return error(r.motivo);
     const valido = r.huecos[0];
@@ -1340,6 +1725,8 @@ export class HerramientasNegocioService {
     };
     t.ctx.propuesta = propuesta;
     t.ctx.clienteFoco = cliente.id;
+    /* Otra cosa: ya no está moviendo una cita. */
+    olvidarCitaAMover(t.ctx);
 
     const hoy = diaEnZona(new Date(), r.zona);
     const precio = formatearPrecio(tramo.importe, tramo.moneda, t.idioma);
@@ -1406,6 +1793,8 @@ export class HerramientasNegocioService {
       cita: c.datos,
     };
     t.ctx.propuesta = propuesta;
+    /* Otra cosa: ya no está moviendo una cita. */
+    olvidarCitaAMover(t.ctx);
     return {
       datos: {
         propuesta: propuesta.ref,
@@ -1495,6 +1884,7 @@ export class HerramientasNegocioService {
       idioma: t.idioma,
       antelacionMin: 0,
       ignorarCitaId: c.id,
+      nombresHerramientas: HERRAMIENTAS_PARA_LA_AGENDA,
     });
     if (!r.ok) return error(r.motivo);
     const valido = r.huecos[0];
@@ -1531,7 +1921,8 @@ export class HerramientasNegocioService {
       },
     };
     t.ctx.propuesta = propuesta;
-    t.ctx.citaAMover = null;
+    /* El cambio ya está preparado: la intención de mover se cumplió. */
+    olvidarCitaAMover(t.ctx);
     const hoy = diaEnZona(new Date(), r.zona);
     const despues = {
       fecha: fechaRelativa(hueco.dia, hoy, t.idioma),
@@ -1799,6 +2190,13 @@ export class HerramientasNegocioService {
       propuesta: p,
     });
     const cambio = p.cambio;
+    if (!hecho.ok && hecho.aMedias) {
+      /* No se pudo deshacer: lo que hay que decir es cómo está la cita. */
+      return error(
+        `${hecho.motivo} Díselo así, tal cual, y no lo vuelvas a intentar desde aquí.`,
+        `cambio fallido y sin deshacer (cita ${p.citaId}): queda con el nuevo profesional a la hora de antes`,
+      );
+    }
     if (!hecho.ok || !cambio || !p.citaId) {
       const motivo = hecho.ok ? 'No se pudo mover la cita.' : hecho.motivo;
       return error(
@@ -1892,8 +2290,9 @@ export class HerramientasNegocioService {
       return {
         datos: {
           ya_existia: true,
+          coincide: ya.coincide,
           cliente: { ref: c.ref, nombre: c.nombre, contacto: c.contacto },
-          nota: 'No se ha creado nada: ya había un cliente con ese email o ese teléfono. Díselo y sigue con él (queda en foco).',
+          nota: `No se ha creado nada. ${notaYaExiste(t.sesion.alcance, ya.coincide, c.deFuera)}`,
         },
         tarjetas: [tarjeta],
         resumen: `alta: ya existía el cliente ${c.id}, no se crea otro`,

@@ -246,3 +246,146 @@ describe('AgendaAsistenteService.buscarHuecos · antelación y cita que se mueve
     expect(consultaDeCitas(m).where).toMatchObject({ id: { not: 77 } });
   });
 });
+
+describe('AgendaAsistenteService.buscarHuecos · el panel del negocio: quién puede salir y sus herramientas', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    /* Miércoles 16 de diciembre de 2026, 10:00 en Madrid. */
+    jest.setSystemTime(new Date('2026-12-16T09:00:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const NEGOCIO = {
+    verSede: 'ver_negocio',
+    buscarServicios: 'buscar_servicio',
+  };
+
+  /** Lucía (25) y Marco (26) hacen el servicio en la sede. */
+  const conDos = () => {
+    const m = montar();
+    m.prisma.serviceSedeProfesional.findMany.mockResolvedValue([
+      {
+        serviceId: 192,
+        tiempoAdicionalMinutos: 0,
+        profesional: { id: 25, nombre: 'Lucia Fernandez' },
+      },
+      {
+        serviceId: 192,
+        tiempoAdicionalMinutos: 0,
+        profesional: { id: 26, nombre: 'Marco Ruiz' },
+      },
+    ]);
+    return m;
+  };
+
+  it('con las herramientas del negocio, los textos mandan a ellas (la app sigue con las suyas)', async () => {
+    const m = montar();
+    m.prisma.serviceSedeProfesional.findMany.mockResolvedValue([]);
+
+    const r = await m.agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      fecha: null,
+      idioma: 'es',
+      nombresHerramientas: NEGOCIO,
+    });
+    const r2 = await m.agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      profesionalId: 31,
+      fecha: null,
+      idioma: 'es',
+      nombresHerramientas: NEGOCIO,
+    });
+
+    expect(r.ok ? null : r.motivo).toBe(
+      '«Color y mechas» (servicio_id 192) no se puede reservar en Demo Centro (sede_id 5). Puede que esos ids no vayan juntos: vuelve a buscar el servicio con buscar_servicio y usa el sede_id y el servicio_id de la misma opción.',
+    );
+    expect(r2.ok ? null : r2.motivo).toBe(
+      'El profesional_id 31 no hace «Color y mechas» (servicio_id 192) en Demo Centro (sede_id 5). Búscalo sin profesional_id o mira con ver_negocio quién lo hace.',
+    );
+  });
+
+  it('solo salen los profesionales que puede gestionar (y solo de ellos se leen las citas)', async () => {
+    const m = conDos();
+
+    const r = await m.agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      fecha: '2026-12-17',
+      soloEseDia: true,
+      idioma: 'es',
+      antelacionMin: 0,
+      maximo: 20,
+      profesionalesPermitidos: [26],
+    });
+
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.huecos.length).toBeGreaterThan(0);
+    expect([...new Set(r.huecos.map((h) => h.profesionalId))]).toEqual([26]);
+    expect(m.prisma.appointment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          profesionalId: { in: [26] },
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('si solo lo hacen profesionales que no puede gestionar, lo dice sin nombrarlos', async () => {
+    const r = await conDos().agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      fecha: null,
+      idioma: 'es',
+      profesionalesPermitidos: [99],
+    });
+
+    expect(r).toEqual({
+      ok: false,
+      motivo:
+        'Ese servicio, en esa sede, solo lo hacen profesionales que no puedes gestionar.',
+    });
+  });
+
+  it('sin la lista (la app), cuentan todos los que lo hacen', async () => {
+    const m = conDos();
+
+    const r = await m.agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      fecha: '2026-12-17',
+      soloEseDia: true,
+      idioma: 'es',
+    });
+
+    expect(r.ok).toBe(true);
+    expect(m.prisma.appointment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          profesionalId: { in: [25, 26] },
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('con hora preferida a media jornada y 6 como máximo, la hora pedida sale', async () => {
+    const r = await montar().agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      fecha: '2026-12-17',
+      soloEseDia: true,
+      horaPreferida: '12:00',
+      idioma: 'es',
+      antelacionMin: 0,
+      maximo: 6,
+    });
+
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.huecos.map((h) => h.inicioMin)).toEqual([
+      675, 690, 705, 720, 735, 750,
+    ]);
+  });
+});
