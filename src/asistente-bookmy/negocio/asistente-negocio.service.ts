@@ -9,7 +9,6 @@ import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface
 import { PlanService } from '../../data/empresa/plan.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Idioma, idiomaDe } from '../logica/formato';
-import { contextoVacio } from '../logica/memoria';
 import { zonaValida } from '../logica/tiempo';
 import { AsistenteConfigService } from '../servicios/config.service';
 import {
@@ -26,6 +25,7 @@ import {
   TopesNegocio,
 } from './asistente-negocio.tipos';
 import { ChatNegocioDto } from './dto/chat-negocio.dto';
+import { memoriaNegocioVacia } from './memoria-negocio';
 import {
   ConversacionDelTurno,
   TurnoNegocioService,
@@ -578,7 +578,8 @@ export class AsistenteNegocioService {
         canal: CANAL_NEGOCIO,
         empresaId: s.alcance.empresaId,
         sedeId: s.alcance.sedeFija,
-        contexto: contextoVacio() as unknown as Prisma.InputJsonValue,
+        /* La memoria del chat del negocio (no la de la app). */
+        contexto: memoriaNegocioVacia() as unknown as Prisma.InputJsonValue,
       },
       select: { id: true, turnos: true, contexto: true },
     });

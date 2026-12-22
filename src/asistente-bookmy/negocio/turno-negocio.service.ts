@@ -1,14 +1,89 @@
-import { Injectable } from '@nestjs/common';
+/* ============================================================
+   Turno del chat del negocio (panel)
+   ------------------------------------------------------------
+   Igual que el turno de la app (AsistenteBookmyService): un turno
+   a la vez por conversación (409 si hay otro en curso), el mensaje
+   del usuario siempre guardado, los topes, el mismo proveedor de
+   IA con las herramientas del negocio (máx. 6 vueltas y 45 s), la
+   puerta de consentimiento, el filtro de afirmaciones y la
+   respuesta guardada soltando el turno. Las herramientas pasan
+   SIEMPRE por HerramientasNegocioService, también las que pone el
+   servidor al tocar un botón.
+============================================================ */
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { AsistenteBookmyConfig, Prisma } from '@prisma/client';
-import { Idioma } from '../logica/formato';
+import { AssistantMessageDto } from '../../assistant/dto/assistant-chat.dto';
+import { AnthropicProvider } from '../../assistant/providers/anthropic.provider';
 import {
+  LlmOpcionesChat,
+  LlmProvider,
+  LlmToolCall,
+} from '../../assistant/providers/llm-provider.interface';
+import { OpenAiProvider } from '../../assistant/providers/openai.provider';
+import { PrismaService } from '../../prisma/prisma.service';
+import {
+  CONFIRMAR_REPETIDO,
+  diceQueNoSalio,
+  enOtroIdioma,
+  notaDeIdiomaDelTurno,
+  PRESUPUESTO_TURNO_MS,
+  textoTurnoOcupado,
+} from '../asistente-bookmy.service';
+import {
+  Idioma,
+  idiomaClaro,
+  idiomaDelTexto,
+  textoPlano,
+} from '../logica/formato';
+import { recortarHistorial } from '../logica/memoria';
+import {
+  afirmacionNegocioSinRespaldo,
+  notaDeRevisionNegocio,
+  RespaldoNegocio,
+  textoNegocioSinRespaldo,
+} from '../logica/negocio/afirmaciones-negocio';
+import {
+  esSoloUnSiNegocio,
+  TipoPropuestaNegocio,
+} from '../logica/negocio/consentimiento-negocio';
+import { diaEnZona } from '../logica/tiempo';
+import { AsistenteConfigService } from '../servicios/config.service';
+import {
+  MensajeVisibleNegocio,
   RespuestaChatNegocio,
   SesionNegocio,
+  TarjetaNegocio,
   TopesNegocio,
 } from './asistente-negocio.tipos';
 import { ChatNegocioDto } from './dto/chat-negocio.dto';
+import { HERRAMIENTAS_NEGOCIO } from './herramientas-negocio';
+import {
+  EjecutadaEnElTurno,
+  HerramientasNegocioService,
+  ResultadoNegocio,
+  TurnoHerramientasNegocio,
+} from './herramientas-negocio.service';
+import {
+  clienteEnFoco,
+  leerMemoriaNegocio,
+  MemoriaNegocio,
+  notaDeContextoNegocio,
+  propuestaVigente,
+  zonaPrincipal,
+} from './memoria-negocio';
+import {
+  instruccionesNegocio,
+  textoDeCorteNegocio,
+  textoDeRespaldoNegocio,
+  textoNegocioConfirmarFallido,
+  textoNegocioSinModelo,
+  textoNegocioTopeGlobal,
+  textoNegocioTopeNegocio,
+  textoNegocioTopeUsuario,
+  textoNegocioYaHecha,
+} from './prompt-negocio';
 
-/** Lo que contesta el turno mientras el motor del negocio no está hecho. */
+/** Lo que contestaba el turno antes de tener motor (ya no se usa). */
 export function textoNegocioNoListo(idioma: Idioma): string {
   return idioma === 'en'
     ? 'The business assistant is not ready yet.'
@@ -47,6 +122,280 @@ export interface EntradaTurnoNegocio {
   topes: () => Promise<TopesNegocio>;
 }
 
+/** Llamadas al modelo como mucho en un turno (como en la app). */
+const MAX_VUELTAS = 6;
+
+/**
+ * Cuánto retiene un turno la conversación si el proceso muere a mitad
+ * (como en la app). Un turno normal acaba mucho antes.
+ */
+const CERROJO_TURNO_MS = 2 * 60_000;
+
+/** La tarjeta con la que se enseña cada propuesta (lleva Confirmar). */
+const TARJETA_DE_PROPUESTA: Record<
+  TipoPropuestaNegocio,
+  TarjetaNegocio['tipo']
+> = {
+  RESERVA: 'resumen',
+  CANCELACION: 'cancelacion',
+  CAMBIO: 'cambio',
+  ALTA_CLIENTE: 'alta_cliente',
+};
+
+const TIPOS_DE_PROPUESTA = new Set<string>(Object.values(TARJETA_DE_PROPUESTA));
+
+/** Orden en que se pintan las tarjetas de una respuesta. */
+const ORDEN_TARJETAS: string[] = [
+  'clientes',
+  'cliente_creado',
+  'citas',
+  'huecos',
+  'resumen',
+  'cancelacion',
+  'cambio',
+  'alta_cliente',
+  'confirmada',
+  'cancelada',
+  'cambiada',
+  'aviso',
+];
+
+/**
+ * Una tarjeta por tipo (la última) y en orden fijo. De las propuestas
+ * solo se enseña la que sigue pendiente al acabar el turno: una ya
+ * ejecutada o sustituida no lleva un Confirmar que ya no vale.
+ */
+export function ordenarTarjetasNegocio(
+  tarjetas: TarjetaNegocio[],
+  pendiente: string | null,
+): TarjetaNegocio[] {
+  const ultimas = new Map<string, TarjetaNegocio>();
+  for (const t of tarjetas) {
+    if (
+      TIPOS_DE_PROPUESTA.has(t.tipo) &&
+      (t as { propuesta?: unknown }).propuesta !== pendiente
+    ) {
+      continue;
+    }
+    ultimas.set(t.tipo, t);
+  }
+  const posicion = (tipo: string) => {
+    const i = ORDEN_TARJETAS.indexOf(tipo);
+    return i < 0 ? ORDEN_TARJETAS.length : i;
+  };
+  return [...ultimas.values()].sort(
+    (a, b) => posicion(a.tipo) - posicion(b.tipo),
+  );
+}
+
+/** Una tarjeta guardada, leída sin fiarse de su forma. */
+type TarjetaLeida = { tipo?: unknown; propuesta?: unknown; clientes?: unknown };
+
+const tarjetasLeidas = (valor: unknown): TarjetaLeida[] =>
+  Array.isArray(valor)
+    ? valor.filter((t): t is TarjetaLeida => !!t && typeof t === 'object')
+    : [];
+
+/**
+ * ¿Es un «sí» claro a la propuesta pendiente, escrito justo después de
+ * su tarjeta? Devuelve su referencia o null. Hace falta todo:
+ *  · lo escribió (un toque nunca cuenta como «sí»);
+ *  · la propuesta sigue viva y se enseñó en un turno anterior;
+ *  · su tarjeta va en la última respuesta, sin otra cosa que elegir al
+ *    lado (huecos, varios clientes…): si no, ¿a qué dice que sí?;
+ *  · esSoloUnSiNegocio: un «sí» y nada más (puede nombrar a su cliente).
+ */
+export function siClaroParaNegocio(p: {
+  texto: string;
+  toque: boolean;
+  ctx: MemoriaNegocio;
+  turno: number;
+  /** las tarjetas de la última respuesta del asistente */
+  tarjetasAnteriores: unknown;
+  ahora?: number;
+}): string | null {
+  if (p.toque) return null;
+  const propuesta = propuestaVigente(p.ctx, p.ahora);
+  if (!propuesta || propuesta.turno >= p.turno) return null;
+  const suya = TARJETA_DE_PROPUESTA[propuesta.tipo];
+  const esLaSuya = (t: TarjetaLeida) =>
+    t.tipo === suya && t.propuesta === propuesta.ref;
+  /* Lo que solo informa: lo ya hecho, un único cliente y, al cancelar o
+     mover, la lista de citas de la que sale la cita. */
+  const soloInforma = (t: TarjetaLeida) =>
+    t.tipo === 'confirmada' ||
+    t.tipo === 'cancelada' ||
+    t.tipo === 'cambiada' ||
+    t.tipo === 'cliente_creado' ||
+    t.tipo === 'aviso' ||
+    (t.tipo === 'clientes' &&
+      Array.isArray(t.clientes) &&
+      t.clientes.length <= 1) ||
+    (t.tipo === 'citas' &&
+      (propuesta.tipo === 'CANCELACION' || propuesta.tipo === 'CAMBIO'));
+  const tarjetas = tarjetasLeidas(p.tarjetasAnteriores);
+  if (!tarjetas.some(esLaSuya)) return null;
+  if (tarjetas.some((t) => !esLaSuya(t) && !soloInforma(t))) return null;
+  return esSoloUnSiNegocio(p.texto, {
+    tipo: propuesta.tipo,
+    clienteNombre: propuesta.clienteNombre,
+  })
+    ? propuesta.ref
+    : null;
+}
+
+/** El idioma en que se viene hablando: el de la última respuesta clara. */
+function idiomaDeLaConversacion(
+  mensajes: Array<{ rol: string; texto: string | null }>,
+): Idioma | null {
+  for (let i = mensajes.length - 1; i >= 0; i--) {
+    const m = mensajes[i];
+    if (m.rol !== 'assistant' || !m.texto) continue;
+    const idioma = idiomaClaro(m.texto);
+    if (idioma) return idioma;
+  }
+  return null;
+}
+
+/**
+ * Filtro «el contexto guardado sigue siendo exactamente el que se leyó»
+ * (igualdad de jsonb), como en la app. Con el valor tal y como vino de
+ * la base de datos, no el ya normalizado.
+ */
+function mismoContexto(
+  leido: Prisma.JsonValue,
+): Prisma.AsistenteConversacionWhereInput['contexto'] {
+  return leido === null
+    ? { equals: Prisma.AnyNull }
+    : { equals: leido as Prisma.InputJsonValue };
+}
+
+/** Un mensaje guardado, tal como lo pinta el panel. */
+function visible(m: {
+  id: number;
+  rol: string;
+  texto: string | null;
+  tarjetas: Prisma.JsonValue;
+  createdAt: Date;
+}): MensajeVisibleNegocio {
+  return {
+    id: m.id,
+    rol: m.rol === 'user' ? 'user' : 'assistant',
+    texto: m.texto,
+    tarjetas: Array.isArray(m.tarjetas)
+      ? (m.tarjetas as unknown as TarjetaNegocio[])
+      : [],
+    createdAt: m.createdAt.toISOString(),
+  };
+}
+
+type Usada = { herramienta: string; resumen: string };
+
+/** Lo que el servidor hace por un botón: la pista y su herramienta. */
+export interface Boton {
+  pista: string;
+  herramienta: { nombre: string; args: Record<string, string> } | null;
+}
+
+/**
+ * Lo que tocó en una tarjeta. Cambia ya la memoria que verá el modelo
+ * (el cliente en foco, la cita que quiere mover) y dice qué herramienta
+ * ejecuta el servidor por él (siempre por el ejecutor del negocio) y qué
+ * pista lleva su mensaje.
+ */
+export function prepararBoton(
+  accion: NonNullable<ChatNegocioDto['accion']>,
+  ctx: MemoriaNegocio,
+): Boton {
+  const ref = accion.ref;
+  switch (accion.tipo) {
+    case 'confirmar':
+      return {
+        pista: `(En pantalla: pulsó Confirmar en la propuesta ${ref})`,
+        herramienta: { nombre: 'confirmar', args: { ref } },
+      };
+    case 'cancelar_cita':
+      return {
+        pista: `(En pantalla: quiere cancelar la cita ${ref})`,
+        herramienta: {
+          nombre: 'preparar_cancelacion',
+          args: { cita_ref: ref },
+        },
+      };
+    case 'mover_cita': {
+      if (!ctx.citas.some((c) => c.ref === ref)) {
+        return {
+          pista:
+            '(En pantalla: quiere mover una cita que ya no está en la lista: vuelve a mirar la agenda)',
+          herramienta: null,
+        };
+      }
+      ctx.citaAMover = ref;
+      return {
+        pista: `(En pantalla: quiere mover la cita ${ref}. Pregúntale a qué día y a qué hora; luego busca con buscar_huecos y cita_ref ${ref})`,
+        herramienta: null,
+      };
+    }
+    case 'elegir_cliente': {
+      const cliente = ctx.clientes.find((c) => c.ref === ref);
+      if (!cliente) {
+        return {
+          pista:
+            '(En pantalla: eligió un cliente que ya no está en la lista: búscalo de nuevo)',
+          herramienta: null,
+        };
+      }
+      ctx.clienteFoco = cliente.id;
+      return {
+        pista: `(En pantalla: eligió al cliente ${ref}, ${cliente.nombre})`,
+        herramienta: null,
+      };
+    }
+    case 'elegir_hueco': {
+      const hueco = ctx.huecos.find((h) => h.ref === ref);
+      if (!hueco) {
+        return {
+          pista:
+            '(En pantalla: eligió un hueco que ya no está en la lista: busca huecos de nuevo)',
+          herramienta: null,
+        };
+      }
+      /* Un hueco para mover una cita: el cambio. */
+      if (hueco.citaId != null) {
+        const cita = ctx.citas.find((c) => c.id === hueco.citaId);
+        return cita
+          ? {
+              pista: `(En pantalla: eligió el hueco ${ref} para la cita ${cita.ref})`,
+              herramienta: {
+                nombre: 'preparar_cambio',
+                args: { cita_ref: cita.ref, hueco_ref: ref },
+              },
+            }
+          : {
+              pista: `(En pantalla: eligió el hueco ${ref}, pero su cita ya no está en la lista: vuelve a mirar la agenda)`,
+              herramienta: null,
+            };
+      }
+      /* Una reserva: para el cliente en foco; si no hay, se le pregunta. */
+      const foco = clienteEnFoco(ctx);
+      return foco
+        ? {
+            pista: `(En pantalla: eligió el hueco ${ref} para ${foco.nombre})`,
+            herramienta: {
+              nombre: 'preparar_reserva',
+              args: { hueco_ref: ref, cliente_ref: foco.ref },
+            },
+          }
+        : {
+            pista: `(En pantalla: eligió el hueco ${ref}. Aún no hay cliente elegido: pregunta para quién es)`,
+            herramienta: null,
+          };
+    }
+    default:
+      return { pista: '', herramienta: null };
+  }
+}
+
 /**
  * Un turno del chat del negocio: el cerrojo del turno (409 si hay otro en
  * curso), guardar el mensaje, los topes, el modelo con las herramientas
@@ -55,20 +404,627 @@ export interface EntradaTurnoNegocio {
  */
 @Injectable()
 export class TurnoNegocioService {
-  responder(entrada: EntradaTurnoNegocio): Promise<RespuestaChatNegocio> {
-    // STUB: lo implementa el motor del asistente del negocio. Por ahora
-    // no guarda nada (ni mensajes ni memoria), no gasta topes y contesta
-    // un texto fijo.
-    return Promise.resolve({
-      conversacionId: entrada.conversacion.id,
-      mensaje: {
-        id: 0,
-        rol: 'assistant',
-        texto: textoNegocioNoListo(entrada.sesion.idioma),
-        tarjetas: [],
-        createdAt: new Date().toISOString(),
+  private readonly logger = new Logger(TurnoNegocioService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: AsistenteConfigService,
+    private readonly herramientas: HerramientasNegocioService,
+    private readonly anthropic: AnthropicProvider,
+    private readonly openai: OpenAiProvider,
+  ) {}
+
+  private proveedor(): LlmProvider {
+    return this.config.proveedor().nombre === 'anthropic'
+      ? this.anthropic
+      : this.openai;
+  }
+
+  async responder(entrada: EntradaTurnoNegocio): Promise<RespuestaChatNegocio> {
+    const { conversacion, sesion } = entrada;
+    const ctx = leerMemoriaNegocio(conversacion.contexto);
+    const turno = await this.tomarTurno(
+      conversacion,
+      ctx,
+      ctx.idiomaEscrito ?? sesion.idioma,
+    );
+    try {
+      return await this.responderTurno(entrada, ctx, turno);
+    } catch (e) {
+      await this.soltarTurno(conversacion.id, turno);
+      throw e;
+    }
+  }
+
+  /**
+   * Un turno a la vez por conversación, con el mismo cerrojo optimista
+   * que la app: gana quien leyó los `turnos` y el `contexto` que siguen
+   * guardados, y deja una marca con caducidad (enCurso). Mientras dure,
+   * otro mensaje de la conversación recibe 409.
+   */
+  private async tomarTurno(
+    conv: ConversacionDelTurno,
+    ctx: MemoriaNegocio,
+    idioma: Idioma,
+  ): Promise<number> {
+    const ocupado = () => new ConflictException(textoTurnoOcupado(idioma));
+    const marca = ctx.enCurso;
+    if (
+      marca &&
+      marca.turno === conv.turnos &&
+      Date.parse(marca.hasta) > Date.now()
+    ) {
+      throw ocupado();
+    }
+    const turno = conv.turnos + 1;
+    ctx.enCurso = {
+      turno,
+      hasta: new Date(Date.now() + CERROJO_TURNO_MS).toISOString(),
+    };
+    const { count } = await this.prisma.asistenteConversacion.updateMany({
+      where: {
+        id: conv.id,
+        turnos: conv.turnos,
+        contexto: mismoContexto(conv.contexto),
       },
-      restantesHoy: null,
+      data: {
+        turnos: turno,
+        contexto: ctx as unknown as Prisma.InputJsonValue,
+      },
     });
+    if (count === 0) throw ocupado();
+    return turno;
+  }
+
+  /** Guarda la memoria a mitad de turno sin soltarlo. Falla si el turno ya no es suyo. */
+  private async guardarContexto(
+    convId: string,
+    turno: number,
+    ctx: MemoriaNegocio,
+  ): Promise<void> {
+    const { count } = await this.prisma.asistenteConversacion.updateMany({
+      where: { id: convId, turnos: turno },
+      data: { contexto: ctx as unknown as Prisma.InputJsonValue },
+    });
+    if (count === 0) {
+      throw new Error(
+        `El turno ${turno} de la conversación ${convId} ya no está activo.`,
+      );
+    }
+  }
+
+  /**
+   * Si el turno falla a mitad, lo suelta para que el siguiente mensaje no
+   * espere. Solo quita la marca de lo ya guardado: lo que el turno cambió
+   * en memoria no llegó a enseñarse y se descarta (nada se confirma sin
+   * haberse visto). Lo guardado a mitad (la propuesta que gastó
+   * confirmar) se queda. Si ni eso se puede, la marca caduca sola.
+   */
+  private async soltarTurno(convId: string, turno: number): Promise<void> {
+    try {
+      const fila = await this.prisma.asistenteConversacion.findFirst({
+        where: { id: convId, turnos: turno },
+        select: { contexto: true },
+      });
+      if (!fila) return;
+      const guardado = leerMemoriaNegocio(fila.contexto);
+      if (guardado.enCurso?.turno !== turno) return;
+      guardado.enCurso = null;
+      await this.prisma.asistenteConversacion.updateMany({
+        where: {
+          id: convId,
+          turnos: turno,
+          contexto: mismoContexto(fila.contexto),
+        },
+        data: { contexto: guardado as unknown as Prisma.InputJsonValue },
+      });
+    } catch (e) {
+      this.logger.error(
+        `Asistente del negocio: no se pudo soltar el turno ${turno} (conversación ${convId}): ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+
+  /** El turno ya es suyo: guarda el mensaje, mira los topes y habla con el modelo. */
+  private async responderTurno(
+    entrada: EntradaTurnoNegocio,
+    ctx: MemoriaNegocio,
+    turno: number,
+  ): Promise<RespuestaChatNegocio> {
+    const { sesion, dto, config } = entrada;
+    const convId = entrada.conversacion.id;
+    const texto = dto.texto.trim();
+    const accion = dto.accion ?? null;
+
+    /* Otra vez el Confirmar de algo ya hecho (doble toque o una tarjeta
+       vieja): se contesta sin el modelo, sin repetirlo y sin gastar tope. */
+    const ref = accion?.tipo === 'confirmar' ? accion.ref : null;
+    const repetida =
+      ref && ctx.propuesta?.ref !== ref && ctx.ultimaEjecutada?.ref === ref
+        ? ctx.ultimaEjecutada
+        : null;
+
+    /* El mensaje del usuario se guarda siempre. El Confirmar repetido va
+       marcado: los topes no lo cuentan. */
+    const mensajeUsuario = await this.prisma.asistenteMensaje.create({
+      data: {
+        conversacionId: convId,
+        rol: 'user',
+        texto,
+        ...(repetida
+          ? {
+              herramientas: [
+                {
+                  herramienta: 'confirmar (botón)',
+                  resumen: CONFIRMAR_REPETIDO,
+                },
+              ] as unknown as Prisma.InputJsonValue,
+            }
+          : {}),
+      },
+      select: { id: true },
+    });
+
+    const topes = await entrada.topes();
+
+    /* Los textos fijos van en el idioma en que escribe, si se ve claro;
+       si no, en el último en que escribió claro; si no, en el de su cuenta. */
+    const idiomaEscrito =
+      accion || enOtroIdioma(texto) ? null : idiomaClaro(texto);
+    if (idiomaEscrito) ctx.idiomaEscrito = idiomaEscrito;
+    let idioma: Idioma = idiomaEscrito ?? ctx.idiomaEscrito ?? sesion.idioma;
+
+    if (repetida) {
+      return this.cerrarTurno({
+        convId,
+        turno,
+        ctx,
+        texto: textoNegocioYaHecha(repetida.tipo, idioma),
+        tarjetas: [repetida.tarjeta],
+        restantesHoy: topes.restantesHoy,
+        error: false,
+        herramientas: [
+          {
+            herramienta: 'confirmar (botón)',
+            resumen: `${repetida.ref}: ya estaba hecha, no se repite`,
+          },
+        ],
+      });
+    }
+
+    if (topes.pasado) {
+      const aviso =
+        topes.pasado === 'usuario'
+          ? textoNegocioTopeUsuario(idioma)
+          : topes.pasado === 'negocio'
+            ? textoNegocioTopeNegocio(idioma)
+            : textoNegocioTopeGlobal(idioma);
+      return this.cerrarTurno({
+        convId,
+        turno,
+        ctx,
+        texto: aviso,
+        tarjetas: [],
+        restantesHoy: topes.restantesHoy,
+        error: false,
+      });
+    }
+
+    if (!this.config.proveedor().claveConfigurada) {
+      this.logger.warn(
+        'Asistente del negocio sin proveedor de IA configurado (falta ANTHROPIC_API_KEY u OPENAI_API_KEY).',
+      );
+      return this.cerrarTurno({
+        convId,
+        turno,
+        ctx,
+        texto: textoNegocioSinModelo(idioma),
+        tarjetas: [],
+        restantesHoy: topes.restantesHoy,
+        error: true,
+      });
+    }
+
+    /* Historial: el texto de los turnos anteriores (sin el de ahora). */
+    const anteriores = (
+      await this.prisma.asistenteMensaje.findMany({
+        where: { conversacionId: convId, id: { lt: mensajeUsuario.id } },
+        orderBy: { id: 'desc' },
+        take: 24,
+        select: { rol: true, texto: true, tarjetas: true },
+      })
+    ).reverse();
+    const historial = recortarHistorial(
+      anteriores
+        .filter((m) => m.texto)
+        .map((m) => ({
+          rol: m.rol === 'user' ? ('user' as const) : ('assistant' as const),
+          texto: m.texto ?? '',
+        })),
+    );
+    const idiomaConversacion =
+      ctx.idiomaEscrito ?? idiomaDeLaConversacion(anteriores);
+    if (!idiomaEscrito && idiomaConversacion) idioma = idiomaConversacion;
+    const notaIdioma = notaDeIdiomaDelTurno({
+      escrito: idiomaEscrito,
+      toque: !!accion,
+      conversacion: idiomaConversacion,
+      texto: accion ? null : texto,
+    });
+    const conNotaDeIdioma = (
+      lista: AssistantMessageDto[],
+    ): AssistantMessageDto[] =>
+      notaIdioma
+        ? [...lista, { role: 'system', content: notaIdioma }]
+        : [...lista];
+
+    /* La última respuesta: un «sí» solo confirma lo que enseñó ella. */
+    const ultimaRespuesta = [...anteriores]
+      .reverse()
+      .find((m) => m.rol === 'assistant');
+
+    /* Lo que tocó en una tarjeta lo hace el servidor (sin el modelo) y el
+       modelo solo redacta. Antes de la nota: cambia la memoria que ve. */
+    const boton = accion ? prepararBoton(accion, ctx) : null;
+
+    const mensajes: AssistantMessageDto[] = [
+      { role: 'system', content: instruccionesNegocio(config.nombre) },
+      {
+        role: 'system',
+        content: notaDeContextoNegocio(ctx, { ahora: new Date(), sesion }),
+      },
+      ...historial.map<AssistantMessageDto>((m) => ({
+        role: m.rol,
+        content: m.texto,
+      })),
+      {
+        role: 'user',
+        content: boton?.pista ? `${texto}\n\n${boton.pista}` : texto,
+      },
+    ];
+
+    const turnoHerramientas: TurnoHerramientasNegocio = {
+      ctx,
+      sesion,
+      conversacionId: convId,
+      turno,
+      idioma: sesion.idioma,
+      confirmadaConBoton: null,
+      siClaroPara: null,
+      enRevision: false,
+      guardarContexto: () => this.guardarContexto(convId, turno, ctx),
+    };
+
+    const tarjetas: TarjetaNegocio[] = [];
+    const usadas: Usada[] = [];
+    /* las herramientas llamadas en el turno (para el filtro) */
+    const llamadas: string[] = [];
+    let citasCreadas = 0;
+    let ejecutada: EjecutadaEnElTurno | null = null;
+    /* un confirmar gastó su propuesta sin hacer nada */
+    let confirmarFallido: TipoPropuestaNegocio | null = null;
+
+    const apuntar = (
+      nombre: string,
+      res: ResultadoNegocio,
+      etiqueta = nombre,
+    ) => {
+      tarjetas.push(...res.tarjetas);
+      usadas.push({ herramienta: etiqueta, resumen: res.resumen });
+      llamadas.push(nombre);
+      citasCreadas += res.citasCreadas ?? 0;
+      if (res.ejecutada) ejecutada = res.ejecutada;
+    };
+
+    /* El botón: su herramienta, por el mismo ejecutor que las del modelo. */
+    if (boton?.herramienta) {
+      const { nombre, args } = boton.herramienta;
+      const propuestaAntes = ctx.propuesta;
+      if (nombre === 'confirmar' && propuestaAntes?.ref === args.ref) {
+        turnoHerramientas.confirmadaConBoton = propuestaAntes.ref;
+      }
+      const res = await this.herramientas.ejecutar(
+        nombre,
+        args,
+        turnoHerramientas,
+      );
+      apuntar(nombre, res, `${nombre} (botón)`);
+      if (
+        nombre === 'confirmar' &&
+        !res.ejecutada &&
+        !res.yaExistia &&
+        propuestaAntes?.ref === args.ref
+      ) {
+        confirmarFallido = propuestaAntes.tipo;
+      }
+      const id = `boton_${turno}`;
+      mensajes.push(
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id,
+              type: 'function',
+              function: { name: nombre, arguments: JSON.stringify(args) },
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          tool_call_id: id,
+          name: nombre,
+          content: JSON.stringify(res.datos),
+        },
+      );
+    }
+
+    /* Un «sí» claro escrito justo después de la tarjeta de la propuesta:
+       la primera llamada tiene que usar confirmar, y solo con esto (o con
+       el botón) confirmar ejecuta. Nunca otra herramienta obligada. */
+    const siClaro = siClaroParaNegocio({
+      texto,
+      toque: !!accion,
+      ctx,
+      turno,
+      tarjetasAnteriores: ultimaRespuesta?.tarjetas ?? null,
+    });
+    turnoHerramientas.siClaroPara = siClaro;
+    let obligada: string | null = siClaro ? 'confirmar' : null;
+
+    const zona = zonaPrincipal(sesion);
+    const respaldo = (propio: string): RespaldoNegocio => {
+      const pendiente = propuestaVigente(ctx);
+      return {
+        idioma: idiomaDelTexto(propio) ?? idioma,
+        hoy: diaEnZona(new Date(), zona),
+        tarjetas: [...tarjetas],
+        herramientas: [...llamadas],
+        pendiente: pendiente
+          ? { tipo: pendiente.tipo, clienteNombre: pendiente.clienteNombre }
+          : null,
+        ejecutada,
+      };
+    };
+
+    let textoFinal: string | null = null;
+    let ultimoTexto: string | null = null;
+    let modelo: string | null = null;
+    let fallo = false;
+    let cortadoPorTiempo = false;
+    let revisado = false;
+    const tokens = { entrada: 0, salida: 0 };
+    const opciones: LlmOpcionesChat = {
+      modelo: this.config.modeloElegido(config),
+      maxTokens: 700,
+      cachearPrompt: true,
+    };
+
+    try {
+      for (let vuelta = 1; vuelta <= MAX_VUELTAS; vuelta++) {
+        /* Sin tiempo para otra llamada: se cierra con lo que ya hay. */
+        if (Date.now() - entrada.inicio > PRESUPUESTO_TURNO_MS) {
+          cortadoPorTiempo = true;
+          this.logger.warn(
+            `Asistente del negocio: turno cortado por tiempo tras ${vuelta - 1} llamadas al modelo (conversación ${convId}).`,
+          );
+          break;
+        }
+        const r = await this.proveedor().chat(
+          conNotaDeIdioma(mensajes),
+          HERRAMIENTAS_NEGOCIO,
+          true,
+          obligada
+            ? { ...opciones, herramientaObligatoria: obligada }
+            : opciones,
+        );
+        obligada = null;
+        modelo = r.model;
+        tokens.entrada += r.usage?.entrada ?? 0;
+        tokens.salida += r.usage?.salida ?? 0;
+        if (r.content) ultimoTexto = r.content;
+
+        const pedidas: LlmToolCall[] = r.toolCalls ?? [];
+        if (pedidas.length === 0) {
+          /* ¿Da por hecho algo que nada respalda? Una sola llamada más
+             para que lo arregle, si queda tiempo. */
+          const propio = textoPlano(r.content ?? '');
+          const r0 = respaldo(propio);
+          const sinRespaldo = propio
+            ? afirmacionNegocioSinRespaldo(propio, r0)
+            : null;
+          if (
+            sinRespaldo &&
+            !revisado &&
+            vuelta < MAX_VUELTAS &&
+            Date.now() - entrada.inicio <= PRESUPUESTO_TURNO_MS
+          ) {
+            revisado = true;
+            /* Desde aquí confirmar no ejecuta (salvo el botón). */
+            turnoHerramientas.enRevision = true;
+            usadas.push({
+              herramienta: 'revisión',
+              resumen: `decía «${sinRespaldo.tipo}» sin respaldo: se le pide corregirlo`,
+            });
+            mensajes.push({
+              role: 'system',
+              content: notaDeRevisionNegocio(sinRespaldo, propio, r0),
+            });
+            continue;
+          }
+          textoFinal = r.content;
+          break;
+        }
+        /* Última vuelta y aún quiere herramientas: se corta aquí. */
+        if (vuelta === MAX_VUELTAS) {
+          this.logger.warn(
+            `Asistente del negocio: ${MAX_VUELTAS} vueltas sin respuesta final (conversación ${convId}).`,
+          );
+          break;
+        }
+
+        mensajes.push({
+          role: 'assistant',
+          content: r.content,
+          tool_calls: pedidas,
+        });
+        for (const llamada of pedidas) {
+          let args: Record<string, unknown> = {};
+          try {
+            const leido: unknown = JSON.parse(
+              llamada.function.arguments || '{}',
+            );
+            if (leido && typeof leido === 'object' && !Array.isArray(leido)) {
+              args = leido as Record<string, unknown>;
+            }
+          } catch {
+            /* argumentos rotos: la herramienta contestará qué falta */
+          }
+          const propuestaAntes = ctx.propuesta;
+          const res = await this.herramientas.ejecutar(
+            llamada.function.name,
+            args,
+            turnoHerramientas,
+          );
+          apuntar(llamada.function.name, res);
+          /* Gastó la propuesta sin hacer nada (no salió o caducó): un fallo
+             de verdad. Si sigue ahí (bloqueado), sigue pendiente. */
+          if (
+            llamada.function.name === 'confirmar' &&
+            !res.ejecutada &&
+            !res.yaExistia &&
+            propuestaAntes &&
+            !ctx.propuesta
+          ) {
+            confirmarFallido ??= propuestaAntes.tipo;
+          }
+          mensajes.push({
+            role: 'tool',
+            tool_call_id: llamada.id,
+            name: llamada.function.name,
+            content: JSON.stringify(res.datos),
+          });
+        }
+      }
+    } catch (e) {
+      fallo = true;
+      this.logger.error(
+        `Asistente del negocio: el modelo no respondió (conversación ${convId}): ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+
+    /* Cortado por tiempo: un texto fijo que encaje con lo que pasó y todas
+       las tarjetas que ya hay (lo hecho nunca se pierde). */
+    let textoLimpio = cortadoPorTiempo
+      ? textoDeCorteNegocio(tarjetas, idioma, confirmarFallido)
+      : textoPlano(textoFinal ?? ultimoTexto ?? '');
+    if (cortadoPorTiempo && tarjetas.length === 0) fallo = true;
+    if (!textoLimpio) {
+      textoLimpio = textoDeRespaldoNegocio(tarjetas, idioma);
+      if (tarjetas.length === 0) fallo = true;
+    }
+
+    /* Nunca se dice que algo está hecho o preparado sin respaldo: si aun
+       así lo dice, va el texto fijo del filtro. */
+    if (!cortadoPorTiempo) {
+      const r1 = respaldo(textoLimpio);
+      const sinRespaldo = afirmacionNegocioSinRespaldo(textoLimpio, r1);
+      if (sinRespaldo) {
+        this.logger.warn(
+          `Asistente del negocio: texto sin respaldo («${sinRespaldo.tipo}») sustituido (conversación ${convId}).`,
+        );
+        usadas.push({
+          herramienta: 'revisión',
+          resumen: `texto sustituido: decía «${sinRespaldo.tipo}» sin respaldo`,
+        });
+        const fijo = textoNegocioSinRespaldo(sinRespaldo, r1);
+        /* Un confirmar que no salió en este turno: el aviso no se pierde. */
+        textoLimpio =
+          confirmarFallido && !diceQueNoSalio(fijo)
+            ? `${textoNegocioConfirmarFallido(confirmarFallido, r1.idioma)} ${fijo}`
+            : fijo;
+      }
+    }
+
+    return this.cerrarTurno({
+      convId,
+      turno,
+      ctx,
+      texto: textoLimpio,
+      tarjetas: ordenarTarjetasNegocio(
+        tarjetas,
+        propuestaVigente(ctx)?.ref ?? null,
+      ),
+      restantesHoy: topes.restantesHoy,
+      error: fallo,
+      herramientas: usadas,
+      modelo,
+      tokens,
+      citasCreadas,
+    });
+  }
+
+  /** Cierre del turno: el mensaje y la memoria, soltando el turno. */
+  private async cerrarTurno(p: {
+    convId: string;
+    turno: number;
+    ctx: MemoriaNegocio;
+    texto: string;
+    tarjetas: TarjetaNegocio[];
+    restantesHoy: number;
+    error: boolean;
+    herramientas?: Usada[];
+    modelo?: string | null;
+    tokens?: { entrada: number; salida: number };
+    citasCreadas?: number;
+  }): Promise<RespuestaChatNegocio> {
+    /* `turnos` ya se subió al reclamar el turno: aquí no se toca. */
+    const memoria: MemoriaNegocio = { ...p.ctx, enCurso: null };
+    const [mensaje, cierre] = await this.prisma.$transaction([
+      this.prisma.asistenteMensaje.create({
+        data: {
+          conversacionId: p.convId,
+          rol: 'assistant',
+          texto: p.texto,
+          tarjetas: p.tarjetas as unknown as Prisma.InputJsonValue,
+          ...(p.herramientas?.length
+            ? {
+                herramientas:
+                  p.herramientas as unknown as Prisma.InputJsonValue,
+              }
+            : {}),
+          modelo: p.modelo ?? null,
+          tokensEntrada: p.tokens?.entrada || null,
+          tokensSalida: p.tokens?.salida || null,
+          error: p.error,
+        },
+        select: {
+          id: true,
+          rol: true,
+          texto: true,
+          tarjetas: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.asistenteConversacion.updateMany({
+        where: { id: p.convId, turnos: p.turno },
+        data: {
+          contexto: memoria as unknown as Prisma.InputJsonValue,
+          ...(p.citasCreadas
+            ? { reservas: { increment: p.citasCreadas } }
+            : {}),
+        },
+      }),
+    ]);
+    if (cierre.count === 0) {
+      this.logger.warn(
+        `Asistente del negocio: el turno ${p.turno} de la conversación ${p.convId} acabó después de caducar; su memoria no se guarda.`,
+      );
+    }
+    return {
+      conversacionId: p.convId,
+      mensaje: visible(mensaje),
+      restantesHoy: Math.max(0, p.restantesHoy),
+    };
   }
 }

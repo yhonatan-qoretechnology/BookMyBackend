@@ -1,3 +1,15 @@
+/* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
+   no los carga. El turno del negocio los trae (agenda, actividad); estas
+   pruebas no usan ni el cron ni los eventos. */
+jest.mock('@nestjs/schedule', () => ({
+  Cron: () => () => undefined,
+  CronExpression: {},
+}));
+jest.mock('@nestjs/event-emitter', () => ({
+  EventEmitter2: class {},
+  OnEvent: () => () => undefined,
+}));
+
 import { ForbiddenException } from '@nestjs/common';
 import { PlanEmpresa, Prisma, Role } from '@prisma/client';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';

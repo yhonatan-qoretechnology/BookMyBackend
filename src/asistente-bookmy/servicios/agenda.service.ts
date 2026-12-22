@@ -67,6 +67,17 @@ export interface ParametrosHuecos {
   maximo?: number;
   /** para validar un único inicio (preparar_reserva con extra) */
   soloInicioMin?: number | null;
+  /**
+   * Minutos desde ahora antes de los que no se ofrece nada. Sin él, 30
+   * (la app). El asistente del negocio pasa 0: vale cualquier inicio que
+   * aún no haya llegado.
+   */
+  antelacionMin?: number | null;
+  /**
+   * Una cita que no cuenta como ocupada: la que se va a mover. Sin él,
+   * cuentan todas (la app).
+   */
+  ignorarCitaId?: number | null;
 }
 
 /**
@@ -228,6 +239,7 @@ export class AgendaAsistenteService {
           estado: { notIn: ESTADOS_ANULADOS },
           horaInicio: { lt: hastaUtc },
           horaFin: { gt: desdeUtc },
+          ...(p.ignorarCitaId ? { id: { not: p.ignorarCitaId } } : {}),
         },
         select: { profesionalId: true, sedeId: true, serviceId: true, horaInicio: true, horaFin: true },
       }),
@@ -289,7 +301,7 @@ export class AgendaAsistenteService {
         profesionales: aptos,
         secuencia,
         ahoraMs,
-        antelacionMin: ANTELACION_MIN,
+        antelacionMin: Math.max(0, p.antelacionMin ?? ANTELACION_MIN),
         pasoMin: PASO_MIN,
       });
 

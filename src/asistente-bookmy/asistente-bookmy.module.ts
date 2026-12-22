@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AssistantModule } from '../assistant/assistant.module';
+import { AuthModule } from '../auth/auth.module';
+import { ActividadModule } from '../data/actividad/actividad.module';
 import { AppointmentModule } from '../data/appointment/appointment.module';
 import { MailModule } from '../data/email/mail.module';
 import { EmpresaModule } from '../data/empresa/empresa.module';
@@ -11,8 +13,10 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { AsistenteThrottlerGuard } from './asistente-bookmy-throttler.guard';
 import { AsistenteBookmyController } from './asistente-bookmy.controller';
 import { AsistenteBookmyService } from './asistente-bookmy.service';
+import { AccionesNegocioService } from './negocio/acciones-negocio.service';
 import { AsistenteNegocioController } from './negocio/asistente-negocio.controller';
 import { AsistenteNegocioService } from './negocio/asistente-negocio.service';
+import { HerramientasNegocioService } from './negocio/herramientas-negocio.service';
 import { TurnoNegocioService } from './negocio/turno-negocio.service';
 import { AdminAsistenteService } from './servicios/admin.service';
 import { AgendaAsistenteService } from './servicios/agenda.service';
@@ -45,6 +49,11 @@ import { ReservasAsistenteService } from './servicios/reservas.service';
     NotificationModule,
     MailModule,
     EmpresaModule,
+    /* El asistente del negocio da de alta clientes y comprueba el alcance
+       como el panel (AuthModule) y deja el registro de actividad de cada
+       acción (ActividadModule). */
+    AuthModule,
+    ActividadModule,
     /* Límite por minuto propio de este módulo (no toca el resto de la API). */
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 12 }]),
   ],
@@ -62,6 +71,8 @@ import { ReservasAsistenteService } from './servicios/reservas.service';
     AsistenteThrottlerGuard,
     AsistenteNegocioService,
     TurnoNegocioService,
+    HerramientasNegocioService,
+    AccionesNegocioService,
   ],
 })
 export class AsistenteBookmyModule {}

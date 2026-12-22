@@ -139,3 +139,110 @@ describe('AgendaAsistenteService.buscarHuecos · un servicio que nadie hace en l
     );
   });
 });
+
+describe('AgendaAsistenteService.buscarHuecos · antelación y cita que se mueve (panel del negocio)', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    /* Miércoles 16 de diciembre de 2026, 10:05 en Madrid. */
+    jest.setSystemTime(new Date('2026-12-16T09:05:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  /** Las 10:15 de hoy en Madrid, en minutos. */
+  const A_LAS_10_15 = 10 * 60 + 15;
+
+  const probar = (
+    m: ReturnType<typeof montar>,
+    extra: { antelacionMin?: number | null; ignorarCitaId?: number | null },
+  ) =>
+    m.agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      fecha: '2026-12-16',
+      soloEseDia: true,
+      soloInicioMin: A_LAS_10_15,
+      idioma: 'es',
+      ...extra,
+    });
+
+  it('sin antelación (la app): las 10:15 están a menos de 30 min y no se ofrecen', async () => {
+    const r = await probar(montar(), {});
+    expect(r.ok && r.huecos).toEqual([]);
+  });
+
+  it('con antelación 0 (el negocio): las 10:15 se ofrecen, con su instante en la hora de Madrid', async () => {
+    const r = await probar(montar(), { antelacionMin: 0 });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.huecos).toHaveLength(1);
+    expect(r.huecos[0].tramos[0].inicio.toISOString()).toBe(
+      '2026-12-16T09:15:00.000Z',
+    );
+  });
+
+  it('con antelación 0 tampoco se ofrece lo que ya empezó (las 10:00)', async () => {
+    const m = montar();
+    const r = await m.agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      fecha: '2026-12-16',
+      soloEseDia: true,
+      soloInicioMin: 10 * 60,
+      idioma: 'es',
+      antelacionMin: 0,
+    });
+    expect(r.ok && r.huecos).toEqual([]);
+  });
+
+  it('una antelación negativa cuenta como 0: nunca ofrece el pasado', async () => {
+    const m = montar();
+    const r = await m.agenda.buscarHuecos({
+      sedeId: 5,
+      servicioId: 192,
+      fecha: '2026-12-16',
+      soloEseDia: true,
+      soloInicioMin: 9 * 60 + 30,
+      idioma: 'es',
+      antelacionMin: -120,
+    });
+    expect(r.ok && r.huecos).toEqual([]);
+  });
+
+  /** Lucía tiene la cita 77 de 10:15 a 11:45 (hora de Madrid). */
+  const conLaCita77 = () => {
+    const m = montar();
+    const cita = {
+      id: 77,
+      profesionalId: 25,
+      sedeId: 5,
+      serviceId: 192,
+      horaInicio: new Date('2026-12-16T09:15:00Z'),
+      horaFin: new Date('2026-12-16T10:45:00Z'),
+    };
+    m.prisma.appointment.findMany.mockImplementation(
+      (args: { where: { id?: { not: number } } }) =>
+        Promise.resolve(args.where.id?.not === cita.id ? [] : [cita]),
+    );
+    return m;
+  };
+
+  /** Lo que se le pidió a la base de datos al leer las citas. */
+  const consultaDeCitas = (m: ReturnType<typeof montar>) =>
+    (m.prisma.appointment.findMany.mock.calls[0] as unknown[])[0] as {
+      where: Record<string, unknown>;
+    };
+
+  it('sin cita que ignorar, la cita 77 ocupa las 10:15 y la consulta no filtra por id', async () => {
+    const m = conLaCita77();
+    const r = await probar(m, { antelacionMin: 0 });
+    expect(r.ok && r.huecos).toEqual([]);
+    expect(consultaDeCitas(m).where).not.toHaveProperty('id');
+  });
+
+  it('ignorando la cita 77 (se va a mover), las 10:15 quedan libres', async () => {
+    const m = conLaCita77();
+    const r = await probar(m, { antelacionMin: 0, ignorarCitaId: 77 });
+    expect(r.ok && r.huecos).toHaveLength(1);
+    expect(consultaDeCitas(m).where).toMatchObject({ id: { not: 77 } });
+  });
+});
