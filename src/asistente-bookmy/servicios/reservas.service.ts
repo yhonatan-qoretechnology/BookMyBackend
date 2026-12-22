@@ -79,6 +79,10 @@ export class ReservasAsistenteService {
       resultado.fallidas.push({ tramo: tramos[0], motivo: 'La propuesta está incompleta.' });
       return resultado;
     }
+    const sedeId = propuesta.sedeId;
+    /* La empresa de la sede, para las filas de asistente_reservas. Se lee
+       una vez, al apuntar la primera cita (undefined = aún sin leer). */
+    let empresaId: number | null | undefined;
 
     for (const [i, tramo] of tramos.entries()) {
       if (params.modoPrueba) {
@@ -97,7 +101,7 @@ export class ReservasAsistenteService {
         horaInicio: tramo.inicio,
         horaFin: tramo.fin,
         duracion: tramo.duracion,
-        sedeId: propuesta.sedeId,
+        sedeId,
         serviceId: tramo.servicioId,
         profesionalId: tramo.profesionalId,
         userId: sesion.userId,
@@ -114,6 +118,7 @@ export class ReservasAsistenteService {
         if (id != null) {
           const recordatorio = i === 0 ? momentoRecordatorio(new Date(tramo.inicio)) : null;
           if (i === 0) resultado.recordatorio = recordatorio;
+          if (empresaId === undefined) empresaId = await this.empresaDeLaSede(sedeId);
           await this.prisma.asistenteReserva
             .create({
               data: {
@@ -125,6 +130,7 @@ export class ReservasAsistenteService {
                 esExtra: i > 0,
                 recordatorioPara: recordatorio,
                 recordatorioEstado: recordatorio ? 'PENDIENTE' : 'OMITIDO',
+                empresaId,
               },
             })
             .catch((e) => this.logger.error(`No se pudo registrar la reserva ${id} del asistente: ${mensajeDeError(e)}`));
@@ -138,6 +144,24 @@ export class ReservasAsistenteService {
       }
     }
     return resultado;
+  }
+
+  /**
+   * La empresa de la sede de la cita: la fila de la app la guarda igual
+   * que las del panel. Nunca lanza: si no se puede leer, null, y la fila
+   * se apunta igual, sin empresa (la cita ya está hecha).
+   */
+  private async empresaDeLaSede(sedeId: number): Promise<number | null> {
+    try {
+      const sede = await this.prisma.sede.findUnique({
+        where: { id: sedeId },
+        select: { empresaId: true },
+      });
+      return sede?.empresaId ?? null;
+    } catch (e) {
+      this.logger.warn(`No se pudo leer la empresa de la sede ${sedeId} para la reserva del asistente: ${mensajeDeError(e)}`);
+      return null;
+    }
   }
 
   /**

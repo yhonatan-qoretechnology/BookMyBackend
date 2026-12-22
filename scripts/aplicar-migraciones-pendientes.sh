@@ -12,6 +12,14 @@
 #
 # Se puede volver a ejecutar: lo que ya este aplicado se salta.
 #
+# Sin colgarse detras de otra transaccion: cada migracion espera como mucho
+# ESPERA_BLOQUEO (5 s) a que otra conexion suelte una tabla (lock_timeout).
+# Mientras espera frena las escrituras en esa tabla (users, empresas,
+# sedes...), asi que no se le deja esperar mas. Si salta el limite, esa
+# migracion se deshace entera (tambien su fila en _prisma_migrations), el
+# script para y lo dice. Basta con volver a lanzarlo en un rato, mejor en
+# una hora de poco trafico.
+#
 # Las de octubre ya estan en produccion (saldran como «ya aplicada»).
 # Las tres ultimas tienen que estar ANTES de desplegar un backend que las
 # traiga: el codigo de Platino lee empresas.platino, el del Asistente
@@ -32,6 +40,9 @@ PENDIENTES=(
   20261211120000_platino_y_centro_documental
   20261222120000_asistente_negocio
 )
+
+# Lo maximo que una migracion espera a que otra conexion suelte una tabla.
+ESPERA_BLOQUEO='5s'
 
 rojo()  { printf '\033[31m%s\033[0m\n' "$*"; }
 verde() { printf '\033[32m%s\033[0m\n' "$*"; }
@@ -208,7 +219,8 @@ if [ "${APLICAR:-}" != "si" ]; then
 fi
 
 # ---- Aplicar ---------------------------------------------------------------
-echo "Aplicando ${#A_APLICAR[@]} migracion(es). Cada una en su transaccion."
+echo "Aplicando ${#A_APLICAR[@]} migracion(es). Cada una en su transaccion,"
+echo "sin esperar mas de $ESPERA_BLOQUEO a que otra conexion suelte una tabla."
 echo
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -218,7 +230,15 @@ for m in "${A_APLICAR[@]}"; do
   SUMA="$(sha256sum "$SQL" | cut -d' ' -f1)"
   COMBINADO="$TMP/$m.sql"
 
-  cat "$SQL" > "$COMBINADO"
+  # Lo primero de la transaccion: el limite de espera. SET LOCAL vale solo
+  # para esta transaccion (--single-transaction la abre antes del fichero).
+  cat > "$COMBINADO" <<EOF
+-- Como mucho $ESPERA_BLOQUEO esperando a que otra conexion suelte una tabla.
+-- Si no la suelta, todo se deshace y el script se puede repetir.
+SET LOCAL lock_timeout = '$ESPERA_BLOQUEO';
+
+EOF
+  cat "$SQL" >> "$COMBINADO"
   cat >> "$COMBINADO" <<EOF
 
 -- Apunta la migracion en el registro de Prisma, dentro de la misma
@@ -231,7 +251,9 @@ VALUES
 EOF
 
   printf '  %-42s ' "$m"
-  if psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 --single-transaction -f "$COMBINADO" >"$TMP/$m.log" 2>&1; then
+  # VERBOSITY=verbose: el error sale con su codigo (55P03 si salta el
+  # lock_timeout), en cualquier idioma del servidor.
+  if psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -v VERBOSITY=verbose --single-transaction -f "$COMBINADO" >"$TMP/$m.log" 2>&1; then
     verde "OK"
   else
     rojo "FALLO (nada de esta migracion se ha aplicado)"
@@ -240,6 +262,13 @@ EOF
     sed 's/^/  /' "$TMP/$m.log"
     echo
     rojo "Me paro aqui. Las anteriores si quedaron aplicadas."
+    if grep -qE '55P03|lock timeout' "$TMP/$m.log"; then
+      echo "  Otra conexion tenia bloqueada una tabla mas de $ESPERA_BLOQUEO y no se ha esperado mas:"
+      echo "  esta migracion no ha cambiado nada. Vuelve a lanzar el script en un rato, mejor"
+      echo "  en una hora de poco trafico. Lo ya aplicado se salta."
+    else
+      echo "  Cuando este arreglado, vuelve a lanzar el script: lo ya aplicado se salta."
+    fi
     exit 1
   fi
 done

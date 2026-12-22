@@ -49,6 +49,13 @@ function enRango(
   return Math.min(Math.max(minimo, n), maximo);
 }
 
+/**
+ * Una conversación con mensajes en el periodo se tocó en el periodo: cada
+ * turno la actualiza (y el cron de retención borra por esa misma fecha).
+ * Un día de margen por un turno que caducó a medias sin volver a tocarla.
+ */
+const MARGEN_CONVERSACION_MS = 86_400_000;
+
 /** El inicio del periodo: `dias` hacia atrás desde ahora (como el resumen). */
 function desdeHace(dias: number | undefined): Date {
   const periodo = enRango(
@@ -217,6 +224,7 @@ export class AdminNegociosAsistenteService {
     if (base.length === 0) return [];
     const ids = base.map((b) => b.empresaId);
     const enLaPagina = Prisma.join(ids);
+    const activasDesde = new Date(desde.getTime() - MARGEN_CONVERSACION_MS);
 
     const [
       empresas,
@@ -226,6 +234,7 @@ export class AdminNegociosAsistenteService {
       acciones,
       desdeLaApp,
       tokens,
+      ultimos,
     ] = await Promise.all([
       this.prisma.empresa.findMany({
         where: { id: { in: ids } },
@@ -277,24 +286,44 @@ export class AdminNegociosAsistenteService {
           AND s."empresaId" IN (${enLaPagina})
         GROUP BY s."empresaId"`,
       ),
-      /* Tokens del periodo por modelo y el último mensaje de siempre. */
+      /* Tokens del periodo por modelo: solo las respuestas del asistente
+         del periodo, no todos los mensajes guardados. El periodo va en el
+         WHERE, en los mensajes (índice created_at, rol) y en las
+         conversaciones tocadas desde entonces (índice empresa_id,
+         updated_at): cualquiera de los dos caminos queda acotado. */
       this.prisma.$queryRaw<
         Array<{
           empresaId: number;
           modelo: string | null;
           entrada: bigint | number | null;
           salida: bigint | number | null;
-          ultimo: Date | null;
         }>
       >(Prisma.sql`
         SELECT ac.empresa_id AS "empresaId", am.modelo AS modelo,
-               COALESCE(SUM(am.tokens_entrada) FILTER (WHERE am.rol = 'assistant' AND am.created_at >= ${desde}::timestamp), 0) AS entrada,
-               COALESCE(SUM(am.tokens_salida) FILTER (WHERE am.rol = 'assistant' AND am.created_at >= ${desde}::timestamp), 0) AS salida,
-               MAX(am.created_at) AS ultimo
+               COALESCE(SUM(am.tokens_entrada), 0) AS entrada,
+               COALESCE(SUM(am.tokens_salida), 0) AS salida
         FROM asistente_mensajes am
         JOIN asistente_conversaciones ac ON ac.id = am.conversacion_id
         WHERE ac.canal = ${CANAL_NEGOCIO} AND ac.empresa_id IN (${enLaPagina})
+          AND ac.updated_at >= ${activasDesde}::timestamp
+          AND am.rol = 'assistant' AND am.created_at >= ${desde}::timestamp
         GROUP BY ac.empresa_id, am.modelo`),
+      /* El último mensaje de siempre: el último de cada conversación del
+         panel (índice conversacion_id, id), sin leer los demás. */
+      this.prisma.$queryRaw<
+        Array<{ empresaId: number; ultimo: Date | null }>
+      >(Prisma.sql`
+        SELECT ac.empresa_id AS "empresaId", MAX(u.created_at) AS ultimo
+        FROM asistente_conversaciones ac
+        CROSS JOIN LATERAL (
+          SELECT am.created_at
+          FROM asistente_mensajes am
+          WHERE am.conversacion_id = ac.id
+          ORDER BY am.id DESC
+          LIMIT 1
+        ) u
+        WHERE ac.canal = ${CANAL_NEGOCIO} AND ac.empresa_id IN (${enLaPagina})
+        GROUP BY ac.empresa_id`),
     ]);
 
     const planes = new Map(empresas.map((e) => [e.id, this.plan.estado(e)]));
@@ -304,6 +333,12 @@ export class AdminNegociosAsistenteService {
     );
     const traidas = new Map(
       desdeLaApp.map((r) => [Number(r.empresaId), Number(r.total)]),
+    );
+    const ultimoPorEmpresa = new Map(
+      ultimos.map((u) => [
+        Number(u.empresaId),
+        u.ultimo ? new Date(u.ultimo).getTime() : Number.NaN,
+      ]),
     );
 
     return base.map((b) => {
@@ -315,9 +350,7 @@ export class AdminNegociosAsistenteService {
         salida: Number(t.salida ?? 0),
       }));
       const suma = sumaDeTokens(porModelo);
-      const momentos = suyos
-        .map((t) => (t.ultimo ? new Date(t.ultimo).getTime() : Number.NaN))
-        .filter((t) => !Number.isNaN(t));
+      const ultimo = ultimoPorEmpresa.get(b.empresaId) ?? Number.NaN;
       return {
         empresaId: b.empresaId,
         nombre: b.nombre,
@@ -333,9 +366,7 @@ export class AdminNegociosAsistenteService {
         tokensEntrada: suma.entrada,
         tokensSalida: suma.salida,
         costeEstimadoUsd: costeEstimadoUsd(porModelo),
-        ultimoUso: momentos.length
-          ? new Date(Math.max(...momentos)).toISOString()
-          : null,
+        ultimoUso: Number.isNaN(ultimo) ? null : new Date(ultimo).toISOString(),
       };
     });
   }

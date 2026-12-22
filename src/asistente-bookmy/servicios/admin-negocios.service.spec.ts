@@ -82,8 +82,9 @@ function montar(
       modelo: string | null;
       entrada: bigint | number | null;
       salida: bigint | number | null;
-      ultimo: Date | null;
     }>;
+    /** el último mensaje del panel de cada empresa (sin fila = nunca) */
+    ultimos?: Array<{ empresaId: number; ultimo: Date | null }>;
     /** el interruptor guardado de cada empresa (sin fila = no está) */
     interruptores?: Record<number, boolean>;
     empresaExiste?: boolean;
@@ -111,7 +112,7 @@ function montar(
           { empresaId: 1, total: BigInt(2) },
         ]);
       }
-      if (q.sql.includes('MAX(am.created_at)')) {
+      if (q.sql.includes('SUM(am.tokens_entrada)')) {
         return Promise.resolve(
           op.tokens ?? [
             {
@@ -119,23 +120,28 @@ function montar(
               modelo: 'gpt-4o-mini-2024-07-18',
               entrada: BigInt(1_000_000),
               salida: BigInt(100_000),
-              ultimo: new Date('2026-12-22T09:00:00Z'),
             },
-            /* Los mensajes del usuario: sin modelo ni tokens. */
+            /* Respuestas sin modelo (el texto de reserva): sin tokens. */
             {
               empresaId: 2,
               modelo: null,
               entrada: BigInt(0),
               salida: BigInt(0),
-              ultimo: new Date('2026-12-22T09:30:00Z'),
             },
             {
               empresaId: 1,
               modelo: 'claude-sonnet-5',
               entrada: BigInt(3000),
               salida: BigInt(100),
-              ultimo: new Date('2026-12-20T18:00:00Z'),
             },
+          ],
+        );
+      }
+      if (q.sql.includes('LATERAL')) {
+        return Promise.resolve(
+          op.ultimos ?? [
+            { empresaId: 2, ultimo: new Date('2026-12-22T09:30:00Z') },
+            { empresaId: 1, ultimo: new Date('2026-12-20T18:00:00Z') },
           ],
         );
       }
@@ -429,9 +435,61 @@ describe('AdminNegociosAsistenteService · lista', () => {
     const app = consulta(consultas, '"Appointment"');
     expect(app?.sql).toContain('JOIN sedes s ON s.id = a."sedeId"');
     expect(app?.values).toEqual(['APP', 'RESERVA', desde, ...ids]);
-    /* Los tokens del periodo y el último mensaje del panel. */
-    const tokens = consulta(consultas, 'MAX(am.created_at)');
-    expect(tokens?.values).toEqual([desde, desde, 'NEGOCIO', ...ids]);
+    /* Los tokens: las respuestas del asistente en el periodo, de las
+       conversaciones tocadas desde un día antes. */
+    const tokens = consulta(consultas, 'SUM(am.tokens_entrada)');
+    expect(tokens?.values).toEqual(['NEGOCIO', ...ids, hace(8), desde]);
+    /* El último uso: de siempre, por las conversaciones del panel. */
+    const ultimo = consulta(consultas, 'LATERAL');
+    expect(ultimo?.values).toEqual(['NEGOCIO', ...ids]);
+  });
+
+  it('los tokens y el último uso no leen todos los mensajes guardados', async () => {
+    const { servicio, consultas } = montar();
+
+    await servicio.lista({ dias: 7 });
+
+    /* Tokens: el periodo y el rol van en el WHERE (así sirve el índice
+       de created_at), no solo dentro de un FILTER, y también acota las
+       conversaciones (índice empresa_id, updated_at). */
+    const tokens = consulta(consultas, 'SUM(am.tokens_entrada)')!;
+    const donde = tokens.sql.slice(tokens.sql.indexOf('WHERE'));
+    expect(donde).toMatch(/am\.rol = 'assistant'/);
+    expect(donde).toMatch(/am\.created_at >= \$\d+::timestamp/);
+    expect(donde).toMatch(/ac\.updated_at >= \$\d+::timestamp/);
+    expect(tokens.sql).not.toContain('FILTER');
+    expect(tokens.sql).not.toContain('MAX(');
+    /* Último uso: solo el último mensaje de cada conversación del panel
+       de esas empresas (índice conversacion_id, id). */
+    const ultimo = consulta(consultas, 'LATERAL')!;
+    expect(ultimo.sql).toMatch(
+      /WHERE am\.conversacion_id = ac\.id\s+ORDER BY am\.id DESC\s+LIMIT 1/,
+    );
+    expect(ultimo.sql).toMatch(
+      /WHERE ac\.canal = \$1 AND ac\.empresa_id IN \(\$2,\$3,\$4\)/,
+    );
+  });
+
+  it('el último uso es el de siempre, aunque en el periodo no gastara tokens', async () => {
+    const { servicio } = montar({
+      tokens: [],
+      ultimos: [{ empresaId: 1, ultimo: new Date('2026-11-02T08:15:00Z') }],
+    });
+
+    const r = await servicio.lista({ dias: 7 });
+
+    expect(
+      r.filas.map((f) => [
+        f.empresaId,
+        f.tokensEntrada,
+        f.costeEstimadoUsd,
+        f.ultimoUso,
+      ]),
+    ).toEqual([
+      [2, 0, 0, null],
+      [1, 0, 0, '2026-11-02T08:15:00.000Z'],
+      [3, 0, 0, null],
+    ]);
   });
 
   it('una página vacía no pregunta nada más', async () => {

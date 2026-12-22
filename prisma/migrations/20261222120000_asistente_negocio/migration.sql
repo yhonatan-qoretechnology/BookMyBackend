@@ -4,7 +4,13 @@
 -- conversación del panel, el origen y el tipo de cada acción guardada (con
 -- quién la confirmó y de qué empresa es) y el interruptor por negocio (sin
 -- fila = encendido). La cita de asistente_reservas pasa a ser opcional: un
--- alta de cliente, una cancelación o un cambio del panel no crean cita.
+-- alta de cliente, una cancelación o un cambio del panel no crean cita. Al
+-- final, las reservas de la app que ya había reciben la empresa de su sede.
+--
+-- Las claves foráneas bloquean un momento users, empresas y sedes. Se aplica
+-- con scripts/aplicar-migraciones-pendientes.sh, que no espera más de 5 s a
+-- que otra conexión suelte una tabla (lock_timeout): si no la suelta, se
+-- deshace entera y se puede repetir más tarde.
 
 -- AlterTable
 ALTER TABLE "asistente_bookmy_config" ADD COLUMN     "activo_negocios" BOOLEAN NOT NULL DEFAULT true,
@@ -54,3 +60,12 @@ ALTER TABLE "asistente_negocios" ADD CONSTRAINT "asistente_negocios_empresa_id_f
 
 -- AddForeignKey
 ALTER TABLE "asistente_negocios" ADD CONSTRAINT "asistente_negocios_actualizado_por_id_fkey" FOREIGN KEY ("actualizado_por_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- Las reservas que ya trajo el asistente de la app: la empresa de la sede de
+-- su cita. Las nuevas ya la guardan al reservar.
+UPDATE "asistente_reservas" AS ar
+SET "empresa_id" = s."empresaId"
+FROM "Appointment" AS a
+JOIN "sedes" AS s ON s."id" = a."sedeId"
+WHERE ar."appointment_id" = a."id"
+  AND ar."empresa_id" IS NULL;

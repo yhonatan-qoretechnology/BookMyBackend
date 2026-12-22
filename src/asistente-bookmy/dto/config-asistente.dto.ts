@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform, Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -12,11 +12,27 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 const recortado = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 /** Cadena vacía = quitar el valor. */
 const vacioANull = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value);
+/**
+ * Un número, o un texto con un número («300» → 300). Lo demás (true,
+ * null, una lista…) llega tal cual y no pasa @IsInt: true no se vuelve 1.
+ */
+const aNumero = ({ value }: { value: unknown }) => (typeof value === 'string' && value.trim() !== '' ? Number(value) : value);
+/** Una lista sin espacios alrededor ni textos vacíos. Lo que no es texto se queda y no pasa @IsString. */
+const listaRecortada = ({ value }: { value: unknown }): unknown =>
+  Array.isArray(value) ? (value as unknown[]).map((v) => (typeof v === 'string' ? v.trim() : v)).filter(Boolean) : value;
+
+/**
+ * Opcional, pero si viene se valida, también null: su columna no admite
+ * null y Prisma respondería 500. Con esto, 400. @IsOptional se queda solo
+ * en los campos que sí se pueden quitar con null (indicaciones y modelo).
+ */
+const SiViene = () => ValidateIf((_objeto: object, valor: unknown) => valor !== undefined);
 
 /** Días mínimos que se guardan las conversaciones. */
 export const DIAS_RETENCION_MINIMO = 7;
@@ -40,10 +56,13 @@ export class PreferenciaAsistenteDto {
   activo: boolean;
 }
 
-/** Lo que el superadmin puede cambiar desde el panel. Todo opcional. */
+/**
+ * Lo que el superadmin puede cambiar desde el panel. Todo opcional; null
+ * solo vale en indicaciones y modelo (quita el valor).
+ */
 export class ConfigAsistenteDto {
   @ApiPropertyOptional({ description: 'Interruptor general: apagado, nadie lo ve en la app.' })
-  @IsOptional()
+  @SiViene()
   @IsBoolean()
   activo?: boolean;
 
@@ -51,12 +70,12 @@ export class ConfigAsistenteDto {
     description:
       'Interruptor del asistente en el panel de TODOS los negocios. El de un negocio concreto va aparte.',
   })
-  @IsOptional()
+  @SiViene()
   @IsBoolean()
   activoNegocios?: boolean;
 
   @ApiPropertyOptional({ example: 'Asistente Bookmy' })
-  @IsOptional()
+  @SiViene()
   @Transform(recortado)
   @IsString()
   @MinLength(2)
@@ -64,7 +83,7 @@ export class ConfigAsistenteDto {
   nombre?: string;
 
   @ApiPropertyOptional({ description: 'Primer mensaje del chat.' })
-  @IsOptional()
+  @SiViene()
   @Transform(recortado)
   @IsString()
   @MinLength(2)
@@ -72,12 +91,12 @@ export class ConfigAsistenteDto {
   saludo?: string;
 
   @ApiPropertyOptional({ type: [String], description: 'Botones de arranque (máximo 4).' })
-  @IsOptional()
+  @SiViene()
   @IsArray()
   @ArrayMaxSize(4)
   @IsString({ each: true })
   @MaxLength(60, { each: true })
-  @Transform(({ value }) => (Array.isArray(value) ? value.map((v) => (typeof v === 'string' ? v.trim() : v)).filter(Boolean) : value))
+  @Transform(listaRecortada)
   sugerencias?: string[];
 
   @ApiPropertyOptional({ description: 'Indicaciones que se suman a las instrucciones (promos, tono, avisos). Vacío = ninguna.' })
@@ -91,8 +110,8 @@ export class ConfigAsistenteDto {
     example: 80,
     description: 'Mensajes por usuario y día, en la app y en el panel juntos.',
   })
-  @IsOptional()
-  @Type(() => Number)
+  @SiViene()
+  @Transform(aNumero)
   @IsInt()
   @Min(1)
   @Max(1000)
@@ -102,8 +121,8 @@ export class ConfigAsistenteDto {
     example: 5000,
     description: 'Mensajes por día en toda la plataforma: la app y el panel de los negocios.',
   })
-  @IsOptional()
-  @Type(() => Number)
+  @SiViene()
+  @Transform(aNumero)
   @IsInt()
   @Min(1)
   @Max(1_000_000)
@@ -116,8 +135,8 @@ export class ConfigAsistenteDto {
     description:
       'Mensajes por negocio y día en el panel (todos sus usuarios juntos): de 1 a 10.000.',
   })
-  @IsOptional()
-  @Type(() => Number)
+  @SiViene()
+  @Transform(aNumero)
   @IsInt()
   @Min(TOPE_NEGOCIO_DIA_MINIMO)
   @Max(TOPE_NEGOCIO_DIA_MAXIMO)
@@ -129,8 +148,8 @@ export class ConfigAsistenteDto {
     maximum: DIAS_RETENCION_MAXIMO,
     description: 'Días que se guardan las conversaciones: de 7 a 3650.',
   })
-  @IsOptional()
-  @Type(() => Number)
+  @SiViene()
+  @Transform(aNumero)
   @IsInt()
   @Min(DIAS_RETENCION_MINIMO)
   @Max(DIAS_RETENCION_MAXIMO)
