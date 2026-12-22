@@ -147,6 +147,12 @@ export interface PropuestaNegocio {
     servicio: string;
     sede: string;
     profesionalAnteriorId: number;
+    /**
+     * Cuándo empieza ahora la cita (ISO): con el inicio nuevo, dice si se
+     * adelanta o se retrasa («adelántala» solo confirma si se adelanta).
+     * Las propuestas guardadas antes de existir el campo no lo traen.
+     */
+    inicioAnterior?: string;
     duracion: number;
     nuevo: {
       dia: string;

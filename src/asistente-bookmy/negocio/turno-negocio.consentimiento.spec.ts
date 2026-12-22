@@ -156,20 +156,26 @@ const texto = (content: string): LlmChatResult => ({
   usage: { entrada: 100, salida: 20 },
 });
 
-/** El modelo pide confirmar la propuesta. */
-const pideConfirmar = (): LlmChatResult => ({
+/** El modelo pide una herramienta. */
+const pide = (
+  nombre: string,
+  args: Record<string, unknown>,
+): LlmChatResult => ({
   content: null,
   toolCalls: [
     {
       id: 't1',
       type: 'function',
-      function: { name: 'confirmar', arguments: '{"ref":"p3"}' },
+      function: { name: nombre, arguments: JSON.stringify(args) },
     },
   ],
   finishReason: 'tool_calls',
   model: 'gpt-4.1-mini',
   usage: { entrada: 100, salida: 20 },
 });
+
+/** El modelo pide confirmar la propuesta. */
+const pideConfirmar = (ref = 'p3'): LlmChatResult => pide('confirmar', { ref });
 
 type Escritura = {
   where: Record<string, unknown>;
@@ -525,5 +531,183 @@ describe('lo ya hecho en un mensaje anterior no respalda lo de ahora (filtro de 
     expect(r.mensaje.texto).toContain('no he reservado nada');
     /* La tarjeta de lo de antes se sigue viendo. */
     expect(r.mensaje.tarjetas).toEqual([CONFIRMADA]);
+  });
+});
+
+describe('mover una cita: «adelántala» y «el cambio de profesional» (puerta de verdad)', () => {
+  /** A qué hora y con quién queda la cita 700 de Ana (ahora, mañana a las 12:00 con Lucía). */
+  type Nuevo = {
+    inicio: string;
+    hora: string;
+    profesionalId: number;
+    profesional: string;
+  };
+  const A_LAS_10: Nuevo = {
+    inicio: '2026-12-23T09:00:00.000Z',
+    hora: '10:00',
+    profesionalId: 21,
+    profesional: 'Lucía',
+  };
+  const CON_MARCO: Nuevo = {
+    inicio: '2026-12-23T11:00:00.000Z',
+    hora: '12:00',
+    profesionalId: 22,
+    profesional: 'Marco',
+  };
+
+  const cambio = (n: Nuevo): PropuestaNegocio => ({
+    ref: 'p4',
+    tipo: 'CAMBIO',
+    turno: 2,
+    expiraEn: '2026-12-22T09:15:00.000Z',
+    clienteId: 40,
+    clienteNombre: 'Ana López',
+    cliente: ANA,
+    citaId: 700,
+    cita: {
+      servicio: 'Corte',
+      sede: 'Centro',
+      fecha: 'mañana',
+      hora: '12:00',
+      profesional: 'Lucía',
+    },
+    cambio: {
+      sedeId: 3,
+      servicio: 'Corte',
+      sede: 'Centro',
+      profesionalAnteriorId: 21,
+      inicioAnterior: '2026-12-23T11:00:00.000Z',
+      duracion: 45,
+      nuevo: {
+        dia: '2026-12-23',
+        hora: n.hora,
+        inicio: n.inicio,
+        fin: new Date(Date.parse(n.inicio) + 45 * 60_000).toISOString(),
+        profesionalId: n.profesionalId,
+        profesional: n.profesional,
+      },
+    },
+  });
+
+  const contexto = (n: Nuevo): Prisma.JsonValue => {
+    const ctx: MemoriaNegocio = {
+      ...memoriaNegocioVacia(),
+      contador: 4,
+      clientes: [{ ref: 'k1', ...ANA, deFuera: false, creadoAqui: false }],
+      citas: [
+        {
+          ref: 'c2',
+          id: 700,
+          sedeId: 3,
+          clienteId: 40,
+          clienteNombre: 'Ana López',
+          resumen: 'Corte de Ana López en Centro, 2026-12-23 a las 12:00',
+        },
+      ],
+      propuesta: cambio(n),
+    };
+    return JSON.parse(JSON.stringify(ctx)) as Prisma.JsonValue;
+  };
+
+  /** La respuesta de antes, con la tarjeta del cambio. */
+  const historial = (n: Nuevo) => [
+    {
+      rol: 'assistant',
+      texto: `Te propongo pasar la cita de Ana López de mañana a las 12:00 a las ${n.hora} con ${n.profesional}. ¿La muevo?`,
+      tarjetas: [
+        {
+          tipo: 'cambio',
+          propuesta: 'p4',
+          cliente: ANA,
+          servicio: 'Corte',
+          sede: 'Centro',
+          antes: { fecha: 'mañana', hora: '12:00', profesional: 'Lucía' },
+          despues: {
+            fecha: 'mañana',
+            hora: n.hora,
+            profesional: n.profesional,
+          },
+        },
+      ] as unknown,
+    },
+    { rol: 'user', texto: 'Mueve la cita de Ana', tarjetas: null as unknown },
+  ];
+
+  const hecho = 'Hecho: he movido la cita de Ana López.';
+
+  it.each([
+    ['Sí, adelántala', A_LAS_10],
+    ['Confirmo el cambio de profesional', CON_MARCO],
+  ])(
+    '«%s» cuando eso es lo que cambia: confirma y la mueve',
+    async (dice, n) => {
+      const m = montar();
+      m.prisma.asistenteMensaje.findMany.mockResolvedValue(historial(n));
+      m.openai.chat
+        .mockResolvedValueOnce(pideConfirmar('p4'))
+        .mockResolvedValueOnce(texto(hecho));
+
+      const r = await escribe(m, dice, { contexto: contexto(n) });
+
+      expect(m.openai.chat.mock.calls[0][3]).toEqual(
+        expect.objectContaining({ herramientaObligatoria: 'confirmar' }),
+      );
+      expect(m.acciones.mover).toHaveBeenCalledTimes(1);
+      expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cambiada']);
+      expect(r.mensaje.texto).toBe(hecho);
+    },
+  );
+
+  it.each([
+    ['Sí, retrásala', A_LAS_10],
+    ['Confirmo el cambio de profesional', A_LAS_10],
+  ])(
+    '«%s» cuando no es eso lo que cambia: no es un «sí» y no la mueve',
+    async (dice, n) => {
+      const m = montar();
+      m.prisma.asistenteMensaje.findMany.mockResolvedValue(historial(n));
+      m.openai.chat
+        .mockResolvedValueOnce(pideConfirmar('p4'))
+        .mockResolvedValueOnce(texto('¿Qué quieres cambiar del movimiento?'));
+
+      await escribe(m, dice, { contexto: contexto(n) });
+
+      expect(
+        m.openai.chat.mock.calls[0][3]?.herramientaObligatoria,
+      ).toBeUndefined();
+      expect(m.acciones.mover).not.toHaveBeenCalled();
+      expect(auditoria(m)).toContainEqual({
+        herramienta: 'confirmar',
+        resumen: 'confirmar p4: bloqueado (sin un «sí» claro)',
+      });
+    },
+  );
+});
+
+describe('una herramienta que dio error no respalda nada (filtro de verdad)', () => {
+  it('buscar_huecos sin servicio da error: «no quedan huecos» no llega al dueño', async () => {
+    const m = montar();
+    m.prisma.asistenteMensaje.findMany.mockResolvedValue([]);
+    const falso = 'No quedan huecos el viernes para Ana.';
+    m.openai.chat
+      .mockResolvedValueOnce(pide('buscar_huecos', { fecha: 'viernes' }))
+      .mockResolvedValue(texto(falso));
+
+    const r = await escribe(m, '¿Hay hueco el viernes para Ana?', {
+      contexto: JSON.parse(
+        JSON.stringify(memoriaNegocioVacia()),
+      ) as Prisma.JsonValue,
+    });
+
+    /* La búsqueda se llamó, pero dio error: una revisión y el texto fijo. */
+    expect(auditoria(m).map((u) => u.herramienta)).toEqual([
+      'buscar_huecos',
+      'revisión',
+      'revisión',
+    ]);
+    expect(m.openai.chat).toHaveBeenCalledTimes(3);
+    expect(r.mensaje.texto).toBe(
+      'Todavía no he mirado los huecos. Dime el servicio y el día y lo busco.',
+    );
   });
 });

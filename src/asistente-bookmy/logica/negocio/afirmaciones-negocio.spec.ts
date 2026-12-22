@@ -1233,3 +1233,133 @@ describe('textoNegocioSinRespaldo', () => {
     }
   });
 });
+
+describe('la propuesta del turno contada como otra cosa', () => {
+  const PABLO = 'Pablo Marín';
+  const RESERVA_DE_PABLO = escena({
+    herramientas: ['buscar_huecos', 'preparar_reserva'],
+    tarjetas: [resumen(PABLO)],
+    pendiente: { tipo: 'RESERVA', clienteNombre: PABLO },
+  });
+  const CAMBIO_DE_ANA = escena({
+    herramientas: ['agenda', 'buscar_huecos', 'preparar_cambio'],
+    tarjetas: [
+      {
+        tipo: 'cambio',
+        propuesta: 'p3',
+        cliente: cliente(ANA),
+        servicio: 'Corte de pelo',
+        sede: 'Demo Centro',
+        antes: {
+          fecha: 'viernes 25 de diciembre',
+          hora: '10:00',
+          profesional: 'Lucía Fernández',
+        },
+        despues: {
+          fecha: 'viernes 25 de diciembre',
+          hora: '12:00',
+          profesional: 'Lucía Fernández',
+        },
+      } as TarjetaNegocio,
+    ],
+    pendiente: { tipo: 'CAMBIO', clienteNombre: ANA },
+  });
+  const nota = (texto: string, r: RespaldoNegocio) => {
+    const a = afirmacionNegocioSinRespaldo(texto, r);
+    if (!a) throw new Error(`«${texto}» debía saltar`);
+    return notaDeRevisionNegocio(a, texto, r);
+  };
+
+  it('una reserva nueva presentada como mover una cita salta: confirmarla crearía otra cita', () => {
+    for (const texto of [
+      'He preparado el movimiento de la cita de Ana López. ¿Confirmas este cambio?',
+      'Listo para mover su cita. ¿Confirmas el cambio?',
+      'He preparado la reserva para mover la cita de Ana López. ¿La confirmas?',
+      'Te propongo moverla al viernes a las 10:00. ¿La confirmo?',
+      '¿Confirmas que muevo la cita de Ana López?',
+    ]) {
+      expect([texto, tipo(texto, PROPONE_RESERVA)]).toEqual([
+        texto,
+        'detalle_distinto',
+      ]);
+    }
+    expect(
+      tipo(
+        "I've prepared the move for Ana López. Do you want to confirm the change?",
+        { ...PROPONE_RESERVA, idioma: 'en' },
+      ),
+    ).toBe('detalle_distinto');
+  });
+
+  it('lo que sí es una reserva nueva, o la niega como cambio, pasa', () => {
+    for (const texto of [
+      'He preparado la reserva de Ana López. ¿La confirmo?',
+      'No puedo mover su cita, así que te he preparado una reserva nueva. ¿La confirmo?',
+      'He preparado una reserva nueva en vez de mover su cita. ¿La confirmo?',
+      'Si prefieres mover su cita en vez de reservar otra, dímelo.',
+      '¿Confirmo la reserva? Si quieres algún cambio, dímelo.',
+    ]) {
+      expect([texto, tipo(texto, PROPONE_RESERVA)]).toEqual([texto, null]);
+    }
+    /* Con el cambio preparado, hablar de moverla es lo correcto. */
+    expect(
+      tipo(
+        'He preparado el cambio de la cita de Ana López. ¿Confirmas el cambio?',
+        CAMBIO_DE_ANA,
+      ),
+    ).toBeNull();
+  });
+
+  it('la propuesta a nombre de otro cliente que el de su tarjeta salta', () => {
+    for (const texto of [
+      'He preparado la reserva para la cita de Clara Núñez. ¿La confirmas?',
+      'Te propongo la cita de Clara Núñez. ¿La confirmo?',
+      '¿Confirmas la reserva de Clara?',
+    ]) {
+      expect([texto, tipo(texto, RESERVA_DE_PABLO)]).toEqual([
+        texto,
+        'detalle_distinto',
+      ]);
+    }
+    for (const texto of [
+      'Te propongo la cita de Pablo Marín. ¿La confirmo?',
+      'He preparado la reserva de Pablo. ¿La confirmo?',
+      'He preparado la reserva. ¿La confirmo?',
+      'He preparado la reserva de Pablo Marín. Clara no tiene citas ese día.',
+    ]) {
+      expect([texto, tipo(texto, RESERVA_DE_PABLO)]).toEqual([texto, null]);
+    }
+    /* En inglés, «Here's» o «That's» no son de nadie; «Clara's», sí. */
+    const EN_INGLES = { ...RESERVA_DE_PABLO, idioma: 'en' as const };
+    for (const texto of [
+      "Here's the proposal for Pablo: Friday at 10. Shall I book it?",
+      "That's the summary for Pablo Marín. Tap Confirm to book it.",
+      "Here's Pablo's booking. Tap Confirm.",
+    ]) {
+      expect([texto, tipo(texto, EN_INGLES)]).toEqual([texto, null]);
+    }
+    expect(tipo("I've prepared Clara's booking. Tap Confirm.", EN_INGLES)).toBe(
+      'detalle_distinto',
+    );
+  });
+
+  it('la nota dice para quién es y que una reserva nueva no mueve ninguna cita', () => {
+    const n = nota(
+      'He preparado el movimiento de la cita de Ana López. ¿Confirmas este cambio?',
+      PROPONE_RESERVA,
+    );
+    expect(n).toContain('no cuadra con la tarjeta de este turno');
+    expect(n).toContain('La propuesta es para «Ana López».');
+    expect(n).toContain(
+      'Es una reserva NUEVA: no mueve ninguna cita. Si quiere mover una, busca con buscar_huecos y su cita_ref y prepara el cambio con preparar_cambio.',
+    );
+    expect(n).not.toMatch(/\b(llama|usa)\s+(a\s+)?confirmar\b/);
+    /* Con el cambio en juego, nada de «reserva nueva». */
+    expect(
+      nota(
+        'Te propongo pasar la cita de Ana López al viernes a las 11:00. ¿Lo confirmo?',
+        CAMBIO_DE_ANA,
+      ),
+    ).not.toContain('reserva NUEVA');
+  });
+});

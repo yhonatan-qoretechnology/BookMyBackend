@@ -119,7 +119,10 @@ export interface TurnoHerramientasNegocio {
   sesion: SesionNegocio;
   conversacionId: string;
   turno: number;
-  /** idioma de las tarjetas: el de su cuenta */
+  /**
+   * idioma de las tarjetas y de los nombres de los servicios: el del
+   * turno (en el que escribe o venía escribiendo; si no, el de su cuenta)
+   */
   idioma: Idioma;
   /** la propuesta que confirmó con el botón en este turno */
   confirmadaConBoton: string | null;
@@ -177,6 +180,24 @@ function sedeIncorrecta(a: AlcanceNegocio): string {
     .map((s) => `${nombreEntreComillas(s.nombre)} = sede_id ${s.id}`)
     .join('; ')}. ${una ? 'Usa ese sede_id.' : 'Usa uno de esos sede_id.'}`;
 }
+
+/**
+ * El admin de sede solo ve su sede: lo que le dan las herramientas es de
+ * ella y de las otras no sabe nada. Sin esto, «no hay citas» o «el negocio
+ * tiene una sede» suenan al negocio entero. Para el dueño, nada.
+ */
+function soloSuSede(a: AlcanceNegocio): string {
+  if (a.sedeFija == null) return '';
+  const suya = sedeDelAlcance(a, a.sedeFija);
+  return `Solo ves tu sede${suya ? ` ${nombreEntreComillas(suya.nombre)}` : ''}: de las otras sedes del negocio no sabes nada. No digas que no hay nada en ellas ni cuántas sedes tiene el negocio; si te preguntan por otra, di que desde aquí solo ves la tuya.`;
+}
+
+/**
+ * Tras el error de una cita que no se puede cancelar ni mover: si no era
+ * la que pedían (otro día u otra hora), que busque la buena en su día.
+ */
+const MIRA_SU_DIA =
+  'Si te pedían otra cita, mira antes la agenda de su día y usa la cita_ref que salga ahí.';
 
 /** «Corte» = 11; «Tinte» = 12 … (como mucho 15). */
 const listaDeIds = (
@@ -618,6 +639,7 @@ export class HerramientasNegocioService {
           sede: nombreSede(p.sedeId),
           servicios: p._count.serviceSedeProfesional,
         })),
+        ...(a.sedeFija != null ? { nota: soloSuSede(a) } : {}),
       },
       tarjetas: [],
       resumen: `ver_negocio: ${sedes.length} sedes, ${profesionales.length} profesionales`,
@@ -813,7 +835,7 @@ export class HerramientasNegocioService {
           nota:
             email || telefono
               ? `Nadie en Bookmy tiene ese ${email ? 'email' : 'teléfono'}. Si es un cliente nuevo, ofrece darlo de alta: necesitas su nombre, su teléfono y su email.`
-              : 'No hay ningún cliente así en tu cartera. Prueba con su email o su teléfono completos o, si es nuevo, ofrece darlo de alta (nombre, teléfono y email).',
+              : `No hay ningún cliente así en tu cartera. Prueba con su email o su teléfono completos o, si es nuevo, ofrece darlo de alta (nombre, teléfono y email).${a.sedeFija != null ? ` ${soloSuSede(a)}` : ''}`,
         },
         tarjetas: [],
         resumen: 'clientes: ninguno',
@@ -848,10 +870,12 @@ export class HerramientasNegocioService {
           de_fuera: c.deFuera,
         })),
         ...(unoDeFuera ? { encontrado_por: coincide ?? null } : {}),
-        nota:
+        /* Para el admin de sede, la cartera y las visitas son las de su sede. */
+        nota: `${
           recordados.length === 1
             ? `Un cliente: queda en foco. Nómbralo y sigue.${unoDeFuera ? ` ${unoDeFuera}` : ''}`
-            : 'Varios clientes, enseñados en una tarjeta: pregunta cuál es (sin repetir sus contactos completos).',
+            : 'Varios clientes, enseñados en una tarjeta: pregunta cuál es (sin repetir sus contactos completos).'
+        }${a.sedeFija != null ? ` ${soloSuSede(a)}` : ''}`,
       },
       tarjetas: [tarjeta],
       resumen: `clientes: ${recordados.length}${fuera ? ` (${fuera} de fuera, por búsqueda exacta)` : ''}`,
@@ -985,15 +1009,17 @@ export class HerramientasNegocioService {
 
   /**
    * La cita de la memoria, leída otra vez y solo si es de su alcance, está
-   * pendiente o confirmada y aún no ha empezado.
+   * pendiente o confirmada y aún no ha empezado. Si no se puede, el error
+   * dice qué cita era (de quién, qué día y a qué hora): así se ve si no es
+   * la que pedían («la de mañana a las 10» no es una de septiembre).
    */
   private async citaParaCambiar(
     t: TurnoHerramientasNegocio,
-    id: number,
+    recordada: CitaRecordada,
   ): Promise<{ cita: CitaParaCambiar } | { error: string }> {
     const a = t.sesion.alcance;
     const c = await this.prisma.appointment.findFirst({
-      where: { id, ...citasDelAlcance(a) },
+      where: { id: recordada.id, ...citasDelAlcance(a) },
       select: {
         id: true,
         sedeId: true,
@@ -1016,16 +1042,28 @@ export class HerramientasNegocioService {
         },
       },
     });
-    if (!c) return { error: 'Esa cita ya no está en tu agenda.' };
-    if (!ESTADOS_QUE_SE_CAMBIAN.includes(c.estado)) {
-      return { error: 'Esa cita ya no está pendiente ni confirmada.' };
-    }
-    if (c.horaInicio.getTime() <= Date.now()) {
-      return { error: 'Esa cita ya ha empezado o ha pasado.' };
+    if (!c) {
+      return {
+        error: `Esa cita ya no está en tu agenda. Era ${nombreEntreComillas(recordada.resumen, 200)}. ${MIRA_SU_DIA}`,
+      };
     }
     const zona = sedeDelAlcance(a, c.sedeId)?.zona ?? zonaPrincipal(t.sesion);
     const dia = diaEnZona(c.horaInicio, zona);
     const hora = hhmm(minutosEnZona(c.horaInicio, zona));
+    const nombre =
+      c.user.UserData?.name?.trim() ||
+      (t.idioma === 'en' ? 'No name' : 'Sin nombre');
+    const cual = `es la de ${nombreEntreComillas(nombre)} del ${dia} a las ${hora}`;
+    if (!ESTADOS_QUE_SE_CAMBIAN.includes(c.estado)) {
+      return {
+        error: `Esa cita ya no está pendiente ni confirmada: ${cual}. ${MIRA_SU_DIA}`,
+      };
+    }
+    if (c.horaInicio.getTime() <= Date.now()) {
+      return {
+        error: `Esa cita ya ha empezado o ha pasado: ${cual}. ${MIRA_SU_DIA}`,
+      };
+    }
     const hoy = diaEnZona(new Date(), zona);
     return {
       cita: {
@@ -1047,9 +1085,7 @@ export class HerramientasNegocioService {
         },
         cliente: {
           id: c.userId,
-          nombre:
-            c.user.UserData?.name?.trim() ||
-            (t.idioma === 'en' ? 'No name' : 'Sin nombre'),
+          nombre,
           contacto: contactoEnmascarado(c.user.UserData?.phone, c.user.email),
         },
       },
@@ -1097,7 +1133,7 @@ export class HerramientasNegocioService {
           `huecos: cita ${citaRef} desconocida`,
         );
       }
-      const leida = await this.citaParaCambiar(t, recordada.id);
+      const leida = await this.citaParaCambiar(t, recordada);
       if ('error' in leida) {
         if (citaRef === t.ctx.citaAMover) olvidarCitaAMover(t.ctx);
         return error(
@@ -1571,8 +1607,11 @@ export class HerramientasNegocioService {
     const sinFecha = deUnCliente
       ? ' Sin fecha: se miraron los próximos 14 días.'
       : '';
+    /* El admin de sede no puede mirar otra sede: no se le ofrece. */
     const noNegar =
-      ' Si te habla de una cita que no sale aquí, NO digas que no existe: di qué has mirado y ofrece mirar otras fechas, otra sede u otro profesional.';
+      a.sedeFija != null
+        ? ` Si te habla de una cita que no sale aquí, NO digas que no existe: di qué has mirado y ofrece mirar otras fechas u otro profesional. ${soloSuSede(a)}`
+        : ' Si te habla de una cita que no sale aquí, NO digas que no existe: di qué has mirado y ofrece mirar otras fechas, otra sede u otro profesional.';
     const resumen = `agenda ${desde}..${hasta} (sedes ${sedes.map((s) => s.id).join(', ')}${profesional ? `, profesional ${profesional.id}` : ''}${cliente ? `, cliente ${cliente.id}` : ''})`;
     if (vistas.length === 0) {
       return {
@@ -1773,7 +1812,7 @@ export class HerramientasNegocioService {
     const recordada = t.ctx.citas.find((c) => c.ref === str(args.cita_ref, 8));
     if (!recordada)
       return error('Esa cita no está en la lista. Usa primero agenda.');
-    const leida = await this.citaParaCambiar(t, recordada.id);
+    const leida = await this.citaParaCambiar(t, recordada);
     if ('error' in leida) {
       return error(
         leida.error,
@@ -1835,7 +1874,7 @@ export class HerramientasNegocioService {
         `preparar_cambio: el hueco ${hueco.ref} no es de la cita ${recordada.id}`,
       );
     }
-    const leida = await this.citaParaCambiar(t, recordada.id);
+    const leida = await this.citaParaCambiar(t, recordada);
     if ('error' in leida) {
       return error(
         leida.error,
@@ -1909,6 +1948,7 @@ export class HerramientasNegocioService {
         servicio: c.datos.servicio,
         sede: c.datos.sede,
         profesionalAnteriorId: c.profesionalId,
+        inicioAnterior: c.inicio.toISOString(),
         duracion: c.duracion,
         nuevo: {
           dia: hueco.dia,

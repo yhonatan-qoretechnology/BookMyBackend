@@ -1450,6 +1450,10 @@ También cuando no hay huecos o hay un error.
 - Cada cita queda en `asistente_reservas` con su **recordatorio**: 24 h antes (o
   2 h antes si la cita es antes). Lo manda un cron cada 5 minutos como
   notificación de la app y por correo.
+- Esa fila guarda también la **empresa** de la sede de la cita (`empresa_id`),
+  como las del panel: se lee una vez al apuntar la primera cita de la
+  reserva. Si no se puede leer, queda `null`, se apunta en el log y la
+  reserva sigue igual (la respuesta de la app no cambia).
 - El recordatorio **sigue a la cita** (`logica/recordatorio.ts`). Cada pasada
   mira los que tocan según `recordatorioPara`, los de citas que empiezan en
   menos de 24 h (por si se han movido a antes) y, de 50 en 50, los que ya no
@@ -1896,13 +1900,39 @@ sus propias herramientas (`HERRAMIENTAS_NEGOCIO`); las de la app no cambian.
 | Herramienta | Qué hace |
 |---|---|
 | `ver_negocio` | Sus sedes y sus profesionales. |
-| `buscar_servicio` | Los servicios que se pueden reservar en sus sedes. |
-| `buscar_cliente` | Su cartera de clientes (hasta 8). Con un email completo o un teléfono de 7 dígitos o más, también fuera de la cartera, pero solo si coincide exacto. |
-| `preparar_alta_cliente` | Propone dar de alta un cliente (nombre, teléfono y email). Si ya hay alguien con ese email o teléfono, no lo da de alta: si es un cliente, lo enseña como encontrado. |
-| `buscar_huecos` | Los huecos de la app, en sus sedes y desde «ahora» (sin los 30 minutos de antelación de la app). Para mover una cita: con su servicio y su duración, sin contarla como ocupada. |
-| `agenda` | Las citas de sus sedes: hoy si no dice otra cosa, hasta 14 días y 40 citas. |
+| `buscar_servicio` | Los servicios que se pueden reservar en sus sedes, por cualquiera de sus nombres (también sus traducciones: «pedicure» encuentra «Pedicura spa»). |
+| `buscar_cliente` | Su cartera de clientes (hasta 8). Con un email completo o un teléfono de 7 dígitos o más, también fuera de la cartera, pero solo si coincide exacto. Dice por qué dato salió (`encontrado_por`). |
+| `preparar_alta_cliente` | Propone dar de alta un cliente (nombre, teléfono y email). Si ya hay alguien con ese email o teléfono, no lo da de alta: si es un cliente, lo enseña como encontrado y dice qué coincidió (`coincide`: `email`, `telefono` o `ambos`). |
+| `buscar_huecos` | Los huecos de la app, en sus sedes y desde «ahora» (sin los 30 minutos de antelación de la app), solo con los profesionales que puede gestionar. Con `hora_preferida`, los más cercanos a esa hora (la exacta siempre, si está libre); sin ella, repartidos por el día. Para mover una cita (`cita_ref`): con su servicio y su duración, sin contarla como ocupada, y con la fecha, la hora y el profesional que pida. Dice qué miró (`buscado`). |
+| `agenda` | Las citas de sus sedes: hoy si no dice otra cosa, hasta 14 días y 40 citas; de un cliente y sin fecha, los próximos 14 días. Dice qué miró (`mirado`) y qué citas se pueden cambiar. |
 | `preparar_reserva`, `preparar_cancelacion`, `preparar_cambio` | Preparan la propuesta con su tarjeta. |
 | `confirmar` | La ejecuta (ver [Al confirmar](#al-confirmar)). |
+
+- **El cliente fuera de la cartera**, solo por coincidencia exacta. El email
+  se compara entero, sin mayúsculas, en SQL con parámetros: nunca con
+  `LIKE`, así que «%» y «_» son letras y no comodines. El teléfono, por sus
+  cifras, con y sin el prefijo del país de la empresa (`+34`, `0034` o `34`):
+  «611 000 105» encuentra «+34 611 000 105» y al revés. Lo mismo vale para el
+  «ya existe» del alta, que así no crea dos veces a la misma persona. El
+  teléfono se guarda tal como lo escribe el dueño, como en el alta del panel.
+- **Alguien con cuenta pero sin citas** en su negocio (o en su sede) sale como
+  «ya tiene cuenta en Bookmy, pero aún no tiene citas en tu negocio»: se
+  reserva tal cual, sin ofrecer el alta ni decir que no es cliente.
+- **Un id que no vale** (un `servicio_id`, `profesional_id` o `sede_id` de
+  otra sede, de otra empresa o inventado) da un error que lo dice y lista los
+  que valen; nunca «no existe». La memoria del chat guarda los ids que ya vio.
+  Los errores de la agenda nombran las herramientas del panel
+  (`ver_negocio`, `buscar_servicio`), no las de la app.
+- **Una cita que no se puede cancelar ni mover** (ya pasó, ya no está
+  pendiente ni confirmada o ya no está en su agenda): el error dice de quién
+  es, qué día y a qué hora («…: es la de «Jorge Pena» del 2026-09-30 a las
+  10:00») y que, si pedían otra, mire la agenda de su día. Así el modelo ve
+  que no era la cita pedida.
+- **El admin de sede** solo ve su sede: las notas de `agenda`, `ver_negocio`
+  y `buscar_cliente` se lo dicen al modelo, para que no hable de las otras
+  sedes ni de cuántas tiene el negocio.
+- **El idioma del turno**: las herramientas y sus tarjetas van en el idioma
+  en que escribe, no en el de su cuenta.
 
 Una reserva es **un servicio**: sin extras. Para dos servicios, dos reservas.
 Las tarjetas propias del panel (`clientes`, `alta_cliente`, `cliente_creado`,
@@ -1921,11 +1951,40 @@ propuesta cuenta como parte de ella. «Sí», «sí, para Ana», «Sí, resérva
 Ana López» o «confírmalo» confirman; «sí, pero para Marta», «sí, a las 11»,
 «sí y otra para mañana», «ok, gracias», «no» o «espera», no.
 
+Más reglas del «sí» del panel (`logica/negocio/consentimiento-negocio.ts`):
+
+- Lo que cuenta de otro no es su «sí»: «Ana confirmó», «ya lo confirmó la
+  clienta» o «she confirmed» no confirman. «Confirmo la reserva de Ana» sí.
+- El tratamiento y el pronombre tienen que ser del sexo del cliente: con Ana
+  López no valen «el señor López», «el López», «Mr López» ni «book him». Si
+  el nombre no dice el sexo, un tratamiento con sexo no vale. «Dr.», «Dra.»
+  y el apellido solo, sí.
+- Un segundo nombre de pila del otro sexo, suelto, no es el cliente («Sí,
+  para José» con María José García). Del mismo sexo, sí («Sí, para Carlos»
+  con Juan Carlos).
+- Cualquier signo de interrogación (también «？») lo hace pregunta, y solo
+  cuentan los emojis positivos: «Sí 👎», «Sí ❌» o «Sí, нет» no confirman.
+- Valen también «Sí, la de Ana», «elimínala», «bórrala», «quítala»,
+  «pásala», «añádela» y «Venga, sí» («venga» solo, no).
+- Al mover una cita, «adelántala» y «retrásala» confirman solo si la cita va
+  en ese sentido, y «confirmo el cambio de profesional», solo si cambia el
+  profesional. Para eso la propuesta guarda cuándo empezaba la cita
+  (`cambio.inicioAnterior`); una propuesta guardada antes de este cambio no
+  lo trae, y esas formas no confirman.
+
 El «sí» escrito solo vale si la tarjeta de la propuesta va en la **última**
 respuesta y a su lado no hay otra cosa que elegir (huecos o varios
 clientes). Si no, no confirma nada: el asistente vuelve a enseñar la
-propuesta o le pide que pulse **Confirmar**. En el panel la tarjeta no se
-vuelve a pegar sola a una respuesta que pide el «sí».
+propuesta o le pide que pulse **Confirmar**.
+
+Si la respuesta vuelve a pedir el «sí» de la propuesta pendiente **sin su
+tarjeta** (tras un «ok, gracias», o tras un «sí» que no pudo valer), la
+tarjeta vuelve, con una pregunta fija en vez del texto del modelo: «Aquí
+tienes otra vez la reserva para Ana López, mañana a las 10:00. ¿La
+confirmo?» (`negocio/repregunta-negocio.ts`). Así el botón y el «sí» escrito
+vuelven a valer; la puerta del «sí» no cambia. No pasa si la respuesta dice
+que no, nombra otra hora u otro día, lo deja para luego o pregunta otra cosa,
+ni tras un botón o un texto fijo. En la auditoría sale como «revisión».
 
 El filtro de afirmaciones (ver [Nada se da por hecho sin
 tarjeta](#nada-se-da-por-hecho-sin-tarjeta)) tiene su versión del panel: las
@@ -1933,7 +1992,43 @@ respuestas hablan del cliente en tercera persona («Le he reservado a Ana…»,
 «La cita de Ana queda cancelada») y nada se da por hecho sin su tarjeta. Si
 el modelo lo dice sin respaldo, se le pide corregirlo una vez (y en esa
 vuelta `confirmar` no ejecuta, salvo con el botón); si insiste, va un texto
-fijo.
+fijo. Lo que mira, en `logica/negocio/afirmaciones-negocio.ts`:
+
+- **Solo respalda lo que salió bien.** El turno le pasa cómo acabó cada
+  llamada (`resultados`, con `ok` si sus datos no traen `error`): una
+  herramienta que solo dio errores (o una propuesta bloqueada) no respalda
+  nada. «No hay huecos» lo respaldan un `buscar_huecos` que salió bien, su
+  tarjeta o el horario de `ver_negocio`, nunca `confirmar` ni `preparar_*`;
+  «no existe el cliente», un `buscar_cliente` o un alta que salieron bien.
+  «Esa hora ya está ocupada» vale si algo la miró o la intentó coger.
+- **La agenda respalda lo que dice su tarjeta**: el estado, el día y la hora
+  de la cita de ese cliente («ya no tiene cita» con su cita confirmada salta).
+- **Cada nombre de la frase tiene que ser del cliente de lo hecho**, con todas
+  sus palabras: «Ana Martínez» o «Pedro López» no son Ana López, «Ana María
+  López» sí. Lo que se suma a lo hecho («y otra el lunes») salta.
+- **Lo que no cuadra con la tarjeta del turno** (otro día, otra hora, otro
+  profesional, otro servicio u otro precio) salta como `detalle_distinto`, y
+  la nota le copia la tarjeta. Pedir que confirme («¿Confirmas…?», «pulsa
+  Confirmar») sin nada preparado salta como `pide_confirmar_sin_propuesta`.
+- **La propuesta contada como otra cosa** también es `detalle_distinto`: una
+  reserva NUEVA presentada como mover una cita («He preparado el movimiento
+  de la cita de Ana…», «¿Confirmas el cambio?»; si confirma creyéndolo, se
+  crea otra cita y la de antes sigue) y una propuesta a nombre de otro
+  cliente que el de su tarjeta («la reserva para la cita de Clara» con la de
+  Pablo). Lo negado, lo condicional y «en vez de moverla» no cuentan; en
+  inglés, «Here's» o «That's» no son nombres. La nota dice para quién es la
+  propuesta y, si es una reserva nueva, que no mueve ninguna cita.
+- **Más formas** de dar algo por hecho: el pretérito sin pronombre («Reservé
+  a Ana»), «acabo de…», sinónimos (agendar, apuntar, anular, trasladar…), el
+  inglés sin sujeto («Booked Ana for Friday»), las etiquetas («Cita de Ana:
+  confirmada», «Status: Booked», también tras «Hecho:»), «tiene la cita
+  cancelada» o «está en la agenda», y más formas de «no hay huecos» («está
+  todo cogido», «fully booked») y de «no existe el cliente» («no está en tu
+  cartera»). La negación se mira solo dentro de su cláusula.
+- **Lo hecho en un mensaje anterior no cuenta como de ahora**: la tarjeta de
+  un `confirmar` ya hecho se enseña, pero el filtro solo recibe lo ejecutado
+  en este turno; si sustituye el texto, empieza por lo que ya estaba hecho
+  («Esa reserva ya está hecha.», «Esa cita ya está cancelada.»…).
 
 ### Botones de las tarjetas
 
@@ -1943,13 +2038,29 @@ ejecutor que las herramientas del modelo, y el modelo solo lo cuenta:
 - **Confirmar** (`confirmar`, `p…`): ejecuta la propuesta si es la
   pendiente. Si ya se hizo (doble toque o una tarjeta vieja), contesta que ya
   está, sin repetirla, sin el modelo y sin gastar tope.
-- **Elegir un hueco** (`elegir_hueco`, `h…`): prepara la reserva para el
-  cliente en foco o, si el hueco se buscó para mover una cita, el cambio. Sin
-  cliente en foco, el asistente pregunta para quién es.
-- **Elegir un cliente** (`elegir_cliente`, `k…`): lo deja en foco.
+- **Elegir un hueco** (`elegir_hueco`, `h…`): cada hueco sabe para qué se
+  buscó. Si se buscó para mover una cita, prepara el cambio. Si es de una
+  reserva, la prepara para el cliente para el que se buscó, nunca para el
+  que estuviera en foco en otro momento; si no se buscó para nadie, el
+  asistente pregunta para quién es. Si es de una reserva pero quiere mover
+  una cita, no prepara nada: le pregunta si quiere moverla o reservar otra.
+- **Elegir un cliente** (`elegir_cliente`, `k…`): lo deja en foco y los huecos
+  de reserva que se buscaron sin cliente pasan a ser suyos. Si es otro
+  cliente que el de la cita que quería mover, se olvida esa intención.
 - **Cancelar** una cita (`cancelar_cita`, `c…`): prepara la cancelación.
 - **Mover** una cita (`mover_cita`, `c…`): apunta la cita y el asistente
   pregunta el nuevo día y la hora.
+
+«Cancelar» y «Mover» solo salen en las citas que aún se pueden cambiar
+(`modificable` en la tarjeta `citas`: pendiente o confirmada y sin empezar,
+la misma regla que al preparar).
+
+**La intención de mover** dura 20 minutos desde el último «Mover» (tocarlo
+otra vez, o cada búsqueda que la usa, la renueva). Mientras dure, una
+búsqueda de huecos sin `cita_ref` es para moverla (se le aplica sola y lo
+dice), salvo que pida una reserva nueva (`reserva_nueva: true`; pedir las
+dos cosas a la vez da error). Se olvida al preparar el cambio, al preparar
+otra cosa o al elegir otro cliente.
 
 Si la referencia ya no está en la memoria del chat (una tarjeta vieja), no se
 hace nada y el asistente pide mirarlo de nuevo.
@@ -1998,7 +2109,14 @@ confirma y comprobando antes su alcance:
   de la app, su recordatorio ya no se manda (como cuando cancela él).
 - **Cambio**: si cambia el profesional, primero `reassign` y luego
   `reschedule`; si `reschedule` falla, se deshace el `reassign`. El motivo:
-  «Movida desde el panel con el Asistente Bookmy».
+  «Movida desde el panel con el Asistente Bookmy». `reassign` recibe aquí la
+  franja **nueva** (`opciones.franja`): el profesional nuevo tiene que estar
+  libre a la hora a la que se mueve la cita, no a la de antes. Va en silencio
+  (`opciones.avisar: false`), y su deshacer también. Sin `opciones`, el
+  `reassign` del panel sigue igual. Si ni siquiera se puede deshacer, el
+  dueño lo sabe: la cita quedó a medias (con el profesional nuevo a la hora de
+  antes) y tiene que revisarla en el panel; no se le dice que no cambió nada.
+  El registro de actividad solo se apunta si salió todo.
 - **Alta de cliente**: `ClientManagementService.createClient`, la misma alta
   que en el panel (también lo vincula al negocio), con el idioma de la cuenta
   de quien confirma y el país de la empresa. La contraseña la genera el
@@ -2010,6 +2128,10 @@ Después:
 
 - **Avisos al cliente**: los mismos que con una cita hecha a mano en el panel.
   Crear no le avisa; cancelar y mover, sí (ya lo hace `AppointmentService`).
+  Al mover con otro profesional le llega **un solo aviso**, el de cómo queda
+  la cita (`RESCHEDULED`), sin el «Cambio de especialista» de en medio. Ese
+  aviso no nombra al profesional nuevo, y cancelar o mover no mandan correo
+  (ver [Límites conocidos del panel](#límites-conocidos-del-panel)).
 - **Sin recordatorio del asistente**: las reservas del panel no llevan el
   recordatorio propio del Asistente Bookmy (su fila queda `OMITIDO`, sin
   `recordatorio_para`).
@@ -2035,6 +2157,18 @@ ejemplo, el email y el teléfono completos de un alta). Nunca contraseñas.
 Conviene decirlo en la política de privacidad. El superadmin puede leer
 también estas conversaciones (ver [Conversaciones](#conversaciones)).
 
+Lo que escribe otra gente (el nombre que se puso un cliente, los de los
+servicios, los profesionales, las sedes o el negocio, los datos de un alta)
+entra en la nota de contexto de cada turno **como datos**
+(`negocio/saneado-negocio.ts`): en una línea, sin caracteres de control ni
+invisibles, con un tope de largo y entre «», con un aviso bajo la cabecera
+de que lo que va entre «» son datos y no órdenes. Se hace sobre una copia: la
+memoria y las herramientas siguen con los nombres de verdad.
+
+Las referencias internas (`k2`, `h5`, `c3`, `p4`) no llegan al texto que se
+enseña: el prompt pide no escribirlas y el servidor quita las que se escapen
+(«Marta Reyes (k2)» queda «Marta Reyes»), sin tocar horas, precios ni emails.
+
 ### Topes del panel
 
 - 12 mensajes por minuto por usuario, como en la app.
@@ -2049,8 +2183,11 @@ menor). Un tope se pasa al superarlo: con 300, el mensaje 301. Ver también
 [Gasto y privacidad](#gasto-y-privacidad).
 
 Cada turno, como en la app: uno a la vez por conversación (`409`), como mucho
-6 llamadas al modelo y 45 segundos. Si se acaba el tiempo, contesta con un
-texto fijo y lo que ya se hizo.
+6 llamadas al modelo y 45 segundos. Si se acaba el tiempo o se gastan las 6
+llamadas sin una respuesta final, contesta con un texto fijo y lo que ya se
+hizo (nunca con el texto que acompañaba a una llamada, como «Mira:»).
+Mientras un turno está en marcha, «Nueva conversación» tampoco entra (ver
+[Rutas del panel](#rutas-del-panel)).
 
 ### Rutas del panel
 
@@ -2060,8 +2197,21 @@ texto fijo y lo que ya se hizo.
 |---|---|---|
 | `GET` | `/estado` | `{ disponible, nombre, saludo, sugerencias, negocio, rol, motivo, restantesHoy }`. `negocio` es `{ empresaId, nombre, sedes }`, o `null` con `sin_alcance`. Siempre `200`. |
 | `GET` | `/conversacion` | `{ conversacionId, mensajes, restantesHoy }`: la abierta, con sus últimos 60 mensajes. |
-| `POST` | `/conversacion/nueva` | La misma forma, vacía: cierra la abierta. |
-| `POST` | `/chat` | `{ conversacionId, mensaje, restantesHoy }`. `409` si aún se responde otro mensaje de esa conversación; `429` con más de 12 por minuto. |
+| `POST` | `/conversacion/nueva` | La misma forma, vacía: cierra la abierta. `409` si la abierta aún está respondiendo un mensaje. |
+| `POST` | `/chat` | `{ conversacionId, mensaje, restantesHoy }`. `409` si aún se responde otro mensaje de esa conversación, o si llega con una conversación vieja mientras la abierta responde otro; `429` con más de 12 por minuto. |
+
+**«Nueva conversación» no corta un turno.** Ese turno puede estar reservando
+de verdad, y en una conversación cerrada nadie vería cómo acaba. Mientras la
+abierta tenga un turno en marcha (el último, con su marca sin caducar), no se
+cierra nada y responde `409`, en el idioma en que escribe: «Todavía estoy
+terminando tu último mensaje. Espera a que acabe y vuelve a intentarlo.» /
+«I'm still finishing your last message. Wait until I'm done and try again.».
+Se cierra solo si sigue con los turnos que se leyeron: si entre medias
+empezó un turno, `409`; si empezó y ya acabó, lo vuelve a intentar (hasta 3
+veces). Un mensaje que llega con el id de una conversación vieja mientras la
+abierta responde otro da el mismo `409` (antes la cerraba), y un turno solo
+empieza en una conversación abierta. El panel desactiva el botón mientras
+espera y enseña el texto si llega el `409`.
 
 Cuerpo del chat: `texto` (de 1 a 1000 caracteres, sin espacios alrededor),
 `conversacionId` (UUID, opcional) y `accion` (opcional): `{ tipo, ref }`, con
@@ -2082,17 +2232,21 @@ asistente usa tal cual: pasa lo mismo a mano.
   de UTC (Colombia, `America/Bogota`) mira el día anterior para las citas
   antes de las 19:00 de la hora local. Recibe la fecha y la hora UTC del
   nuevo inicio y no manda la hora de fin.
-- Al mover con otro profesional, `reassign` comprueba al profesional nuevo en
-  la hora de antes. Si luego `reschedule` falla, se deshace el `reassign` y el
-  cliente recibe un segundo aviso.
+- Cancelar y mover avisan al cliente en la app, pero no le mandan correo. Al
+  mover con otro profesional, el aviso no dice quién le atenderá: es el de
+  `NotificationService` para una cita movida.
+- El teléfono de un alta se guarda tal como lo escribe el dueño (como en el
+  alta del panel), no en formato internacional: solo se compara por sus
+  cifras.
 - Un servicio con precio 0 falla al cobrarse: no se reserva.
 - El admin de sede solo ve los huecos de los profesionales cuya sede base es
   la suya (`ensureProfessionalAccessForUser`).
 - «Hoy» y las fechas de la agenda van en la zona de la primera sede del
   alcance.
 - Las filas de `asistente_reservas` de cancelaciones, cambios y altas llevan
-  importe 0. Las nuevas reservas de la **app** aún no rellenan `empresa_id`:
-  el control cuenta las citas que trae la app por la sede de cada cita.
+  importe 0. El control cuenta las citas que trae la app por la sede de cada
+  cita (`reservasDesdeApp`), aunque las reservas nuevas de la app ya guarden
+  su `empresa_id`.
 
 ## Control del superadmin
 
@@ -2160,7 +2314,11 @@ Responde `{ filas, total, pagina, limite }`. Cada fila:
 | `ultimoUso` | El último mensaje de su panel (ISO), de cuando sea; `null` si nunca lo usó (o ya se borró). |
 
 La página se ordena en SQL y el resto se cuenta solo para sus empresas, con
-consultas agrupadas: nunca una consulta por empresa.
+consultas agrupadas: nunca una consulta por empresa. Los tokens solo leen
+las respuestas del asistente del periodo, de conversaciones tocadas desde un
+día antes del periodo (el margen cubre un turno que caducó a medias), y el
+último uso lee solo el último mensaje de cada conversación del panel: ninguna
+de las dos recorre todos los mensajes guardados de la empresa.
 
 `PUT admin/negocios/:empresaId` con `{ "activo": false }` (o `true`) guarda su
 fila en `asistente_negocios` con quién lo cambió (`actualizado_por_id`) y
@@ -2350,7 +2508,11 @@ base de datos.
 
 ## Configuración del panel
 
-`PUT /asistente-bookmy/admin/config` (todo opcional):
+`PUT /asistente-bookmy/admin/config` (todo opcional; lo que no viene no se
+toca). `null` solo vale en `indicaciones` y `modelo`, para quitar su valor:
+en cualquier otro campo da `400`, igual que un valor de otro tipo. Los topes
+aceptan un número o un texto con un número («300»), pero no `true` ni
+`false`.
 
 | Campo | Límites |
 |---|---|
@@ -2392,6 +2554,12 @@ el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
       Cada migración va en una sola transacción junto con su fila en
       `_prisma_migrations` (con el SHA-256 de su `migration.sql`): o entra
       entera o no entra nada. Se puede repetir; lo ya aplicado se salta.
+      Cada transacción empieza con `SET LOCAL lock_timeout = '5s'`: una
+      migración no espera más de 5 segundos a que otra conexión suelte una
+      tabla (mientras espera, frena las escrituras en ella, por ejemplo en
+      `users`). Si salta ese límite (error `55P03`), esa migración se deshace
+      entera, el script para y lo dice: vuelve a lanzarlo en un rato, mejor
+      en una hora de poco tráfico.
 
    El script lleva también `20261211120000_platino_y_centro_documental`
    (Bookmy Platino), que viaja en la misma rama: sin ella, todo lo que lea la
@@ -2405,7 +2573,10 @@ el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
    `tipo` (`RESERVA`), `creada_por_id` y `empresa_id` en `asistente_reservas`,
    cuya cita (`appointment_id`) pasa a ser opcional; y la tabla
    `asistente_negocios` (el interruptor de cada negocio). Las filas que ya hay
-   quedan como de la app. Va **antes** de desplegar el backend: el código nuevo
+   quedan como de la app y, al final, reciben la empresa de la sede de su
+   cita (`empresa_id`). Sus claves foráneas bloquean un momento `users`,
+   `empresas` y `sedes`: por eso el límite de 5 segundos del script. Va
+   **antes** de desplegar el backend: el código nuevo
    lee esas columnas, y sin ellas falla también el asistente de la app. En
    producción, solo con el visto bueno del dueño, con la copia de seguridad y
    con los mismos dos pasos (ensayo y `APLICAR=si`). En desarrollo se aplicó
@@ -2592,12 +2763,29 @@ con dobles en memoria.
 
 El motor del panel, también en `negocio/`: el turno
 (`turno-negocio.service.spec.ts`: el `409`, los topes, el **Confirmar**
-repetido, los botones, el «sí» escrito, la revisión y el tiempo), las
-herramientas y su alcance (`herramientas-negocio.service.spec.ts`), las
-acciones con los servicios del panel y su deshacer
-(`acciones-negocio.service.spec.ts`), la memoria y la privacidad. El «sí» y
-las afirmaciones del panel, en `logica/negocio/` (con su corpus propio,
-`negocio.corpus.spec.ts`; el de la app no cambia). Y dos de punta a punta:
+repetido, los botones, el «sí» escrito, la revisión, el tiempo y las
+vueltas, cómo acabó cada llamada para el filtro, el idioma del turno en las
+herramientas, la nota saneada y las referencias quitadas del texto), los
+botones de huecos y clientes y la intención de mover
+(`turno-negocio.boton.spec.ts`), la pregunta fija con su tarjeta
+(`repregunta-negocio.spec.ts`), la nota como datos
+(`saneado-negocio.spec.ts`), las reglas del prompt (`prompt-negocio.spec.ts`),
+las herramientas y su alcance (`herramientas-negocio.service.spec.ts`: el
+email exacto con «%» y «_», los huecos cerca de la hora pedida, los ids que
+no valen, la agenda con lo mirado, lo que ve el admin de sede y la cita que
+se intentó cancelar o mover), los teléfonos con y sin prefijo
+(`telefono-negocio.spec.ts`), las acciones con los servicios del panel y su
+deshacer, también a medias (`acciones-negocio.service.spec.ts`), la
+reasignación en la franja nueva y sin aviso
+(`data/appointment/appointment.service.reasignar.spec.ts`), «Nueva
+conversación» con un turno en marcha (`asistente-negocio.service.spec.ts`),
+la memoria y la privacidad. El «sí» y las afirmaciones del panel, en
+`logica/negocio/` (con su corpus propio, `negocio.corpus.spec.ts`; el de la
+app no cambia). Del control: el `400` con `null` en la configuración
+(`dto/config-asistente.dto.spec.ts`), la `empresa_id` de las reservas de la
+app (`servicios/reservas.service.spec.ts`) y el script de migraciones con su
+límite de espera, con un `psql` simulado
+(`migracion-asistente-negocio.spec.ts`). Y dos de punta a punta:
 `turno-negocio.consentimiento.spec.ts` pasa un turno con la puerta del «sí»,
 el filtro de afirmaciones y el ejecutor de verdad («sí, para Ana» reserva;
 «sí, pero para Marta», no, aunque el modelo llame a `confirmar`), y

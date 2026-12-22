@@ -64,11 +64,13 @@ import {
   TurnoHerramientasNegocio,
 } from './herramientas-negocio.service';
 import {
+  apuntarCitaAMover,
   citaAMoverVigente,
   leerMemoriaNegocio,
   MemoriaNegocio,
   notaDeContextoNegocio,
   olvidarCitaAMover,
+  PropuestaNegocio,
   propuestaVigente,
   zonaPrincipal,
 } from './memoria-negocio';
@@ -241,12 +243,38 @@ export function siClaroParaNegocio(p: {
   const tarjetas = tarjetasLeidas(p.tarjetasAnteriores);
   if (!tarjetas.some(esLaSuya)) return null;
   if (tarjetas.some((t) => !esLaSuya(t) && !soloInforma(t))) return null;
+  /* Al mover una cita, la puerta sabe además si se adelanta o se retrasa
+     («adelántala») y si cambia el profesional («confirmo el cambio de
+     profesional»): sin eso, esas formas no confirman. */
+  const cambio = propuesta.tipo === 'CAMBIO' ? propuesta.cambio : undefined;
   return esSoloUnSiNegocio(p.texto, {
     tipo: propuesta.tipo,
     clienteNombre: propuesta.clienteNombre,
+    ...(cambio
+      ? {
+          sentido: sentidoDelCambio(cambio),
+          cambiaProfesional:
+            cambio.nuevo.profesionalId !== cambio.profesionalAnteriorId,
+        }
+      : {}),
   })
     ? propuesta.ref
     : null;
+}
+
+/**
+ * ¿La cita pasa a una hora anterior o posterior? null si empieza a la
+ * misma hora o si la propuesta no guardó cuándo empezaba (las de antes).
+ */
+function sentidoDelCambio(
+  cambio: NonNullable<PropuestaNegocio['cambio']>,
+): 'antes' | 'despues' | null {
+  const antes = cambio.inicioAnterior ? Date.parse(cambio.inicioAnterior) : NaN;
+  const ahora = Date.parse(cambio.nuevo.inicio);
+  if (Number.isNaN(antes) || Number.isNaN(ahora) || antes === ahora) {
+    return null;
+  }
+  return ahora < antes ? 'antes' : 'despues';
 }
 
 /** El idioma en que se viene hablando: el de la última respuesta clara. */
@@ -285,7 +313,7 @@ export function turnoNegocioEnCurso(
   ahora = Date.now(),
 ): boolean {
   return cerrojoVivo(
-    leerMemoriaNegocio(conv.contexto).enCurso,
+    leerMemoriaNegocio(conv.contexto, ahora).enCurso,
     conv.turnos,
     ahora,
   );
@@ -364,7 +392,8 @@ export function prepararBoton(
           herramienta: null,
         };
       }
-      ctx.citaAMover = ref;
+      /* Con su hora: volver a tocar Mover la renueva. */
+      apuntarCitaAMover(ctx, ref);
       return {
         pista: `(En pantalla: quiere mover la cita ${ref}. Pregúntale a qué día y a qué hora; luego busca con buscar_huecos y cita_ref ${ref})`,
         herramienta: null,
@@ -743,12 +772,15 @@ export class TurnoNegocioService {
       },
     ];
 
+    /* Las tarjetas y los nombres de los servicios, en el idioma del turno:
+       en una conversación en inglés, «pedicure» encuentra «Spa pedicure» y
+       las fechas salen en inglés aunque la cuenta esté en español. */
     const turnoHerramientas: TurnoHerramientasNegocio = {
       ctx,
       sesion,
       conversacionId: convId,
       turno,
-      idioma: sesion.idioma,
+      idioma,
       confirmadaConBoton: null,
       siClaroPara: null,
       enRevision: false,
@@ -759,6 +791,9 @@ export class TurnoNegocioService {
     const usadas: Usada[] = [];
     /* las herramientas llamadas en el turno (para el filtro) */
     const llamadas: string[] = [];
+    /* y cómo terminó cada llamada: la que devolvió un error (fallo,
+       argumentos malos, propuesta bloqueada o caducada) no respalda nada */
+    const resultados: Array<{ herramienta: string; ok: boolean }> = [];
     let citasCreadas = 0;
     let ejecutada: EjecutadaEnElTurno | null = null;
     /* un confirmar gastó su propuesta sin hacer nada */
@@ -782,6 +817,9 @@ export class TurnoNegocioService {
       }
       usadas.push({ herramienta: etiqueta, resumen: res.resumen });
       llamadas.push(nombre);
+      /* Con su nombre, no con la etiqueta «(botón)». Un confirmar de algo
+         ya hecho (ya_hecha) o de un cliente que ya existía no es un error. */
+      resultados.push({ herramienta: nombre, ok: !('error' in res.datos) });
       citasCreadas += res.citasCreadas ?? 0;
       if (res.ejecutada) ejecutada = res.ejecutada;
     };
@@ -850,6 +888,7 @@ export class TurnoNegocioService {
         hoy: diaEnZona(new Date(), zona),
         tarjetas: [...tarjetas],
         herramientas: [...llamadas],
+        resultados: [...resultados],
         pendiente: pendiente
           ? { tipo: pendiente.tipo, clienteNombre: pendiente.clienteNombre }
           : null,
@@ -1067,10 +1106,11 @@ export class TurnoNegocioService {
         pendiente.reserva?.sedeId ?? pendiente.cambio?.sedeId ?? null;
       const zonaDeSuSede =
         sesion.alcance.sedes.find((s) => s.id === sedeId)?.zona ?? zona;
+      /* Si hay que rehacerla, en el idioma del turno, como las demás. */
       const suya = tarjetaQueFaltaNegocio({
         propuesta: pendiente,
         anteriores,
-        idioma: sesion.idioma,
+        idioma,
         zona: zonaDeSuSede,
       });
       if (suya) {

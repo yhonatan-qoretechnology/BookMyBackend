@@ -705,6 +705,35 @@ describe('turno del chat del negocio · el modelo y las herramientas', () => {
     );
   });
 
+  it('las herramientas (y sus tarjetas) van en el idioma del turno, no en el de la cuenta', async () => {
+    const m = montar();
+    m.openai.chat
+      .mockResolvedValueOnce(pide(['buscar_servicio', { texto: 'pedicure' }]))
+      .mockResolvedValueOnce(texto('I found the pedicure. Which day?'));
+
+    await m.servicio.responder(
+      entrada({ texto: 'Can you find a pedicure slot for tomorrow?' }),
+    );
+
+    expect(SESION.idioma).toBe('es');
+    expect(m.herramientas.ejecutar.mock.calls[0][2].idioma).toBe('en');
+  });
+
+  it('con un botón, en el idioma en que venía escribiendo', async () => {
+    const m = montar();
+    m.openai.chat.mockResolvedValueOnce(texto('Shall I cancel it?'));
+
+    await m.servicio.responder(
+      entrada({
+        contexto: memoria({ citas: [CITA], idiomaEscrito: 'en' }),
+        texto: 'Cancel',
+        accion: { tipo: 'cancelar_cita', ref: 'c7' },
+      }),
+    );
+
+    expect(m.herramientas.ejecutar.mock.calls[0][2].idioma).toBe('en');
+  });
+
   it('con Anthropic configurado habla con Anthropic', async () => {
     const m = montar({ proveedor: 'anthropic' });
     m.anthropic.chat.mockResolvedValue(texto('¿En qué te ayudo?'));
@@ -1142,6 +1171,72 @@ describe('siClaroParaNegocio', () => {
     expect(siMock).not.toHaveBeenCalled();
   });
 
+  it('al mover una cita le dice a la puerta si se adelanta o se retrasa y si cambia el profesional', () => {
+    siMock.mockReturnValue(true);
+    const CAMBIO_P5 = tarjeta({ tipo: 'cambio', propuesta: 'p5' });
+    /* La cita 700 de Ana, mañana a las 10:00 con Lucía (21), pasa a `inicio` con `profesionalId`. */
+    const mover = (
+      inicio: string,
+      profesionalId: number,
+      inicioAnterior: string | null = '2026-12-23T09:00:00.000Z',
+    ) =>
+      siClaroParaNegocio({
+        ...base(),
+        texto: 'sí, adelántala',
+        tarjetasAnteriores: [CAMBIO_P5],
+        ctx: memoria({
+          propuesta: propuesta({
+            tipo: 'CAMBIO',
+            citaId: 700,
+            cambio: {
+              sedeId: 3,
+              servicio: 'Corte',
+              sede: 'Centro',
+              profesionalAnteriorId: 21,
+              ...(inicioAnterior ? { inicioAnterior } : {}),
+              duracion: 45,
+              nuevo: {
+                dia: '2026-12-23',
+                hora: '—',
+                inicio,
+                fin: inicio,
+                profesionalId,
+                profesional: profesionalId === 21 ? 'Lucía' : 'Marco',
+              },
+            },
+          }),
+        }),
+      });
+    const dijo = (sentido: 'antes' | 'despues' | null, cambia: boolean) =>
+      expect(siMock).toHaveBeenLastCalledWith('sí, adelántala', {
+        tipo: 'CAMBIO',
+        clienteNombre: 'Ana López',
+        sentido,
+        cambiaProfesional: cambia,
+      });
+
+    /* a las 9:00 con Marco: se adelanta y cambia de profesional */
+    expect(mover('2026-12-23T08:00:00.000Z', 22)).toBe('p5');
+    dijo('antes', true);
+    /* a las 12:00 con Lucía: se retrasa, mismo profesional */
+    expect(mover('2026-12-23T11:00:00.000Z', 21)).toBe('p5');
+    dijo('despues', false);
+    /* a la misma hora con Marco: ni antes ni después */
+    mover('2026-12-23T09:00:00.000Z', 22);
+    dijo(null, true);
+    /* guardada antes de saber cuándo empezaba: sin sentido */
+    mover('2026-12-23T08:00:00.000Z', 21, null);
+    dijo(null, false);
+
+    /* Una reserva no lleva lo que solo es de un cambio. */
+    siMock.mockClear();
+    siClaroParaNegocio(base());
+    expect(siMock.mock.calls[0][1]).toStrictEqual({
+      tipo: 'RESERVA',
+      clienteNombre: 'Ana López',
+    });
+  });
+
   it('la propuesta tiene que ser de un turno anterior y seguir viva', () => {
     siMock.mockReturnValue(true);
 
@@ -1332,6 +1427,7 @@ describe('turno del chat del negocio · filtro de afirmaciones', () => {
       hoy: '2026-12-22',
       tarjetas: [],
       herramientas: [],
+      resultados: [],
       pendiente: { tipo: 'RESERVA', clienteNombre: 'Ana López' },
       ejecutada: null,
     });
@@ -1347,6 +1443,63 @@ describe('turno del chat del negocio · filtro de afirmaciones', () => {
         resumen: 'decía «reserva_hecha» sin respaldo: se le pide corregirlo',
       },
       { herramienta: 'confirmar', resumen: 'bloqueado (revisión)' },
+    ]);
+  });
+
+  it('el filtro sabe cómo terminó cada llamada: la que dio error no respalda nada', async () => {
+    const m = montar();
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide(
+          ['buscar_huecos', { fecha: 'viernes' }],
+          ['buscar_cliente', { texto: 'Ana' }],
+        ),
+      )
+      .mockResolvedValueOnce(texto('No quedan huecos el viernes.'));
+    m.herramientas.ejecutar
+      .mockResolvedValueOnce(
+        resultado({
+          datos: { error: 'Falta el servicio.' },
+          resumen: 'huecos: falta el servicio',
+        }),
+      )
+      .mockResolvedValueOnce(
+        resultado({ datos: { clientes: [] }, resumen: 'clientes: ninguno' }),
+      );
+
+    await m.servicio.responder(
+      entrada({ texto: '¿Hay hueco el viernes para Ana?' }),
+    );
+
+    const [, respaldo] = filtroMock.mock.calls[0];
+    expect(respaldo.herramientas).toEqual(['buscar_huecos', 'buscar_cliente']);
+    expect(respaldo.resultados).toEqual([
+      { herramienta: 'buscar_huecos', ok: false },
+      { herramienta: 'buscar_cliente', ok: true },
+    ]);
+  });
+
+  it('la llamada de un botón cuenta con el nombre de su herramienta', async () => {
+    const m = montar();
+    m.herramientas.ejecutar.mockResolvedValueOnce(
+      resultado({
+        datos: { error: 'Esa propuesta ya no está.' },
+        resumen: 'sin propuesta',
+      }),
+    );
+    m.openai.chat.mockResolvedValueOnce(texto('Esa propuesta ya no vale.'));
+
+    await m.servicio.responder(
+      entrada({
+        texto: 'Confirmar',
+        accion: { tipo: 'confirmar', ref: 'p3' },
+      }),
+    );
+
+    const [, respaldo] = filtroMock.mock.calls[0];
+    expect(respaldo.herramientas).toEqual(['confirmar']);
+    expect(respaldo.resultados).toEqual([
+      { herramienta: 'confirmar', ok: false },
     ]);
   });
 

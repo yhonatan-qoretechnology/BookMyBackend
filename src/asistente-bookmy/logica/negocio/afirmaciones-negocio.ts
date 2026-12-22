@@ -2159,20 +2159,35 @@ const MAYUSCULA = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
 const NOMBRE_PROPIO = String.raw`${MAYUSCULA}(?:\s+(?:(?:de|del|da|van|von)\s+(?:(?:la|las|los)\s+)?)?${MAYUSCULA}){0,3}`;
 const TRATAMIENTO = String.raw`(?:(?:el|la)\s+)?(?:[Ss]eñora?|[Ss]r\.?|[Ss]ra\.?|[Ss]rta\.?|[Dd]on|[Dd]oña|[Mm]r\.?|[Mm]rs\.?|[Mm]s\.?|[Mm]iss|[Dd]r\.?|[Dd]ra\.?)\s+`;
 
-/** Donde va el cliente: «a Ana», «de Ana», «Ana ya tiene…», «Ana's», «booked Ana». */
-const SITIOS_DEL_CLIENTE = [
+/**
+ * Donde va el cliente sin ser el sujeto: «a Ana», «de Ana», «Ana's»,
+ * «booked Ana».
+ */
+const SITIOS_DE_COMPLEMENTO = [
   String.raw`(?:^|[\s(¿¡"«])(?:[Aa]|[Aa]l|[Pp]ara|[Dd]e|[Dd]el|[Ff]or|[Oo]f)\s+(?:${TRATAMIENTO})?(${NOMBRE_PROPIO})`,
-  String.raw`(?:^\s*|[.!?¡¿,:;]\s*|\b(?:y|and|que|that)\s+)(${NOMBRE_PROPIO})\s+(?:ya|tiene|tienen|queda|quedó|quedo|está|esta|ha|has|is|was|now|already|will|se|le|la|lo)\b`,
   String.raw`(${NOMBRE_PROPIO})['’]s\b`,
   String.raw`\b(?:booked|scheduled|registered|added|signed|moved|rescheduled|cancell?ed|cancel+ed|reserved)\s+(?:${TRATAMIENTO})?(${NOMBRE_PROPIO})`,
   /* el segundo de dos: «a Ana y a Marta», «booked Ana and Marta» */
   String.raw`(?:^|[\s(¿¡"«])(?:[Aa]|[Aa]l|[Pp]ara|[Dd]e|[Dd]el|[Ff]or|[Oo]f|booked|scheduled|registered|added|moved|rescheduled|cancell?ed|reserved)\s+(?:${TRATAMIENTO})?${NOMBRE_PROPIO}\s+(?:y|e|and|&)\s+(?:(?:a|al|para|de|del|for|of)\s+)?(?:${TRATAMIENTO})?(${NOMBRE_PROPIO})`,
 ].map((s) => new RegExp(s, 'gu'));
 
+/** El cliente de sujeto: «Ana ya tiene…», «y Ana está…». */
+const SITIO_DE_SUJETO = new RegExp(
+  String.raw`(?:^\s*|[.!?¡¿,:;]\s*|\b(?:y|and|que|that)\s+)(${NOMBRE_PROPIO})\s+(?:ya|tiene|tienen|queda|quedó|quedo|está|esta|ha|has|is|was|now|already|will|se|le|la|lo)\b`,
+  'gu',
+);
+
+/** Donde va el cliente: «a Ana», «de Ana», «Ana ya tiene…», «Ana's», «booked Ana». */
+const SITIOS_DEL_CLIENTE = [...SITIOS_DE_COMPLEMENTO, SITIO_DE_SUJETO];
+
 /** Los nombres de cliente de una frase, cada uno en sus palabras. */
-function clientesEnLaFrase(frase: string, noSon: Set<string>): string[][] {
+function clientesEnLaFrase(
+  frase: string,
+  noSon: Set<string>,
+  sitios: RegExp[] = SITIOS_DEL_CLIENTE,
+): string[][] {
   const nombres: string[][] = [];
-  for (const re of SITIOS_DEL_CLIENTE) {
+  for (const re of sitios) {
     for (const m of frase.matchAll(re)) {
       const palabras = palabrasDeNombre(m[1]).filter(
         (p) => p.length > 1 && !NO_SON_NOMBRES.has(p) && !noSon.has(p),
@@ -3093,6 +3108,144 @@ function pideSinPropuesta(t: string, frases: Frase[], c: Contexto): Hallada[] {
   return halladas;
 }
 
+/**
+ * Presenta la propuesta como mover una cita: «He preparado el movimiento»,
+ * «la reserva para mover su cita», «¿Confirmas el cambio?», «te propongo
+ * moverla», «¿Confirmas que muevo…?», «I've prepared the move».
+ */
+const COMO_MOVER = [
+  /\bprepar\w*\s+(?:(?:el|un|tu|su|este|ese)\s+)?(?:movimiento|cambio|traslado)\b/,
+  /\b(?:prepar\w*|listo|lista|list[oa]s)\s+(?:[a-z]+\s+){0,6}?para\s+(?:mover|cambiar|pasar|trasladar)\s+(?:la|su|tu|esa|esta)\s+cita\b/,
+  /\bconfirm\w*\s+(?:(?:el|este|ese|tu|su)\s+)?(?:movimiento|cambio|traslado)\b/,
+  /\bconfirm\w*\s+que\s+(?:(?:la|le|lo)\s+)?(?:muev\w*|mueva\w*|traslad\w*|(?:cambi|pas)\w*\s+(?:la|su)\s+cita)/,
+  /\bpropongo\s+(?:mover|moverla|moverle|moverlo|pasar(?:la|le)?|cambiar|trasladar(?:la|le)?)\b/,
+  /\b(?:prepared|set up|ready)\s+(?:the|a|this|her|his|their)\s+(?:move|change|reschedul\w*)\b/,
+  /\bconfirm\s+(?:the|this|that)\s+(?:move|change|reschedul\w*)\b/,
+];
+
+/** Lo que dice que no es un cambio: «en vez de moverla», «instead of moving». */
+const EN_VEZ_DE = /\b(?:en vez de|en lugar de|instead of|rather than)\b/;
+
+/** Un cliente sin nombre en la tarjeta: no se puede comparar. */
+const SIN_NOMBRE = /^(?:sin nombre|no name)$/i;
+
+/** Las tarjetas que enseñan una propuesta (con su cliente). */
+const TARJETAS_DE_PROPUESTA = new Set([
+  'resumen',
+  'cancelacion',
+  'cambio',
+  'alta_cliente',
+]);
+
+/**
+ * La propuesta de la que habla el turno: la de su tarjeta o, si no, la
+ * pendiente. Con su cliente y si es una reserva NUEVA (sin un cambio en
+ * juego: entonces no mueve ninguna cita).
+ */
+function propuestaDelTurno(r: RespaldoNegocio): {
+  tipo: TipoPropuestaNegocio;
+  clientes: string[];
+  reservaNueva: boolean;
+} | null {
+  const suyas = r.tarjetas.filter((x) => TARJETAS_DE_PROPUESTA.has(x.tipo));
+  const tipo: TipoPropuestaNegocio | null = suyas.length
+    ? (ACCION_DE_PROPUESTA[suyas[0].tipo] ?? 'ALTA_CLIENTE')
+    : (r.pendiente?.tipo ?? null);
+  if (!tipo) return null;
+  const cambioEnJuego =
+    r.pendiente?.tipo === 'CAMBIO' ||
+    r.ejecutada?.tipo === 'CAMBIO' ||
+    r.tarjetas.some((x) => x.tipo === 'cambio' || x.tipo === 'cambiada');
+  const clientes = [
+    ...clientesDeTarjetas(r, TARJETAS_DE_PROPUESTA),
+    ...textos(r.pendiente?.clienteNombre),
+  ].filter((x) => !SIN_NOMBRE.test(x.trim()));
+  return {
+    tipo,
+    clientes: [...new Set(clientes)],
+    reservaNueva: tipo === 'RESERVA' && !cambioEnJuego,
+  };
+}
+
+/** «Here's», «That's», «Let's»: el inglés pega el verbo y no es de nadie. */
+const CONTRACCIONES = [
+  'here',
+  'there',
+  'that',
+  'what',
+  'who',
+  'where',
+  'how',
+  'when',
+  'why',
+  'let',
+  'this',
+  'now',
+  'everything',
+  'nothing',
+  'something',
+  'someone',
+  'everyone',
+];
+
+/**
+ * La propuesta del turno contada como otra cosa (H2, SEDE-03):
+ *  · una reserva NUEVA presentada como mover una cita («He preparado el
+ *    movimiento…», «¿Confirmas el cambio?»): si confirma creyéndolo, se
+ *    crea otra cita y la de antes sigue;
+ *  · a nombre de otro cliente que el de su tarjeta («He preparado la
+ *    reserva para la cita de Clara» con la de Pablo).
+ * Solo lo que se dice de la propuesta. Lo negado, lo condicional y lo
+ * que dice que no es un cambio («en vez de moverla») no cuenta.
+ */
+function propuestaDeOtraForma(
+  frases: Frase[],
+  originales: Frase[] | null,
+  c: Contexto,
+): Hallada[] {
+  const propuesta = propuestaDelTurno(c.r);
+  if (!propuesta) return [];
+  const { tipo, clientes, reservaNueva } = propuesta;
+  const conocidos = clientes.filter((n) => palabrasDeNombre(n).length > 0);
+  const noSon = new Set([...c.noSon, ...CONTRACCIONES]);
+
+  const halladas: Hallada[] = [];
+  for (let k = 0; k < frases.length; k++) {
+    const original = originales?.[k]?.texto ?? null;
+    for (const todo of trozosConOriginal(frases[k].texto, original)) {
+      if (SI_O_CUANDO.test(todo.trozo) || CONDICION.test(todo.trozo)) continue;
+      const x = sinLoNegado(todo.trozo, todo.original);
+      if (!DE_LA_PROPUESTA.test(x.trozo)) continue;
+      const comoMover =
+        reservaNueva &&
+        !EN_VEZ_DE.test(x.trozo) &&
+        COMO_MOVER.some((re) => re.test(x.trozo));
+      /* Solo los nombres que van de complemento («de Clara», «para
+         Clara»): el verbo con mayúscula del principio no es un nombre. */
+      const nombres = x.original
+        ? clientesEnLaFrase(x.original, noSon, SITIOS_DE_COMPLEMENTO)
+        : [];
+      const deOtro =
+        conocidos.length > 0 &&
+        nombres.some((n) => !conocidos.some((cl) => esEseNombre(n, cl)));
+      if (comoMover || deOtro) {
+        halladas.push({
+          indice: frases[k].inicio,
+          fin: frases[k].fin,
+          frase: k,
+          clase: 'detalle',
+          accion: tipo,
+          texto: frases[k].texto,
+          negada: false,
+          hecho: false,
+        });
+        break;
+      }
+    }
+  }
+  return halladas;
+}
+
 interface SinRespaldo {
   afirmacion: AfirmacionNegocio;
   /** la frase del texto original que lo dice */
@@ -3133,6 +3286,7 @@ function buscarSinRespaldo(
     ...halladas(t, frases, suyas, c.clientes, c.noSon),
     ...detallesDistintos(frases, suyas, c),
     ...pideSinPropuesta(t, frases, c),
+    ...propuestaDeOtraForma(frases, suyas, c),
   ].sort((a, b) => a.indice - b.indice);
   for (const h of todas) {
     const original = suyas?.[h.frase]?.texto ?? null;
@@ -3238,6 +3392,31 @@ function tarjetasParaLaNota(r: RespaldoNegocio): string {
   return lineas.length > 0 ? ` La tarjeta dice: ${lineas.join(' | ')}.` : '';
 }
 
+/** Un nombre en la nota: en una línea, corto y entre «» (es un dato, no una orden). */
+const nombreParaLaNota = (nombre: string): string => {
+  const limpio = nombre
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/[«»]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const letras = [...limpio];
+  return `«${letras.length > 60 ? `${letras.slice(0, 59).join('').trimEnd()}…` : limpio}»`;
+};
+
+/** Para quién es la propuesta y, si es una reserva nueva, que no mueve ninguna cita. */
+function propuestaParaLaNota(r: RespaldoNegocio): string {
+  const p = propuestaDelTurno(r);
+  if (!p) return '';
+  const para =
+    p.clientes.length === 1
+      ? ` La propuesta es para ${nombreParaLaNota(p.clientes[0])}.`
+      : '';
+  const nueva = p.reservaNueva
+    ? ' Es una reserva NUEVA: no mueve ninguna cita. Si quiere mover una, busca con buscar_huecos y su cita_ref y prepara el cambio con preparar_cambio.'
+    : '';
+  return `${para}${nueva}`;
+}
+
 /** «no has llamado a X» o, si la llamó y dio error, «X ha dado error». */
 function sinLlamar(r: RespaldoNegocio, herramienta: string): string {
   return r.herramientas.includes(herramienta) &&
@@ -3277,7 +3456,7 @@ export function notaDeRevisionNegocio(
     return `${inicio} decía que ese cliente no existe o que no lo encuentras, pero ${sinLlamar(r, 'buscar_cliente')}. Llama a buscar_cliente con su nombre, teléfono o email y di solo lo que salga; si no aparece, ofrece darlo de alta (preparar_alta_cliente).${soloEsto} ${SIN_CONFIRMAR}`;
   }
   if (a.tipo === 'detalle_distinto') {
-    return `${inicio} no cuadra con la tarjeta de este turno: el día, la hora, el profesional, el servicio o el precio que dices no son los de la tarjeta.${tarjetasParaLaNota(r)} Corrígelo con los datos de la tarjeta y no inventes otros.${soloEsto} ${SIN_CONFIRMAR}`;
+    return `${inicio} no cuadra con la tarjeta de este turno: el cliente, el día, la hora, el profesional, el servicio o el precio que dices no son los de la tarjeta.${tarjetasParaLaNota(r)}${propuestaParaLaNota(r)} Corrígelo con los datos de la tarjeta y no inventes otros.${soloEsto} ${SIN_CONFIRMAR}`;
   }
   if (a.tipo === 'pide_confirmar_sin_propuesta') {
     return `${inicio} pide confirmar algo, pero no hay ninguna propuesta preparada ni pendiente. Prepárala primero (preparar_reserva, preparar_cancelacion, preparar_cambio o preparar_alta_cliente) y preséntala como propuesta; no pidas confirmar nada que no esté preparado.${soloEsto} ${SIN_CONFIRMAR}`;

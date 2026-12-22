@@ -16,6 +16,7 @@ import {
   HuecoNegocio,
   MemoriaNegocio,
   memoriaNegocioVacia,
+  VIGENCIA_MOVER_MIN,
 } from './memoria-negocio';
 import { prepararBoton } from './turno-negocio.service';
 
@@ -175,6 +176,32 @@ describe('prepararBoton · elegir un hueco de reserva', () => {
       nombre: 'preparar_cambio',
       args: { cita_ref: 'c7', hueco_ref: 'h8' },
     });
+  });
+});
+
+describe('prepararBoton · Mover', () => {
+  /** Hasta cuándo vale la intención de mover si se apunta ahora. */
+  const vence = new Date(
+    AHORA.getTime() + VIGENCIA_MOVER_MIN * 60_000,
+  ).toISOString();
+
+  it('volver a tocar Mover en la misma cita renueva la intención (no caduca al minuto)', () => {
+    const ctx = memoria(moviendo(1));
+
+    prepararBoton({ tipo: 'mover_cita', ref: 'c7' }, ctx);
+
+    expect(ctx.citaAMover).toBe('c7');
+    expect(ctx.citaAMoverVence).toEqual({ ref: 'c7', hasta: vence });
+  });
+
+  it('Mover en otra cita: la intención pasa a esa, con su hora', () => {
+    const otra: CitaRecordada = { ...CITA, ref: 'c8', id: 701 };
+    const ctx = memoria({ ...moviendo(5), citas: [CITA, otra] });
+
+    prepararBoton({ tipo: 'mover_cita', ref: 'c8' }, ctx);
+
+    expect(ctx.citaAMover).toBe('c8');
+    expect(ctx.citaAMoverVence).toEqual({ ref: 'c8', hasta: vence });
   });
 });
 
