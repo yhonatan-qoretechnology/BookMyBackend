@@ -7,10 +7,20 @@
    las 11», «ok, gracias», «no» o «espera» no. El corpus de la app
    no cambia.
    Cómo se lee:
+     0. Lo que no cabe en un «sí» lo descarta de entrada: un signo
+        de pregunta de cualquier escritura («？», «؟»), letras que
+        no son latinas («нет», «明天») o un emoji que no sea de
+        decir que sí (los de sí: 👍 👌 ✅ ✔ 🙏 😊). Tampoco es un
+        «sí» lo que cuenta lo que hizo el cliente («Ana confirmó»,
+        «Ana confirmed», «Ana: confirmado»).
      1. Se quita el nombre del cliente de la propuesta (entero o
         una parte: «Ana», «López», «Ana López»), con «para», «a»,
-        «de», «for» o «a nombre de» delante y su «señora», «Mr»…
-        Otro nombre se queda y el mensaje deja de ser un «sí».
+        «de», «for», «a nombre de» o «la de» delante y su «señora»,
+        «Mr» o su artículo («la Ana») si son de su sexo. Otro nombre
+        se queda y el mensaje deja de ser un «sí»; un tratamiento
+        de otro sexo («el señor López» con Ana López) o el segundo
+        nombre de pila suelto si es de otro sexo («José» con María
+        José) no son el cliente.
      2. Se quitan los pronombres pegados al verbo: «resérvaselo»
         es «resérvalo» y «cancélale» es «cancela».
      3. Los verbos y las cosas del negocio se dicen como en la
@@ -39,7 +49,106 @@ export interface PropuestaParaConsentimiento {
   tipo: TipoPropuestaNegocio;
   /** el cliente de la propuesta («sí, para Ana» lo nombra); null si no hay */
   clienteNombre: string | null;
+  /**
+   * Solo en un CAMBIO, opcional: si la cita pasa a una hora anterior
+   * ('antes') o posterior ('despues'). Con él, «adelántala» o «retrásala»
+   * confirman si van en ese sentido. Sin él, no confirman.
+   */
+  sentido?: 'antes' | 'despues' | null;
+  /**
+   * Solo en un CAMBIO, opcional: true si cambia el profesional. Con él,
+   * «confirmo el cambio de profesional» confirma. Sin él, no.
+   */
+  cambiaProfesional?: boolean;
 }
+
+/* ── Lo que no cabe en un «sí» ─────────────────────────────── */
+
+/** Un signo de pregunta de cualquier escritura («？», «؟», «﹖», «⸮», «❓»…). */
+const PREGUNTA =
+  /[?¿\u037E\u055E\u061F\u1367\u203D\u2047-\u2049\u2753-\u2755\u2E2E\uFE16\uFE56\uFF1F]/u;
+
+/** Los emojis de decir que sí y cómo se leen: 👍 es «ok» y 🙏, «por favor». */
+const EMOJIS_DEL_SI: Array<[RegExp, string]> = [
+  [
+    /(?:\u{1F44D}|\u{1F44C}|\u2705|\u2714|\u2713)(?:[\u{1F3FB}-\u{1F3FF}]|\uFE0F)*/gu,
+    ' ok ',
+  ],
+  [/\u{1F64F}(?:[\u{1F3FB}-\u{1F3FF}]|\uFE0F)*/gu, ' por favor '],
+  [/\u{1F60A}\uFE0F?/gu, ' '],
+];
+
+/**
+ * Lo único que puede llevar un «sí»: letras latinas (con sus tildes),
+ * cifras, espacios y la puntuación de siempre. Nada de otra escritura,
+ * de otros emojis ni de caracteres invisibles.
+ */
+const SOLO_LO_DE_UN_SI =
+  /^[\p{Script=Latin}\u0300-\u036F0-9\s\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E¡«»“”‘’‚„‹›–—―…·•]*$/u;
+
+/**
+ * El mensaje listo para leer, o null si lleva algo que no cabe en un «sí».
+ * NFKC antes de nada: «？» es «?» y «Ｍａｒｔａ» es «Marta».
+ */
+function textoDelSi(texto: string): string | null {
+  if (!texto || PREGUNTA.test(texto)) return null;
+  let t = texto.normalize('NFKC');
+  if (PREGUNTA.test(t)) return null;
+  for (const [emoji, como] of EMOJIS_DEL_SI) t = t.replace(emoji, como);
+  return SOLO_LO_DE_UN_SI.test(t) ? t : null;
+}
+
+/** «Ana confirmó», «canceló»: el pretérito de otro cuenta lo que hizo otro. */
+const LO_QUE_HIZO_OTRO =
+  /(?<![\p{L}\p{N}])(?:confirm|acept|reserv|agend|apunt|anot|cancel|anul|cambi|reprogram|registr|aprob|elimin|borr|adelant|retras)ó(?![\p{L}\p{N}])/iu;
+
+/**
+ * Verbos que también cuentan lo que hace otro: con el nombre del cliente
+ * suelto al lado («Ana confirma», «Ana cancela», «Confirmed, Ana») pueden
+ * contar lo que hizo o quiere el cliente. Las formas con pronombre
+ * («confírmala», «cancélala») son de quien escribe.
+ */
+const LO_DICE_DE_OTRO = new Set([
+  'reserva',
+  'agenda',
+  'apunta',
+  'anota',
+  'cancela',
+  'anula',
+  'elimina',
+  'borra',
+  'mueve',
+  'cambia',
+  'pasa',
+  'adelanta',
+  'retrasa',
+  'atrasa',
+  'reprograma',
+  'crea',
+  'registra',
+  'anade',
+  'agrega',
+  'confirmo',
+  'confirma',
+  'confirman',
+  'confirmaron',
+  'confirmado',
+  'confirmada',
+  'confirmar',
+  'confirm',
+  'confirms',
+  'confirmed',
+  'acepta',
+  'acepto',
+  'aceptado',
+  'aceptada',
+  'accept',
+  'accepts',
+  'accepted',
+  'agree',
+  'agrees',
+  'agreed',
+]);
 
 /* ── Palabras ──────────────────────────────────────────────── */
 
@@ -52,6 +161,8 @@ const APOSTROFOS = /[’‘`´']/g;
 interface Palabra {
   p: string;
   trozo: number;
+  /** llevaba «'s» y es del cliente («Ana's») */
+  pos?: boolean;
 }
 
 /** Las palabras de un nombre, escritas como las lee esSoloUnSi. */
@@ -66,20 +177,22 @@ function palabrasDelNombre(nombre: string): string[] {
  * Las palabras del mensaje, sin tildes ni mayúsculas, con el trozo en que
  * va cada una: un nombre no se junta por encima de una coma («Sí, domingo,
  * Pérez» no es «Domingo Pérez»). El punto de «Sra.» o «Mrs.» no corta.
- * «Ana's» es «Ana» si Ana es el cliente.
+ * «Ana's» es «Ana» si Ana es el cliente (y se apunta que era «de Ana»).
  */
 function palabrasDelMensaje(texto: string, delCliente: Set<string>): Palabra[] {
   const t = normalizarClave(texto)
-    .replace(/\b(sr|sra|srta|mr|mrs|ms|dr|dra|st)\./g, '$1')
-    .replace(APOSTROFOS, "'")
-    .replace(/([a-z0-9']+)'s\b/g, (todo: string, raiz: string) => {
-      const limpia = raiz.replace(/'/g, '');
-      return delCliente.has(limpia) ? limpia : todo;
-    })
-    .replace(/'/g, '');
+    .replace(/\b(sr|sra|srta|mr|mrs|ms|mx|dr|dra|st)\./g, '$1')
+    .replace(APOSTROFOS, "'");
   const palabras: Palabra[] = [];
   t.split(/[,;:.!¡]+/).forEach((parte, trozo) => {
-    for (const p of parte.split(/[^a-z0-9]+/)) {
+    for (const [palabra] of parte.matchAll(/[a-z0-9']+/g)) {
+      const suya = /^(.+)'s$/.exec(palabra);
+      const raiz = suya ? suya[1].replace(/'/g, '') : '';
+      if (suya && delCliente.has(raiz)) {
+        palabras.push({ p: raiz, trozo, pos: true });
+        continue;
+      }
+      const p = palabra.replace(/'/g, '');
       if (p) palabras.push({ p, trozo });
     }
   });
@@ -130,22 +243,147 @@ const PARTICULAS = new Set([
   'st',
 ]);
 
-/** Tratamientos que pueden ir delante del nombre («la señora López»). */
-const TRATAMIENTOS = new Set([
-  'senor',
+/** Tratamientos de hombre y de mujer («el señor López», «Mrs López»). */
+const TRATAMIENTOS_DE_HOMBRE = new Set(['senor', 'sr', 'don', 'mr']);
+const TRATAMIENTOS_DE_MUJER = new Set([
   'senora',
-  'sr',
   'sra',
   'srta',
-  'don',
+  'senorita',
   'dona',
-  'mr',
   'mrs',
   'ms',
   'miss',
-  'dr',
   'dra',
+  'doctora',
 ]);
+/**
+ * Sin sexo: «Mx», y «Dr» o «doctor» si no lleva artículo («Dr López»).
+ * Con artículo, el sexo es el del artículo («el Dr. López»).
+ */
+const TRATAMIENTOS_NEUTROS = new Set(['dr', 'doctor', 'mx']);
+
+/** Tratamientos que pueden ir delante del nombre («la señora López»). */
+const TRATAMIENTOS = new Set([
+  ...TRATAMIENTOS_DE_HOMBRE,
+  ...TRATAMIENTOS_DE_MUJER,
+  ...TRATAMIENTOS_NEUTROS,
+]);
+
+/** El artículo delante del nombre o del tratamiento dice el sexo («la Ana», «al señor»). */
+const ARTICULOS_DE_HOMBRE = new Set(['el', 'al', 'del']);
+const ARTICULOS_DE_MUJER = new Set(['la']);
+const ARTICULOS = new Set([...ARTICULOS_DE_HOMBRE, ...ARTICULOS_DE_MUJER]);
+
+type Sexo = 'mujer' | 'hombre';
+
+/**
+ * Nombres de pila corrientes (España, Colombia y en inglés), para saber el
+ * sexo del cliente por su primer nombre. Los que valen para los dos
+ * (Cruz, Reyes, Alex…) no están: de esos no se sabe.
+ */
+const NOMBRES_DE_MUJER = new Set(
+  (
+    'ana maria marta lucia laura paula elena carmen isabel sofia sara andrea ' +
+    'julia claudia cristina patricia beatriz rosa pilar raquel silvia monica ' +
+    'alicia irene nuria eva ines natalia alba noelia rocio rosario consuelo ' +
+    'amparo mercedes dolores lola lourdes nerea ainhoa lorena sandra veronica ' +
+    'susana yolanda gloria teresa angela angeles victoria valentina valeria ' +
+    'camila daniela gabriela mariana juliana catalina manuela luisa adriana ' +
+    'carolina diana paola alejandra ximena jimena tatiana lina yuliana viviana ' +
+    'liliana marcela sonia olga esperanza emma olivia mia martina carla lidia ' +
+    'miriam rebeca celia belen macarena inmaculada inma encarna encarnacion ' +
+    'josefa antonia francisca juana montserrat montse esther ester vanesa ' +
+    'vanessa jessica jennifer sarah emily elizabeth mary anna anne linda susan ' +
+    'karen nancy lisa kate katherine catherine jane sophia sophie chloe lucy ' +
+    'amy rachel hannah megan isabella ava grace alice marisol maribel mari ' +
+    'marina aurora margarita estefania estela fatima gema gemma helena joana ' +
+    'judith julieta leticia luz magdalena maite marisa milagros nieves noemi ' +
+    'pamela ruth salome sheila soledad tamara virginia xiomara yesenia zoe ' +
+    'angelica karina luciana antonella emilia renata fernanda lupe charo ' +
+    'blanca clara ariadna aitana lara iris nora elisa eugenia graciela ingrid ' +
+    'irma jacqueline jazmin juanita lizeth luna mayra melissa nathalia oriana ' +
+    'rosalia sabrina samanta silvana violeta wendy yadira yaneth paloma ' +
+    'concepcion concha asuncion purificacion remedios trinidad'
+  ).split(' '),
+);
+const NOMBRES_DE_HOMBRE = new Set(
+  (
+    'pedro juan jose luis carlos javier miguel antonio manuel francisco paco ' +
+    'pepe david daniel jorge alejandro pablo sergio fernando alberto raul ' +
+    'rafael andres diego enrique ramon vicente alvaro adrian ivan ruben oscar ' +
+    'mario victor jesus angel joaquin ignacio nacho santiago sebastian mateo ' +
+    'nicolas samuel felipe julian camilo cristian christian esteban gabriel ' +
+    'hugo marcos martin gonzalo guillermo eduardo emilio hector ricardo ' +
+    'roberto rodrigo tomas agustin alfonso alfredo arturo benjamin cesar ' +
+    'domingo emiliano ernesto federico gerardo gregorio gustavo hernan ismael ' +
+    'jaime jairo jhon john james michael william richard thomas charles ' +
+    'robert joseph mark paul steven kevin brian george edward peter leonardo ' +
+    'lorenzo lucas luciano marco mauricio nestor orlando osvaldo patricio ' +
+    'ramiro rogelio salvador saul simon teodoro ulises valentin xavier javi ' +
+    'anderson brayan duvan edwin fabian fredy freddy harold jhonatan ' +
+    'jonathan jefferson julio nelson wilson yeison yesid hernando alonso ' +
+    'borja iker unai aitor asier jon mikel xabier inigo marc jordi oriol ' +
+    'sergi xavi toni quique chema juanjo bruno dario elias ezequiel fabio ' +
+    'franco gael gaspar german gilberto horacio jacobo jeronimo leandro leon ' +
+    'matias maximiliano moises octavio omar renato rolando tobias tristan'
+  ).split(' '),
+);
+
+/**
+ * Nombres de pila que también son apellidos corrientes («Ana Martín»):
+ * de segundos no dicen que el nombre sea compuesto.
+ */
+const TAMBIEN_APELLIDOS = new Set(
+  (
+    'martin gil lorenzo roman marcos domingo vicente benito esteban simon ' +
+    'tomas andres nicolas salvador manuel leon pascual cruz reyes gabriel ' +
+    'miguel lucas mateo santiago felipe julian jaime angel rafael ramon ' +
+    'german alonso cesar diego rosa luna vega paz nieves gracia blanca clara'
+  ).split(' '),
+);
+
+const sexoDe = (p: string | undefined): Sexo | null =>
+  !p
+    ? null
+    : NOMBRES_DE_MUJER.has(p)
+      ? 'mujer'
+      : NOMBRES_DE_HOMBRE.has(p)
+        ? 'hombre'
+        : null;
+
+/**
+ * ¿Es el segundo nombre de pila de otro sexo («María José», «José
+ * María»)? Entonces, suelto, nombra a otra persona.
+ */
+function segundoNombreDeOtroSexo(nombre: string[]): boolean {
+  if (nombre.length < 2 || TAMBIEN_APELLIDOS.has(nombre[1])) return false;
+  const primero = sexoDe(nombre[0]);
+  const segundo = sexoDe(nombre[1]);
+  return !!primero && !!segundo && primero !== segundo;
+}
+
+/** Los pronombres ingleses que, con un cliente de sexo conocido, son de otra persona. */
+const DE_OTRO_SEXO: Record<string, Set<string>> = {
+  mujer: new Set(['him', 'his', 'he']),
+  hombre: new Set(['her', 'hers', 'she']),
+};
+
+/** El sexo de un tratamiento, con el artículo de delante si lo lleva; null si no lo dice. */
+function sexoDelTratamiento(
+  tratamiento: string,
+  articulo: string | undefined,
+): Sexo | null {
+  if (TRATAMIENTOS_DE_HOMBRE.has(tratamiento)) return 'hombre';
+  if (TRATAMIENTOS_DE_MUJER.has(tratamiento)) return 'mujer';
+  return sexoDelArticulo(articulo);
+}
+
+function sexoDelArticulo(articulo: string | undefined): Sexo | null {
+  if (articulo && ARTICULOS_DE_HOMBRE.has(articulo)) return 'hombre';
+  if (articulo && ARTICULOS_DE_MUJER.has(articulo)) return 'mujer';
+  return null;
+}
 
 /** Lo que va delante del nombre y es parte de nombrarlo. */
 const ANTES_DEL_NOMBRE = new Set(['para', 'a', 'de', 'for']);
@@ -274,6 +512,20 @@ const AMBIGUAS = new Set([
   'add',
   'sign',
   'up',
+  'elimina',
+  'borra',
+  'pasa',
+  'anota',
+  'anade',
+  'agrega',
+  'adelanta',
+  'retrasa',
+  'atrasa',
+  'venga',
+  'sip',
+  'afirmativo',
+  'procede',
+  'proceed',
   /* negar, dudar o pedir otra cosa */
   'nunca',
   'never',
@@ -478,13 +730,20 @@ const esFuerte = (p: string) =>
  * Cuántas palabras desde `i` son el nombre del cliente (seguidas, en su
  * orden y en el mismo trozo), o 0. Si no es el nombre entero, no acaba en
  * una partícula ni en una palabra ambigua («Ana mañana» deja «mañana»).
- * Tiene que llevar alguna palabra que lo nombre por sí sola.
+ * Tiene que llevar alguna palabra que lo nombre por sí sola. Con
+ * `vetado`, no empieza en el segundo nombre de pila: «José», con María
+ * José, es otra persona.
  */
-function largoDelNombre(m: Palabra[], i: number, nombre: string[]): number {
+function largoDelNombre(
+  m: Palabra[],
+  i: number,
+  nombre: string[],
+  vetado: boolean,
+): number {
   let largo = 0;
   let entero = false;
   nombre.forEach((palabra, k) => {
-    if (palabra !== m[i].p) return;
+    if (palabra !== m[i].p || (vetado && k === 1)) return;
     let n = 0;
     while (
       i + n < m.length &&
@@ -512,53 +771,206 @@ function largoDelNombre(m: Palabra[], i: number, nombre: string[]): number {
   return 0;
 }
 
+/** Donde iba el nombre del cliente: algún verbo cambia con él («agenda a Ana»). */
+const CLIENTE = '<cliente>';
+
+interface SinElCliente {
+  palabras: string[];
+  /** el nombre iba suelto, sin «para», «a», «de», «for» ni «'s» («Ana confirma») */
+  suelto: boolean;
+}
+
 /**
  * El mensaje sin el nombre del cliente ni lo que lo nombra con él: «para»,
- * «a», «de», «for», «a nombre de» y el tratamiento («la señora López», «al
- * señor López», «Mrs López»). Siempre dentro del mismo trozo.
+ * «a», «de», «for», «a nombre de», «la de» y el tratamiento o el artículo
+ * («la señora López», «al señor López», «Mrs López», «la Ana»). Siempre
+ * dentro del mismo trozo. En su sitio queda CLIENTE. null si el
+ * tratamiento o el artículo son de otro sexo que el cliente, o si no se
+ * sabe el sexo del cliente y el tratamiento lo dice: entonces es otra
+ * persona.
  */
-function sinElCliente(m: Palabra[], nombre: string[]): string[] {
-  if (nombre.length === 0) return m.map((x) => x.p);
+function sinElCliente(m: Palabra[], nombre: string[]): SinElCliente | null {
+  if (nombre.length === 0)
+    return { palabras: m.map((x) => x.p), suelto: false };
+  const sexo = sexoDe(nombre[0]);
+  const vetado = segundoNombreDeOtroSexo(nombre);
   const fuera = new Array<boolean>(m.length).fill(false);
+  const aqui = new Array<boolean>(m.length).fill(false);
+  let suelto = false;
   let i = 0;
   while (i < m.length) {
-    const largo = largoDelNombre(m, i, nombre);
+    const largo = largoDelNombre(m, i, nombre, vetado);
     if (largo === 0) {
       i++;
       continue;
     }
-    const delTrozo = (k: number) => k >= 0 && m[k].trozo === m[i].trozo;
+    const delTrozo = (k: number) =>
+      k >= 0 && k < m.length && m[k].trozo === m[i].trozo;
+    const antes = (k: number) => (delTrozo(k) ? m[k].p : '');
     let desde = i;
-    /* «la señora López», «al señor López», «Mrs López» */
-    let conContraccion = false;
-    if (delTrozo(desde - 1) && TRATAMIENTOS.has(m[desde - 1].p)) {
+    /* lo nombra algo más que el nombre: «para», «al señor», «la de»… */
+    let nombrado = false;
+    if (TRATAMIENTOS.has(antes(desde - 1))) {
+      /* «la señora López», «al señor López», «Mrs López» */
+      const tratamiento = antes(desde - 1);
       desde--;
-      if (delTrozo(desde - 1) && ['el', 'la'].includes(m[desde - 1].p)) {
+      const articulo = ARTICULOS.has(antes(desde - 1))
+        ? antes(desde - 1)
+        : undefined;
+      const suyo = sexoDelTratamiento(tratamiento, articulo);
+      if (suyo && suyo !== sexo) return null;
+      if (articulo) {
         desde--;
-      } else if (
-        delTrozo(desde - 1) &&
-        ['al', 'del'].includes(m[desde - 1].p)
-      ) {
-        desde--;
-        conContraccion = true;
+        nombrado = articulo === 'al' || articulo === 'del';
       }
+    } else if (
+      antes(desde - 1) === 'de' &&
+      ['la', 'el', 'lo'].includes(antes(desde - 2))
+    ) {
+      /* «la de Ana»: la cita de Ana */
+      desde -= 2;
+      nombrado = true;
+    } else if (ARTICULOS.has(antes(desde - 1))) {
+      /* «la Ana», «el López»: el artículo tiene que ser de su sexo */
+      if (sexoDelArticulo(antes(desde - 1)) !== sexo) return null;
+      desde--;
+      nombrado = m[desde].p === 'al' || m[desde].p === 'del';
     }
     /* «para Ana», «a Ana», «de Ana», «for Ana», «a nombre de Ana» */
-    if (!conContraccion) {
-      const aNombreDe =
-        delTrozo(desde - 3) &&
-        m[desde - 3].p === 'a' &&
-        m[desde - 2].p === 'nombre' &&
-        m[desde - 1].p === 'de';
-      if (aNombreDe) desde -= 3;
-      else if (delTrozo(desde - 1) && ANTES_DEL_NOMBRE.has(m[desde - 1].p)) {
+    if (!nombrado) {
+      if (
+        antes(desde - 3) === 'a' &&
+        antes(desde - 2) === 'nombre' &&
+        antes(desde - 1) === 'de'
+      ) {
+        desde -= 3;
+        nombrado = true;
+      } else if (ANTES_DEL_NOMBRE.has(antes(desde - 1))) {
         desde--;
+        nombrado = true;
       }
     }
+    /* «Ana's» con nada detrás o con su cita detrás es «de Ana» */
+    const detras = antes(i + largo);
+    const deAna =
+      !!m[i + largo - 1].pos && (!detras || LO_DE_LA_PROPUESTA_EN.has(detras));
+    if (!nombrado && !deAna) suelto = true;
     for (let k = desde; k < i + largo; k++) fuera[k] = true;
+    aqui[desde] = true;
     i += largo;
   }
-  return m.filter((_, k) => !fuera[k]).map((x) => x.p);
+  const palabras: string[] = [];
+  m.forEach((x, k) => {
+    if (aqui[k]) palabras.push(CLIENTE);
+    if (!fuera[k]) palabras.push(x.p);
+  });
+  return { palabras, suelto };
+}
+
+/**
+ * Los verbos que, con el cliente detrás, son los de la propuesta: «agenda
+ * a Ana» es «agéndala» y «add Ana» es «add it». Se dicen con el pronombre
+ * para que la traducción los lea como siempre.
+ */
+const CON_EL_CLIENTE: Partial<
+  Record<TipoPropuestaNegocio, Map<string, string[]>>
+> = {
+  RESERVA: new Map([
+    ['agenda', ['agendala']],
+    ['agendar', ['agendarla']],
+    ['apunta', ['apuntala']],
+    ['apuntar', ['apuntarla']],
+    ['anota', ['anotala']],
+    ['anotar', ['anotarla']],
+  ]),
+  ALTA_CLIENTE: new Map([
+    ['add', ['add', 'it']],
+    ['anade', ['anadela']],
+    ['anadir', ['anadirla']],
+    ['agrega', ['agregala']],
+    ['agregar', ['agregarla']],
+  ]),
+};
+
+/** Borrar al cliente no es cancelar su cita («borra a Ana»). */
+const BORRAR = new Set([
+  'elimina',
+  'eliminar',
+  'borra',
+  'borrar',
+  'quita',
+  'quitar',
+  'delete',
+  'remove',
+]);
+
+/** Sin CLIENTE: el verbo de delante, si cambia con él, ya cambiado. null si es borrarlo. */
+function conElCliente(
+  p: string[],
+  tipo: TipoPropuestaNegocio,
+): string[] | null {
+  const mapa = CON_EL_CLIENTE[tipo];
+  const fuera: string[] = [];
+  for (const w of p) {
+    if (w !== CLIENTE) {
+      fuera.push(w);
+      continue;
+    }
+    const verbo = fuera[fuera.length - 1] ?? '';
+    if (BORRAR.has(verbo)) return null;
+    const como = mapa?.get(verbo);
+    if (como) fuera.splice(fuera.length - 1, 1, ...como);
+  }
+  return fuera;
+}
+
+/* ── Formas de decir «sí» que la app no lee ────────────────── */
+
+/**
+ * Una palabra y cómo la lee la app: «sip» es «sí» y «procede», «adelante».
+ * «Venga» acompaña a un «sí» como «por favor»: sola no basta («Venga, sí»
+ * confirma; «Venga» o «Venga, gracias», no).
+ */
+const COLOQUIAL = new Map<string, string[]>([
+  ['venga', ['porfa']],
+  ['sip', ['si']],
+  ['sipi', ['si']],
+  ['afirmativo', ['si']],
+  ['yup', ['yep']],
+  ['yeap', ['yep']],
+  ['yea', ['yep']],
+  ['oki', ['ok']],
+  ['okis', ['ok']],
+  ['okii', ['ok']],
+  ['procede', ['adelante']],
+  ['proceda', ['adelante']],
+  ['proceed', ['go', 'ahead']],
+  ['comfirmo', ['confirmo']],
+  ['confimo', ['confirmo']],
+  ['confrimo', ['confirmo']],
+  ['cofirmo', ['confirmo']],
+]);
+
+/** …y en varias palabras. */
+const COLOQUIAL_EN_VARIAS: Array<[string[], string[]]> = [
+  [
+    ['go', 'for', 'it'],
+    ['go', 'ahead'],
+  ],
+  [['dale', 'pues'], ['dale']],
+  [['venga', 'va'], ['vale']],
+];
+
+/** «Yesss», «Okk» o «Valee» son «yes», «ok» y «vale». */
+function coloquial(p: string[]): string[] {
+  const fuera: string[] = [];
+  for (const w of conFrases(p, COLOQUIAL_EN_VARIAS)) {
+    if (/^yes{2,}$/.test(w)) fuera.push('yes');
+    else if (/^ok{2,}$/.test(w)) fuera.push('ok');
+    else if (/^vale{2,}$/.test(w)) fuera.push('vale');
+    else fuera.push(...(COLOQUIAL.get(w) ?? [w]));
+  }
+  return fuera;
 }
 
 /* ── Pronombres pegados al verbo ───────────────────────────── */
@@ -569,7 +981,7 @@ function sinElCliente(m: Palabra[], nombre: string[]): string[] {
  * es el «sí» de siempre y «resérvaselas» (varias) no se toca.
  */
 const CON_PRONOMBRE =
-  /^(reserva|reservar|agenda|agendar|apunta|apuntar|cancela|cancelar|anula|anular|confirma|confirmar|mueve|mover|cambia|cambiar|reprograma|reprogramar|crea|crear|registra|registrar)(sela|selo|le)$/;
+  /^(reserva|reservar|agenda|agendar|apunta|apuntar|anota|anotar|cancela|cancelar|anula|anular|elimina|eliminar|borra|borrar|confirma|confirmar|mueve|mover|cambia|cambiar|pasa|pasar|adelanta|adelantar|retrasa|retrasar|atrasa|atrasar|reprograma|reprogramar|crea|crear|registra|registrar|anade|anadir|agrega|agregar)(sela|selo|le)$/;
 
 const sinPronombre = (p: string): string =>
   p.replace(CON_PRONOMBRE, (_todo: string, base: string, resto: string) =>
@@ -644,7 +1056,39 @@ const FRASES: Partial<Record<TipoPropuestaNegocio, Frase[]>> = {
     [['cambio', 'de', 'hora'], ['cambio']],
     [['cambio', 'de', 'dia'], ['cambio']],
   ],
+  /* «book Ana in», «book her in» */
+  RESERVA: [
+    [
+      ['book', CLIENTE, 'in'],
+      ['book', 'it'],
+    ],
+    [
+      ['book', 'her', 'in'],
+      ['book', 'it'],
+    ],
+    [
+      ['book', 'him', 'in'],
+      ['book', 'it'],
+    ],
+    [
+      ['book', 'it', 'in'],
+      ['book', 'it'],
+    ],
+  ],
 };
+
+/** «El cambio de profesional» es el cambio solo si cambia el profesional. */
+const CAMBIO_DE_PROFESIONAL: Frase = [
+  ['cambio', 'de', 'profesional'],
+  ['cambio'],
+];
+
+function frasesDe(p: PropuestaParaConsentimiento): Frase[] {
+  const frases = FRASES[p.tipo] ?? [];
+  return p.tipo === 'CAMBIO' && p.cambiaProfesional
+    ? [...frases, CAMBIO_DE_PROFESIONAL]
+    : frases;
+}
 
 function conFrases(p: string[], frases: Frase[] = []): string[] {
   const fuera: string[] = [];
@@ -764,6 +1208,14 @@ const VERBOS_DE_CANCELAR = [
   'anularla',
   'anularlo',
   'cancel',
+  'elimina',
+  'eliminala',
+  'eliminalo',
+  'eliminar',
+  'borra',
+  'borrala',
+  'borralo',
+  'borrar',
 ];
 
 /**
@@ -807,8 +1259,34 @@ const DELANTE = new Set([
   'this',
 ]);
 
+/**
+ * Las formas de un verbo con su pronombre, dichas con otro: «elimínala»
+ * es «cancélala» y «eliminarla», «cancelarla». El infinitivo solo, si se da.
+ */
+function formas(
+  de: string,
+  a: string,
+  infinitivo?: [string, string],
+): Array<[string, string]> {
+  const lista: Array<[string, string]> = ['la', 'lo', 'mela', 'melo'].map(
+    (f) => [de + f, a + f],
+  );
+  if (infinitivo) {
+    const [deInf, aInf] = infinitivo;
+    lista.push(
+      [deInf, aInf],
+      [deInf + 'la', aInf + 'la'],
+      [deInf + 'lo', aInf + 'lo'],
+    );
+  }
+  return lista;
+}
+
 const TRADUCCION: Record<TipoPropuestaNegocio, Map<string, string>> = {
   RESERVA: new Map([
+    ...formas('anota', 'reserva', ['anotar', 'reservar']),
+    ...formas('reserba', 'reserva', ['reserbar', 'reservar']),
+    ['reserba', 'reserva'],
     ['agendala', 'reservala'],
     ['agendalo', 'reservalo'],
     ['agendamela', 'reservamela'],
@@ -825,8 +1303,14 @@ const TRADUCCION: Record<TipoPropuestaNegocio, Map<string, string>> = {
     ['schedule', 'book'],
     ['reserve', 'book'],
   ]),
-  CANCELACION: new Map(),
+  CANCELACION: new Map([
+    ...formas('elimina', 'cancela', ['eliminar', 'cancelar']),
+    ...formas('borra', 'cancela', ['borrar', 'cancelar']),
+  ]),
   CAMBIO: new Map([
+    ...formas('pasa', 'cancela'),
+    ['pasarla', 'cancelarla'],
+    ['pasarlo', 'cancelarlo'],
     ['mueve', 'cancela'],
     ['muevela', 'cancelala'],
     ['muevelo', 'cancelalo'],
@@ -852,6 +1336,8 @@ const TRADUCCION: Record<TipoPropuestaNegocio, Map<string, string>> = {
     ['rescheduling', 'cancellation'],
   ]),
   ALTA_CLIENTE: new Map([
+    ...formas('anade', 'reserva', ['anadir', 'reservar']),
+    ...formas('agrega', 'reserva', ['agregar', 'reservar']),
     ['crea', 'reserva'],
     ['creala', 'reservala'],
     ['crealo', 'reservalo'],
@@ -885,6 +1371,24 @@ const TRADUCCION: Record<TipoPropuestaNegocio, Map<string, string>> = {
   ]),
 };
 
+/** Adelantar o retrasar la cita es moverla solo si va en ese sentido. */
+const HACIA: Record<
+  'antes' | 'despues',
+  { verbos: Set<string>; mapa: Map<string, string> }
+> = {
+  antes: {
+    verbos: new Set(['adelanta']),
+    mapa: new Map(formas('adelanta', 'cancela', ['adelantar', 'cancelar'])),
+  },
+  despues: {
+    verbos: new Set(['retrasa', 'atrasa']),
+    mapa: new Map([
+      ...formas('retrasa', 'cancela', ['retrasar', 'cancelar']),
+      ...formas('atrasa', 'cancela', ['atrasar', 'cancelar']),
+    ]),
+  },
+};
+
 /** Con qué gramática de la app se lee cada propuesta. */
 const COMO_EN_LA_APP: Record<TipoPropuestaNegocio, 'RESERVA' | 'CANCELACION'> =
   {
@@ -897,11 +1401,18 @@ const COMO_EN_LA_APP: Record<TipoPropuestaNegocio, 'RESERVA' | 'CANCELACION'> =
 /**
  * Las palabras del negocio dichas como en la app. Algunas solo con algo
  * detrás: «agenda» sola puede ser la agenda, «cambia», «cambiar» o «change»
- * solos son el botón Cambiar (cambiar la propuesta) y «add» sin decir qué
- * no dice nada. «Confirm the change»: ahí «change» es la cosa.
+ * solos son el botón Cambiar (cambiar la propuesta), «add» sin decir qué
+ * no dice nada y «elimina», «borra», «pasa» o «añade» solos tampoco.
+ * «Confirm the change»: ahí «change» es la cosa.
  */
-function traducir(p: string[], tipo: TipoPropuestaNegocio): string[] {
+function traducir(
+  p: string[],
+  propuesta: PropuestaParaConsentimiento,
+): string[] {
+  const { tipo } = propuesta;
   const mapa = TRADUCCION[tipo];
+  const hacia =
+    tipo === 'CAMBIO' && propuesta.sentido ? HACIA[propuesta.sentido] : null;
   return p.map((w, i) => {
     const antes = p[i - 1] ?? '';
     const despues = p[i + 1] ?? '';
@@ -909,18 +1420,27 @@ function traducir(p: string[], tipo: TipoPropuestaNegocio): string[] {
     if (tipo === 'RESERVA' && w === 'agenda') {
       return conAlgoDetras ? 'reserva' : w;
     }
+    if (tipo === 'CANCELACION' && (w === 'elimina' || w === 'borra')) {
+      return conAlgoDetras ? 'cancela' : w;
+    }
     if (tipo === 'CAMBIO') {
       if (w === 'cambia' || w === 'cambiar') {
         return conAlgoDetras ? w.replace('cambia', 'cancela') : w;
       }
+      if (w === 'pasa' || hacia?.verbos.has(w)) {
+        return conAlgoDetras ? 'cancela' : w;
+      }
+      const segun = hacia?.mapa.get(w);
+      if (segun) return segun;
       if (w === 'move' || w === 'reschedule' || w === 'change') {
         if (antes === 'confirm' || DELANTE.has(antes)) return 'cancellation';
         if (w === 'change' && !conAlgoDetras) return w;
         return 'cancel';
       }
     }
-    if (tipo === 'ALTA_CLIENTE' && w === 'add') {
-      return conAlgoDetras ? 'book' : w;
+    if (tipo === 'ALTA_CLIENTE') {
+      if (w === 'add') return conAlgoDetras ? 'book' : w;
+      if (w === 'anade' || w === 'agrega') return conAlgoDetras ? 'reserva' : w;
     }
     return mapa.get(w) ?? w;
   });
@@ -937,16 +1457,28 @@ export function esSoloUnSiNegocio(
   texto: string,
   p: PropuestaParaConsentimiento,
 ): boolean {
-  if (!texto || /[?¿]/.test(texto)) return false;
+  const limpio = textoDelSi(texto);
+  if (limpio === null || LO_QUE_HIZO_OTRO.test(limpio)) return false;
   const nombre = p.clienteNombre ? palabrasDelNombre(p.clienteNombre) : [];
-  const mensaje = palabrasDelMensaje(texto, new Set(nombre));
+  const mensaje = palabrasDelMensaje(limpio, new Set(nombre));
   if (mensaje.length === 0 || mensaje.length > MAX_PALABRAS) return false;
-  let palabras = sinElCliente(mensaje, nombre).map(sinPronombre);
-  palabras = conFrases(palabras, FRASES[p.tipo]);
-  palabras = conDeterminantes(palabras);
+  const sin = sinElCliente(mensaje, nombre);
+  if (!sin) return false;
+  /* «Ana confirma», «Confirmed, Ana»: lo cuenta del cliente */
+  if (sin.suelto && sin.palabras.some((w) => LO_DICE_DE_OTRO.has(w))) {
+    return false;
+  }
+  /* «his appointment» con Ana o «book her» con Pedro: es otra persona */
+  const otroSexo = DE_OTRO_SEXO[sexoDe(nombre[0]) ?? ''];
+  if (otroSexo && sin.palabras.some((w) => otroSexo.has(w))) return false;
+  let palabras = coloquial(sin.palabras).map(sinPronombre);
+  palabras = conFrases(palabras, frasesDe(p));
+  const conCliente = conElCliente(palabras, p.tipo);
+  if (!conCliente) return false;
+  palabras = conDeterminantes(conCliente);
   const deOtra = DE_OTRA_ACCION[p.tipo];
   if (deOtra && palabras.some((w) => deOtra.has(w))) return false;
-  palabras = traducir(palabras, p.tipo);
+  palabras = traducir(palabras, p);
   if (palabras.length === 0) return false;
   return esSoloUnSi(palabras.join(' '), COMO_EN_LA_APP[p.tipo]);
 }

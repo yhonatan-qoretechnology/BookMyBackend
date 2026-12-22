@@ -220,6 +220,234 @@ describe('esSoloUnSiNegocio', () => {
     }
   });
 
+  /* Lo que cuenta del cliente no es el «sí» de quien escribe. */
+  it.each([
+    'Ana confirmó',
+    'Ana confirmed',
+    'Ana confirmed it',
+    'Confirmed, Ana',
+    'Confirmó Ana',
+    'Ana López confirmó',
+    'Ana confirmó, gracias',
+    'Ana: confirmado',
+    'Ana confirmo',
+    'Ana confirma',
+    'Sí, Ana confirmó',
+    "Ana's confirmed",
+    'Confirmó',
+    'Ana aceptó',
+    'Ana confirmó su cita',
+    'Ana cancela',
+    'Ana reserva',
+    'Sí, Ana, cancela',
+    'Ana López: reserva',
+  ])('«%s»: lo que hizo o quiere el cliente no confirma', (texto) => {
+    for (const tipo of TIPOS) {
+      expect(esSoloUnSiNegocio(texto, para(tipo))).toBe(false);
+    }
+  });
+
+  it.each([
+    'Confirmo la reserva de Ana',
+    'Confirmado para Ana',
+    'Confirmed for Ana',
+    "Yes, confirm Ana's appointment",
+    'Confírmasela a Ana',
+    'Sí, Ana',
+  ])('«%s»: confirmar para el cliente sí confirma', (texto) => {
+    expect(esSoloUnSiNegocio(texto, para('RESERVA'))).toBe(true);
+  });
+
+  /* El tratamiento o el artículo tienen que ser del sexo del cliente. */
+  it.each([
+    ['Sí, para el señor López', ANA],
+    ['Sí, al señor López', ANA],
+    ['Sí, para el Sr. López', ANA],
+    ['Sí, para Mr. López', ANA],
+    ['Yes, for Mr López', ANA],
+    ['Yes, for Mr. López', ANA],
+    ['Sí, para don López', ANA],
+    ['Sí, para el López', ANA],
+    ['Sí, para la señora López', 'Pedro López'],
+    ['Yes, for Mrs López', 'Pedro López'],
+    ['Sí, para la López', 'Pedro López'],
+    ['Sí, para la señora Pérez', 'Kiran Pérez'],
+    ['Sí, para el señor Pérez', 'Kiran Pérez'],
+    ['Yes, cancel his appointment', ANA],
+    ['Book him', ANA],
+    ['Yes, book her', 'Pedro López'],
+  ])('«%s»: un tratamiento de otro sexo no es el cliente (%s)', (texto, c) => {
+    for (const tipo of TIPOS) {
+      expect(esSoloUnSiNegocio(texto, para(tipo, c))).toBe(false);
+    }
+  });
+
+  it.each([
+    ['Sí, para la Ana', ANA],
+    ['Sí, para la Dra. López', ANA],
+    ['Yes, for Dr López', ANA],
+    ['Sí, para el Dr. López', 'Pedro López'],
+    ['Sí, para el López', 'Pedro López'],
+    ['Sí, para la señora García', 'María José García'],
+    ['Sí, para el señor Ruiz', 'José María Ruiz'],
+    ['Sí, para Pérez', 'Kiran Pérez'],
+  ])('«%s»: tratamiento neutro o de su sexo (%s)', (texto, c) => {
+    expect(esSoloUnSiNegocio(texto, para('RESERVA', c))).toBe(true);
+  });
+
+  it('el segundo nombre de pila de otro sexo, suelto, no es el cliente', () => {
+    const mariaJose = para('RESERVA', 'María José García');
+    expect(esSoloUnSiNegocio('Sí, para José', mariaJose)).toBe(false);
+    expect(esSoloUnSiNegocio('Sí, para José García', mariaJose)).toBe(false);
+    expect(esSoloUnSiNegocio('Sí, para María', mariaJose)).toBe(true);
+    expect(esSoloUnSiNegocio('Sí, para María José', mariaJose)).toBe(true);
+    expect(esSoloUnSiNegocio('Sí, para García', mariaJose)).toBe(true);
+    const joseMaria = para('RESERVA', 'José María Ruiz');
+    expect(esSoloUnSiNegocio('Sí, para María', joseMaria)).toBe(false);
+    expect(esSoloUnSiNegocio('Sí, para José', joseMaria)).toBe(true);
+    /* Un apellido que también es nombre sigue siendo el apellido. */
+    const anaMartin = para('RESERVA', 'Ana Martín');
+    expect(esSoloUnSiNegocio('Sí, para Martín', anaMartin)).toBe(true);
+  });
+
+  /* Lo que no es de un «sí»: otra escritura, un emoji de duda o de no, una pregunta. */
+  it.each([
+    'Sí ❌',
+    'Sí 👎',
+    'Sí 🚫',
+    'Sí 🛑',
+    'Sí ✋',
+    'Sí 🙄',
+    'Sí 😒',
+    'Sí 🤔',
+    'Sí... 🤔',
+    'Sí 😂😂😂',
+    'Sí ❓',
+    'Sí, нет',
+    'Sí, 不',
+    'Sí, 明天',
+    'Sí, Марта',
+    'Sí, 李娜',
+    'Sí, Σοφία',
+    'Sí, Ｍａｒｔａ',
+    'Sí？',
+    'Sí؟',
+    'Sí﹖',
+    'Sí⸮',
+    'Confirm？',
+    'Ok？',
+    'Sí\u200b',
+    'Gracias 👍',
+  ])('«%s»: con algo que no es de un «sí» no confirma', (texto) => {
+    for (const tipo of TIPOS) {
+      expect(esSoloUnSiNegocio(texto, para(tipo))).toBe(false);
+    }
+  });
+
+  it.each([
+    'Sí 👍',
+    '👍',
+    '👍🏽',
+    '✅',
+    'Sí ✔️',
+    'Sí, gracias 😊',
+    'Sí 🙏',
+    'Confirmo ✅',
+    'Ｓí',
+    'Sí…',
+  ])('«%s»: los emojis de decir que sí no estorban', (texto) => {
+    for (const tipo of TIPOS) {
+      expect(esSoloUnSiNegocio(texto, para(tipo))).toBe(true);
+    }
+  });
+
+  /* «Sí» claros que antes no se entendían. */
+  it.each([
+    ['Sí, la de Ana', [true, true, true, true]],
+    ['Sí, para la Ana', [true, true, true, true]],
+    ['Cancela la de Ana', [false, true, false, false]],
+    ['Elimínala', [false, true, false, false]],
+    ['Bórrala', [false, true, false, false]],
+    ['Sí, elimina la cita', [false, true, false, false]],
+    ['Pásala', [false, false, true, false]],
+    ['Anótala', [true, false, false, false]],
+    ['Resérbala', [true, false, false, false]],
+    ['Yes, book Ana López in', [true, false, false, false]],
+    ['Yes, book her in', [true, false, false, false]],
+    ['Añádela', [false, false, false, true]],
+    ['Sí, añade a Ana', [false, false, false, true]],
+    ['Yes, add Ana as a client', [false, false, false, true]],
+    ['Venga, sí', [true, true, true, true]],
+    ['Sí, venga', [true, true, true, true]],
+    ['Sip', [true, true, true, true]],
+    ['Yup', [true, true, true, true]],
+    ['Dale pues', [true, true, true, true]],
+    ['Afirmativo', [true, true, true, true]],
+    ['Procede', [true, true, true, true]],
+    ['Proceed', [true, true, true, true]],
+    ['Go for it', [true, true, true, true]],
+    ['Yess', [true, true, true, true]],
+    ['Okk', [true, true, true, true]],
+    ['Oki', [true, true, true, true]],
+    ['Valee', [true, true, true, true]],
+    ['Comfirmo', [true, true, true, true]],
+  ] as const)(
+    '«%s»: RESERVA, CANCELACION, CAMBIO, ALTA_CLIENTE → %j',
+    (texto, esperado) => {
+      expect(TIPOS.map((tipo) => esSoloUnSiNegocio(texto, para(tipo)))).toEqual(
+        esperado,
+      );
+    },
+  );
+
+  it.each([
+    'Pásala al lunes',
+    'Borra a Ana',
+    'Añade',
+    'Venga, gracias',
+    'Venga ya',
+    'Venga',
+    'Sí, la de Marta',
+    'Sí, la de mañana',
+    'Elimínala y resérvale otra',
+  ])('«%s»: con lo nuevo, lo demás sigue sin confirmar', (texto) => {
+    for (const tipo of TIPOS) {
+      expect(esSoloUnSiNegocio(texto, para(tipo))).toBe(false);
+    }
+  });
+
+  it('adelantar o retrasar confirma solo en el sentido del cambio', () => {
+    const cambio = (
+      sentido: PropuestaParaConsentimiento['sentido'],
+    ): PropuestaParaConsentimiento => ({ ...para('CAMBIO'), sentido });
+    expect(esSoloUnSiNegocio('Sí, adelántala', cambio('antes'))).toBe(true);
+    expect(esSoloUnSiNegocio('Adelántasela a Ana', cambio('antes'))).toBe(true);
+    expect(esSoloUnSiNegocio('Sí, retrásala', cambio('antes'))).toBe(false);
+    expect(esSoloUnSiNegocio('Sí, retrásala', cambio('despues'))).toBe(true);
+    expect(esSoloUnSiNegocio('Sí, atrásala', cambio('despues'))).toBe(true);
+    expect(esSoloUnSiNegocio('Sí, adelántala', cambio('despues'))).toBe(false);
+    /* Sin saber el sentido, no. */
+    expect(esSoloUnSiNegocio('Sí, adelántala', cambio(null))).toBe(false);
+    expect(esSoloUnSiNegocio('Sí, adelántala', para('CAMBIO'))).toBe(false);
+    expect(
+      esSoloUnSiNegocio('Sí, adelántala', {
+        ...para('RESERVA'),
+        sentido: 'antes',
+      }),
+    ).toBe(false);
+  });
+
+  it('el cambio de profesional confirma solo si cambia el profesional', () => {
+    const texto = 'Confirmo el cambio de profesional';
+    expect(
+      esSoloUnSiNegocio(texto, { ...para('CAMBIO'), cambiaProfesional: true }),
+    ).toBe(true);
+    expect(
+      esSoloUnSiNegocio(texto, { ...para('CAMBIO'), cambiaProfesional: false }),
+    ).toBe(false);
+    expect(esSoloUnSiNegocio(texto, para('CAMBIO'))).toBe(false);
+  });
+
   /* Sin nombre de por medio, el veredicto de la app tal cual. */
   it.each([
     'Sí',

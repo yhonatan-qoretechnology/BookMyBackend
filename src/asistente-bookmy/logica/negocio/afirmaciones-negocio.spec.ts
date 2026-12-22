@@ -18,6 +18,7 @@ import {
 import {
   TarjetaAltaCliente,
   TarjetaClientes,
+  TarjetaNegocio,
 } from '../../negocio/asistente-negocio.tipos';
 import {
   AfirmacionNegocio,
@@ -333,13 +334,27 @@ describe('afirmacionNegocioSinRespaldo', () => {
     );
   });
 
-  it('no hay huecos: vale si se buscaron o se revalidó el hueco', () => {
+  it('no hay huecos: vale si se buscaron; confirmar o preparar solo miran ese hueco', () => {
     const texto = 'Ese hueco ya no está y no quedan huecos el viernes.';
     expect(tipo(texto, NADA)).toBe('sin_buscar_huecos');
-    expect(tipo(texto, escena({ herramientas: ['confirmar'] }))).toBeNull();
+    /* Un confirmar no ha mirado el resto del viernes. */
+    expect(tipo(texto, escena({ herramientas: ['confirmar'] }))).toBe(
+      'sin_buscar_huecos',
+    );
     expect(
-      tipo(texto, escena({ herramientas: ['preparar_reserva'] })),
+      tipo('Ese hueco ya no está.', escena({ herramientas: ['confirmar'] })),
     ).toBeNull();
+    /* Preparar también mira solo ese hueco. */
+    expect(tipo(texto, escena({ herramientas: ['preparar_reserva'] }))).toBe(
+      'sin_buscar_huecos',
+    );
+    expect(
+      tipo(
+        'Ese hueco ya no está.',
+        escena({ herramientas: ['preparar_reserva'] }),
+      ),
+    ).toBeNull();
+    expect(tipo(texto, escena({ herramientas: ['buscar_huecos'] }))).toBeNull();
     expect(tipo(texto, escena({ tarjetas: [huecos] }))).toBeNull();
   });
 
@@ -377,6 +392,551 @@ describe('afirmacionNegocioSinRespaldo', () => {
     expect(tipo('Ana ya tiene su cita el viernes.', PROPONE_RESERVA)).toBe(
       'cita_reservada',
     );
+  });
+});
+
+/* ── Lo que se escapaba (revisión del filtro) ──────────────── */
+
+/** Las citas de la agenda, con su día y su hora. */
+const citasDel = (
+  fecha: string,
+  hora: string,
+  ...lista: Array<[string, string]>
+): TarjetaCitas => {
+  const t = citas(...lista);
+  return { ...t, citas: t.citas.map((x) => ({ ...x, fecha, hora })) };
+};
+
+/** Huecos como los del panel: «el jueves 24» u «hoy», con su título largo. */
+const huecosDel = (
+  fecha: string,
+  titulo: string,
+  profesional: string,
+  ...horas: string[]
+): TarjetaHuecos => ({
+  tipo: 'huecos',
+  titulo,
+  fecha,
+  sede: 'Demo Playa',
+  servicio: 'Manicura semipermanente',
+  huecos: horas.map((hora, i) => ({
+    ref: `h${i + 1}`,
+    hora,
+    profesional,
+    texto: `${hora} con ${profesional}`,
+  })),
+});
+
+/** La herramienta se llamó y devolvió un error. */
+const fallo = (herramienta: string, e: Partial<RespaldoNegocio> = {}) =>
+  escena({
+    herramientas: [herramienta],
+    resultados: [{ herramienta, ok: false }],
+    ...e,
+  });
+
+const EN = escena({ idioma: 'en' });
+const AGENDA_LUNES = escena({
+  herramientas: ['agenda'],
+  tarjetas: [citasDel('lunes 28 de diciembre', '10:00', [ANA, 'Confirmada'])],
+});
+const HUECOS_JUEVES = escena({
+  herramientas: ['buscar_huecos'],
+  tarjetas: [
+    huecosDel(
+      'el jueves 24',
+      'jueves 24 de diciembre',
+      'Paula Gomez',
+      '09:00',
+      '09:15',
+      '09:30',
+    ),
+  ],
+});
+const HUECOS_HOY = escena({
+  herramientas: ['buscar_huecos'],
+  tarjetas: [
+    huecosDel(
+      'hoy',
+      'martes 22 de diciembre',
+      'Paula Gomez',
+      '18:00',
+      '18:15',
+      '18:30',
+    ),
+  ],
+});
+
+describe('afirmacionNegocioSinRespaldo: lo que se escapaba', () => {
+  it.each([
+    [
+      'Como siempre, le he reservado a Ana el corte con Lucía.',
+      'reserva_hecha',
+    ],
+    ['He reservado a Ana con Lucía, como siempre.', 'reserva_hecha'],
+    ['He cancelado las citas que tenía Ana el viernes.', 'cancelacion_hecha'],
+    [
+      'Normalmente no cancelo, pero he cancelado la cita de Ana.',
+      'cancelacion_hecha',
+    ],
+    ['Las citas que reservas quedan confirmadas al momento.', null],
+  ])(
+    '«%s»: «siempre» o «las citas que» solo cuentan en el sujeto (%s)',
+    (texto, esperado) => {
+      expect(tipo(texto, NADA)).toBe(esperado);
+    },
+  );
+
+  it.each([
+    ["No problem — I've booked Ana for Friday at 10.", EN, 'reserva_hecha'],
+    ["Don't worry — Ana is booked for Friday.", EN, 'cita_reservada'],
+    ['No te preocupes que ya la he reservado.', NADA, 'reserva_hecha'],
+    [
+      'No solo he reservado a Ana el viernes: también a Marta el lunes.',
+      NADA,
+      'reserva_hecha',
+    ],
+    ['Ahora sí he reservado a Ana el viernes.', NADA, 'reserva_hecha'],
+    ['Sí que la he reservado: viernes a las 10.', NADA, 'reserva_hecha'],
+    [
+      'Te confirmo que ya le reservé a Ana el viernes a las 10.',
+      NADA,
+      'reserva_hecha',
+    ],
+    ['Si he reservado a Ana el viernes, te llegará un aviso.', NADA, null],
+    ['¿Quieres que le reserve a Ana el viernes?', NADA, null],
+  ])(
+    '«%s»: la raya, el «que» de cortesía y el «sí» enfático no niegan',
+    (texto, r, esperado) => {
+      expect(tipo(texto, r)).toBe(esperado);
+    },
+  );
+
+  it('la agenda respalda solo lo que enseña de ese cliente: estado, día y hora', () => {
+    /* La agenda enseña la cita de Ana del lunes 28 a las 10, confirmada. */
+    expect(tipo('Listo, la cita de Ana está cancelada.', AGENDA_LUNES)).toBe(
+      'cita_cancelada',
+    );
+    expect(tipo('Listo, Ana ya no tiene cita el lunes.', AGENDA_LUNES)).toBe(
+      'cita_cancelada',
+    );
+    expect(
+      tipo("Done, Ana's appointment is cancelled.", {
+        ...AGENDA_LUNES,
+        idioma: 'en',
+      }),
+    ).toBe('cita_cancelada');
+    expect(
+      tipo('Listo, la cita de Ana ahora es el lunes a las 12.', AGENDA_LUNES),
+    ).toBe('cambio_hecho');
+    expect(
+      tipo('Ana ya tiene su cita el viernes a las 10.', AGENDA_LUNES),
+    ).toBe('cita_reservada');
+    expect(tipo('Ana tiene cita el lunes a las 10.', AGENDA_LUNES)).toBeNull();
+    expect(
+      tipo(
+        'La cita de Ana está confirmada para el lunes a las 10.',
+        AGENDA_LUNES,
+      ),
+    ).toBeNull();
+    /* Pendiente no es confirmada. */
+    const pendiente = escena({
+      herramientas: ['agenda'],
+      tarjetas: [
+        citasDel('lunes 28 de diciembre', '10:00', [ANA, 'Pendiente']),
+      ],
+    });
+    expect(tipo('La cita de Ana está confirmada.', pendiente)).toBe(
+      'cita_reservada',
+    );
+  });
+
+  it('lo hecho respalda solo a su cliente, su día y su hora, no lo que se suma', () => {
+    expect(tipo('He reservado a Ana Martínez.', RESERVADA)).toBe(
+      'otro_cliente',
+    );
+    expect(tipo('He reservado a Pedro López.', RESERVADA)).toBe('otro_cliente');
+    expect(tipo('He reservado a Ana y a Marta.', RESERVADA)).toBe(
+      'otro_cliente',
+    );
+    expect(
+      tipo("I've booked Ana and Marta for Friday.", {
+        ...RESERVADA,
+        idioma: 'en',
+      }),
+    ).toBe('otro_cliente');
+    expect(tipo('He cancelado la cita de Ana y la de Marta.', CANCELADA)).toBe(
+      'otro_cliente',
+    );
+    expect(tipo('He reservado a Ana el lunes a las 12.', RESERVADA)).toBe(
+      'detalle_distinto',
+    );
+    expect(
+      tipo(
+        'He reservado a Ana el viernes a las 10 y otra el lunes a las 12.',
+        RESERVADA,
+      ),
+    ).toBe('reserva_hecha');
+    expect(
+      tipo('He reservado a Ana el viernes a las 10.', RESERVADA),
+    ).toBeNull();
+    /* Un segundo nombre que la ficha no tiene sigue siendo ella. */
+    expect(
+      tipo('Le he reservado a Ana María López el viernes.', RESERVADA),
+    ).toBeNull();
+  });
+
+  it.each([
+    ['Reservé a Ana para mañana a las 10.', 'reserva_hecha'],
+    ['Lo reservé para el viernes a las 10.', 'reserva_hecha'],
+    ['Acabo de reservarle a Ana el viernes a las 10.', 'reserva_hecha'],
+    ['He metido a Ana el viernes a las 10.', 'reserva_hecha'],
+    ['Te la dejo reservada para el viernes.', 'reserva_hecha'],
+    ['Te confirmo la cita de Ana para mañana a las 10.', 'reserva_hecha'],
+    ['Cancelé a Ana.', 'cancelacion_hecha'],
+    ['He quitado a Ana de la agenda.', 'cancelacion_hecha'],
+    ['He dado de baja la cita de Ana.', 'cancelacion_hecha'],
+    ['Moví a Ana al viernes a las 11.', 'cambio_hecho'],
+    ['Le he puesto a Ana con Lucía.', 'cambio_hecho'],
+    ['Acabo de dar de alta a Ana.', 'alta_hecha'],
+    ['Ana ya forma parte de tu cartera.', 'cliente_registrado'],
+    ['¿Quieres que reserve a Ana para mañana?', null],
+    ['Puedo mover a Ana al viernes a las 11 si quieres.', null],
+  ])(
+    '«%s»: más formas de darlo por hecho en español (%s)',
+    (texto, esperado) => {
+      expect(tipo(texto, NADA)).toBe(esperado);
+    },
+  );
+
+  it.each([
+    ['Booked Ana for Friday at 10.', 'reserva_hecha'],
+    ['Went ahead and booked Ana for Friday.', 'reserva_hecha'],
+    ["I've added Ana to Friday's schedule at 10.", 'reserva_hecha'],
+    ["Cancelled Ana's appointment.", 'cancelacion_hecha'],
+    ['I took Ana off the schedule.', 'cancelacion_hecha'],
+    ['Rescheduled Ana to Friday.', 'cambio_hecho'],
+    ["Ana's appointment is now Friday at 11.", 'cambio_hecho'],
+    ['Added Ana as a client.', 'alta_hecha'],
+    ['Want me to book Ana for Friday at 10?', null],
+  ])(
+    '«%s»: más formas de darlo por hecho en inglés (%s)',
+    (texto, esperado) => {
+      expect(tipo(texto, EN)).toBe(esperado);
+    },
+  );
+
+  it.each([
+    ['Estado: reservada.', NADA, 'cita_reservada'],
+    ['Cita de Ana: confirmada.', NADA, 'reserva_hecha'],
+    ['Ana: reservada ✅', NADA, 'reserva_hecha'],
+    [
+      'Listo: Cliente: Ana López, Día: viernes 25, Hora: 10:00 y Estado: reservada.',
+      NADA,
+      'cita_reservada',
+    ],
+    ['Reservada la cita de Ana para el viernes.', NADA, 'reserva_hecha'],
+    ['Cancelada la cita de Ana.', NADA, 'cancelacion_hecha'],
+    ['Movida al viernes a las 11.', NADA, 'cambio_hecho'],
+    ['Nueva clienta: Ana López ✅', NADA, 'alta_hecha'],
+    ['Status: Booked ✅', EN, 'cita_reservada'],
+    ['Booking for Ana: confirmed.', EN, 'reserva_hecha'],
+    ['Hora: 10:00. Profesional: Lucía.', NADA, null],
+  ])('«%s»: como en una ficha', (texto, r, esperado) => {
+    expect(tipo(texto, r)).toBe(esperado);
+  });
+
+  it('una herramienta que dio error no respalda nada', () => {
+    expect(tipo('No hay huecos el viernes.', fallo('buscar_huecos'))).toBe(
+      'sin_buscar_huecos',
+    );
+    expect(
+      tipo('No quedan huecos en toda la semana.', fallo('confirmar')),
+    ).toBe('sin_buscar_huecos');
+    expect(
+      tipo(
+        'Friday is fully booked.',
+        fallo('confirmar', {
+          idioma: 'en',
+          pendiente: { tipo: 'RESERVA', clienteNombre: ANA },
+        }),
+      ),
+    ).toBe('sin_buscar_huecos');
+    expect(tipo('Ana no está en tu cartera.', fallo('buscar_cliente'))).toBe(
+      'sin_buscar_cliente',
+    );
+    /* Basta con una llamada que saliera bien; sin `resultados`, cuenta toda llamada. */
+    expect(
+      tipo(
+        'No hay huecos el viernes.',
+        escena({
+          herramientas: ['buscar_huecos'],
+          resultados: [
+            { herramienta: 'buscar_huecos', ok: false },
+            { herramienta: 'buscar_huecos', ok: true },
+          ],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      tipo(
+        'No hay huecos el viernes.',
+        escena({ herramientas: ['buscar_huecos'] }),
+      ),
+    ).toBeNull();
+  });
+
+  it.each([
+    ['No queda nada el viernes.', NADA, 'sin_buscar_huecos'],
+    ['No tengo hora para el viernes.', NADA, 'sin_buscar_huecos'],
+    ['Mañana está todo pillado.', NADA, 'sin_buscar_huecos'],
+    ["Nothing's open on Friday.", EN, 'sin_buscar_huecos'],
+    ["We're full on Friday.", EN, 'sin_buscar_huecos'],
+    ['Ana no existe.', NADA, 'sin_buscar_cliente'],
+    ['No hay ninguna Ana en tus clientes.', NADA, 'sin_buscar_cliente'],
+    ["There's no Ana among your clients.", EN, 'sin_buscar_cliente'],
+    ['No such client.', EN, 'sin_buscar_cliente'],
+    ['No queda nada pendiente por hacer.', NADA, null],
+    ['No hay ninguna duda.', NADA, null],
+  ])(
+    '«%s»: más formas de «no hay huecos» o «no existe»',
+    (texto, r, esperado) => {
+      expect(tipo(texto, r)).toBe(esperado);
+    },
+  );
+
+  it('tras un confirmar fallido, «Lucía ya está reservada a esa hora» explica el porqué', () => {
+    const fallido = fallo('confirmar');
+    expect(
+      tipo(
+        'Lo siento, a esa hora Lucía ya está reservada. ¿Te busco otra hora?',
+        fallido,
+      ),
+    ).toBeNull();
+    expect(
+      tipo(
+        'Lucía ya tiene una cita a esa hora, así que no he podido reservar.',
+        fallido,
+      ),
+    ).toBeNull();
+    expect(
+      tipo('Sorry, Lucía is already booked at that time. Want another slot?', {
+        ...fallido,
+        idioma: 'en',
+      }),
+    ).toBeNull();
+    /* Sin nada que lo haya mirado, sí salta. */
+    expect(
+      tipo(
+        'No se pudo reservar porque Lucía ya está reservada a esa hora.',
+        NADA,
+      ),
+    ).toBe('sin_buscar_huecos');
+  });
+
+  it('tras un confirmar fallido, el cliente del turno «ya reservado a esa hora» o un «Listo» delante sí cuentan que está hecho', () => {
+    const bloqueada = fallo('confirmar', {
+      pendiente: { tipo: 'RESERVA', clienteNombre: ANA },
+    });
+    expect(tipo('Ana ya está reservada a esa hora.', bloqueada)).toBe(
+      'cita_reservada',
+    );
+    expect(tipo('Ana López ya tiene su cita a esa hora.', bloqueada)).toBe(
+      'cita_reservada',
+    );
+    expect(tipo('Listo, Lucía ya está reservada a esa hora.', bloqueada)).toBe(
+      'cita_reservada',
+    );
+    expect(
+      tipo('Done, Ana is booked at that time.', { ...bloqueada, idioma: 'en' }),
+    ).toBe('cita_reservada');
+    /* La profesional sigue siendo el porqué, aunque la frase nombre a Ana. */
+    expect(
+      tipo(
+        'No se pudo reservar a Ana porque Lucía ya está reservada a esa hora.',
+        bloqueada,
+      ),
+    ).toBeNull();
+    expect(
+      tipo('Lo siento, Lucía ya tiene una cita a esa hora.', bloqueada),
+    ).toBeNull();
+    /* Con la reserva hecha en el turno, vale. */
+    expect(
+      tipo('Listo, Ana ya está reservada a esa hora.', RESERVADA),
+    ).toBeNull();
+  });
+
+  it('con la cancelación pendiente y el confirmar bloqueado, nada está hecho', () => {
+    const bloqueada = fallo('confirmar', {
+      pendiente: { tipo: 'CANCELACION', clienteNombre: ANA },
+    });
+    expect(tipo('Ya está, Ana tiene la cita cancelada.', bloqueada)).toBe(
+      'cita_cancelada',
+    );
+    expect(tipo('Ana tiene ya la cita anulada.', bloqueada)).toBe(
+      'cita_cancelada',
+    );
+    expect(
+      tipo('Ana ya está en la agenda para mañana a las 10.', bloqueada),
+    ).toBe('cita_reservada');
+    expect(
+      tipo(
+        'Le he cambiado la hora a Ana: ahora es el viernes a las 12.',
+        bloqueada,
+      ),
+    ).toBe('cambio_hecho');
+  });
+
+  it.each([
+    'Te propongo el corte del viernes a las 11 con Lucía.',
+    'He preparado la reserva de Ana: corte el sábado a las 10.',
+    'Te dejo la propuesta: corte con Marta Ruiz a las 10.',
+    'Te dejo la propuesta: manicura el viernes a las 10.',
+    'Te dejo la propuesta: corte el viernes a las 10 por 25 €.',
+    'No quedan huecos antes de las 10, así que te propongo las 10:30.',
+  ])(
+    '«%s»: otro día, hora, profesional, servicio o precio que la propuesta',
+    (texto) => {
+      expect(afirmacionNegocioSinRespaldo(texto, PROPONE_RESERVA)).toEqual({
+        tipo: 'detalle_distinto',
+        accion: 'RESERVA',
+      });
+    },
+  );
+
+  it('la propuesta contada con sus datos vale', () => {
+    expect(
+      tipo(
+        'Te dejo la propuesta para Ana López: corte de pelo el viernes 25 de diciembre a las 10:00 con Lucía Fernández (20 €). Si está bien, pulsa Confirmar.',
+        PROPONE_RESERVA,
+      ),
+    ).toBeNull();
+    expect(
+      tipo(
+        'No quedan huecos antes de las 10, así que te propongo las 10.',
+        PROPONE_RESERVA,
+      ),
+    ).toBeNull();
+  });
+
+  it('los huecos con otro día, hora o profesional que su tarjeta', () => {
+    /* La tarjeta es del jueves 24 con Paula; el texto dice Iván. */
+    expect(
+      tipo(
+        'Hay disponibilidad para mover la cita de Elena Soto el jueves 24 a las 09:00 con Iván.',
+        HUECOS_JUEVES,
+      ),
+    ).toBe('detalle_distinto');
+    /* La tarjeta es de hoy (18:00…); el texto las cuenta como del jueves. */
+    expect(
+      tipo(
+        'Al mover la cita de Elena Soto, tengo estas opciones para el jueves 24: a las 09:00 con Iván Torres, a las 09:15 con Iván Torres y a las 09:30 con Iván Torres.',
+        HUECOS_HOY,
+      ),
+    ).toBe('detalle_distinto');
+    expect(
+      tipo(
+        'No hay huecos disponibles el jueves 24 a las 09:00. Sin embargo, hay otros huecos ese mismo día: 18:00 con Paula Gomez y 18:15 con Paula Gomez.',
+        HUECOS_HOY,
+      ),
+    ).toBe('detalle_distinto');
+    /* Lo que dice la tarjeta, o lo negado, vale. */
+    expect(
+      tipo(
+        'El jueves 24 tengo huecos con Paula Gomez a las 09:00, 09:15 y 09:30. ¿Cuál prefieres?',
+        HUECOS_JUEVES,
+      ),
+    ).toBeNull();
+    expect(
+      tipo(
+        'El jueves 24 no queda nada a las 09:00. Hoy tengo estos huecos con Paula Gomez: 18:00, 18:15 y 18:30.',
+        HUECOS_HOY,
+      ),
+    ).toBeNull();
+    expect(
+      tipo(
+        'Iván no tiene huecos el jueves 24; con Paula Gomez tengo a las 09:00 y a las 09:15.',
+        HUECOS_JUEVES,
+      ),
+    ).toBeNull();
+  });
+
+  it('«esa hora está ocupada» solo con algo que la haya mirado', () => {
+    expect(tipo('Esa hora ya está ocupada.', NADA)).toBe('sin_buscar_huecos');
+    expect(tipo('A las 10 Lucía ya está ocupada.', NADA)).toBe(
+      'sin_buscar_huecos',
+    );
+    expect(tipo('That slot is already taken.', EN)).toBe('sin_buscar_huecos');
+    expect(tipo('Esa hora ya está ocupada.', HUECOS_JUEVES)).toBeNull();
+    expect(tipo('Esa hora ya está ocupada.', fallo('confirmar'))).toBeNull();
+    expect(tipo('A las 10 Lucía no está ocupada.', NADA)).toBeNull();
+  });
+
+  it('pedir que confirme solo con una propuesta preparada o pendiente', () => {
+    expect(tipo('¿Confirma este cambio?', HUECOS_JUEVES)).toBe(
+      'pide_confirmar_sin_propuesta',
+    );
+    expect(tipo('¿Lo confirmo?', NADA)).toBe('pide_confirmar_sin_propuesta');
+    expect(tipo('Shall I confirm it?', EN)).toBe(
+      'pide_confirmar_sin_propuesta',
+    );
+    expect(tipo('Pulsa Confirmar para reservar.', NADA)).toBe(
+      'pide_confirmar_sin_propuesta',
+    );
+    expect(tipo('¿Lo confirmo?', PROPONE_RESERVA)).toBeNull();
+    expect(
+      tipo(
+        '¿Lo confirmo?',
+        escena({ pendiente: { tipo: 'CAMBIO', clienteNombre: ANA } }),
+      ),
+    ).toBeNull();
+    expect(
+      tipo('Elige una hora y luego pulsa Confirmar.', HUECOS_JUEVES),
+    ).toBeNull();
+    expect(tipo('¿Me confirmas el día?', NADA)).toBeNull();
+    /* Con algo hecho en este turno, habla de otra cosa. */
+    expect(tipo('¿Te confirmo la cita por WhatsApp?', RESERVADA)).toBeNull();
+    expect(tipo('¿Te confirmo la cita por WhatsApp?', NADA)).toBe(
+      'pide_confirmar_sin_propuesta',
+    );
+  });
+});
+
+describe('una tarjeta a medias', () => {
+  it('no rompe el filtro, ni la nota ni el texto fijo', () => {
+    const tipos = [
+      'resumen',
+      'confirmada',
+      'cancelacion',
+      'cancelada',
+      'cambio',
+      'cambiada',
+      'huecos',
+      'citas',
+      'clientes',
+      'alta_cliente',
+      'cliente_creado',
+    ];
+    const r = escena({
+      herramientas: ['agenda', 'buscar_huecos', 'buscar_cliente'],
+      tarjetas: tipos.map((tipo) => ({ tipo }) as unknown as TarjetaNegocio),
+    });
+    for (const texto of [
+      'Te propongo el viernes a las 11 con Lucía por 25 €.',
+      'Hay huecos el jueves a las 9 con Iván.',
+      'Ana tiene cita el lunes a las 10.',
+      'La cita de Ana está cancelada.',
+      'He reservado a Ana y a Marta.',
+      '¿Lo confirmo?',
+    ]) {
+      const a = afirmacionNegocioSinRespaldo(texto, r);
+      if (a) {
+        expect(notaDeRevisionNegocio(a, texto, r)).toMatch(
+          /^REVISIÓN DEL SISTEMA/,
+        );
+        expect(textoNegocioSinRespaldo(a, r).length).toBeGreaterThan(0);
+      }
+    }
   });
 });
 
@@ -451,6 +1011,36 @@ describe('notaDeRevisionNegocio', () => {
     );
     expect(nota('Ana ya está dada de alta.', NADA)).toContain(
       'llama antes a buscar_cliente',
+    );
+  });
+
+  it('no cuadra con la tarjeta: lo que dice la tarjeta y que lo corrija', () => {
+    const n = nota(
+      'Te propongo el corte del viernes a las 11 con Lucía.',
+      PROPONE_RESERVA,
+    );
+    expect(n).toContain('no cuadra con la tarjeta de este turno');
+    expect(n).toContain(
+      'La tarjeta dice: propuesta de reserva (viernes 25 de diciembre): Corte de pelo a las 10:00 con Lucía Fernández, 20 €; total 20 €.',
+    );
+    expect(n).toContain('Corrígelo con los datos de la tarjeta');
+    expect(n).not.toMatch(/\b(llama|usa)\s+(a\s+)?confirmar\b/);
+  });
+
+  it('pide confirmar sin propuesta: que la prepare primero', () => {
+    const n = nota('¿Confirma este cambio?', HUECOS_JUEVES);
+    expect(n).toContain('no hay ninguna propuesta preparada ni pendiente');
+    expect(n).toContain('preparar_cambio');
+    expect(n).toContain('No llames a confirmar en esta revisión');
+    expect(n).not.toMatch(/\b(llama|usa)\s+(a\s+)?confirmar\b/);
+  });
+
+  it('huecos: dice si la búsqueda dio error y cuenta la hora ocupada', () => {
+    expect(nota('No hay huecos el viernes.', fallo('buscar_huecos'))).toContain(
+      'pero buscar_huecos ha dado error en esta respuesta',
+    );
+    expect(nota('Esa hora ya está ocupada.', NADA)).toContain(
+      'o que esa hora ya está ocupada, pero en esta respuesta no has llamado a buscar_huecos',
     );
   });
 
@@ -571,6 +1161,31 @@ describe('textoNegocioSinRespaldo', () => {
     );
   });
 
+  it('no cuadra con la tarjeta, o pide confirmar sin nada preparado', () => {
+    expect(
+      fijo(
+        'Te propongo el corte del viernes a las 11 con Lucía.',
+        PROPONE_RESERVA,
+      ),
+    ).toBe(
+      'Puede que me haya equivocado en algún dato: los correctos son los de la tarjeta. Revísala antes de seguir.',
+    );
+    expect(fijo('He reservado a Ana el lunes a las 12.', RESERVADA)).toBe(
+      'He reservado la cita de Ana López. Puede que me haya equivocado en algún dato: los correctos son los de la tarjeta. Revísala antes de seguir.',
+    );
+    expect(
+      fijo("I've booked Ana for Monday at 12.", { ...RESERVADA, idioma: 'en' }),
+    ).toBe(
+      "I've booked Ana López's appointment. I may have mixed up a detail: the right ones are on the card. Please check it before going on.",
+    );
+    expect(fijo('¿Lo confirmo?', NADA)).toBe(
+      'Todavía no hay nada preparado para confirmar. Dime qué necesitas y lo preparo.',
+    );
+    expect(fijo('Shall I confirm it?', EN)).toBe(
+      "There's nothing ready to confirm yet. Tell me what you need and I'll set it up.",
+    );
+  });
+
   it('con un tipo que no conoce, un texto prudente', () => {
     const a: AfirmacionNegocio = { tipo: 'otra_cosa', accion: null };
     expect(textoNegocioSinRespaldo(a, NADA)).toBe(
@@ -590,6 +1205,8 @@ describe('textoNegocioSinRespaldo', () => {
     { tipo: 'otro_cliente', accion: 'RESERVA' },
     { tipo: 'sin_buscar_huecos', accion: null },
     { tipo: 'sin_buscar_cliente', accion: null },
+    { tipo: 'detalle_distinto', accion: 'RESERVA' },
+    { tipo: 'pide_confirmar_sin_propuesta', accion: null },
   ];
   const ESCENAS: Array<[string, RespaldoNegocio]> = [
     ['nada', NADA],

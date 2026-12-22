@@ -2011,7 +2011,7 @@ function ultimaClausulaConDatos(texto: string): string {
 }
 
 /** Misma hora, también dicha en 12 horas («4:30» y «16:30»). */
-function mismaHora(a: string, b: string): boolean {
+export function mismaHora(a: string, b: string): boolean {
   if (a === b) return true;
   const [ha, ma] = a.split(':').map(Number);
   const [hb, mb] = b.split(':').map(Number);
@@ -3199,7 +3199,7 @@ function llevaDatosDeReserva(texto: string): boolean {
   );
 }
 
-interface DiaNombrado {
+export interface DiaNombrado {
   desplazamiento?: number;
   diaSemana?: number;
   diaMes?: number;
@@ -3262,7 +3262,7 @@ const MES_Y_DIA = new RegExp(
 );
 
 /** Los días que nombra un trozo de frase (sin tildes ni mayúsculas). */
-function diasNombrados(trozo: string): DiaNombrado[] {
+export function diasNombrados(trozo: string): DiaNombrado[] {
   const dias: DiaNombrado[] = [];
   let resto = trozo;
   /* Cada día leído se borra (con espacios) para no leerlo dos veces. Lo
@@ -3316,7 +3316,7 @@ function diasNombrados(trozo: string): DiaNombrado[] {
   return dias.filter((d) => d.diaMes === undefined || d.diaMes <= 31);
 }
 
-function esEseDia(d: DiaNombrado, dia: string, hoy: string): boolean {
+export function esEseDia(d: DiaNombrado, dia: string, hoy: string): boolean {
   if (d.desplazamiento !== undefined) {
     return sumarDias(hoy, d.desplazamiento) === dia;
   }

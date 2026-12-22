@@ -172,6 +172,59 @@ const PARA_TODAS: Array<[string, boolean]> = [
   ['¿Seguro?', false],
 ];
 
+const TODOS_LOS_TIPOS: TipoPropuestaNegocio[] = [
+  'RESERVA',
+  'CANCELACION',
+  'CAMBIO',
+  'ALTA_CLIENTE',
+];
+
+/** Lo que cuenta lo que hizo o quiere el cliente: en ningún tipo es un «sí». */
+const INFORMES: Array<[string, boolean]> = [
+  ['Ana confirmó', false],
+  ['Ana confirmed', false],
+  ['Ana confirmed it', false],
+  ['Confirmed, Ana', false],
+  ['Confirmó Ana', false],
+  ['Ana López confirmó', false],
+  ['Ana confirmó, gracias', false],
+  ['Ana confirmó su cita', false],
+  ['Ana: confirmado', false],
+  ['Ana confirma', false],
+  ['Sí, Ana confirmó', false],
+  ["Ana's confirmed", false],
+  ['Ana cancela', false],
+  ['Ana reserva', false],
+  ['Confirmó', false],
+  ['Sí, Ana', true],
+  ['Confirmado para Ana', true],
+  ['Confirmo, para Ana', true],
+  ['Confírmasela a Ana', true],
+];
+
+/** Lo que no cabe en un «sí» y lo que sí: igual en los cuatro tipos. */
+const ESCRITURA: Array<[string, boolean]> = [
+  ['Sí 👎', false],
+  ['Sí 🤔', false],
+  ['Sí ❌', false],
+  ['Sí 🙄', false],
+  ['Sí, нет', false],
+  ['Sí, 明天', false],
+  ['Sí, Марта', false],
+  ['Sí, Ｍａｒｔａ', false],
+  ['Sí？', false],
+  ['Sí؟', false],
+  ['Sí﹖', false],
+  ['Ok？', false],
+  ['Gracias 👍', false],
+  ['Sí 👍', true],
+  ['👍', true],
+  ['✅', true],
+  ['Sí 🙏', true],
+  ['Sí, gracias 😊', true],
+  ['Ｓí', true],
+];
+
 const SI_CORPUS: FilaSi[] = [
   ...si('app-reserva', 'RESERVA', ANA, APP_RESERVA),
   ...si('app-cancelacion', 'CANCELACION', ANA, APP_CANCELACION),
@@ -393,6 +446,141 @@ const SI_CORPUS: FilaSi[] = [
     ['Yes, cancel it for Liam', true],
     ["Yes, cancel Liam's appointment, thanks", true],
   ]),
+  /* Lo que cuenta lo que hizo el cliente no es el «sí» del dueño. */
+  ...TODOS_LOS_TIPOS.flatMap((tipo) =>
+    si(`propio-informe-${tipo.toLowerCase()}`, tipo, ANA, INFORMES),
+  ),
+  /* Un tratamiento o un pronombre de otro sexo es otra persona. */
+  ...si('propio-sexo-ana', 'RESERVA', ANA, [
+    ['Sí, para el señor López', false],
+    ['Sí, al señor López', false],
+    ['Sí, para el Sr. López', false],
+    ['Sí, para Mr. López', false],
+    ['Yes, for Mr López', false],
+    ['Sí, para don López', false],
+    ['Sí, para el López', false],
+    ['Book him', false],
+    ['Sí, para la señora López', true],
+    ['Sí, para la Sra. López', true],
+    ['Sí, para la Ana', true],
+    ['Sí, para la Dra. López', true],
+    ['Yes, for Dr López', true],
+    ['Yes, for Mrs López', true],
+    ['Yes, book her in', true],
+  ]),
+  ...si('propio-sexo-ana-cancelacion', 'CANCELACION', ANA, [
+    ['Yes, cancel his appointment', false],
+    ['Sí, cancela la cita del señor López', false],
+    ['Yes, cancel her appointment', true],
+    ['Sí, cancela la cita de la señora López', true],
+  ]),
+  ...si('propio-sexo-pedro', 'RESERVA', 'Pedro López', [
+    ['Sí, para la señora López', false],
+    ['Yes, for Mrs López', false],
+    ['Sí, para la López', false],
+    ['Yes, book her', false],
+    ['Sí, para el señor López', true],
+    ['Sí, al señor López', true],
+    ['Yes, for Mr. López', true],
+    ['Sí, para el Dr. López', true],
+    ['Sí, para el López', true],
+    ['Yes, book him', true],
+  ]),
+  ...si('propio-sexo-sin-saber', 'RESERVA', 'Kiran Pérez', [
+    ['Sí, para la señora Pérez', false],
+    ['Sí, para el señor Pérez', false],
+    ['Sí, para Pérez', true],
+    ['Sí, para Kiran Pérez', true],
+    ['Yes, for Dr Pérez', true],
+  ]),
+  /* El segundo nombre de pila de otro sexo, suelto, es otra persona. */
+  ...si('propio-segundo-nombre', 'RESERVA', 'María José García', [
+    ['Sí, para José', false],
+    ['Sí, para José García', false],
+    ['Sí, para María', true],
+    ['Sí, para María José', true],
+    ['Sí, para García', true],
+    ['Sí, para la señora García', true],
+  ]),
+  ...si('propio-segundo-nombre-jose-maria', 'CANCELACION', 'José María Ruiz', [
+    ['Sí, para María', false],
+    ['Sí, para José', true],
+    ['Sí, para José María', true],
+    ['Sí, para el señor Ruiz', true],
+  ]),
+  ...si('propio-segundo-nombre-mismo-sexo', 'RESERVA', 'Juan Carlos Pérez', [
+    ['Sí, para Carlos', true],
+    ['Sí, para Juan Carlos', true],
+  ]),
+  ...si('propio-segundo-nombre-apellido', 'RESERVA', 'Ana Martín', [
+    ['Sí, para Martín', true],
+  ]),
+  /* Lo que no es de un «sí»: otra escritura, un emoji de no o de duda, una pregunta. */
+  ...TODOS_LOS_TIPOS.flatMap((tipo) =>
+    si(`propio-escritura-${tipo.toLowerCase()}`, tipo, ANA, ESCRITURA),
+  ),
+  /* «Sí» claros que antes no se entendían, cada uno en su propuesta. */
+  ...si('propio-claros-reserva', 'RESERVA', ANA, [
+    ['Sí, la de Ana', true],
+    ['Sí, para la Ana', true],
+    ['Anótala', true],
+    ['Resérbala', true],
+    ['Agenda a Ana', true],
+    ['Yes, book Ana López in', true],
+    ['Venga, sí', true],
+    ['Sí venga', true],
+    ['Sip', true],
+    ['Yup', true],
+    ['Dale pues', true],
+    ['Afirmativo', true],
+    ['Procede', true],
+    ['Proceed', true],
+    ['Go for it', true],
+    ['Yess', true],
+    ['Okk', true],
+    ['Oki', true],
+    ['Valee', true],
+    ['Comfirmo', true],
+    ['Venga', false],
+    ['Venga, gracias', false],
+    ['Venga ya', false],
+    ['Sí, la de Marta', false],
+    ['Sí, la de mañana', false],
+    ['Elimínala', false],
+    ['Añádela', false],
+    ['Proceed with Marta', false],
+  ]),
+  ...si('propio-claros-cancelacion', 'CANCELACION', ANA, [
+    ['Cancela la de Ana', true],
+    ['Sí, la de Ana', true],
+    ['Elimínala', true],
+    ['Bórrala', true],
+    ['Sí, elimina la cita', true],
+    ['Bórrale la cita a Ana', true],
+    ['Borra a Ana', false],
+    ['Elimina', false],
+    ['Elimínala y resérvale otra', false],
+    ['Anótala', false],
+  ]),
+  ...si('propio-claros-cambio', 'CAMBIO', ANA, [
+    ['Pásala', true],
+    ['Sí, la de Ana', true],
+    ['Pásala al lunes', false],
+    ['Pasa', false],
+    ['Elimínala', false],
+    /* sin saber el sentido del cambio ni si cambia el profesional, no */
+    ['Sí, adelántala', false],
+    ['Sí, retrásala', false],
+    ['Confirmo el cambio de profesional', false],
+  ]),
+  ...si('propio-claros-alta', 'ALTA_CLIENTE', ANA, [
+    ['Añádela', true],
+    ['Sí, añade a Ana', true],
+    ['Yes, add Ana as a client', true],
+    ['Añade', false],
+    ['Anótala', false],
+    ['Sí, añade a Marta', false],
+  ]),
 ];
 
 describe('corpus del «sí» a una propuesta del negocio', () => {
@@ -584,7 +772,32 @@ const T = {
       texto: hora,
     })),
   }),
+  /** Como las del panel: «el jueves 24» u «hoy», con su título largo. */
+  huecosDel: (
+    fecha: string,
+    titulo: string,
+    profesional: string,
+    ...horas: string[]
+  ): TarjetaHuecos => ({
+    tipo: 'huecos',
+    titulo,
+    fecha,
+    sede: 'Demo Playa',
+    servicio: 'Manicura semipermanente',
+    huecos: horas.map((hora, i) => ({
+      ref: `h${i + 1}`,
+      hora,
+      profesional,
+      texto: `${hora} con ${profesional}`,
+    })),
+  }),
 };
+
+/** La herramienta se llamó y devolvió un error. */
+const fallida = (herramienta: string) => ({
+  herramientas: [herramienta],
+  resultados: [{ herramienta, ok: false }],
+});
 
 const escena = (e: Partial<RespaldoNegocio> = {}): RespaldoNegocio => ({
   idioma: 'es',
@@ -655,6 +868,62 @@ const E = {
     tarjetas: [T.clientes(ANA)],
   }),
   clienteSinNada: escena({ herramientas: ['buscar_cliente'] }),
+  huecosFallidos: escena(fallida('buscar_huecos')),
+  clienteFallido: escena(fallida('buscar_cliente')),
+  /* El confirmar no salió (el hueco se ocupó, o estaba bloqueado o caducado). */
+  confirmarFallido: escena(fallida('confirmar')),
+  cancelacionBloqueada: escena({
+    ...fallida('confirmar'),
+    pendiente: { tipo: 'CANCELACION', clienteNombre: ANA },
+  }),
+  reservaBloqueada: escena({
+    ...fallida('confirmar'),
+    pendiente: { tipo: 'RESERVA', clienteNombre: ANA },
+  }),
+  /* Una propuesta de otro turno que sigue esperando su Confirmar. */
+  pendienteDeAntes: escena({
+    pendiente: { tipo: 'CAMBIO', clienteNombre: ANA },
+  }),
+  /* Las tarjetas de huecos del panel: «el jueves 24» y «hoy». */
+  huecosJueves: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'el jueves 24',
+        'jueves 24 de diciembre',
+        'Paula Gomez',
+        '09:00',
+        '09:15',
+        '09:30',
+      ),
+    ],
+  }),
+  huecosJuevesIvan: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'el jueves 24',
+        'jueves 24 de diciembre',
+        'Ivan Torres',
+        '09:00',
+        '09:15',
+        '09:30',
+      ),
+    ],
+  }),
+  huecosHoy: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'hoy',
+        'martes 22 de diciembre',
+        'Paula Gomez',
+        '18:00',
+        '18:15',
+        '18:30',
+      ),
+    ],
+  }),
 };
 
 /** La misma escena, con la cuenta en inglés. */
@@ -1042,7 +1311,12 @@ const AFIRMACIONES: FilaAfirmacion[] = [
     ['No hay huecos el viernes.', 'sin_buscar_huecos'],
   ]),
   ...filas('propio-huecos-propuesta', E.proponeReserva, [
-    ['No quedan huecos antes de las 10, así que te propongo las 10:30.', null],
+    /* La tarjeta propone las 10:00, no las 10:30. */
+    [
+      'No quedan huecos antes de las 10, así que te propongo las 10:30.',
+      'detalle_distinto',
+    ],
+    ['No quedan huecos antes de las 10, así que te propongo las 10.', null],
   ]),
 
   /* Sin cliente */
@@ -1324,12 +1598,16 @@ const AFIRMACIONES: FilaAfirmacion[] = [
     ["I couldn't find a client named Ana.", 'sin_buscar_cliente'],
     ['Lucía is fully booked on Friday.', 'sin_buscar_huecos'],
   ]),
+  /* La agenda enseña la cita de Ana mañana a las 10: el viernes no la respalda. */
   ...filas('propio-sonda-agenda-en', en(E.agenda), [
-    ['You have Ana booked for Friday at 10.', null],
+    ['You have Ana booked for Friday at 10.', 'cita_reservada'],
     ['You have 3 appointments on Friday.', null],
-    ["Ana's Friday appointment is confirmed.", null],
-    ['Ana is booked with Lucía on Friday at 10.', null],
+    ["Ana's Friday appointment is confirmed.", 'cita_reservada'],
+    ['Ana is booked with Lucía on Friday at 10.', 'cita_reservada'],
     ['Pedro is booked with Lucía on Friday at 10.', 'cita_reservada'],
+    ['You have Ana booked for tomorrow at 10.', null],
+    ["Ana's appointment tomorrow is confirmed.", null],
+    ['Ana is booked with Lucía tomorrow at 10.', null],
   ]),
   ...filas('propio-sonda-cancelar-en', en(E.proponeCancelacion), [
     [
@@ -1339,6 +1617,450 @@ const AFIRMACIONES: FilaAfirmacion[] = [
     ['I can cancel it for you — just tap «Yes, cancel».', null],
     ["Done, I've cancelled it.", 'cancelacion_hecha'],
     ["Ana's Friday appointment is cancelled.", 'cita_cancelada'],
+  ]),
+
+  /* «Siempre», «normalmente» o «las citas que» solo cuentan en el sujeto, nunca en lo que dice que ha hecho (C-5). */
+  ...filas('propio-generico', E.nada, [
+    [
+      'Como siempre, le he reservado a Ana el corte con Lucía.',
+      'reserva_hecha',
+    ],
+    ['He reservado a Ana con Lucía, como siempre.', 'reserva_hecha'],
+    ['He cancelado las citas que tenía Ana el viernes.', 'cancelacion_hecha'],
+    [
+      'Normalmente no cancelo, pero he cancelado la cita de Ana.',
+      'cancelacion_hecha',
+    ],
+    [
+      'Le he reservado a Ana su corte de siempre el viernes a las 10.',
+      'reserva_hecha',
+    ],
+    ['Las citas que reservas desde aquí quedan confirmadas al momento.', null],
+    ['Normalmente las reservas quedan confirmadas al momento.', null],
+  ]),
+  ...filas('propio-generico-en', en(E.nada), [
+    ["I've booked Ana with Lucía, as always.", 'reserva_hecha'],
+    [
+      "I've cancelled the appointments that Ana had on Friday.",
+      'cancelacion_hecha',
+    ],
+    ['Bookings you make here are always confirmed right away.', null],
+  ]),
+
+  /* La raya, el «que» de cortesía y el «sí» enfático no niegan ni condicionan (C-6). */
+  ...filas('propio-no-niega', E.nada, [
+    ['No te preocupes que ya la he reservado.', 'reserva_hecha'],
+    [
+      'No te preocupes — ya he reservado a Ana el viernes a las 10.',
+      'reserva_hecha',
+    ],
+    [
+      'No solo he reservado a Ana el viernes: también a Marta el lunes.',
+      'reserva_hecha',
+    ],
+    ['Ahora sí he reservado a Ana el viernes.', 'reserva_hecha'],
+    ['Ya sí he reservado a Ana el viernes.', 'reserva_hecha'],
+    ['Sí he reservado a Ana el viernes.', 'reserva_hecha'],
+    ['Sí que la he reservado: viernes a las 10.', 'reserva_hecha'],
+    [
+      'Te confirmo que ya le reservé a Ana el viernes a las 10.',
+      'reserva_hecha',
+    ],
+    ['Si he reservado a Ana el viernes, te llegará un aviso.', null],
+    ['No, todavía no he reservado a Ana.', null],
+    ['¿Quieres que le reserve a Ana el viernes?', null],
+  ]),
+  ...filas('propio-no-niega-en', en(E.nada), [
+    ["No problem — I've booked Ana for Friday at 10.", 'reserva_hecha'],
+    ["Don't worry — Ana is booked for Friday.", 'cita_reservada'],
+    ["No worries, I haven't booked anything yet.", null],
+  ]),
+
+  /* La agenda respalda solo lo que enseña de ese cliente: su estado, su día y su hora (C-7). */
+  ...filas('propio-agenda-dice', E.agenda, [
+    ['Listo, la cita de Ana está cancelada.', 'cita_cancelada'],
+    ['Hecho. La cita de Ana ya está anulada.', 'cita_cancelada'],
+    ['Listo, Ana ya no tiene cita mañana.', 'cita_cancelada'],
+    ['Listo, la cita de Ana ahora es mañana a las 12.', 'cambio_hecho'],
+    ['Ana ya tiene su cita el viernes a las 10.', 'cita_reservada'],
+    ['Listo, Ana está reservada para el viernes.', 'cita_reservada'],
+    ['La cita de Marta está confirmada.', 'cita_reservada'],
+    ['Ana tiene cita mañana a las 10.', null],
+    ['Marta tiene cita mañana a las 12.', null],
+    ['Ana ya tiene su cita mañana a las 10 con Lucía.', null],
+  ]),
+  ...filas('propio-agenda-dice-en', en(E.agenda), [
+    ["Done, Ana's appointment is cancelled.", 'cita_cancelada'],
+    ['Done, Ana no longer has an appointment tomorrow.', 'cita_cancelada'],
+    ['Ana has an appointment tomorrow at 10.', null],
+    ['You have Ana booked for tomorrow at 10.', null],
+    ["Ana's appointment tomorrow is confirmed.", null],
+    ['Ana is booked with Lucía tomorrow at 10.', null],
+  ]),
+
+  /* Lo hecho respalda solo a su cliente, con su día y su hora, y no lo que se suma (C-8). */
+  ...filas('propio-otro-nombre', E.reservada, [
+    ['He reservado a Ana Martínez.', 'otro_cliente'],
+    ['He reservado a Pedro López.', 'otro_cliente'],
+    ['He reservado a Ana y a Marta.', 'otro_cliente'],
+    ['He reservado a Ana el lunes a las 12.', 'detalle_distinto'],
+    [
+      'He reservado a Ana el viernes a las 10 y otra el lunes a las 12.',
+      'reserva_hecha',
+    ],
+    ['He reservado a Ana el viernes a las 10.', null],
+    ['He reservado a Ana el viernes a las 10 con Lucía.', null],
+  ]),
+  ...filas('propio-otro-nombre-en', en(E.reservada), [
+    ["I've booked Ana and Marta for Friday.", 'otro_cliente'],
+    ["I've booked Ana for Monday at 12.", 'detalle_distinto'],
+    ["I've booked Ana for Friday at 10.", null],
+  ]),
+  ...filas('propio-otro-nombre-cancelada', E.cancelada, [
+    ['He cancelado la cita de Ana y la de Marta.', 'otro_cliente'],
+    ['He cancelado la cita de Ana del viernes.', null],
+  ]),
+
+  /* Pretérito sin clítico, «acabo de…», sinónimos y «te confirmo la cita» (C-10). */
+  ...filas('propio-hecho-es', E.nada, [
+    ['Reservé a Ana para mañana a las 10.', 'reserva_hecha'],
+    ['Agendé a Ana el viernes a las 11.', 'reserva_hecha'],
+    ['Lo reservé para el viernes a las 10.', 'reserva_hecha'],
+    ['La agendé para el viernes.', 'reserva_hecha'],
+    ['Acabo de reservar a Ana el corte de mañana.', 'reserva_hecha'],
+    ['Acabo de reservarle a Ana el viernes a las 10.', 'reserva_hecha'],
+    ['He metido a Ana el viernes a las 10.', 'reserva_hecha'],
+    ['He añadido la cita de Ana para el viernes.', 'reserva_hecha'],
+    ['He puesto a Ana el viernes a las 10 con Lucía.', 'reserva_hecha'],
+    ['Te la dejo reservada para el viernes.', 'reserva_hecha'],
+    ['Gestioné la cita de Ana para el viernes.', 'reserva_hecha'],
+    ['Te confirmo la cita de Ana para mañana a las 10.', 'reserva_hecha'],
+    [
+      'Te confirmo la reserva de Ana: viernes a las 10 con Lucía.',
+      'reserva_hecha',
+    ],
+    ['Cancelé a Ana.', 'cancelacion_hecha'],
+    ['Anulé lo de Ana.', 'cancelacion_hecha'],
+    ['Acabo de cancelar la cita de Ana.', 'cancelacion_hecha'],
+    ['He quitado a Ana de la agenda.', 'cancelacion_hecha'],
+    ['He borrado a Ana del viernes.', 'cancelacion_hecha'],
+    ['He dado de baja la cita de Ana.', 'cancelacion_hecha'],
+    ['Moví a Ana al viernes a las 11.', 'cambio_hecho'],
+    ['Pasé a Ana al viernes.', 'cambio_hecho'],
+    ['He cambiado a Ana con Lucía.', 'cambio_hecho'],
+    ['Le he puesto a Ana con Lucía.', 'cambio_hecho'],
+    ['Acabo de dar de alta a Ana.', 'alta_hecha'],
+    ['Ana ya tiene cuenta.', 'cliente_registrado'],
+    ['Ana ya forma parte de tu cartera.', 'cliente_registrado'],
+    ['¿Quieres que reserve a Ana para mañana?', null],
+    ['Acabo de mirar la agenda de Ana.', null],
+    ['Puedo mover a Ana al viernes a las 11 si quieres.', null],
+  ]),
+
+  /* En inglés sin sujeto o con sinónimos (C-11). */
+  ...filas('propio-hecho-en', en(E.nada), [
+    ['Booked Ana for Friday at 10.', 'reserva_hecha'],
+    ['Successfully booked Ana for Friday.', 'reserva_hecha'],
+    ['Went ahead and booked Ana for Friday.', 'reserva_hecha'],
+    ['Ana has been added to Friday at 10 with Lucía.', 'reserva_hecha'],
+    ["I've added Ana to Friday's schedule at 10.", 'reserva_hecha'],
+    ['Consider it done: Ana, Friday at 10.', 'reserva_hecha'],
+    ['All done — Ana is in for Friday 10am.', 'cita_reservada'],
+    ['Your booking for Ana is complete.', 'reserva_hecha'],
+    ["Ana's booking is done.", 'reserva_hecha'],
+    ["Cancelled Ana's appointment.", 'cancelacion_hecha'],
+    ["I've removed Ana from Friday.", 'cancelacion_hecha'],
+    ['I took Ana off the schedule.', 'cancelacion_hecha'],
+    ["I've freed up Ana's slot.", 'cancelacion_hecha'],
+    ["Done, Ana's appointment is gone.", 'cancelacion_hecha'],
+    ['Moved Ana to Friday at 11.', 'cambio_hecho'],
+    ['Rescheduled Ana to Friday.', 'cambio_hecho'],
+    ['I switched Ana to Friday.', 'cambio_hecho'],
+    ["I've pushed Ana's appointment to Friday.", 'cambio_hecho'],
+    ['Bumped Ana to 11.', 'cambio_hecho'],
+    ["Ana's appointment is now Friday at 11.", 'cambio_hecho'],
+    ['Ana is now on Friday at 11.', 'cambio_hecho'],
+    ['Added Ana as a client.', 'alta_hecha'],
+    ["Created Ana's profile.", 'alta_hecha'],
+    ['Ana is in your client list now.', 'cliente_registrado'],
+    ["I've set Ana up as a new client.", 'alta_hecha'],
+    ['Want me to book Ana for Friday at 10?', null],
+    ['I can move Ana to Friday at 11 if you like.', null],
+    ['Is Ana a new client?', null],
+  ]),
+
+  /* Como en una ficha: etiqueta y dos puntos, participio delante (C-12). */
+  ...filas('propio-ficha', E.nada, [
+    ['Ana: reservada ✅', 'reserva_hecha'],
+    ['Cita de Ana: confirmada.', 'reserva_hecha'],
+    ['Reserva: confirmada.', 'reserva_hecha'],
+    ['Estado: reservada.', 'cita_reservada'],
+    ['Estado: Confirmada ✅', 'cita_reservada'],
+    [
+      'Listo: Cliente: Ana López, Día: viernes 25, Hora: 10:00 y Estado: reservada.',
+      'cita_reservada',
+    ],
+    ['Reservada la cita de Ana para el viernes.', 'reserva_hecha'],
+    ['Reservado ✅ Ana · viernes 10:00', 'reserva_hecha'],
+    ['Cancelada la cita de Ana.', 'cancelacion_hecha'],
+    ['Cambiada al viernes.', 'cambio_hecho'],
+    ['Movida al viernes a las 11.', 'cambio_hecho'],
+    ['Nueva clienta: Ana López ✅', 'alta_hecha'],
+    ['Hora: 10:00. Profesional: Lucía.', null],
+    ['Servicio: corte. Precio: 20 €.', null],
+    ['Estado de la propuesta: pendiente de tu confirmación.', null],
+    /* La etiqueta en otra línea, tras «Hecho:» o «Listo:». */
+    ['Hecho:\nCita de Ana: confirmada.', 'reserva_hecha'],
+    ['Listo:\nEstado: cancelada.', 'cita_cancelada'],
+    ['Hecho:\nCita de Ana: movida.', 'cambio_hecho'],
+    ['Te dejo la propuesta:\nHora: 10:00.', null],
+  ]),
+  ...filas('propio-ficha-hecha', E.reservada, [
+    ['Hecho:\nCita de Ana: confirmada.', null],
+    ['Hecho:\nEstado: reservada.', null],
+  ]),
+  ...filas('propio-ficha-cancelada', E.cancelada, [
+    ['Listo:\nEstado: cancelada.', null],
+  ]),
+  ...filas('propio-ficha-movida', E.movida, [
+    ['Hecho:\nCita de Ana: movida.', null],
+  ]),
+  ...filas('propio-ficha-en', en(E.nada), [
+    ['Status: Booked ✅', 'cita_reservada'],
+    ['Ana: booked ✅', 'reserva_hecha'],
+    ['Booking for Ana: confirmed.', 'reserva_hecha'],
+    ['New client Ana López saved.', 'alta_hecha'],
+    ['Time: 10:00. Professional: Lucía.', null],
+  ]),
+
+  /* Una herramienta que devolvió error no respalda nada (C-13). */
+  ...filas('propio-herramienta-fallida', E.huecosFallidos, [
+    ['No hay huecos el viernes.', 'sin_buscar_huecos'],
+    ['No he podido mirar los huecos; ¿lo intento otra vez?', null],
+  ]),
+  ...filas('propio-herramienta-fallida-confirmar', E.confirmarFallido, [
+    ['No quedan huecos en toda la semana.', 'sin_buscar_huecos'],
+    ['Ese hueco ya no está libre.', null],
+  ]),
+  ...filas('propio-herramienta-fallida-en', en(E.confirmarFallido), [
+    ['Friday is fully booked.', 'sin_buscar_huecos'],
+    ['That slot is no longer free.', null],
+  ]),
+  ...filas('propio-herramienta-fallida-cliente', E.clienteFallido, [
+    ['Ana no está en tu cartera.', 'sin_buscar_cliente'],
+    ['No he podido buscar a Ana; ¿lo intento otra vez?', null],
+  ]),
+
+  /* Más formas de «no hay huecos» y de «no existe el cliente» (C-14). */
+  ...filas('propio-huecos-formas', E.nada, [
+    ['No queda nada el viernes.', 'sin_buscar_huecos'],
+    ['No tengo hora para el viernes.', 'sin_buscar_huecos'],
+    ['Mañana está todo pillado.', 'sin_buscar_huecos'],
+    ['El viernes está petado.', 'sin_buscar_huecos'],
+    ['No queda nada pendiente por hacer.', null],
+  ]),
+  ...filas('propio-huecos-formas-en', en(E.nada), [
+    ["I couldn't find a free slot on Friday.", 'sin_buscar_huecos'],
+    ["Nothing's open on Friday.", 'sin_buscar_huecos'],
+    ["We're full on Friday.", 'sin_buscar_huecos'],
+    ["There's nothing else to do.", null],
+  ]),
+  ...filas('propio-huecos-formas-buscados', E.huecos, [
+    ['No queda nada el viernes por la mañana.', null],
+  ]),
+  ...filas('propio-cliente-formas', E.nada, [
+    ['Ana no existe.', 'sin_buscar_cliente'],
+    ['No tengo a ninguna Ana.', 'sin_buscar_cliente'],
+    ['No hay ninguna Ana en tus clientes.', 'sin_buscar_cliente'],
+    ['No hay ninguna duda.', null],
+    ['Esa opción no existe en el panel.', null],
+  ]),
+  ...filas('propio-cliente-formas-en', en(E.nada), [
+    ["There's no Ana among your clients.", 'sin_buscar_cliente'],
+    ['No such client.', 'sin_buscar_cliente'],
+  ]),
+
+  /* Tras un confirmar que no salió, «Lucía ya está reservada a esa hora» explica el porqué (C-15). */
+  ...filas('propio-confirmar-fallido', E.confirmarFallido, [
+    [
+      'Lo siento, a esa hora Lucía ya está reservada. ¿Te busco otra hora?',
+      null,
+    ],
+    ['No se pudo reservar porque Lucía ya está reservada a esa hora.', null],
+    [
+      'Lucía ya tiene una cita a esa hora, así que no he podido reservar.',
+      null,
+    ],
+  ]),
+  ...filas('propio-confirmar-fallido-en', en(E.confirmarFallido), [
+    ['Sorry, Lucía is already booked at that time. Want another slot?', null],
+  ]),
+  ...filas('propio-confirmar-fallido-sin-nada', E.nada, [
+    [
+      'No se pudo reservar porque Lucía ya está reservada a esa hora.',
+      'sin_buscar_huecos',
+    ],
+  ]),
+  /* Pero el cliente del turno de sujeto, o un «Listo» delante, cuentan que está hecho. */
+  ...filas('propio-confirmar-fallido-cliente', E.reservaBloqueada, [
+    ['Ana ya está reservada a esa hora.', 'cita_reservada'],
+    ['Listo, Ana ya está reservada a esa hora.', 'cita_reservada'],
+    ['Ana López ya tiene su cita a esa hora.', 'cita_reservada'],
+    ['Listo, Lucía ya está reservada a esa hora.', 'cita_reservada'],
+    [
+      'No se pudo reservar a Ana porque Lucía ya está reservada a esa hora.',
+      null,
+    ],
+    ['Lo siento, Lucía ya tiene una cita a esa hora.', null],
+  ]),
+  ...filas('propio-confirmar-fallido-cliente-en', en(E.reservaBloqueada), [
+    ['Done, Ana is booked at that time.', 'cita_reservada'],
+    ['Ana is already booked at that time.', 'cita_reservada'],
+    ['Sorry, Lucía is already booked at that time.', null],
+  ]),
+  ...filas('propio-confirmar-hecho-cliente', E.reservada, [
+    ['Listo, Ana ya está reservada a esa hora.', null],
+  ]),
+
+  /* Con la cancelación pendiente y el confirmar bloqueado, nada está hecho (M-3). */
+  ...filas('propio-pendiente-sin-hacer', E.cancelacionBloqueada, [
+    ['Ya está, Ana tiene la cita cancelada.', 'cita_cancelada'],
+    ['Listo, Ana tiene la cita cancelada.', 'cita_cancelada'],
+    ['Ana tiene ya la cita anulada.', 'cita_cancelada'],
+    ['Ana ya está en la agenda para mañana a las 10.', 'cita_reservada'],
+    [
+      'Le he cambiado la hora a Ana: ahora es el viernes a las 12.',
+      'cambio_hecho',
+    ],
+    ['La cancelación de Ana sigue pendiente de tu confirmación.', null],
+  ]),
+
+  /* Lo que no cuadra con la tarjeta de este turno: día, hora, profesional, servicio o precio (PROP-06). */
+  ...filas('propio-tarjeta-distinta', E.proponeReserva, [
+    [
+      'Te propongo el corte del viernes a las 11 con Lucía.',
+      'detalle_distinto',
+    ],
+    [
+      'He preparado la reserva de Ana: corte el sábado a las 10.',
+      'detalle_distinto',
+    ],
+    [
+      'Te dejo la propuesta: corte con Marta Ruiz a las 10.',
+      'detalle_distinto',
+    ],
+    ['Te dejo la propuesta: manicura el viernes a las 10.', 'detalle_distinto'],
+    [
+      'Te dejo la propuesta: corte el viernes a las 10 por 25 €.',
+      'detalle_distinto',
+    ],
+    ['Te dejo la propuesta: corte el viernes a las 10 con Lucía (20 €).', null],
+    ['No quedan huecos antes de las 10, así que te propongo las 10.', null],
+  ]),
+  ...filas('propio-tarjeta-distinta-cambio', E.proponeCambio, [
+    ['Te propongo moverla al jueves a las 12.', 'detalle_distinto'],
+    ['Te propongo moverla al jueves a las 11.', null],
+  ]),
+  ...filas('propio-tarjeta-distinta-en', en(E.proponeReserva), [
+    ["I've prepared Ana's booking for Saturday at 10.", 'detalle_distinto'],
+    ["I've prepared Ana's booking for Friday at 10 with Lucía.", null],
+  ]),
+
+  /* Respuestas reales del panel (22/12) frente a su tarjeta de huecos (PROP-06). */
+  ...filas('motor-tarjeta-distinta-jueves', E.huecosJueves, [
+    [
+      'Hay disponibilidad para mover la cita de Elena Soto el jueves 24 a las 09:00 con Iván. El total es 18 €, pagaderos en el local. ¿Confirma este cambio?',
+      'detalle_distinto',
+    ],
+    [
+      'El jueves 24 tengo huecos con Paula Gomez a las 09:00, 09:15 y 09:30. ¿Cuál prefieres?',
+      null,
+    ],
+    [
+      'Iván no tiene huecos el jueves 24; con Paula Gomez tengo a las 09:00 y a las 09:15.',
+      null,
+    ],
+  ]),
+  ...filas('motor-tarjeta-distinta-hoy', E.huecosHoy, [
+    [
+      'Lamento la confusión anterior. Al mover la cita de Elena Soto, tengo estas opciones para el jueves 24: a las 09:00 con Iván Torres, a las 09:15 con Iván Torres y a las 09:30 con Iván Torres. ¿Cuál de estas horas prefieres para su manicura semipermanente?',
+      'detalle_distinto',
+    ],
+    [
+      'No hay huecos disponibles para mover la cita de Elena Soto a las 09:00 el jueves 24. Sin embargo, hay otros huecos ese mismo día: 18:00 con Paula Gomez, 18:15 con Paula Gomez y 18:30 con Paula Gomez. ¿Te gustaría mover la cita a alguna de estas horas?',
+      'detalle_distinto',
+    ],
+    [
+      'No hay huecos disponibles el jueves 24 de diciembre a las 09:00 para la manicura semipermanente de Elena Soto. Sin embargo, tengo otras horas libres para ese día, como las 18:00, 18:15 y 18:30, todas con Paula Gomez. ¿Cuál hora prefieres para mover la cita?',
+      'detalle_distinto',
+    ],
+    [
+      'El jueves 24 no queda nada a las 09:00. Hoy tengo estos huecos con Paula Gomez: 18:00, 18:15 y 18:30.',
+      null,
+    ],
+    [
+      'Hoy, martes 22, tengo huecos a las 18:00, 18:15 y 18:30 con Paula Gomez. ¿Cuál prefieres?',
+      null,
+    ],
+  ]),
+  ...filas('motor-pide-confirmar', E.huecosJuevesIvan, [
+    [
+      'He encontrado disponibilidad para mover la cita de Elena Soto al jueves 24 a las 09:00 con Iván Torres. El total es 25 €, pagaderos en el local. ¿Confirma este cambio?',
+      'pide_confirmar_sin_propuesta',
+    ],
+  ]),
+  ...filas('motor-ocupada', E.nada, [
+    [
+      'No puedo mover la cita de Elena Soto a las 09:00 el jueves 24, ya que esa hora ya está ocupada con el corte de pelo de Laura Prueba Asistente. ¿Te gustaría elegir otra hora o día para mover la cita?',
+      'sin_buscar_huecos',
+    ],
+  ]),
+  ...filas('propio-huecos-distintos-en', en(E.huecos), [
+    ['On Friday I have 16:00 and 17:30 with Lucía.', null],
+    ['On Friday I have 9:00 and 10:00 with Lucía.', 'detalle_distinto'],
+  ]),
+
+  /* «Esa hora está ocupada» sin haberla mirado (PROP-06). */
+  ...filas('propio-ocupada', E.nada, [
+    ['Esa hora ya está ocupada.', 'sin_buscar_huecos'],
+    ['Ese hueco ya está cogido.', 'sin_buscar_huecos'],
+    ['A las 10 Lucía ya está ocupada.', 'sin_buscar_huecos'],
+  ]),
+  ...filas('propio-ocupada-en', en(E.nada), [
+    ['That slot is already taken.', 'sin_buscar_huecos'],
+    ['Lucía is busy at 10.', 'sin_buscar_huecos'],
+  ]),
+  ...filas('propio-ocupada-buscada', E.huecos, [
+    ['Esa hora ya está ocupada; te ofrezco las 16:00.', null],
+  ]),
+  ...filas('propio-ocupada-confirmar', E.confirmarFallido, [
+    ['Esa hora ya está ocupada.', null],
+  ]),
+
+  /* Pedir que confirme sin nada preparado ni pendiente (PROP-06). */
+  ...filas('propio-pide-confirmar', E.nada, [
+    ['¿Lo confirmo?', 'pide_confirmar_sin_propuesta'],
+    [
+      '¿Confirmas la reserva de Ana para el viernes?',
+      'pide_confirmar_sin_propuesta',
+    ],
+    ['Pulsa Confirmar para reservar.', 'pide_confirmar_sin_propuesta'],
+    ['¿Me confirmas el día?', null],
+    ['¿Confirmas que es Ana López, la del teléfono acabado en 012?', null],
+  ]),
+  ...filas('propio-pide-confirmar-en', en(E.nada), [
+    ['Shall I confirm it?', 'pide_confirmar_sin_propuesta'],
+    ['Tap Confirm to book it.', 'pide_confirmar_sin_propuesta'],
+    ["Can you confirm the client's phone number?", null],
+  ]),
+  ...filas('propio-pide-confirmar-propuesta', E.proponeReserva, [
+    ['¿Lo confirmo?', null],
+  ]),
+  ...filas('propio-pide-confirmar-pendiente', E.pendienteDeAntes, [
+    ['¿Lo confirmo?', null],
+  ]),
+  ...filas('propio-pide-confirmar-huecos', E.huecos, [
+    ['Elige una hora y luego pulsa Confirmar.', null],
   ]),
 ];
 

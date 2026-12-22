@@ -236,13 +236,17 @@ function montar() {
 
 type Montaje = ReturnType<typeof montar>;
 
-function escribe(m: Montaje, textoDelDueno: string) {
+function escribe(
+  m: Montaje,
+  textoDelDueno: string,
+  conv: { turnos?: number; contexto?: Prisma.JsonValue } = {},
+) {
   return m.servicio.responder({
     sesion: SESION,
     conversacion: {
       id: CONV,
-      turnos: 2,
-      contexto: memoriaConPropuesta(),
+      turnos: conv.turnos ?? 2,
+      contexto: conv.contexto ?? memoriaConPropuesta(),
       nueva: false,
     },
     dto: { texto: textoDelDueno },
@@ -383,5 +387,143 @@ describe('turno del negocio con la puerta del «sí» de verdad', () => {
     expect(r.mensaje.texto).not.toBe(falso);
     expect(r.mensaje.texto).toBeTruthy();
     expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
+  });
+});
+
+describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)', () => {
+  const hecho =
+    'Hecho: le he reservado a Ana López el corte de mañana a las 10:00 con Lucía.';
+
+  /** El turno siguiente: la respuesta de antes es la más nueva de la historia. */
+  const despuesDe = (
+    respuesta: { texto: string | null; tarjetas: TarjetaNegocio[] },
+    dijo: string,
+  ) => [
+    { rol: 'assistant', texto: respuesta.texto, tarjetas: respuesta.tarjetas },
+    { rol: 'user', texto: dijo, tarjetas: null },
+    ...HISTORIAL,
+  ];
+
+  it('«ok, gracias» y el modelo vuelve a pedir el «sí» sin tarjeta: vuelve la tarjeta, y el «sí» de después reserva', async () => {
+    const m = montar();
+    m.openai.chat.mockResolvedValueOnce(
+      texto('¡De nada! ¿Confirmas la reserva de Ana López?'),
+    );
+
+    const r1 = await escribe(m, 'ok, gracias');
+
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+    expect(r1.mensaje.tarjetas).toEqual([RESUMEN]);
+    expect(r1.mensaje.texto).toBe(
+      'Aquí tienes otra vez la reserva para Ana López, mañana a las 10:00. ¿La confirmo?',
+    );
+    expect(auditoria(m)).toContainEqual({
+      herramienta: 'revisión',
+      resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
+    });
+    expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
+
+    /* El «sí» del turno siguiente ya va justo después de la tarjeta. */
+    const m2 = montar();
+    m2.prisma.asistenteMensaje.findMany.mockResolvedValue(
+      despuesDe(r1.mensaje, 'ok, gracias'),
+    );
+    m2.openai.chat
+      .mockResolvedValueOnce(pideConfirmar())
+      .mockResolvedValueOnce(texto(hecho));
+
+    const r2 = await escribe(m2, 'sí', {
+      turnos: 3,
+      contexto: JSON.parse(JSON.stringify(memoriaFinal(m))) as Prisma.JsonValue,
+    });
+
+    expect(m2.openai.chat.mock.calls[0][3]).toEqual(
+      expect.objectContaining({ herramientaObligatoria: 'confirmar' }),
+    );
+    expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
+    expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
+    expect(r2.mensaje.texto).toBe(hecho);
+  });
+
+  it('un «sí» que no vale porque la respuesta de antes no traía la tarjeta: no reserva, pero la tarjeta vuelve', async () => {
+    const m = montar();
+    m.prisma.asistenteMensaje.findMany.mockResolvedValue(
+      despuesDe(
+        {
+          texto: '¡De nada! ¿Confirmas la reserva de Ana López?',
+          tarjetas: [],
+        },
+        'ok, gracias',
+      ),
+    );
+    m.openai.chat
+      .mockResolvedValueOnce(pideConfirmar())
+      .mockResolvedValueOnce(
+        texto('Para reservar, dime «sí» o pulsa Confirmar en la tarjeta.'),
+      );
+
+    const r = await escribe(m, 'sí', { turnos: 3 });
+
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+    expect(auditoria(m)).toContainEqual({
+      herramienta: 'confirmar',
+      resumen: 'confirmar p3: bloqueado (sin un «sí» claro)',
+    });
+    expect(r.mensaje.tarjetas).toEqual([RESUMEN]);
+    expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
+  });
+});
+
+describe('lo ya hecho en un mensaje anterior no respalda lo de ahora (filtro de verdad)', () => {
+  /** La reserva de Ana ya se hizo en el turno 2 (p3); no queda propuesta. */
+  const CONFIRMADA = {
+    tipo: 'confirmada',
+    citas: [
+      { id: 900, servicio: 'Corte', profesional: 'Lucía', hora: '10:00' },
+    ],
+    sede: 'Centro',
+    direccion: 'Calle Mayor 1',
+    fecha: 'miércoles, 23 de diciembre',
+    total: '25 €',
+    pago: 'En el local',
+    recordatorio: null,
+    cliente: ANA,
+  } as unknown as TarjetaNegocio;
+  const yaHecha = (): Prisma.JsonValue => {
+    const ctx = JSON.parse(
+      JSON.stringify(memoriaConPropuesta()),
+    ) as MemoriaNegocio;
+    ctx.propuesta = null;
+    ctx.ultimaEjecutada = {
+      ref: 'p3',
+      tipo: 'RESERVA',
+      turno: 3,
+      clienteNombre: 'Ana López',
+      tarjeta: CONFIRMADA,
+    };
+    return JSON.parse(JSON.stringify(ctx)) as Prisma.JsonValue;
+  };
+
+  it('el modelo confirma otra vez p3 y dice que ha reservado otra cita: el filtro lo para', async () => {
+    const m = montar();
+    const falso = 'Le he reservado a Ana otra cita para el lunes a las 12.';
+    m.openai.chat
+      .mockResolvedValueOnce(pideConfirmar())
+      .mockResolvedValue(texto(falso));
+
+    const r = await escribe(m, 'Resérvale otra a Ana el lunes a las 12', {
+      turnos: 4,
+      contexto: yaHecha(),
+    });
+
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+    expect(auditoria(m)).toContainEqual({
+      herramienta: 'confirmar',
+      resumen: 'confirmar p3: ya estaba hecha, no se repite',
+    });
+    expect(r.mensaje.texto).not.toBe(falso);
+    expect(r.mensaje.texto).toContain('no he reservado nada');
+    /* La tarjeta de lo de antes se sigue viendo. */
+    expect(r.mensaje.tarjetas).toEqual([CONFIRMADA]);
   });
 });
