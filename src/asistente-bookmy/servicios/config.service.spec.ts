@@ -4,10 +4,12 @@ import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  ACTIVO_NEGOCIOS_POR_DEFECTO,
   ACTIVO_POR_DEFECTO,
   AsistenteConfigService,
   SALUDO_POR_DEFECTO,
   SUGERENCIAS_POR_DEFECTO,
+  TOPE_NEGOCIO_DIA_POR_DEFECTO,
   textoEnIdioma,
 } from './config.service';
 
@@ -113,6 +115,105 @@ describe('AsistenteConfigService.actualizar', () => {
       where: { id: 1 },
       data: { diasRetencion: 7 },
     });
+  });
+});
+
+describe('AsistenteConfigService · asistente del negocio', () => {
+  /** Servicio con la fila de siempre; `update` devuelve lo guardado. */
+  function crearConFila() {
+    const fila = {
+      id: 1,
+      activo: true,
+      activoNegocios: true,
+      topeNegocioDia: 300,
+    };
+    const prisma = {
+      asistenteBookmyConfig: {
+        upsert: jest.fn().mockResolvedValue(fila),
+        update: jest.fn((q: { data: Record<string, unknown> }) =>
+          Promise.resolve({ ...fila, ...q.data }),
+        ),
+      },
+    };
+    const entorno = { get: jest.fn().mockReturnValue(undefined) };
+    const servicio = new AsistenteConfigService(
+      prisma as unknown as PrismaService,
+      entorno as unknown as ConfigService,
+    );
+    return { servicio, prisma };
+  }
+
+  it('guarda el interruptor y el tope de los negocios, y la caché trae lo guardado', async () => {
+    const { servicio, prisma } = crearConFila();
+
+    expect(await servicio.obtener()).toMatchObject({
+      activoNegocios: true,
+      topeNegocioDia: 300,
+    });
+    await servicio.actualizar({ activoNegocios: false, topeNegocioDia: 500 });
+
+    expect(prisma.asistenteBookmyConfig.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { activoNegocios: false, topeNegocioDia: 500 },
+    });
+    /* Sin volver a la base de datos: la caché ya tiene lo guardado. */
+    expect(await servicio.obtener()).toMatchObject({
+      activoNegocios: false,
+      topeNegocioDia: 500,
+    });
+    expect(prisma.asistenteBookmyConfig.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it('no guarda un tope por negocio de menos de 1 ni de más de 10.000', async () => {
+    const { servicio, prisma } = crearConFila();
+
+    for (const tope of [0, -5, 10_001, 2.5]) {
+      await expect(
+        servicio.actualizar({ topeNegocioDia: tope }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(prisma.asistenteBookmyConfig.update).not.toHaveBeenCalled();
+
+    await servicio.actualizar({ topeNegocioDia: 10_000 });
+    await servicio.actualizar({ topeNegocioDia: 1 });
+    expect(prisma.asistenteBookmyConfig.update.mock.calls).toEqual([
+      [{ where: { id: 1 }, data: { topeNegocioDia: 10_000 } }],
+      [{ where: { id: 1 }, data: { topeNegocioDia: 1 } }],
+    ]);
+  });
+
+  it('viene encendido y con 300 mensajes por negocio y día, igual en el esquema y en la migración', () => {
+    const raiz = join(__dirname, '..', '..', '..');
+    const esquema = readFileSync(join(raiz, 'prisma', 'schema.prisma'), 'utf-8');
+    const migracion = readFileSync(
+      join(
+        raiz,
+        'prisma',
+        'migrations',
+        '20261222120000_asistente_negocio',
+        'migration.sql',
+      ),
+      'utf-8',
+    );
+
+    expect(ACTIVO_NEGOCIOS_POR_DEFECTO).toBe(true);
+    expect(TOPE_NEGOCIO_DIA_POR_DEFECTO).toBe(300);
+    expect(esquema).toMatch(
+      new RegExp(
+        `activoNegocios\\s+Boolean\\s+@default\\(${ACTIVO_NEGOCIOS_POR_DEFECTO}\\)\\s+@map\\("activo_negocios"\\)`,
+      ),
+    );
+    expect(esquema).toMatch(
+      new RegExp(
+        `topeNegocioDia\\s+Int\\s+@default\\(${TOPE_NEGOCIO_DIA_POR_DEFECTO}\\)\\s+@map\\("tope_negocio_dia"\\)`,
+      ),
+    );
+    expect(migracion).toContain(
+      `"activo_negocios" BOOLEAN NOT NULL DEFAULT ${ACTIVO_NEGOCIOS_POR_DEFECTO}`,
+    );
+    expect(migracion).toContain(
+      `"tope_negocio_dia" INTEGER NOT NULL DEFAULT ${TOPE_NEGOCIO_DIA_POR_DEFECTO}`,
+    );
   });
 });
 

@@ -6,6 +6,8 @@ import { EstadoAsistente } from '../asistente-bookmy.tipos';
 import {
   DIAS_RETENCION_MAXIMO,
   DIAS_RETENCION_MINIMO,
+  TOPE_NEGOCIO_DIA_MAXIMO,
+  TOPE_NEGOCIO_DIA_MINIMO,
 } from '../dto/config-asistente.dto';
 import { Idioma, idiomaDe } from '../logica/formato';
 
@@ -77,6 +79,15 @@ export async function idiomaDeCuenta(
  */
 export const ACTIVO_POR_DEFECTO = false;
 
+/**
+ * El asistente del panel viene encendido para los negocios con Pro o
+ * Platino (el @default de schema.prisma y de la migración).
+ */
+export const ACTIVO_NEGOCIOS_POR_DEFECTO = true;
+
+/** Mensajes por negocio y día en el panel (el @default de schema.prisma y de la migración). */
+export const TOPE_NEGOCIO_DIA_POR_DEFECTO = 300;
+
 export interface ProveedorConfigurado {
   nombre: 'anthropic' | 'openai' | null;
   /**
@@ -130,6 +141,18 @@ export class AsistenteConfigService {
     ) {
       throw new BadRequestException(
         `diasRetencion: de ${DIAS_RETENCION_MINIMO} a ${DIAS_RETENCION_MAXIMO} días.`,
+      );
+    }
+    /* También el tope por negocio: con 0 ningún negocio podría escribir. */
+    const tope = datos.topeNegocioDia;
+    if (
+      tope !== undefined &&
+      (!Number.isInteger(tope) ||
+        tope < TOPE_NEGOCIO_DIA_MINIMO ||
+        tope > TOPE_NEGOCIO_DIA_MAXIMO)
+    ) {
+      throw new BadRequestException(
+        `topeNegocioDia: de ${TOPE_NEGOCIO_DIA_MINIMO} a ${TOPE_NEGOCIO_DIA_MAXIMO} mensajes.`,
       );
     }
     await this.obtener();
@@ -211,8 +234,9 @@ export class AsistenteConfigService {
   }
 
   /**
-   * Lo que ve quien no es cliente ni superadmin (negocios, sedes,
-   * empleados): el asistente no es para ellos. No lee su preferencia.
+   * Lo que ve en la app quien no es cliente (negocios, sedes, empleados
+   * y el superadmin): el asistente de la app no es para ellos. No lee su
+   * preferencia.
    */
   async estadoSoloClientes(idioma: Idioma = 'es'): Promise<EstadoAsistente> {
     const config = await this.obtener();

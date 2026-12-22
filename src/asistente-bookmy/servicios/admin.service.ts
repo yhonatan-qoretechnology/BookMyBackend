@@ -6,6 +6,81 @@ import { AsistenteConfigService } from './config.service';
 
 const inicioDelDiaUtc = (d = new Date()) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
+/* ── Control del asistente del negocio (panel del superadmin) ──
+   Las formas que añade el asistente del negocio a estas respuestas.
+   Espejo en el panel (src/api/types.ts). Todavía no las devuelve
+   ningún método: son el contrato para cuando se amplíen. */
+
+/** Uso del asistente del negocio en el periodo: canal NEGOCIO (mensajes) y origen NEGOCIO (acciones). */
+export interface ResumenNegocioAdmin {
+  conversaciones: number;
+  mensajes: number;
+  mensajesHoy: number;
+  usuarios: number;
+  negociosConUso: number;
+  reservas: number;
+  cancelaciones: number;
+  cambios: number;
+  altas: number;
+  tokens: { entrada: number; salida: number };
+  errores: number;
+}
+
+/**
+ * Lo que suma el resumen (GET admin/resumen). Los campos de siempre no
+ * cambian de significado (canal APP), salvo `hoy`, que pasa a contar APP +
+ * NEGOCIO (igual que el tope de toda la plataforma), y `serie`, que suma
+ * las columnas del negocio.
+ */
+export interface ResumenAdminConNegocio {
+  negocio: ResumenNegocioAdmin;
+  /** coste estimado en USD por los tokens guardados; null si el modelo no tiene precio */
+  costeEstimado: { app: number | null; negocio: number | null; moneda: 'USD' };
+  hoy: { mensajes: number; tope: number };
+  serie: Array<{
+    dia: string;
+    mensajes: number;
+    reservas: number;
+    mensajesNegocio: number;
+    reservasNegocio: number;
+  }>;
+}
+
+/** Una empresa en «Uso por negocio» (GET admin/negocios y PUT admin/negocios/:empresaId). */
+export interface FilaNegocioAdmin {
+  empresaId: number;
+  nombre: string;
+  plan: 'FREE' | 'PRO' | 'PLATINO';
+  /** planEfectivo PRO (Pro, prueba o Platino) */
+  conPlan: boolean;
+  /** el interruptor de este negocio (sin fila = true) */
+  activo: boolean;
+  /** canal NEGOCIO en el periodo */
+  mensajes: number;
+  conversaciones: number;
+  usuarios: number;
+  /** acciones del panel (origen NEGOCIO) en el periodo */
+  reservas: number;
+  cancelaciones: number;
+  cambios: number;
+  altas: number;
+  /** citas que el asistente de la APP trajo a este negocio */
+  reservasDesdeApp: number;
+  tokensEntrada: number;
+  tokensSalida: number;
+  costeEstimadoUsd: number | null;
+  /** ISO del último mensaje NEGOCIO; null si nunca lo usó */
+  ultimoUso: string | null;
+}
+
+/** GET admin/negocios: todas las empresas, las de más mensajes primero y luego por nombre. */
+export interface ListaNegociosAdmin {
+  filas: FilaNegocioAdmin[];
+  total: number;
+  pagina: number;
+  limite: number;
+}
+
 /**
  * Lo que ve el superadmin del asistente: uso, reservas, gasto en
  * tokens y las conversaciones, para ajustar las indicaciones.

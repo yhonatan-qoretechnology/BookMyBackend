@@ -82,6 +82,18 @@ export interface TarjetaExtra {
   etiqueta: string;
 }
 
+/**
+ * El cliente de la cita, en las tarjetas del asistente del panel (el dueño
+ * o el admin de sede reservan para sus clientes). El contacto va
+ * enmascarado («…678», «a***@gmail.com»). En la app no llega nunca: por eso
+ * es opcional en las tarjetas.
+ */
+export interface ClienteEnTarjeta {
+  id: number;
+  nombre: string;
+  contacto: string | null;
+}
+
 /** Propuesta pendiente: botones Confirmar / Cambiar. */
 export interface TarjetaResumen {
   tipo: 'resumen';
@@ -92,7 +104,13 @@ export interface TarjetaResumen {
   lineas: Array<{ servicio: string; profesional: string; hora: string; precio: string }>;
   total: string;
   pago: string;
+  /**
+   * @deprecated Siempre false: ya no hay modo prueba. Sigue en el contrato
+   * por la app y por las tarjetas ya guardadas.
+   */
   prueba: boolean;
+  /** Solo en el panel: para quién es la reserva. */
+  cliente?: ClienteEnTarjeta;
 }
 
 export interface TarjetaConfirmada {
@@ -104,22 +122,40 @@ export interface TarjetaConfirmada {
   total: string;
   pago: string;
   recordatorio: string | null;
+  /**
+   * @deprecated Siempre false: ya no hay modo prueba. Sigue en el contrato
+   * por la app y por las tarjetas ya guardadas.
+   */
   prueba: boolean;
   /** Algún tramo no se pudo reservar (p. ej. el extra se ocupó). */
   avisos: string[];
+  /** Solo en el panel: para quién es la reserva. */
+  cliente?: ClienteEnTarjeta;
 }
 
 export interface TarjetaCancelacion {
   tipo: 'cancelacion';
   propuesta: string;
   cita: { servicio: string; sede: string; fecha: string; hora: string; profesional: string };
+  /**
+   * @deprecated Siempre false: ya no hay modo prueba. Sigue en el contrato
+   * por la app y por las tarjetas ya guardadas.
+   */
   prueba: boolean;
+  /** Solo en el panel: de quién es la cita. */
+  cliente?: ClienteEnTarjeta;
 }
 
 export interface TarjetaCancelada {
   tipo: 'cancelada';
   cita: { servicio: string; sede: string; fecha: string; hora: string };
+  /**
+   * @deprecated Siempre false: ya no hay modo prueba. Sigue en el contrato
+   * por la app y por las tarjetas ya guardadas.
+   */
   prueba: boolean;
+  /** Solo en el panel: de quién era la cita. */
+  cliente?: ClienteEnTarjeta;
 }
 
 export interface TarjetaCitas {
@@ -134,6 +170,8 @@ export interface TarjetaCitas {
     profesional: string;
     /** «Confirmada», «Pendiente»… (o «Confirmed», «Pending»…), no el enum */
     estado: string;
+    /** Solo en el panel: de quién es la cita. */
+    cliente?: ClienteEnTarjeta;
   }>;
 }
 
@@ -296,11 +334,13 @@ export interface MensajeVisible {
 export interface RespuestaChat {
   conversacionId: string;
   mensaje: MensajeVisible;
-  modoPrueba: boolean;
   /**
-   * Mensajes que le quedan hoy a este usuario. También al superadmin en
-   * modo prueba (su tope por usuario cuenta igual).
+   * @deprecated Siempre false: el superadmin ya no prueba el asistente en
+   * la app (solo lo usa el cliente). Se sigue enviando para no romper la
+   * app.
    */
+  modoPrueba: boolean;
+  /** Mensajes que le quedan hoy a este usuario. */
   restantesHoy: number | null;
 }
 
@@ -319,7 +359,8 @@ export interface EstadoAsistente {
   sugerencias: string[];
   /**
    * Por qué no está disponible. `solo_clientes`: el rol de la sesión no
-   * es CLIENT ni SUPER_ADMIN (negocios, sedes, empleados) y no puede usarlo.
+   * es CLIENT (negocios, sedes, empleados y también el superadmin, que ya
+   * no tiene modo prueba) y no puede usarlo en la app.
    */
   motivo: 'apagado' | 'sin_proveedor' | 'solo_clientes' | null;
 }

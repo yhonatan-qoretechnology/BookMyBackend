@@ -26,9 +26,34 @@ describe('ConfigAsistenteDto · límites', () => {
     ['topeDiario', 1_000_000, true],
     ['topeDiario', 0, false],
     ['topeDiario', 1_000_001, false],
+    ['topeNegocioDia', 1, true],
+    ['topeNegocioDia', 10_000, true],
+    ['topeNegocioDia', 0, false],
+    ['topeNegocioDia', 10_001, false],
+    ['topeNegocioDia', 2.5, false],
   ])('%s = %s → válido: %s', async (campo, valor, valido) => {
     const { campos } = await revisar({ [campo]: valor });
     expect(campos.includes(campo)).toBe(!valido);
+  });
+});
+
+describe('ConfigAsistenteDto · asistente del negocio', () => {
+  it('el interruptor de todos los negocios es true o false', async () => {
+    for (const activoNegocios of [true, false]) {
+      const { dto, campos } = await revisar({ activoNegocios });
+      expect(campos).toEqual([]);
+      expect(dto.activoNegocios).toBe(activoNegocios);
+    }
+    for (const activoNegocios of ['sí', 1]) {
+      const { campos } = await revisar({ activoNegocios });
+      expect(campos).toEqual(['activoNegocios']);
+    }
+  });
+
+  it('el tope por negocio llega como número aunque venga en texto', async () => {
+    const { dto, campos } = await revisar({ topeNegocioDia: '300' });
+    expect(campos).toEqual([]);
+    expect(dto.topeNegocioDia).toBe(300);
   });
 });
 

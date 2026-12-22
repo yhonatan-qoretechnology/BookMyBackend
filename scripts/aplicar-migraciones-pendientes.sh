@@ -13,9 +13,10 @@
 # Se puede volver a ejecutar: lo que ya este aplicado se salta.
 #
 # Las de octubre ya estan en produccion (saldran como «ya aplicada»).
-# Las dos ultimas tienen que estar ANTES de desplegar un backend que las
-# traiga: el codigo de Platino lee empresas.platino y el del Asistente
-# Bookmy sus tablas asistente_*.
+# Las tres ultimas tienen que estar ANTES de desplegar un backend que las
+# traiga: el codigo de Platino lee empresas.platino, el del Asistente
+# Bookmy sus tablas asistente_* y el del asistente del negocio (panel) sus
+# columnas nuevas y la tabla asistente_negocios.
 # ============================================================================
 set -euo pipefail
 
@@ -29,6 +30,7 @@ PENDIENTES=(
   20261018173435_add_acceso_usuario
   20261123200000_asistente_bookmy
   20261211120000_platino_y_centro_documental
+  20261222120000_asistente_negocio
 )
 
 rojo()  { printf '\033[31m%s\033[0m\n' "$*"; }
@@ -161,6 +163,14 @@ objetos_de() {
        WHERE table_name='empresas' AND column_name IN ('platino','platino_hasta')
       UNION ALL
       SELECT 'tipo TipoDocumentoContable' FROM pg_type WHERE typname = 'TipoDocumentoContable'" ;;
+    20261222120000_asistente_negocio) echo "
+      SELECT 'tabla asistente_negocios' FROM pg_tables
+       WHERE schemaname='public' AND tablename = 'asistente_negocios'
+      UNION ALL
+      SELECT 'columna ' || table_name || '.' || column_name FROM information_schema.columns
+       WHERE (table_name='asistente_bookmy_config' AND column_name IN ('activo_negocios','tope_negocio_dia'))
+          OR (table_name='asistente_conversaciones' AND column_name IN ('empresa_id','sede_id'))
+          OR (table_name='asistente_reservas' AND column_name IN ('origen','tipo','creada_por_id','empresa_id'))" ;;
   esac
 }
 HUERFANOS=""
@@ -267,9 +277,18 @@ psql "$DATABASE_URL" -q -c "
     SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename = 'documentos_contables'
     UNION ALL
     SELECT 1 FROM information_schema.columns
-     WHERE table_name='empresas' AND column_name IN ('platino','platino_hasta')) p;"
+     WHERE table_name='empresas' AND column_name IN ('platino','platino_hasta')) p
+  UNION ALL
+  SELECT 'asistente del negocio (tabla y columnas)', count(*) FROM (
+    SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename = 'asistente_negocios'
+    UNION ALL
+    SELECT 1 FROM information_schema.columns
+     WHERE (table_name='asistente_bookmy_config' AND column_name IN ('activo_negocios','tope_negocio_dia'))
+        OR (table_name='asistente_conversaciones' AND column_name IN ('empresa_id','sede_id'))
+        OR (table_name='asistente_reservas' AND column_name IN ('origen','tipo','creada_por_id','empresa_id'))) n;"
 
 echo
 verde "Listo. Esperado: 4 tablas de stock, 1 de accesos, 2 columnas, 5 tablas del asistente,"
-verde "1 fila de configuracion del asistente y 3 de platino (tabla y 2 columnas)."
+verde "1 fila de configuracion del asistente, 3 de platino (tabla y 2 columnas) y 9 del"
+verde "asistente del negocio (tabla y 8 columnas)."
 echo "Ahora ya se puede desplegar el backend."

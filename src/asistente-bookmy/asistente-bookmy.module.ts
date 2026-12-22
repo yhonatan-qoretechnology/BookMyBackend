@@ -4,12 +4,16 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { AssistantModule } from '../assistant/assistant.module';
 import { AppointmentModule } from '../data/appointment/appointment.module';
 import { MailModule } from '../data/email/mail.module';
+import { EmpresaModule } from '../data/empresa/empresa.module';
 import { FestivoModule } from '../data/festivo/festivo.module';
 import { NotificationModule } from '../data/notification/notification.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { AsistenteThrottlerGuard } from './asistente-bookmy-throttler.guard';
 import { AsistenteBookmyController } from './asistente-bookmy.controller';
 import { AsistenteBookmyService } from './asistente-bookmy.service';
+import { AsistenteNegocioController } from './negocio/asistente-negocio.controller';
+import { AsistenteNegocioService } from './negocio/asistente-negocio.service';
+import { TurnoNegocioService } from './negocio/turno-negocio.service';
 import { AdminAsistenteService } from './servicios/admin.service';
 import { AgendaAsistenteService } from './servicios/agenda.service';
 import { CatalogoAsistenteService } from './servicios/catalogo.service';
@@ -20,8 +24,12 @@ import { RecordatoriosAsistenteCron } from './servicios/recordatorios.cron';
 import { ReservasAsistenteService } from './servicios/reservas.service';
 
 /**
- * Asistente Bookmy — el chatbot de la app.
+ * Asistente Bookmy — el chatbot de la app y el del panel del negocio.
  *
+ *  · App: el cliente reserva y cancela sus citas.
+ *  · Panel (negocio/): el dueño y el admin de sede, con Pro o Platino
+ *    (PlanService, de EmpresaModule), reservan, cancelan y mueven citas
+ *    de sus clientes y dan de alta clientes.
  *  · Reutiliza los proveedores de IA del asistente de voz (AssistantModule).
  *  · Reserva y cancela a través de AppointmentService: mismas reglas,
  *    pagos y avisos al negocio que una reserva hecha a mano en la app.
@@ -36,10 +44,11 @@ import { ReservasAsistenteService } from './servicios/reservas.service';
     FestivoModule,
     NotificationModule,
     MailModule,
+    EmpresaModule,
     /* Límite por minuto propio de este módulo (no toca el resto de la API). */
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 12 }]),
   ],
-  controllers: [AsistenteBookmyController],
+  controllers: [AsistenteBookmyController, AsistenteNegocioController],
   providers: [
     AsistenteBookmyService,
     AsistenteConfigService,
@@ -51,6 +60,8 @@ import { ReservasAsistenteService } from './servicios/reservas.service';
     AdminAsistenteService,
     RecordatoriosAsistenteCron,
     AsistenteThrottlerGuard,
+    AsistenteNegocioService,
+    TurnoNegocioService,
   ],
 })
 export class AsistenteBookmyModule {}

@@ -17,6 +17,21 @@ const MISMA_RESERVA_MS = 2 * 60_000;
 /** El extra empieza justo al acabar (más el tiempo de limpieza, si lo hay). */
 const HUECO_ENTRE_CITAS_MS = 2 * 60 * 60_000;
 
+/**
+ * Solo las filas con cita: las del panel sin cita (un alta, una
+ * cancelación o un cambio) no son parte de ninguna reserva.
+ */
+function conCita<
+  T extends { appointmentId: number | null; appointment: unknown },
+>(
+  fila: T,
+): fila is T & {
+  appointmentId: number;
+  appointment: NonNullable<T['appointment']>;
+} {
+  return fila.appointmentId !== null && fila.appointment !== null;
+}
+
 /** Mensaje legible de un error de Nest (o de cualquier otro). */
 export function mensajeDeError(e: unknown): string {
   if (e instanceof HttpException) {
@@ -152,36 +167,39 @@ export class ReservasAsistenteService {
         },
       },
     });
-    if (!propia?.conversacionId || propia.userId !== userId) return [];
+    const cita = propia?.appointment;
+    if (!propia?.conversacionId || !cita || propia.userId !== userId) return [];
     const creada = propia.createdAt.getTime();
-    const otras = await this.prisma.asistenteReserva.findMany({
-      where: {
-        conversacionId: propia.conversacionId,
-        userId,
-        esExtra: !propia.esExtra,
-        appointmentId: { not: citaId },
-        createdAt: {
-          gte: new Date(creada - MISMA_RESERVA_MS),
-          lte: new Date(creada + MISMA_RESERVA_MS),
-        },
-        appointment: {
-          is: {
-            estado: { notIn: ESTADOS_ANULADOS },
-            sedeId: propia.appointment.sedeId,
-            profesionalId: propia.appointment.profesionalId,
+    const otras = (
+      await this.prisma.asistenteReserva.findMany({
+        where: {
+          conversacionId: propia.conversacionId,
+          userId,
+          esExtra: !propia.esExtra,
+          appointmentId: { not: citaId },
+          createdAt: {
+            gte: new Date(creada - MISMA_RESERVA_MS),
+            lte: new Date(creada + MISMA_RESERVA_MS),
+          },
+          appointment: {
+            is: {
+              estado: { notIn: ESTADOS_ANULADOS },
+              sedeId: cita.sedeId,
+              profesionalId: cita.profesionalId,
+            },
           },
         },
-      },
-      select: {
-        appointmentId: true,
-        appointment: { select: { horaInicio: true, horaFin: true } },
-      },
-    });
+        select: {
+          appointmentId: true,
+          appointment: { select: { horaInicio: true, horaFin: true } },
+        },
+      })
+    ).filter(conCita);
     /* La principal acaba y el extra empieza justo después. */
     const separacion = (o: (typeof otras)[number]) => {
       const [antes, despues] = propia.esExtra
-        ? [o.appointment, propia.appointment]
-        : [propia.appointment, o.appointment];
+        ? [o.appointment, cita]
+        : [cita, o.appointment];
       return despues.horaInicio.getTime() - antes.horaFin.getTime();
     };
     const pegada = otras

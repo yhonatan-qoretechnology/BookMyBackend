@@ -151,7 +151,10 @@ export class RecordatoriosAsistenteCron {
     let enviados = 0;
     for (const r of [...tocan, ...quizaAntes, ...desfasados]) {
       const cita = r.appointment;
+      /* Sin cita (un alta, una cancelación o un cambio del panel, que se
+         guardan ya OMITIDO) no hay nada que recordar. */
       const sigueEnPie =
+        cita !== null &&
         (cita.estado === AppointmentStatus.PENDING || cita.estado === AppointmentStatus.CONFIRMED) &&
         cita.horaInicio.getTime() > ahora.getTime();
       if (!sigueEnPie) {

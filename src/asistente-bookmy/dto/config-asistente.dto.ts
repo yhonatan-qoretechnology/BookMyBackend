@@ -23,6 +23,11 @@ export const DIAS_RETENCION_MINIMO = 7;
 /** Días máximos que se guardan las conversaciones (10 años). */
 export const DIAS_RETENCION_MAXIMO = 3650;
 
+/** Tope de mensajes por negocio y día en el panel: de 1… */
+export const TOPE_NEGOCIO_DIA_MINIMO = 1;
+/** …a 10.000. */
+export const TOPE_NEGOCIO_DIA_MAXIMO = 10_000;
+
 /**
  * Id de un modelo: empieza por letra o número y sigue con letras,
  * números o . _ : / - (sin espacios), 80 caracteres como mucho.
@@ -41,6 +46,14 @@ export class ConfigAsistenteDto {
   @IsOptional()
   @IsBoolean()
   activo?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Interruptor del asistente en el panel de TODOS los negocios. El de un negocio concreto va aparte.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  activoNegocios?: boolean;
 
   @ApiPropertyOptional({ example: 'Asistente Bookmy' })
   @IsOptional()
@@ -74,7 +87,10 @@ export class ConfigAsistenteDto {
   @MaxLength(1500)
   indicaciones?: string | null;
 
-  @ApiPropertyOptional({ example: 80 })
+  @ApiPropertyOptional({
+    example: 80,
+    description: 'Mensajes por usuario y día, en la app y en el panel juntos.',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -82,13 +98,30 @@ export class ConfigAsistenteDto {
   @Max(1000)
   topeUsuarioDia?: number;
 
-  @ApiPropertyOptional({ example: 5000 })
+  @ApiPropertyOptional({
+    example: 5000,
+    description: 'Mensajes por día en toda la plataforma: la app y el panel de los negocios.',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(1_000_000)
   topeDiario?: number;
+
+  @ApiPropertyOptional({
+    example: 300,
+    minimum: TOPE_NEGOCIO_DIA_MINIMO,
+    maximum: TOPE_NEGOCIO_DIA_MAXIMO,
+    description:
+      'Mensajes por negocio y día en el panel (todos sus usuarios juntos): de 1 a 10.000.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(TOPE_NEGOCIO_DIA_MINIMO)
+  @Max(TOPE_NEGOCIO_DIA_MAXIMO)
+  topeNegocioDia?: number;
 
   @ApiPropertyOptional({
     example: 90,
