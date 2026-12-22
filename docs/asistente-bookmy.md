@@ -1921,10 +1921,38 @@ propuesta cuenta como parte de ella. «Sí», «sí, para Ana», «Sí, resérva
 Ana López» o «confírmalo» confirman; «sí, pero para Marta», «sí, a las 11»,
 «sí y otra para mañana», «ok, gracias», «no» o «espera», no.
 
+El «sí» escrito solo vale si la tarjeta de la propuesta va en la **última**
+respuesta y a su lado no hay otra cosa que elegir (huecos o varios
+clientes). Si no, no confirma nada: el asistente vuelve a enseñar la
+propuesta o le pide que pulse **Confirmar**. En el panel la tarjeta no se
+vuelve a pegar sola a una respuesta que pide el «sí».
+
 El filtro de afirmaciones (ver [Nada se da por hecho sin
 tarjeta](#nada-se-da-por-hecho-sin-tarjeta)) tiene su versión del panel: las
 respuestas hablan del cliente en tercera persona («Le he reservado a Ana…»,
-«La cita de Ana queda cancelada») y nada se da por hecho sin su tarjeta.
+«La cita de Ana queda cancelada») y nada se da por hecho sin su tarjeta. Si
+el modelo lo dice sin respaldo, se le pide corregirlo una vez (y en esa
+vuelta `confirmar` no ejecuta, salvo con el botón); si insiste, va un texto
+fijo.
+
+### Botones de las tarjetas
+
+Un botón manda `accion { tipo, ref }`. Lo hace el servidor, por el mismo
+ejecutor que las herramientas del modelo, y el modelo solo lo cuenta:
+
+- **Confirmar** (`confirmar`, `p…`): ejecuta la propuesta si es la
+  pendiente. Si ya se hizo (doble toque o una tarjeta vieja), contesta que ya
+  está, sin repetirla, sin el modelo y sin gastar tope.
+- **Elegir un hueco** (`elegir_hueco`, `h…`): prepara la reserva para el
+  cliente en foco o, si el hueco se buscó para mover una cita, el cambio. Sin
+  cliente en foco, el asistente pregunta para quién es.
+- **Elegir un cliente** (`elegir_cliente`, `k…`): lo deja en foco.
+- **Cancelar** una cita (`cancelar_cita`, `c…`): prepara la cancelación.
+- **Mover** una cita (`mover_cita`, `c…`): apunta la cita y el asistente
+  pregunta el nuevo día y la hora.
+
+Si la referencia ya no está en la memoria del chat (una tarjeta vieja), no se
+hace nada y el asistente pide mirarlo de nuevo.
 
 ### Alcance
 
@@ -2020,6 +2048,10 @@ también estas conversaciones (ver [Conversaciones](#conversaciones)).
 menor). Un tope se pasa al superarlo: con 300, el mensaje 301. Ver también
 [Gasto y privacidad](#gasto-y-privacidad).
 
+Cada turno, como en la app: uno a la vez por conversación (`409`), como mucho
+6 llamadas al modelo y 45 segundos. Si se acaba el tiempo, contesta con un
+texto fijo y lo que ya se hizo.
+
 ### Rutas del panel
 
 `/asistente-bookmy/negocio`, solo `COMPANY_ADMIN` y `BRANCH_ADMIN`:
@@ -2038,6 +2070,29 @@ Cuerpo del chat: `texto` (de 1 a 1000 caracteres, sin espacios alrededor),
 propuesta, hasta 4 cifras). Sin `ubicacion`. Hay una conversación abierta por
 persona. Una que no es suya (de otro usuario, de otro negocio o sede, de la
 app o ya cerrada) no se toca: empieza otra.
+
+### Límites conocidos del panel
+
+Casi todo viene de los servicios del panel (`AppointmentService`), que el
+asistente usa tal cual: pasa lo mismo a mano.
+
+- `cancel` pisa las notas de la cita con el motivo, y `reschedule` con
+  «Reagendado: …».
+- `reschedule` mira festivos y cierres con el día en UTC. En zonas al oeste
+  de UTC (Colombia, `America/Bogota`) mira el día anterior para las citas
+  antes de las 19:00 de la hora local. Recibe la fecha y la hora UTC del
+  nuevo inicio y no manda la hora de fin.
+- Al mover con otro profesional, `reassign` comprueba al profesional nuevo en
+  la hora de antes. Si luego `reschedule` falla, se deshace el `reassign` y el
+  cliente recibe un segundo aviso.
+- Un servicio con precio 0 falla al cobrarse: no se reserva.
+- El admin de sede solo ve los huecos de los profesionales cuya sede base es
+  la suya (`ensureProfessionalAccessForUser`).
+- «Hoy» y las fechas de la agenda van en la zona de la primera sede del
+  alcance.
+- Las filas de `asistente_reservas` de cancelaciones, cambios y altas llevan
+  importe 0. Las nuevas reservas de la **app** aún no rellenan `empresa_id`:
+  el control cuenta las citas que trae la app por la sede de cada cita.
 
 ## Control del superadmin
 
@@ -2534,3 +2589,18 @@ SQL, el plan con Pro regalado o con Platino caducado, una búsqueda con `%` o
 `_`, los límites de `dias`, `limite` y `q`), el interruptor de un negocio
 (`404` si no existe) y que solo el superadmin entra en sus rutas. También
 con dobles en memoria.
+
+El motor del panel, también en `negocio/`: el turno
+(`turno-negocio.service.spec.ts`: el `409`, los topes, el **Confirmar**
+repetido, los botones, el «sí» escrito, la revisión y el tiempo), las
+herramientas y su alcance (`herramientas-negocio.service.spec.ts`), las
+acciones con los servicios del panel y su deshacer
+(`acciones-negocio.service.spec.ts`), la memoria y la privacidad. El «sí» y
+las afirmaciones del panel, en `logica/negocio/` (con su corpus propio,
+`negocio.corpus.spec.ts`; el de la app no cambia). Y dos de punta a punta:
+`turno-negocio.consentimiento.spec.ts` pasa un turno con la puerta del «sí»,
+el filtro de afirmaciones y el ejecutor de verdad («sí, para Ana» reserva;
+«sí, pero para Marta», no, aunque el modelo llame a `confirmar`), y
+`asistente-bookmy.module.spec.ts` monta el módulo entero con sus módulos de
+verdad y Prisma simulado (si un módulo deja de exportar algo que usa el
+asistente, falla). Ninguno toca la base de datos ni la IA.
