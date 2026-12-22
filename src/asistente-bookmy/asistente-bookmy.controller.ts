@@ -24,19 +24,19 @@ import { ConfigAsistenteDto, PreferenciaAsistenteDto } from './dto/config-asiste
 import { AdminAsistenteService } from './servicios/admin.service';
 import { AsistenteConfigService } from './servicios/config.service';
 
-/** 403 de las rutas de la app para quien no es CLIENT ni SUPER_ADMIN. */
+/** 403 de las rutas de la app para quien no es CLIENT (también el SUPER_ADMIN). */
 const SOLO_CLIENTES_403 =
-  'El rol no es CLIENT ni SUPER_ADMIN: «El Asistente Bookmy es solo para los clientes de la app.» (en inglés si la cuenta está en inglés).';
+  'El rol no es CLIENT: «El Asistente Bookmy es solo para los clientes de la app.» (en inglés si la cuenta está en inglés).';
 
 /**
  * Asistente Bookmy: chatbot de la app para los clientes.
  * Todas las rutas exigen sesión (guard global). Las de /admin, además,
  * SUPER_ADMIN. Por rol:
  *  · CLIENT: lo usa de verdad.
- *  · SUPER_ADMIN: habla en MODO PRUEBA; el asistente hace todo igual
- *    pero no crea ni cancela citas de verdad.
- *  · Cualquier otro rol: `estado` responde motivo `solo_clientes` y el
- *    resto de rutas de la app responden 403.
+ *  · Cualquier otro rol (también el SUPER_ADMIN, que ya no tiene modo
+ *    prueba): `estado` responde motivo `solo_clientes` y el resto de
+ *    rutas de la app responden 403. El panel del negocio tiene sus
+ *    propias rutas (negocio/asistente-negocio.controller.ts).
  */
 @ApiTags('Asistente Bookmy')
 @ApiBearerAuth()
@@ -52,7 +52,7 @@ export class AsistenteBookmyController {
   @ApiOperation({
     summary: 'Si la app debe enseñar el asistente a este usuario',
     description:
-      '`disponible`: encendido para la plataforma y con proveedor de IA configurado. `activo`: el interruptor del propio usuario. La app lo enseña si los dos son true. Trae también nombre, saludo y botones de arranque. Si el rol no es CLIENT ni SUPER_ADMIN, los dos son false y `motivo` es `solo_clientes`.',
+      '`disponible`: encendido para la plataforma y con proveedor de IA configurado. `activo`: el interruptor del propio usuario. La app lo enseña si los dos son true. Trae también nombre, saludo y botones de arranque. Si el rol no es CLIENT (también el SUPER_ADMIN), los dos son false y `motivo` es `solo_clientes`.',
   })
   estado(@AuthUser() u: AuthenticatedUser) {
     return this.asistente.estado(u);
@@ -92,7 +92,7 @@ export class AsistenteBookmyController {
   @ApiResponse({
     status: 403,
     description:
-      'El asistente está apagado (para la plataforma o para este usuario) o el rol no es CLIENT ni SUPER_ADMIN.',
+      'El asistente está apagado (para la plataforma o para este usuario) o el rol no es CLIENT.',
   })
   @ApiResponse({
     status: 409,

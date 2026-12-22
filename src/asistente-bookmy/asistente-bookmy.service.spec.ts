@@ -38,7 +38,7 @@ import {
 } from './asistente-bookmy.service';
 import {
   TEXTO_SIN_MODELO,
-  TEXTO_TOPE_USUARIO,
+  TEXTO_TOPE_GLOBAL,
   textoCancelarTambien,
   textoConfirmarFallido,
   textoEsPrueba,
@@ -406,16 +406,18 @@ describe('AsistenteBookmyService.chat', () => {
     expect(creados.find((m) => m.rol === 'assistant').error).toBe(true);
   });
 
-  it('apagado para la plataforma: el cliente no puede, el superadmin prueba igual', async () => {
+  it('apagado para la plataforma: el cliente no puede y el superadmin tampoco (ya no hay modo prueba)', async () => {
     const apagado = montar({ configActiva: false });
     await expect(apagado.servicio.chat(CLIENTE as any, { texto: 'Hola' } as any)).rejects.toBeInstanceOf(ForbiddenException);
 
-    const prueba = montar({ configActiva: false });
-    prueba.anthropic.chat.mockResolvedValue({ content: 'Hola, ¿qué te apetece?', finishReason: 'stop', model: 'claude' });
-    const r = await prueba.servicio.chat(SUPERADMIN as any, { texto: 'Hola' } as any);
-    expect(r.modoPrueba).toBe(true);
-    /* También el superadmin ve cuántos mensajes le quedan hoy (80 − 1). */
-    expect(r.restantesHoy).toBe(79);
+    const admin = montar({ configActiva: false });
+    const error = await admin.servicio
+      .chat(SUPERADMIN, { texto: 'Hola' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).message).toBe(TEXTO_SOLO_CLIENTES);
+    expect(admin.anthropic.chat).not.toHaveBeenCalled();
+    expect(admin.prisma.asistenteMensaje.create).not.toHaveBeenCalled();
   });
 
   it('pasado el tope diario del usuario no llama al modelo', async () => {
@@ -428,7 +430,13 @@ describe('AsistenteBookmyService.chat', () => {
 });
 
 describe('AsistenteBookmyService · quién puede usarlo', () => {
-  const NEGOCIOS = [Role.COMPANY_ADMIN, Role.BRANCH_ADMIN, Role.EMPLOYEE];
+  /* Los negocios tienen el suyo en el panel; el superadmin, solo el control. */
+  const SIN_ACCESO = [
+    Role.COMPANY_ADMIN,
+    Role.BRANCH_ADMIN,
+    Role.EMPLOYEE,
+    Role.SUPER_ADMIN,
+  ];
   const hola: ChatAsistenteDto = { texto: 'Hola' };
 
   it('el cliente: con el asistente apagado (plataforma o suyo) recibe 403', async () => {
@@ -450,34 +458,38 @@ describe('AsistenteBookmyService · quién puede usarlo', () => {
     );
   });
 
-  it('el superadmin prueba aunque esté apagado para todos y para él', async () => {
+  it('el superadmin ya no prueba: 403 aunque esté encendido para todos y para él', async () => {
     const { servicio, config, anthropic } = montar({
-      configActiva: false,
-      preferencia: false,
+      configActiva: true,
+      preferencia: true,
     });
-    anthropic.chat.mockResolvedValue({
-      content: 'Hola, ¿qué buscas?',
-      finishReason: 'stop',
-      model: 'claude',
-    });
-    const r = await servicio.chat(SUPERADMIN, hola);
-    expect(r.modoPrueba).toBe(true);
-    expect(r.mensaje.texto).toBe('Hola, ¿qué buscas?');
+    const error = await servicio.chat(SUPERADMIN, hola).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).message).toBe(TEXTO_SOLO_CLIENTES);
+    expect(anthropic.chat).not.toHaveBeenCalled();
+    expect(config.obtener).not.toHaveBeenCalled();
     expect(config.preferencia).not.toHaveBeenCalled();
   });
 
-  it('el superadmin también tiene el tope diario por usuario', async () => {
-    const { servicio, anthropic, prisma } = montar({ mensajesHoy: 81 });
-    const r = await servicio.chat(SUPERADMIN, hola);
+  it('el tope de toda la plataforma cuenta la app y el panel de los negocios (no las pruebas viejas)', async () => {
+    const { servicio, anthropic, prisma } = montar();
+    /* Los suyos: 1. Los de toda la plataforma: 5001 (el tope es 5000). */
+    prisma.asistenteMensaje.count
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(5001);
+    const r = await servicio.chat(CLIENTE, hola);
     expect(anthropic.chat).not.toHaveBeenCalled();
-    expect(r.mensaje.texto).toBe(TEXTO_TOPE_USUARIO);
-    expect(r.modoPrueba).toBe(true);
-    expect(r.restantesHoy).toBe(0);
-    /* Solo se cuentan sus mensajes: el tope global es del canal APP. */
-    expect(prisma.asistenteMensaje.count).toHaveBeenCalledTimes(1);
+    expect(r.mensaje.texto).toBe(TEXTO_TOPE_GLOBAL);
+    expect(r.modoPrueba).toBe(false);
+    expect(prisma.asistenteMensaje.count).toHaveBeenCalledTimes(2);
+    expect(prisma.asistenteMensaje.count).toHaveBeenLastCalledWith({
+      where: expect.objectContaining({
+        conversacion: { is: { canal: { in: ['APP', 'NEGOCIO'] } } },
+      }) as unknown,
+    });
   });
 
-  it.each(NEGOCIOS)(
+  it.each(SIN_ACCESO)(
     '%s: estado dice solo_clientes sin leer su preferencia',
     async (role) => {
       const { servicio, config } = montar();
@@ -494,7 +506,7 @@ describe('AsistenteBookmyService · quién puede usarlo', () => {
     },
   );
 
-  it.each(NEGOCIOS)(
+  it.each(SIN_ACCESO)(
     '%s: 403 en preferencia, conversación, nueva y chat, sin tocar nada',
     async (role) => {
       const { servicio, prisma, config, anthropic, openai } = montar({
@@ -885,24 +897,20 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     expect(reservas.reservar).toHaveBeenCalledTimes(1);
   });
 
-  it('en modo prueba, el Confirmar repetido dice que fue una prueba (es y en)', async () => {
-    const { servicio, reservas, anthropic, fila } = conPropuesta();
-    await servicio.chat(SUPERADMIN, confirmar);
-    const llamadas = anthropic.chat.mock.calls.length;
+  it('el superadmin ya no confirma: 403 sin reservar, sin el modelo y sin tocar la conversación', async () => {
+    const { servicio, reservas, anthropic, fila, creados } = conPropuesta();
+    const antes = copia(fila);
 
-    const r = await servicio.chat(SUPERADMIN, confirmar);
+    const error = await servicio
+      .chat(SUPERADMIN, confirmar)
+      .catch((e: unknown) => e);
 
-    expect(r.mensaje.texto).toBe(textoYaHecha('RESERVA', 'es', true));
-    expect(diceQueEsPrueba(r.mensaje.texto ?? '')).toBe(true);
-    expect(anthropic.chat).toHaveBeenCalledTimes(llamadas);
-    expect(reservas.reservar).toHaveBeenCalledTimes(1);
-
-    const ctx = leerContexto(fila.contexto);
-    fila.contexto = copia({ ...ctx, perfil: { ...ctx.perfil!, idioma: 'en' } });
-    const en = await servicio.chat(SUPERADMIN, confirmar);
-    expect(en.mensaje.texto).toBe(
-      'That booking was already done as a test: no real appointment was created.',
-    );
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).message).toBe(TEXTO_SOLO_CLIENTES);
+    expect(reservas.reservar).not.toHaveBeenCalled();
+    expect(anthropic.chat).not.toHaveBeenCalled();
+    expect(creados).toEqual([]);
+    expect(fila).toEqual(antes);
   });
 
   it('con la tarjeta delante, decir que está hecha no se toca', async () => {
@@ -919,47 +927,45 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     );
   });
 
-  it('en modo prueba, la respuesta dice que la reserva es simulada', async () => {
+  it('el cliente reserva de verdad: sin modo prueba ni aviso de prueba', async () => {
     const { servicio, reservas } = conPropuesta();
 
-    const r = await servicio.chat(SUPERADMIN, confirmar);
+    const r = await servicio.chat(CLIENTE, confirmar);
 
     expect(reservas.reservar).toHaveBeenCalledWith(
-      expect.objectContaining({ modoPrueba: true }),
+      expect.objectContaining({ modoPrueba: false }),
     );
-    expect(r.modoPrueba).toBe(true);
-    expect(r.mensaje.texto).toBe(
-      `¡Hecho! Te esperamos. ${textoEsPrueba('RESERVA', 'es')}`,
-    );
+    expect(r.modoPrueba).toBe(false);
+    expect(r.mensaje.texto).toBe('¡Hecho! Te esperamos.');
+    expect(r.mensaje.texto).not.toContain(textoEsPrueba('RESERVA', 'es'));
+    expect(diceQueEsPrueba(r.mensaje.texto ?? '')).toBe(false);
   });
 
-  it('en modo prueba, si el modelo ya lo dice, no se repite', async () => {
+  it('el Confirmar repetido del cliente no habla de pruebas', async () => {
     const { servicio, anthropic } = conPropuesta();
-    anthropic.chat.mockResolvedValueOnce(
-      final('Listo (es una prueba, no se ha creado de verdad).'),
-    );
+    await servicio.chat(CLIENTE, confirmar);
+    const llamadas = anthropic.chat.mock.calls.length;
 
-    const r = await servicio.chat(SUPERADMIN, confirmar);
+    const r = await servicio.chat(CLIENTE, confirmar);
 
-    expect(r.mensaje.texto).toBe(
-      'Listo (es una prueba, no se ha creado de verdad).',
-    );
+    expect(r.mensaje.texto).toBe(textoYaHecha('RESERVA', 'es', false));
+    expect(diceQueEsPrueba(r.mensaje.texto ?? '')).toBe(false);
+    expect(anthropic.chat).toHaveBeenCalledTimes(llamadas);
   });
 
-  it('en modo prueba, el aviso va en el idioma en que contesta', async () => {
+  it('en inglés, el cliente tampoco recibe el aviso de prueba', async () => {
     const { servicio, anthropic } = conPropuesta();
     anthropic.chat.mockResolvedValueOnce(
       final("Done! We'll see you on Friday at 16:30."),
     );
 
-    const r = await servicio.chat(SUPERADMIN, {
+    const r = await servicio.chat(CLIENTE, {
       ...confirmar,
       texto: 'Confirm',
     });
 
-    expect(r.mensaje.texto).toBe(
-      `Done! We'll see you on Friday at 16:30. ${textoEsPrueba('RESERVA', 'en')}`,
-    );
+    expect(r.mensaje.texto).toBe("Done! We'll see you on Friday at 16:30.");
+    expect(r.mensaje.texto).not.toContain(textoEsPrueba('RESERVA', 'en'));
   });
 
   it('si el Confirmar no sale, una reserva de antes no respalda «está confirmada»', async () => {

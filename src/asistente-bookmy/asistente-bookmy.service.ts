@@ -154,11 +154,11 @@ export function textoTurnoOcupado(idioma: Idioma): string {
     : TEXTO_TURNO_OCUPADO;
 }
 
-/** El 403 de quien no es cliente ni superadmin. */
+/** El 403 de quien no es cliente (también el superadmin). */
 export const TEXTO_SOLO_CLIENTES =
   'El Asistente Bookmy es solo para los clientes de la app.';
 
-/** El 403 de quien no es cliente ni superadmin, en el idioma de su cuenta. */
+/** El 403 de quien no es cliente (también el superadmin), en el idioma de su cuenta. */
 export function textoSoloClientes(idioma: Idioma): string {
   return idioma === 'en'
     ? 'The Bookmy Assistant is only for app customers.'
@@ -181,16 +181,16 @@ export function textoApagado(
 }
 
 /**
- * Quién usa el asistente:
+ * Quién usa el asistente de la app:
  *  · CLIENT: de verdad (reserva y cancela citas).
- *  · SUPER_ADMIN: en MODO PRUEBA (todo simulado, canal PRUEBA), para
- *    probarlo desde el panel aunque esté apagado.
- *  · Cualquier otro rol (negocios, sedes, empleados): nadie. Así nadie
- *    gasta IA fuera de los topes.
+ *  · Cualquier otro rol (negocios, sedes, empleados y el superadmin):
+ *    nadie. Así nadie gasta IA fuera de los topes. El dueño y el admin de
+ *    sede tienen el suyo en el panel (negocio/); el superadmin, solo el
+ *    control.
+ * Ya no hay modo prueba: 'prueba' sigue en el tipo pero no sale nunca.
  */
 export function accesoAsistente(role: Role): 'cliente' | 'prueba' | null {
   if (role === Role.CLIENT) return 'cliente';
-  if (role === Role.SUPER_ADMIN) return 'prueba';
   return null;
 }
 
@@ -1204,9 +1204,12 @@ export class AsistenteBookmyService {
   ) {}
 
   /**
-   * true si habla en modo prueba (el superadmin). Para los roles sin
-   * acceso lanza el 403, en el idioma de su cuenta, sin escribir nada ni
-   * tocar las conversaciones.
+   * Siempre false: ya no hay modo prueba (el superadmin no chatea). Se
+   * queda la tubería (modoPrueba, canal PRUEBA, `prueba` de las tarjetas)
+   * porque la app sigue recibiendo `modoPrueba: false` y las
+   * conversaciones de prueba viejas se ven en el historial hasta que
+   * caducan. Para los roles sin acceso lanza el 403, en el idioma de su
+   * cuenta, sin escribir nada ni tocar las conversaciones.
    */
   private async modoPrueba(sesion: AuthenticatedUser): Promise<boolean> {
     const acceso = accesoAsistente(sesion.role);
@@ -1343,8 +1346,8 @@ export class AsistenteBookmyService {
     const config = await this.config.obtener();
     const canal = modoPrueba ? 'PRUEBA' : 'APP';
 
-    /* El superadmin prueba aunque esté apagado (para la plataforma o
-       para él): así el panel puede probarlo antes de encenderlo. */
+    /* Apagado para la plataforma o para él: 403. (modoPrueba ya es
+       siempre false; ver modoPrueba().) */
     if (!modoPrueba) {
       if (!config.activo) {
         throw new ForbiddenException(
@@ -1519,9 +1522,10 @@ export class AsistenteBookmyService {
       select: { id: true },
     });
 
-    /* Topes del día (UTC). El del usuario vale también para el superadmin
-       en modo prueba; el de toda la plataforma solo cuenta el canal APP.
-       No cuentan los Confirmar repetidos (los únicos mensajes del usuario
+    /* Topes del día (UTC). El del usuario cuenta sus mensajes en todos
+       los canales; el de toda la plataforma, los de la app y los del
+       panel de los negocios (APP + NEGOCIO, no las pruebas viejas). No
+       cuentan los Confirmar repetidos (los únicos mensajes del usuario
        que llevan herramientas). */
     const hoy = inicioDelDiaUtc();
     const cuentan = {
@@ -1536,7 +1540,10 @@ export class AsistenteBookmyService {
       modoPrueba
         ? Promise.resolve(0)
         : this.prisma.asistenteMensaje.count({
-            where: { ...cuentan, conversacion: { is: { canal: 'APP' } } },
+            where: {
+              ...cuentan,
+              conversacion: { is: { canal: { in: ['APP', 'NEGOCIO'] } } },
+            },
           }),
     ]);
     const restantesHoy = Math.max(0, config.topeUsuarioDia - delUsuarioHoy);
