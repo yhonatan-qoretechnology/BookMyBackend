@@ -64,10 +64,11 @@ import {
   TurnoHerramientasNegocio,
 } from './herramientas-negocio.service';
 import {
-  clienteEnFoco,
+  citaAMoverVigente,
   leerMemoriaNegocio,
   MemoriaNegocio,
   notaDeContextoNegocio,
+  olvidarCitaAMover,
   propuestaVigente,
   zonaPrincipal,
 } from './memoria-negocio';
@@ -76,12 +77,25 @@ import {
   textoDeCorteNegocio,
   textoDeRespaldoNegocio,
   textoNegocioConfirmarFallido,
+  textoNegocioRepregunta,
   textoNegocioSinModelo,
   textoNegocioTopeGlobal,
   textoNegocioTopeNegocio,
   textoNegocioTopeUsuario,
   textoNegocioYaHecha,
+  tipoDeLoHecho,
 } from './prompt-negocio';
+import {
+  TARJETA_DE_PROPUESTA,
+  tarjetaQueFaltaNegocio,
+  vuelveAPedirElSiNegocio,
+} from './repregunta-negocio';
+import {
+  conAvisoDeDatos,
+  memoriaParaLaNota,
+  sesionParaLaNota,
+  sinReferenciasNegocio,
+} from './saneado-negocio';
 
 /** Lo que contestaba el turno antes de tener motor (ya no se usa). */
 export function textoNegocioNoListo(idioma: Idioma): string {
@@ -131,17 +145,8 @@ const MAX_VUELTAS = 6;
  */
 const CERROJO_TURNO_MS = 2 * 60_000;
 
-/** La tarjeta con la que se enseña cada propuesta (lleva Confirmar). */
-const TARJETA_DE_PROPUESTA: Record<
-  TipoPropuestaNegocio,
-  TarjetaNegocio['tipo']
-> = {
-  RESERVA: 'resumen',
-  CANCELACION: 'cancelacion',
-  CAMBIO: 'cambio',
-  ALTA_CLIENTE: 'alta_cliente',
-};
-
+/* La tarjeta con la que se enseña cada propuesta: TARJETA_DE_PROPUESTA
+   (repregunta-negocio.ts, que también la usa para volver a enseñarla). */
 const TIPOS_DE_PROPUESTA = new Set<string>(Object.values(TARJETA_DE_PROPUESTA));
 
 /** Orden en que se pintan las tarjetas de una respuesta. */
@@ -258,6 +263,35 @@ function idiomaDeLaConversacion(
 }
 
 /**
+ * ¿La marca del turno sigue viva? Es la del último turno de la
+ * conversación y aún no ha caducado (si el proceso murió a mitad, caduca
+ * sola).
+ */
+function cerrojoVivo(
+  marca: MemoriaNegocio['enCurso'],
+  turnos: number,
+  ahora = Date.now(),
+): boolean {
+  return !!marca && marca.turno === turnos && Date.parse(marca.hasta) > ahora;
+}
+
+/**
+ * ¿Tiene la conversación un turno en marcha? Con sus `turnos` y su
+ * `contexto` tal como vinieron de la base de datos. Mientras lo tenga, ni
+ * otro mensaje ni «Nueva conversación» pueden entrar.
+ */
+export function turnoNegocioEnCurso(
+  conv: { turnos: number; contexto: Prisma.JsonValue },
+  ahora = Date.now(),
+): boolean {
+  return cerrojoVivo(
+    leerMemoriaNegocio(conv.contexto).enCurso,
+    conv.turnos,
+    ahora,
+  );
+}
+
+/**
  * Filtro «el contexto guardado sigue siendo exactamente el que se leyó»
  * (igualdad de jsonb), como en la app. Con el valor tal y como vino de
  * la base de datos, no el ya normalizado.
@@ -346,6 +380,15 @@ export function prepararBoton(
         };
       }
       ctx.clienteFoco = cliente.id;
+      /* Otro cliente que el de la cita que quería mover: ya es otra cosa. */
+      const aMover = ctx.citaAMover
+        ? ctx.citas.find((c) => c.ref === ctx.citaAMover)
+        : null;
+      if (aMover && aMover.clienteId !== cliente.id) olvidarCitaAMover(ctx);
+      /* Los huecos de reserva que se buscaron sin cliente ya tienen para quién. */
+      for (const h of ctx.huecos) {
+        if (h.citaId == null && h.clienteId == null) h.clienteId = cliente.id;
+      }
       return {
         pista: `(En pantalla: eligió al cliente ${ref}, ${cliente.nombre})`,
         herramienta: null,
@@ -376,18 +419,31 @@ export function prepararBoton(
               herramienta: null,
             };
       }
-      /* Una reserva: para el cliente en foco; si no hay, se le pregunta. */
-      const foco = clienteEnFoco(ctx);
-      return foco
+      /* Un hueco de reserva nueva mientras quiere mover una cita: nunca
+         una reserva sin decirlo. Se le pregunta qué quiere hacer. */
+      const aMover = citaAMoverVigente(ctx);
+      if (aMover) {
+        return {
+          pista: `(En pantalla: eligió el hueco ${ref}, que es de una búsqueda para una reserva nueva, pero quería mover la cita ${aMover}. No prepares nada aún: pregúntale si quiere mover esa cita (entonces busca con buscar_huecos y cita_ref ${aMover}) o hacer una reserva nueva)`,
+          herramienta: null,
+        };
+      }
+      /* Una reserva: para el cliente para el que se buscó el hueco (nunca
+         un foco de otro momento); si no hay, se le pregunta. */
+      const para =
+        hueco.clienteId != null
+          ? ctx.clientes.find((c) => c.id === hueco.clienteId)
+          : undefined;
+      return para
         ? {
-            pista: `(En pantalla: eligió el hueco ${ref} para ${foco.nombre})`,
+            pista: `(En pantalla: eligió el hueco ${ref} para ${para.nombre})`,
             herramienta: {
               nombre: 'preparar_reserva',
-              args: { hueco_ref: ref, cliente_ref: foco.ref },
+              args: { hueco_ref: ref, cliente_ref: para.ref },
             },
           }
         : {
-            pista: `(En pantalla: eligió el hueco ${ref}. Aún no hay cliente elegido: pregunta para quién es)`,
+            pista: `(En pantalla: eligió el hueco ${ref}. Aún no hay cliente elegido para ese hueco: pregunta para quién es)`,
             herramienta: null,
           };
     }
@@ -448,24 +504,20 @@ export class TurnoNegocioService {
     idioma: Idioma,
   ): Promise<number> {
     const ocupado = () => new ConflictException(textoTurnoOcupado(idioma));
-    const marca = ctx.enCurso;
-    if (
-      marca &&
-      marca.turno === conv.turnos &&
-      Date.parse(marca.hasta) > Date.now()
-    ) {
-      throw ocupado();
-    }
+    if (cerrojoVivo(ctx.enCurso, conv.turnos)) throw ocupado();
     const turno = conv.turnos + 1;
     ctx.enCurso = {
       turno,
       hasta: new Date(Date.now() + CERROJO_TURNO_MS).toISOString(),
     };
+    /* Y solo si sigue abierta: «Nueva conversación» pudo cerrarla entre
+       medias, y un turno en una conversación cerrada no lo vería nadie. */
     const { count } = await this.prisma.asistenteConversacion.updateMany({
       where: {
         id: conv.id,
         turnos: conv.turnos,
         contexto: mismoContexto(conv.contexto),
+        abierta: true,
       },
       data: {
         turnos: turno,
@@ -669,9 +721,17 @@ export class TurnoNegocioService {
 
     const mensajes: AssistantMessageDto[] = [
       { role: 'system', content: instruccionesNegocio(config.nombre) },
+      /* Los nombres que escribió otra gente van en la nota como datos
+         (en una línea, cortos y entre «»): solo en la nota, la memoria y
+         las herramientas siguen con los de verdad. */
       {
         role: 'system',
-        content: notaDeContextoNegocio(ctx, { ahora: new Date(), sesion }),
+        content: conAvisoDeDatos(
+          notaDeContextoNegocio(memoriaParaLaNota(ctx), {
+            ahora: new Date(),
+            sesion: sesionParaLaNota(sesion),
+          }),
+        ),
       },
       ...historial.map<AssistantMessageDto>((m) => ({
         role: m.rol,
@@ -703,13 +763,23 @@ export class TurnoNegocioService {
     let ejecutada: EjecutadaEnElTurno | null = null;
     /* un confirmar gastó su propuesta sin hacer nada */
     let confirmarFallido: TipoPropuestaNegocio | null = null;
+    /* el modelo llamó a confirmar, no salió y la propuesta sigue pendiente */
+    let confirmarBloqueado = false;
+    /* La tarjeta de algo hecho en un mensaje anterior (confirmar con la
+       referencia de lo ya ejecutado): se enseña, pero no respalda nada de
+       este turno. Ni el filtro ni los textos fijos la cuentan como hecha
+       ahora: para ellos solo vale lo ejecutado en este turno. */
+    const yaHechas: TarjetaNegocio[] = [];
 
     const apuntar = (
       nombre: string,
       res: ResultadoNegocio,
       etiqueta = nombre,
     ) => {
-      tarjetas.push(...res.tarjetas);
+      for (const t of res.tarjetas) {
+        if (!res.ejecutada && tipoDeLoHecho(t)) yaHechas.push(t);
+        else tarjetas.push(t);
+      }
       usadas.push({ herramienta: etiqueta, resumen: res.resumen });
       llamadas.push(nombre);
       citasCreadas += res.citasCreadas ?? 0;
@@ -788,10 +858,10 @@ export class TurnoNegocioService {
     };
 
     let textoFinal: string | null = null;
-    let ultimoTexto: string | null = null;
     let modelo: string | null = null;
     let fallo = false;
-    let cortadoPorTiempo = false;
+    /* se cortó sin respuesta final: por tiempo o por vueltas */
+    let cortado: 'tiempo' | 'vueltas' | null = null;
     let revisado = false;
     const tokens = { entrada: 0, salida: 0 };
     const opciones: LlmOpcionesChat = {
@@ -804,7 +874,7 @@ export class TurnoNegocioService {
       for (let vuelta = 1; vuelta <= MAX_VUELTAS; vuelta++) {
         /* Sin tiempo para otra llamada: se cierra con lo que ya hay. */
         if (Date.now() - entrada.inicio > PRESUPUESTO_TURNO_MS) {
-          cortadoPorTiempo = true;
+          cortado = 'tiempo';
           this.logger.warn(
             `Asistente del negocio: turno cortado por tiempo tras ${vuelta - 1} llamadas al modelo (conversación ${convId}).`,
           );
@@ -822,13 +892,12 @@ export class TurnoNegocioService {
         modelo = r.model;
         tokens.entrada += r.usage?.entrada ?? 0;
         tokens.salida += r.usage?.salida ?? 0;
-        if (r.content) ultimoTexto = r.content;
 
         const pedidas: LlmToolCall[] = r.toolCalls ?? [];
         if (pedidas.length === 0) {
           /* ¿Da por hecho algo que nada respalda? Una sola llamada más
              para que lo arregle, si queda tiempo. */
-          const propio = textoPlano(r.content ?? '');
+          const propio = sinReferenciasNegocio(textoPlano(r.content ?? ''));
           const r0 = respaldo(propio);
           const sinRespaldo = propio
             ? afirmacionNegocioSinRespaldo(propio, r0)
@@ -855,8 +924,11 @@ export class TurnoNegocioService {
           textoFinal = r.content;
           break;
         }
-        /* Última vuelta y aún quiere herramientas: se corta aquí. */
+        /* Última vuelta y aún quiere herramientas: se corta aquí, como al
+           acabarse el tiempo. El texto que acompañaba a las herramientas
+           («Mira:») no es una respuesta. */
         if (vuelta === MAX_VUELTAS) {
+          cortado = 'vueltas';
           this.logger.warn(
             `Asistente del negocio: ${MAX_VUELTAS} vueltas sin respuesta final (conversación ${convId}).`,
           );
@@ -898,6 +970,16 @@ export class TurnoNegocioService {
           ) {
             confirmarFallido ??= propuestaAntes.tipo;
           }
+          /* No salió y la misma propuesta sigue pendiente: bloqueado. */
+          if (
+            llamada.function.name === 'confirmar' &&
+            !res.ejecutada &&
+            !res.yaExistia &&
+            propuestaAntes &&
+            ctx.propuesta?.ref === propuestaAntes.ref
+          ) {
+            confirmarBloqueado = true;
+          }
           mensajes.push({
             role: 'tool',
             tool_call_id: llamada.id,
@@ -913,23 +995,27 @@ export class TurnoNegocioService {
       );
     }
 
-    /* Cortado por tiempo: un texto fijo que encaje con lo que pasó y todas
-       las tarjetas que ya hay (lo hecho nunca se pierde). */
-    let textoLimpio = cortadoPorTiempo
-      ? textoDeCorteNegocio(tarjetas, idioma, confirmarFallido)
-      : textoPlano(textoFinal ?? ultimoTexto ?? '');
-    if (cortadoPorTiempo && tarjetas.length === 0) fallo = true;
+    /* Cortado (por tiempo o por vueltas): un texto fijo que encaje con lo
+       que pasó y todas las tarjetas que ya hay (lo hecho nunca se pierde).
+       Las referencias internas que se le escapen al modelo no salen. */
+    let textoLimpio = cortado
+      ? textoDeCorteNegocio(tarjetas, idioma, confirmarFallido, yaHechas)
+      : sinReferenciasNegocio(textoPlano(textoFinal ?? ''));
+    const sinTarjetas = tarjetas.length === 0 && yaHechas.length === 0;
+    if (cortado && sinTarjetas) fallo = true;
     if (!textoLimpio) {
-      textoLimpio = textoDeRespaldoNegocio(tarjetas, idioma);
-      if (tarjetas.length === 0) fallo = true;
+      textoLimpio = textoDeRespaldoNegocio(tarjetas, idioma, yaHechas);
+      if (sinTarjetas) fallo = true;
     }
 
     /* Nunca se dice que algo está hecho o preparado sin respaldo: si aun
        así lo dice, va el texto fijo del filtro. */
-    if (!cortadoPorTiempo) {
+    let sustituido = false;
+    if (!cortado) {
       const r1 = respaldo(textoLimpio);
       const sinRespaldo = afirmacionNegocioSinRespaldo(textoLimpio, r1);
       if (sinRespaldo) {
+        sustituido = true;
         this.logger.warn(
           `Asistente del negocio: texto sin respaldo («${sinRespaldo.tipo}») sustituido (conversación ${convId}).`,
         );
@@ -938,11 +1024,69 @@ export class TurnoNegocioService {
           resumen: `texto sustituido: decía «${sinRespaldo.tipo}» sin respaldo`,
         });
         const fijo = textoNegocioSinRespaldo(sinRespaldo, r1);
-        /* Un confirmar que no salió en este turno: el aviso no se pierde. */
+        /* Un confirmar que no salió en este turno: el aviso no se pierde.
+           Si se enseña la tarjeta de algo hecho antes, el texto lo dice. */
+        const yaHecha =
+          yaHechas.map(tipoDeLoHecho).find((t) => t !== null) ?? null;
         textoLimpio =
           confirmarFallido && !diceQueNoSalio(fijo)
             ? `${textoNegocioConfirmarFallido(confirmarFallido, r1.idioma)} ${fijo}`
-            : fijo;
+            : yaHecha
+              ? `${textoNegocioYaHecha(yaHecha, r1.idioma)} ${fijo}`
+              : fijo;
+      }
+    }
+
+    /* Lo de este turno y, detrás, lo hecho antes (si es del mismo tipo,
+       gana lo de este turno). */
+    const pendiente = propuestaVigente(ctx);
+    let mostradas = ordenarTarjetasNegocio(
+      [...yaHechas, ...tarjetas],
+      pendiente?.ref ?? null,
+    );
+
+    /* Volvía a pedir el «sí» de la propuesta sin su tarjeta: el siguiente
+       «sí» no valdría y el botón de antes ya no está activo. Vuelve su
+       tarjeta, con una pregunta fija (nunca el texto del modelo). La
+       puerta del «sí» no cambia. */
+    if (
+      pendiente &&
+      !cortado &&
+      !fallo &&
+      !sustituido &&
+      vuelveAPedirElSiNegocio({
+        texto: textoLimpio,
+        mensaje: accion ? null : texto,
+        ctx,
+        turno,
+        tarjetas: mostradas,
+        confirmarBloqueado,
+      })
+    ) {
+      const sedeId =
+        pendiente.reserva?.sedeId ?? pendiente.cambio?.sedeId ?? null;
+      const zonaDeSuSede =
+        sesion.alcance.sedes.find((s) => s.id === sedeId)?.zona ?? zona;
+      const suya = tarjetaQueFaltaNegocio({
+        propuesta: pendiente,
+        anteriores,
+        idioma: sesion.idioma,
+        zona: zonaDeSuSede,
+      });
+      if (suya) {
+        this.logger.warn(
+          `Asistente del negocio: pedía el «sí» sin su tarjeta; vuelve con ella (conversación ${convId}).`,
+        );
+        usadas.push({
+          herramienta: 'revisión',
+          resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
+        });
+        mostradas = [suya];
+        textoLimpio = textoNegocioRepregunta(
+          pendiente,
+          idiomaDelTexto(textoLimpio) ?? idioma,
+          diaEnZona(new Date(), zonaDeSuSede),
+        );
       }
     }
 
@@ -951,10 +1095,7 @@ export class TurnoNegocioService {
       turno,
       ctx,
       texto: textoLimpio,
-      tarjetas: ordenarTarjetasNegocio(
-        tarjetas,
-        propuestaVigente(ctx)?.ref ?? null,
-      ),
+      tarjetas: mostradas,
       restantesHoy: topes.restantesHoy,
       error: fallo,
       herramientas: usadas,

@@ -1,0 +1,226 @@
+/* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
+   no los carga. El turno los trae (agenda, actividad); estas pruebas no
+   usan ni el cron ni los eventos. */
+jest.mock('@nestjs/schedule', () => ({
+  Cron: () => () => undefined,
+  CronExpression: {},
+}));
+jest.mock('@nestjs/event-emitter', () => ({
+  EventEmitter2: class {},
+  OnEvent: () => () => undefined,
+}));
+
+import {
+  CitaRecordada,
+  ClienteRecordado,
+  HuecoNegocio,
+  MemoriaNegocio,
+  memoriaNegocioVacia,
+} from './memoria-negocio';
+import { prepararBoton } from './turno-negocio.service';
+
+/* Los botones «elegir cliente» y «elegir hueco»: para quién es cada hueco
+   y qué pasa con la cita que quería mover. */
+
+const AHORA = new Date('2026-12-22T09:00:00.000Z');
+
+const ANA: ClienteRecordado = {
+  ref: 'k1',
+  id: 40,
+  nombre: 'Ana López',
+  contacto: '…678',
+  deFuera: false,
+  creadoAqui: false,
+};
+
+const LUIS: ClienteRecordado = {
+  ref: 'k2',
+  id: 41,
+  nombre: 'Luis Gil',
+  contacto: '…111',
+  deFuera: false,
+  creadoAqui: false,
+};
+
+/** La cita 700 de Ana. */
+const CITA: CitaRecordada = {
+  ref: 'c7',
+  id: 700,
+  sedeId: 3,
+  clienteId: 40,
+  clienteNombre: 'Ana López',
+  resumen: '23/12 10:00 · Corte · Lucía',
+};
+
+function memoria(cambios: Partial<MemoriaNegocio> = {}): MemoriaNegocio {
+  return { ...memoriaNegocioVacia(), ...cambios };
+}
+
+/** Un hueco del 23/12: para mover una cita (citaId) o de reserva (para clienteId). */
+function hueco(
+  ref: string,
+  p: { citaId?: number | null; clienteId?: number | null } = {},
+): HuecoNegocio {
+  return {
+    ref,
+    sedeId: 3,
+    sede: 'Centro',
+    dia: '2026-12-23',
+    hora: '10:00',
+    profesionalId: 21,
+    profesional: 'Lucía',
+    tramo: {} as HuecoNegocio['tramo'],
+    citaId: p.citaId ?? null,
+    clienteId: p.clienteId ?? null,
+  };
+}
+
+/** Quiere mover la cita c7 desde hace un rato (le quedan `quedan` minutos). */
+const moviendo = (quedan = 10): Partial<MemoriaNegocio> => ({
+  citas: [CITA],
+  citaAMover: 'c7',
+  citaAMoverVence: {
+    ref: 'c7',
+    hasta: new Date(AHORA.getTime() + quedan * 60_000).toISOString(),
+  },
+});
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: AHORA });
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+describe('prepararBoton · elegir un hueco de reserva', () => {
+  it('es para el cliente para el que se buscó, aunque ahora haya otro en foco', () => {
+    const ctx = memoria({
+      clientes: [ANA, LUIS],
+      clienteFoco: 41,
+      huecos: [hueco('h3', { clienteId: 40 })],
+    });
+
+    const b = prepararBoton({ tipo: 'elegir_hueco', ref: 'h3' }, ctx);
+
+    expect(b).toEqual({
+      pista: '(En pantalla: eligió el hueco h3 para Ana López)',
+      herramienta: {
+        nombre: 'preparar_reserva',
+        args: { hueco_ref: 'h3', cliente_ref: 'k1' },
+      },
+    });
+  });
+
+  it('buscado sin cliente: se le pregunta para quién es (nunca el foco de otro momento)', () => {
+    const ctx = memoria({
+      clientes: [ANA],
+      clienteFoco: 40,
+      huecos: [hueco('h3')],
+    });
+
+    const b = prepararBoton({ tipo: 'elegir_hueco', ref: 'h3' }, ctx);
+
+    expect(b).toEqual({
+      pista:
+        '(En pantalla: eligió el hueco h3. Aún no hay cliente elegido para ese hueco: pregunta para quién es)',
+      herramienta: null,
+    });
+  });
+
+  it('mientras quiere mover una cita, no se convierte en una reserva sin decirlo: se le pregunta', () => {
+    const ctx = memoria({
+      clientes: [ANA],
+      clienteFoco: 40,
+      huecos: [hueco('h3', { clienteId: 40 })],
+      ...moviendo(),
+    });
+
+    const b = prepararBoton({ tipo: 'elegir_hueco', ref: 'h3' }, ctx);
+
+    expect(b.herramienta).toBeNull();
+    expect(b.pista).toBe(
+      '(En pantalla: eligió el hueco h3, que es de una búsqueda para una reserva nueva, pero quería mover la cita c7. No prepares nada aún: pregúntale si quiere mover esa cita (entonces busca con buscar_huecos y cita_ref c7) o hacer una reserva nueva)',
+    );
+    /* la intención sigue: aún no ha dicho qué quiere */
+    expect(ctx.citaAMover).toBe('c7');
+  });
+
+  it('si la intención de mover ya caducó, el hueco de reserva sí es una reserva', () => {
+    const ctx = memoria({
+      clientes: [ANA],
+      clienteFoco: 40,
+      huecos: [hueco('h3', { clienteId: 40 })],
+      ...moviendo(-1),
+    });
+
+    const b = prepararBoton({ tipo: 'elegir_hueco', ref: 'h3' }, ctx);
+
+    expect(b.herramienta).toEqual({
+      nombre: 'preparar_reserva',
+      args: { hueco_ref: 'h3', cliente_ref: 'k1' },
+    });
+    expect(ctx.citaAMover).toBeNull();
+  });
+
+  it('un hueco buscado para mover la cita prepara el cambio', () => {
+    const ctx = memoria({
+      clientes: [ANA],
+      huecos: [hueco('h8', { citaId: 700 })],
+      ...moviendo(),
+    });
+
+    expect(
+      prepararBoton({ tipo: 'elegir_hueco', ref: 'h8' }, ctx).herramienta,
+    ).toEqual({
+      nombre: 'preparar_cambio',
+      args: { cita_ref: 'c7', hueco_ref: 'h8' },
+    });
+  });
+});
+
+describe('prepararBoton · elegir un cliente', () => {
+  it('otro cliente que el de la cita que quería mover: deja de moverla', () => {
+    const ctx = memoria({ clientes: [ANA, LUIS], ...moviendo() });
+
+    prepararBoton({ tipo: 'elegir_cliente', ref: 'k2' }, ctx);
+
+    expect(ctx.clienteFoco).toBe(41);
+    expect(ctx.citaAMover).toBeNull();
+    expect(ctx.citaAMoverVence).toBeNull();
+  });
+
+  it('el mismo cliente de la cita: la intención de moverla sigue', () => {
+    const ctx = memoria({ clientes: [ANA, LUIS], ...moviendo() });
+
+    prepararBoton({ tipo: 'elegir_cliente', ref: 'k1' }, ctx);
+
+    expect(ctx.clienteFoco).toBe(40);
+    expect(ctx.citaAMover).toBe('c7');
+  });
+
+  it('los huecos de reserva buscados sin cliente pasan a ser suyos (los de otro cliente o de mover, no)', () => {
+    const ctx = memoria({
+      clientes: [ANA, LUIS],
+      huecos: [
+        hueco('h3'),
+        hueco('h4', { clienteId: 40 }),
+        hueco('h5', { citaId: 700 }),
+      ],
+    });
+
+    prepararBoton({ tipo: 'elegir_cliente', ref: 'k2' }, ctx);
+
+    expect(ctx.huecos.map((h) => [h.ref, h.citaId, h.clienteId])).toEqual([
+      ['h3', null, 41],
+      ['h4', null, 40],
+      ['h5', 700, null],
+    ]);
+    /* y el botón de ese hueco ya es una reserva para él */
+    expect(
+      prepararBoton({ tipo: 'elegir_hueco', ref: 'h3' }, ctx).herramienta,
+    ).toEqual({
+      nombre: 'preparar_reserva',
+      args: { hueco_ref: 'h3', cliente_ref: 'k2' },
+    });
+  });
+});

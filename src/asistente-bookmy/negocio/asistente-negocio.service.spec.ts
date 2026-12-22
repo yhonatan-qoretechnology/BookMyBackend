@@ -10,7 +10,7 @@ jest.mock('@nestjs/event-emitter', () => ({
   OnEvent: () => () => undefined,
 }));
 
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { PlanEmpresa, Prisma, Role } from '@prisma/client';
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import {
@@ -20,10 +20,12 @@ import {
   saludoNegocio,
   sugerenciasNegocio,
   textoNegocioNoDisponible,
+  textoNegocioTurnoEnCurso,
   topesDe,
   visibleNegocio,
 } from './asistente-negocio.service';
 import { MotivoNegocio, RespuestaChatNegocio } from './asistente-negocio.tipos';
+import { memoriaNegocioVacia } from './memoria-negocio';
 import { EntradaTurnoNegocio } from './turno-negocio.service';
 
 const ZONA_POR_DEFECTO = process.env.APP_TIMEZONE || 'Europe/Madrid';
@@ -195,6 +197,13 @@ function montar(
       }),
     },
     asistenteConversacion: {
+      findMany: jest.fn((q: { where: Record<string, unknown> }) =>
+        Promise.resolve(
+          conversaciones
+            .filter((f) => encaja(f, q.where))
+            .map((f) => ({ id: f.id, turnos: f.turnos, contexto: f.contexto })),
+        ),
+      ),
       findFirst: jest.fn((q: { where: Record<string, unknown> }) => {
         const fila = conversaciones.filter((f) => encaja(f, q.where)).at(-1);
         return Promise.resolve(
@@ -986,8 +995,10 @@ describe('AsistenteNegocioService · chat', () => {
         },
       }),
     );
+    /* Cada una sobre los turnos que se leyeron: si empezó otro turno entre
+       medias, no se cierra. */
     expect(prisma.asistenteConversacion.updateMany).toHaveBeenCalledWith({
-      where: { userId: 7, canal: 'NEGOCIO', abierta: true },
+      where: { id: 'suya', turnos: 2, abierta: true },
       data: { abierta: false },
     });
     const ajena = conversaciones.find((c) => c.id === 'ajena');
@@ -1048,6 +1059,120 @@ describe('AsistenteNegocioService · chat', () => {
       idioma: 'en',
       nombre: 'Luis Pérez',
     });
+  });
+});
+
+describe('AsistenteNegocioService · nueva conversación con un turno en marcha', () => {
+  /** La memoria de una conversación con la marca de su turno. */
+  const conMarca = (turno: number, minutos: number, idiomaEscrito?: 'en') => ({
+    ...memoriaNegocioVacia(),
+    ...(idiomaEscrito ? { idiomaEscrito } : {}),
+    enCurso: {
+      turno,
+      hasta: new Date(Date.now() + minutos * 60_000).toISOString(),
+    },
+  });
+
+  /** El 409 (o el error, si no es un 409). */
+  async function ocupada(intento: Promise<unknown>) {
+    const error = await intento.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ConflictException);
+    return (error as ConflictException).message;
+  }
+
+  it('nueva mientras la abierta tiene un turno en marcha: 409 con un texto claro, y sigue abierta', async () => {
+    const { servicio, prisma, conversaciones } = montar({
+      conversaciones: [
+        conversacion({ id: 'conv-1', turnos: 3, contexto: conMarca(3, 1) }),
+      ],
+    });
+
+    expect(await ocupada(servicio.nuevaConversacion(DUENO))).toBe(
+      textoNegocioTurnoEnCurso('es'),
+    );
+    expect(conversaciones[0].abierta).toBe(true);
+    expect(prisma.asistenteConversacion.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('el texto va en el idioma en que escribe', async () => {
+    const { servicio } = montar({
+      conversaciones: [
+        conversacion({
+          id: 'conv-1',
+          turnos: 3,
+          contexto: conMarca(3, 1, 'en'),
+        }),
+      ],
+    });
+
+    expect(await ocupada(servicio.nuevaConversacion(DUENO))).toBe(
+      textoNegocioTurnoEnCurso('en'),
+    );
+    expect(textoNegocioTurnoEnCurso('es')).not.toBe(
+      textoNegocioTurnoEnCurso('en'),
+    );
+  });
+
+  it('una marca caducada o de un turno anterior no la retiene: se cierra', async () => {
+    for (const contexto of [conMarca(3, -1), conMarca(2, 1)]) {
+      const { servicio, conversaciones } = montar({
+        conversaciones: [conversacion({ id: 'conv-1', turnos: 3, contexto })],
+      });
+
+      await servicio.nuevaConversacion(DUENO);
+
+      expect(conversaciones[0].abierta).toBe(false);
+    }
+  });
+
+  it('un turno que empieza mientras se cierra: 409 y sigue abierta', async () => {
+    const { servicio, prisma, conversaciones } = montar({
+      conversaciones: [
+        conversacion({ id: 'conv-1', turnos: 3, contexto: conMarca(3, 1) }),
+      ],
+    });
+    /* Se leyó con 2 turnos y sin marca; al ir a cerrarla ya va por el 3. */
+    prisma.asistenteConversacion.findMany.mockResolvedValueOnce([
+      { id: 'conv-1', turnos: 2, contexto: {} },
+    ]);
+
+    expect(await ocupada(servicio.nuevaConversacion(DUENO))).toBe(
+      textoNegocioTurnoEnCurso('es'),
+    );
+    expect(conversaciones[0].abierta).toBe(true);
+  });
+
+  it('un turno que empezó y acabó mientras se cierra: se vuelve a leer y se cierra', async () => {
+    const { servicio, prisma, conversaciones } = montar({
+      conversaciones: [conversacion({ id: 'conv-1', turnos: 3 })],
+    });
+    prisma.asistenteConversacion.findMany.mockResolvedValueOnce([
+      { id: 'conv-1', turnos: 2, contexto: {} },
+    ]);
+
+    await servicio.nuevaConversacion(DUENO);
+
+    expect(conversaciones[0].abierta).toBe(false);
+  });
+
+  it('un mensaje con una conversación que ya no vale mientras la abierta tiene un turno en marcha: 409, sin crear otra', async () => {
+    const { servicio, prisma, turnos, conversaciones } = montar({
+      conversaciones: [
+        conversacion({ id: 'conv-1', turnos: 3, contexto: conMarca(3, 1) }),
+      ],
+    });
+
+    expect(
+      await ocupada(
+        servicio.chat(DUENO, { texto: 'Hola', conversacionId: 'vieja' }),
+      ),
+    ).toBe(textoNegocioTurnoEnCurso('es'));
+    expect(prisma.asistenteConversacion.create).not.toHaveBeenCalled();
+    expect(turnos.responder).not.toHaveBeenCalled();
+    expect(conversaciones[0].abierta).toBe(true);
   });
 });
 

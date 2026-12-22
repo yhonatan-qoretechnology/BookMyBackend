@@ -1,4 +1,8 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import {
   AsistenteBookmyConfig,
   PlanEmpresa,
@@ -25,9 +29,10 @@ import {
   TopesNegocio,
 } from './asistente-negocio.tipos';
 import { ChatNegocioDto } from './dto/chat-negocio.dto';
-import { memoriaNegocioVacia } from './memoria-negocio';
+import { leerMemoriaNegocio, memoriaNegocioVacia } from './memoria-negocio';
 import {
   ConversacionDelTurno,
+  turnoNegocioEnCurso,
   TurnoNegocioService,
 } from './turno-negocio.service';
 
@@ -105,6 +110,17 @@ export function saludoNegocio(idioma: Idioma): string {
 /** Los botones de arranque del chat del negocio (fijos, 4). */
 export function sugerenciasNegocio(idioma: Idioma): string[] {
   return [...SUGERENCIAS[idioma]];
+}
+
+/**
+ * «Nueva conversación» (o un mensaje que empezaría otra) mientras la
+ * abierta tiene un turno en marcha: ese turno puede estar reservando, y en
+ * una conversación cerrada nadie vería cómo acaba.
+ */
+export function textoNegocioTurnoEnCurso(idioma: Idioma): string {
+  return idioma === 'en'
+    ? "I'm still finishing your last message. Wait until I'm done and try again."
+    : 'Todavía estoy terminando tu último mensaje. Espera a que acabe y vuelve a intentarlo.';
 }
 
 /** Por qué no puede usarlo, en el idioma de su cuenta. */
@@ -452,12 +468,47 @@ export class AsistenteNegocioService {
     };
   }
 
-  /** Cierra todas sus conversaciones abiertas del panel (una abierta a la vez). */
-  private async cerrarAbiertas(userId: number): Promise<void> {
-    await this.prisma.asistenteConversacion.updateMany({
+  /**
+   * Cierra todas sus conversaciones abiertas del panel (una abierta a la
+   * vez). Nunca una con un turno en marcha: ese turno puede estar haciendo
+   * una reserva de verdad, y en una conversación cerrada nadie vería cómo
+   * acaba. Entonces 409 con un texto claro y no se cierra ninguna. Cada
+   * una se cierra sobre los `turnos` que se leyeron: si entre medias
+   * empezó un turno, tampoco se cierra.
+   */
+  private async cerrarAbiertas(userId: number, idioma: Idioma): Promise<void> {
+    const abiertas = await this.prisma.asistenteConversacion.findMany({
       where: { userId, canal: CANAL_NEGOCIO, abierta: true },
-      data: { abierta: false },
+      select: { id: true, turnos: true, contexto: true },
     });
+    /* En el idioma en que escribe, como el 409 del turno. */
+    const ocupada = (c: { contexto: Prisma.JsonValue }) =>
+      new ConflictException(
+        textoNegocioTurnoEnCurso(
+          leerMemoriaNegocio(c.contexto).idiomaEscrito ?? idioma,
+        ),
+      );
+    const enMarcha = abiertas.find((c) => turnoNegocioEnCurso(c));
+    if (enMarcha) throw ocupada(enMarcha);
+    for (const leida of abiertas) {
+      let c: (typeof abiertas)[number] | null = leida;
+      /* Si no se cierra, se vuelve a leer: ya estaba cerrada (bien), su
+         turno empezó entre medias (409) o empezó y ya acabó (otro intento). */
+      for (let intento = 0; c; intento++) {
+        if (intento > 0 && (turnoNegocioEnCurso(c) || intento > 2)) {
+          throw ocupada(c);
+        }
+        const { count } = await this.prisma.asistenteConversacion.updateMany({
+          where: { id: c.id, turnos: c.turnos, abierta: true },
+          data: { abierta: false },
+        });
+        if (count > 0) break;
+        c = await this.prisma.asistenteConversacion.findFirst({
+          where: { id: c.id, abierta: true },
+          select: { id: true, turnos: true, contexto: true },
+        });
+      }
+    }
   }
 
   /** Lo que enseña el panel al abrir el asistente. Siempre 200 para estos roles. */
@@ -529,7 +580,7 @@ export class AsistenteNegocioService {
     sesion: AuthenticatedUser,
   ): Promise<ConversacionNegocio> {
     const { s, config } = await this.disponible(sesion);
-    await this.cerrarAbiertas(s.userId);
+    await this.cerrarAbiertas(s.userId, s.idioma);
     return {
       conversacionId: null,
       mensajes: [],
@@ -571,7 +622,7 @@ export class AsistenteNegocioService {
         };
       }
     }
-    await this.cerrarAbiertas(s.userId);
+    await this.cerrarAbiertas(s.userId, s.idioma);
     const creada = await this.prisma.asistenteConversacion.create({
       data: {
         userId: s.userId,
