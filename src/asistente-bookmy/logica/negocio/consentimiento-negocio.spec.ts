@@ -503,3 +503,148 @@ describe('el sexo por el primer nombre (R4M-14 y R4F-04)', () => {
     expect(esNombreDeMujerNegocio(undefined)).toBeNull();
   });
 });
+
+/* FL-06 (prueba final en vivo, 23/12): «yes pls» y «q si!!» no
+   confirmaban. Los «sí» informales claros cuentan donde cuenta un «sí» a
+   secas; con un cambio, una condición, una pregunta, una negación, otra
+   persona o algo más, no. La puerta de la app no cambia. */
+describe('FL-06: los «sí» informales', () => {
+  const SI_INFORMALES = [
+    'yes pls',
+    'Yes pls!',
+    'yes plz',
+    'Yes please!!',
+    'yesss pls',
+    'yes pleaseee',
+    'Yeees',
+    'yeppp',
+    'q si',
+    'q si!!',
+    'Q sí!!',
+    'que sí',
+    'Que si',
+    '¡Que sí!',
+    'Que siii',
+    'Sí que sí',
+    'Que sí, que sí',
+    'sí sí',
+    'Sí, sí',
+    'sisi',
+    'sii',
+    'siii!!',
+    'sip',
+    'sipp',
+    'Siiip',
+    'dale',
+    'Daleee',
+    'Dale!!',
+    'ok dale',
+    'Ok, dale!',
+    'okaaay',
+    'Vaaale',
+    'Sí porfi',
+    'Sí xfa',
+    'Sí, porfaaa',
+    'Sí 🙂',
+    'Dale 🙌',
+    'yes 👏🏽',
+    'Sí ❤️',
+    'ok 💪',
+    'Sí, para Ana 😀',
+    'q si, para Ana',
+  ];
+
+  it.each(SI_INFORMALES)(
+    '«%s»: confirma en las cuatro propuestas, con y sin cliente',
+    (texto) => {
+      for (const tipo of TIPOS) {
+        expect(esSoloUnSiNegocio(texto, para(tipo))).toBe(true);
+        expect(esSoloUnSiNegocio(texto, para(tipo))).toBe(
+          esSoloUnSiNegocio('Sí', para(tipo)),
+        );
+      }
+      if (!/ana/i.test(texto)) {
+        for (const tipo of TIPOS) {
+          expect(esSoloUnSiNegocio(texto, para(tipo, null))).toBe(true);
+        }
+      }
+    },
+  );
+
+  it.each([
+    'sí pero…',
+    'Sí, pero mañana',
+    'yes, but…',
+    'Yes, but at 12',
+    'sí, para Pedro',
+    'yes pls, for Pedro',
+    '¿sí?',
+    '¿que sí?',
+    'q si?',
+    'no sé, sí',
+    'No, que sí',
+    'ok, mañana',
+    'Dale, mañana',
+    'q si a las 5',
+    'q si pero',
+    'sip, pero',
+    'que sí qué',
+    'que sí que no',
+    'creo que sí',
+    'dice que sí',
+    'Ana dice que sí',
+    'Pedro dice que sí',
+    'Sí, Valle',
+    'Valle',
+    'q',
+    'que',
+    'pls',
+    'porfi',
+    'xfa',
+    '🙂',
+    '🙌',
+    '❤️',
+    'Sí 😂',
+    'Sí 😉',
+    'Sí 🤔',
+    'Ok pls cámbiala al lunes',
+    'Yes pls, and book Pedro too',
+  ])('«%s»: no confirma en ninguna propuesta', (texto) => {
+    for (const tipo of TIPOS) {
+      expect(esSoloUnSiNegocio(texto, para(tipo))).toBe(false);
+      expect(esSoloUnSiNegocio(texto, para(tipo, null))).toBe(false);
+    }
+  });
+
+  it('la puerta de la app sigue igual: no lee «pls» ni «q sí»', () => {
+    expect(esSoloUnSi('yes pls', 'RESERVA')).toBe(false);
+    expect(esSoloUnSi('q si', 'RESERVA')).toBe(false);
+    expect(esSoloUnSi('que si', 'CANCELACION')).toBe(false);
+    expect(esSoloUnSi('yes please', 'RESERVA')).toBe(true);
+  });
+
+  it('4.000 caracteres raros: no confirman y no tardan', () => {
+    const largo = (trozo: string) =>
+      trozo.repeat(Math.ceil(4000 / trozo.length)).slice(0, 4000);
+    for (const trozo of [
+      'siiii',
+      'sisi',
+      'q si ',
+      'que si ',
+      'yes pls ',
+      'okokok',
+      'vaaaale ',
+      'porfi ',
+      '🙂 ',
+      'si 🙂 ',
+    ]) {
+      const texto = largo(trozo);
+      for (const tipo of TIPOS) {
+        const inicio = process.hrtime.bigint();
+        const si = esSoloUnSiNegocio(texto, para(tipo));
+        const ms = Number(process.hrtime.bigint() - inicio) / 1e6;
+        expect([trozo, tipo, si, ms < 20]).toEqual([trozo, tipo, false, true]);
+      }
+    }
+  });
+});

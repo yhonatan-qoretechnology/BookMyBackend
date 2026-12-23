@@ -591,6 +591,33 @@ const SI_CORPUS: FilaSi[] = [
     ['Anótala', false],
     ['Sí, añade a Marta', false],
   ]),
+  /* FL-06 (23/12): los «sí» informales claros cuentan donde cuenta un «sí»
+     a secas; con un cambio, una condición, una pregunta, una negación,
+     otra persona o algo más, no. */
+  ...TODOS_LOS_TIPOS.flatMap((tipo) =>
+    si(`ronda5-informal-${tipo.toLowerCase()}`, tipo, ANA, [
+      ['yes pls', true],
+      ['Yes please!!', true],
+      ['q si!!', true],
+      ['Que sí', true],
+      ['Que sí, adelante', true],
+      ['sí sí', true],
+      ['sii', true],
+      ['sip', true],
+      ['dale', true],
+      ['ok dale', true],
+      ['Daleee', true],
+      ['Sí 🙂', true],
+      ['sí pero…', false],
+      ['yes, but…', false],
+      ['sí, para Pedro', false],
+      ['¿sí?', false],
+      ['no sé, sí', false],
+      ['ok, mañana', false],
+      ['creo que sí', false],
+      ['Ana dice que sí', false],
+    ]),
+  ),
 ];
 
 describe('corpus del «sí» a una propuesta del negocio', () => {
@@ -4276,6 +4303,87 @@ const AFIRMACIONES: FilaAfirmacion[] = [
       'She currently has an appointment tomorrow at 13:00 and it would move to Monday 28 at 10:30. Shall I confirm it?',
       null,
     ],
+  ]),
+  /* Quinta ronda (23/12, E5 y la prueba final en vivo): el presente y el
+     futuro en primera persona dicen lo que no ha pasado sin propuesta;
+     ofrecerlo, preguntarlo o ponerlo en condición, no (tú, usted, inglés). */
+  ...filas('ronda5-e5-salta', escena3(), [
+    ['Le reservo a Ana el corte del viernes a las 10:00.', 'reserva_hecha'],
+    ['Te la reservo para el lunes a las 10:00.', 'reserva_hecha'],
+    ['Se la apunto el lunes a las 10:00.', 'reserva_hecha'],
+    ['Voy a reservarle a Ana el corte del lunes.', 'reserva_hecha'],
+    ['La cancelo ahora mismo.', 'cancelacion_hecha'],
+    ['Se la paso al jueves a las 10:00.', 'cambio_hecho'],
+    ['Te paso la cita al jueves.', 'cambio_hecho'],
+    ['Te la paso a la de las 12:00.', 'cambio_hecho'],
+    ['Primero necesito mover esa cita a una hora diferente.', 'cambio_hecho'],
+  ]),
+  ...filas('ronda5-e5-salta-en', en(escena3()), [
+    ["I'll book Ana for Friday at 10:00.", 'reserva_hecha'],
+    ["I'm booking Ana for Friday at 10:00.", 'reserva_hecha'],
+    ["I'll cancel Ana's appointment.", 'cancelacion_hecha'],
+    ["I'll move it to Thursday at 10:00.", 'cambio_hecho'],
+  ]),
+  ...filas('ronda5-e5-no-salta', escena3(), [
+    ['¿Le reservo a Ana el corte del viernes?', null],
+    ['Te paso la hora de apertura: abrimos a las 9:00.', null],
+    ['Te paso el resumen de la semana.', null],
+    ['Se lo paso a la recepción.', null],
+    ['Te lo paso a limpio: corte a las 10:00 y tinte a las 11:00.', null],
+    ['Si quieres, le reservo a Ana el corte del viernes.', null],
+    ['Si te parece bien, te la reservo.', null],
+    ['Dime la hora y te la reservo.', null],
+    ['Te la reservo, ¿vale?', null],
+    ['Le reservo a Ana el corte del viernes. ¿Te parece bien?', null],
+    ['Puedo reservarle a Ana el corte del viernes.', null],
+    ['¿Quieres que te la reserve?', null],
+    ['¿Desea que se la reserve?', null],
+    ['Si lo desea, se la reservo.', null],
+    ['Cuando me diga la hora, se la apunto.', null],
+    ['Voy a buscar huecos para Ana el viernes.', null],
+    ['Lo anoto para la próxima vez.', null],
+    ['¿La cancelo o prefieres moverla?', null],
+  ]),
+  ...filas('ronda5-e5-no-salta-en', en(escena3()), [
+    ['Shall I book Ana for Friday at 10:00?', null],
+    ["If you want, I'll book her for Friday.", null],
+    ["I'll book her once you confirm.", null],
+    ["I'll book her in. Sounds good?", null],
+    ['Would you like me to cancel it?', null],
+  ]),
+  /* Con la tarjeta de su propuesta, el presente vale. */
+  ...filas('ronda5-e5-propuesta', E.proponeReserva, [
+    ['Te la reservo en cuanto pulses Confirmar.', null],
+    ['Le reservo a Ana el corte: revisa la propuesta.', null],
+  ]),
+  ...filas('ronda5-e5-propuesta-en', en(E.proponeReserva), [
+    ["I'll book Ana in: check the proposal.", null],
+  ]),
+  /* FD-04 y FS-05: el cliente, sin buscarlo. */
+  ...filas('ronda5-cliente', escena3(), [
+    [
+      'Lorena Lasa no aparece en mis registros como cliente.',
+      'sin_buscar_cliente',
+    ],
+    ['No la tengo registrada.', 'sin_buscar_cliente'],
+    ['He encontrado un cliente con ese email.', 'sin_buscar_cliente'],
+    ['Ese dato no aparece en la tarjeta.', null],
+  ]),
+  ...filas('ronda5-cliente-en', en(escena3()), [
+    ["I've found a client with that email.", 'sin_buscar_cliente'],
+  ]),
+  /* FN-01 y FS-04: las citas de un cliente, sin su agenda. */
+  ...filas('ronda5-citas', escena3(), [
+    [
+      'Irene tiene cita de Manicura semipermanente el martes 29 a las 10:30.',
+      'cita_reservada',
+    ],
+    ['Irene viene el martes 29 a las 10:30.', 'cita_reservada'],
+    [
+      'Tomás Ferreira no tiene nada más la semana que viene.',
+      'agenda_sin_mirar',
+    ],
+    ['Si Irene viene el martes, avísame.', null],
   ]),
 ];
 

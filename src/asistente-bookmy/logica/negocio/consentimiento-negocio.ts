@@ -68,14 +68,21 @@ export interface PropuestaParaConsentimiento {
 const PREGUNTA =
   /[?¿\u037E\u055E\u061F\u1367\u203D\u2047-\u2049\u2753-\u2755\u2E2E\uFE16\uFE56\uFF1F]/u;
 
-/** Los emojis de decir que sí y cómo se leen: 👍 es «ok» y 🙏, «por favor». */
+/**
+ * Los emojis de decir que sí y cómo se leen: 👍 es «ok» y 🙏, «por favor».
+ * Las caras contentas, 🙌, 👏, 💪, ❤️ y 💯 solo acompañan (FL-06): «Sí 🙂»
+ * confirma y «🙂» solo, no. Las de risa o duda (😂, 🤔, 😉) no van aquí.
+ */
 const EMOJIS_DEL_SI: Array<[RegExp, string]> = [
   [
     /(?:\u{1F44D}|\u{1F44C}|\u2705|\u2714|\u2713)(?:[\u{1F3FB}-\u{1F3FF}]|\uFE0F)*/gu,
     ' ok ',
   ],
   [/\u{1F64F}(?:[\u{1F3FB}-\u{1F3FF}]|\uFE0F)*/gu, ' por favor '],
-  [/\u{1F60A}\uFE0F?/gu, ' '],
+  [
+    /(?:\u{1F60A}|\u{1F642}|\u263A|\u{1F600}|\u{1F603}|\u{1F604}|\u{1F601}|\u{1F64C}|\u{1F44F}|\u{1F4AA}|\u2764|\u{1F4AF})(?:[\u{1F3FB}-\u{1F3FF}]|\uFE0F)*/gu,
+    ' ',
+  ],
 ];
 
 /**
@@ -978,6 +985,15 @@ const COLOQUIAL = new Map<string, string[]>([
   ['confimo', ['confirmo']],
   ['confrimo', ['confirmo']],
   ['cofirmo', ['confirmo']],
+  /* «yes pls», «sí porfi», «sí xfa» (FL-06): el «por favor» de siempre */
+  ['pls', ['please']],
+  ['plz', ['please']],
+  ['plis', ['please']],
+  ['pliz', ['please']],
+  ['porfi', ['porfa']],
+  ['porfis', ['porfa']],
+  ['xfa', ['porfa']],
+  ['xfavor', ['por', 'favor']],
 ]);
 
 /** …y en varias palabras. */
@@ -990,16 +1006,86 @@ const COLOQUIAL_EN_VARIAS: Array<[string[], string[]]> = [
   [['venga', 'va'], ['vale']],
 ];
 
-/** «Yesss», «Okk» o «Valee» son «yes», «ok» y «vale». */
+/**
+ * Las palabras de un «sí» que se pueden estirar («daleee», «yeees»,
+ * «siiip», «okaaay», «vaaale», «pleaseee»). Solo estas: otra palabra
+ * estirada sigue siendo otra cosa.
+ */
+const SE_ESTIRAN = new Set([
+  'si',
+  'sip',
+  'sipi',
+  'yes',
+  'yep',
+  'yup',
+  'yeah',
+  'yea',
+  'ok',
+  'oki',
+  'okis',
+  'okay',
+  'okey',
+  'vale',
+  'dale',
+  'claro',
+  'sure',
+  'please',
+  'pls',
+  'plz',
+  'plis',
+  'porfa',
+  'porfi',
+  'adelante',
+  'hazlo',
+  'perfecto',
+  'genial',
+  'gracias',
+  'thanks',
+  'venga',
+]);
+
+/**
+ * La palabra sin las letras de más, si así es una de SE_ESTIRAN: las
+ * vocales repetidas y las consonantes de tres o más, o dobles al final
+ * («sipp», «yess»). Una doble de dentro no se toca: «Valle» no es «vale».
+ */
+function sinLetrasDeMas(w: string): string {
+  if (w.length > 24 || SE_ESTIRAN.has(w)) return w;
+  const corta = w
+    .replace(/([aeiou])\1+/g, '$1')
+    .replace(/([a-z])\1{2,}/g, '$1')
+    .replace(/([a-z])\1$/, '$1');
+  return SE_ESTIRAN.has(corta) ? corta : w;
+}
+
+/** «q», «que», «ke»: delante de un «sí» es el «¡que sí!» de insistir. */
+const QUE_DEL_SI = new Set(['q', 'que', 'ke']);
+
+/**
+ * «Yesss», «Okk» o «Valee» son «yes», «ok» y «vale»; «sisi», «sí, sí»;
+ * y «q sí», «que sí» o «sí que sí», un «sí» (FL-06). El «que» solo se
+ * quita al principio o tras otro «sí» y con un «sí» detrás: «creo que
+ * sí», «dice que sí» o «que sí qué» siguen sin confirmar.
+ */
 function coloquial(p: string[]): string[] {
-  const fuera: string[] = [];
-  for (const w of conFrases(p, COLOQUIAL_EN_VARIAS)) {
-    if (/^yes{2,}$/.test(w)) fuera.push('yes');
-    else if (/^ok{2,}$/.test(w)) fuera.push('ok');
-    else if (/^vale{2,}$/.test(w)) fuera.push('vale');
-    else fuera.push(...(COLOQUIAL.get(w) ?? [w]));
+  const estiradas = p.map(sinLetrasDeMas);
+  const leidas: string[] = [];
+  for (const w of conFrases(estiradas, COLOQUIAL_EN_VARIAS)) {
+    if (/^yes{2,}$/.test(w)) leidas.push('yes');
+    else if (/^ok{2,}$/.test(w)) leidas.push('ok');
+    else if (/^vale{2,}$/.test(w)) leidas.push('vale');
+    else if (/^(?:si){2,4}$/.test(w)) {
+      leidas.push(...Array.from({ length: w.length / 2 }, () => 'si'));
+    } else leidas.push(...(COLOQUIAL.get(w) ?? [w]));
   }
-  return fuera;
+  return leidas.filter(
+    (w, i) =>
+      !(
+        QUE_DEL_SI.has(w) &&
+        leidas[i + 1] === 'si' &&
+        (i === 0 || leidas[i - 1] === 'si')
+      ),
+  );
 }
 
 /* ── Pronombres pegados al verbo ───────────────────────────── */
