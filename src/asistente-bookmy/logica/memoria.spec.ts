@@ -1,5 +1,10 @@
 import { PerfilCliente } from '../asistente-bookmy.tipos';
-import { contextoVacio, leerContexto, notaDeContexto } from './memoria';
+import {
+  contextoVacio,
+  leerContexto,
+  notaDeContexto,
+  sumarProfesionalesVistos,
+} from './memoria';
 
 const perfil: PerfilCliente = {
   nombre: 'Lucía',
@@ -242,5 +247,84 @@ describe('leerContexto · idiomaEscrito', () => {
     expect(leerContexto(JSON.parse(JSON.stringify(ctx))).idiomaEscrito).toBe(
       'en',
     );
+  });
+});
+
+describe('leerContexto · profesionalesVistos', () => {
+  it('guarda las tres listas de nombres y descarta lo que no lo es', () => {
+    expect(contextoVacio().profesionalesVistos).toBeUndefined();
+    /* Una memoria de antes de existir: sin ellos. */
+    expect(leerContexto({ contador: 3 }).profesionalesVistos).toBeUndefined();
+    expect(
+      leerContexto({ profesionalesVistos: 'Katy' }).profesionalesVistos,
+    ).toBeUndefined();
+    expect(
+      leerContexto({
+        profesionalesVistos: {
+          conocidos: ['Katy Alvarez', 7, '', '  ', null, 'Laura Perez'],
+          buscados: 'Katy Alvarez',
+          noLoHacen: ['Katy Alvarez'],
+        },
+      }).profesionalesVistos,
+    ).toEqual({
+      conocidos: ['Katy Alvarez', 'Laura Perez'],
+      buscados: [],
+      noLoHacen: ['Katy Alvarez'],
+    });
+    /* Va y vuelve igual (se guarda como JSON). */
+    const ctx = contextoVacio();
+    ctx.profesionalesVistos = {
+      conocidos: ['Katy Alvarez'],
+      buscados: ['Katy Alvarez'],
+      noLoHacen: [],
+    };
+    expect(
+      leerContexto(JSON.parse(JSON.stringify(ctx))).profesionalesVistos,
+    ).toEqual(ctx.profesionalesVistos);
+  });
+
+  it('con tope: se queda con los 40 últimos', () => {
+    const muchos = Array.from({ length: 45 }, (_, i) => `Profesional ${i}`);
+    const leidos = leerContexto({
+      profesionalesVistos: { conocidos: muchos, buscados: [], noLoHacen: [] },
+    }).profesionalesVistos;
+    expect(leidos?.conocidos).toHaveLength(40);
+    expect(leidos?.conocidos[0]).toBe('Profesional 5');
+    expect(leidos?.conocidos[39]).toBe('Profesional 44');
+  });
+});
+
+describe('sumarProfesionalesVistos', () => {
+  it('junta lo de antes con lo de ahora, sin repetir y con tope', () => {
+    const ahora = {
+      conocidos: ['Katy Alvarez', 'Nayomi Clenshaw'],
+      buscados: ['Nayomi Clenshaw'],
+      noLoHacen: [],
+    };
+    /* Sin nada antes, lo de ahora. */
+    expect(sumarProfesionalesVistos(undefined, ahora)).toEqual(ahora);
+    expect(sumarProfesionalesVistos(null, ahora)).toEqual(ahora);
+    expect(
+      sumarProfesionalesVistos(
+        {
+          conocidos: ['Laura Perez', 'Katy Alvarez'],
+          buscados: ['Katy Alvarez'],
+          noLoHacen: ['Laura Perez'],
+        },
+        ahora,
+      ),
+    ).toEqual({
+      conocidos: ['Laura Perez', 'Katy Alvarez', 'Nayomi Clenshaw'],
+      buscados: ['Katy Alvarez', 'Nayomi Clenshaw'],
+      noLoHacen: ['Laura Perez'],
+    });
+    const muchos = Array.from({ length: 39 }, (_, i) => `Profesional ${i}`);
+    const suma = sumarProfesionalesVistos(
+      { conocidos: muchos, buscados: [], noLoHacen: [] },
+      ahora,
+    );
+    expect(suma.conocidos).toHaveLength(40);
+    expect(suma.conocidos[0]).toBe('Profesional 1');
+    expect(suma.conocidos.slice(-2)).toEqual(['Katy Alvarez', 'Nayomi Clenshaw']);
   });
 });

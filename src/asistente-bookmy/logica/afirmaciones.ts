@@ -51,7 +51,7 @@
       lo de un solo servicio en pantalla.
 ============================================================ */
 import { fechaLarga, formatearPrecio, Idioma } from './formato';
-import { formasDeLosNombres } from './profesionales';
+import { formasDeLosNombres, palabrasDelNombre } from './profesionales';
 import { DIA_DE_LA_SEMANA, diaSemanaDeDia, sumarDias } from './tiempo';
 
 export type TipoAfirmacion =
@@ -275,12 +275,17 @@ export interface TextoFijo {
 
 /** Lo que se sabe en esta respuesta de los profesionales, por su nombre entero. */
 export interface ProfesionalesDelTurno {
-  /** los que conoce el chat: los de las herramientas, los huecos y la habitual */
+  /** los que conoce el chat: los de las herramientas (de esta respuesta y de antes), los huecos y la habitual */
   conocidos: string[];
-  /** con quién buscó huecos buscar_huecos (con su profesional_id) */
+  /** con quién buscó huecos buscar_huecos (con su profesional_id), en esta respuesta o antes */
   buscados: string[];
   /** los que, según una herramienta, no hacen lo pedido en esa sede */
   noLoHacen: string[];
+  /**
+   * su profesional habitual con el nombre de su sede, si se sabe (la nota
+   * del turno la dice): respalda que no trabaja en otra
+   */
+  habitual?: { nombre: string; sede: string } | null;
 }
 
 export interface HuecosEnsenados {
@@ -3796,48 +3801,144 @@ function huecoSinBuscar(
    su profesional_id, el descartado de abrir_en_app) o la ficha de la
    sede de esta respuesta (ver_sede, que dice quién hace cada servicio);
    que no tiene hueco, haber buscado con su profesional_id en esta
-   respuesta (o que no lo haga). Solo se miran los nombres que conoce el
-   chat. Lo preguntado o lo condicional («si Katy no tiene hueco…») no
-   afirma nada. N es el sitio del nombre. */
+   respuesta o en una anterior del chat (o que no lo haga); que no
+   trabaja en una sede («Katy no aparece en Glow Benalmádena»), la ficha,
+   una herramienta que diga que no lo hace allí o la sede que la nota del
+   turno da de su habitual. Solo se miran los nombres que conoce el chat;
+   el nombre de pila solo, escrito con mayúscula («la manicura en rosa»
+   no nombra a Rosa), y nunca dentro del nombre de una sede («Peluquería
+   Lucía»). Lo preguntado o lo condicional («si Katy no tiene hueco…») no
+   afirma nada, ni lo que dice de sus citas («no te queda ninguna cita
+   con Katy»). En la respuesta que reserva o cancela no se mira: el texto
+   fijo borraría la reserva hecha. N es el sitio del nombre. */
+
+/** Delante de «no»: «Katy ya no tiene», «Katy tampoco tiene». */
+const YA_NO = String.raw`(?:(?:ya|todavia|aun)\s+)?(?:no|tampoco)`;
+/** Lo que no hay: el hueco, o una cita (la suya, ver CITA_SUYA). */
+const LO_QUE_NO_HAY = String.raw`(?<que>huecos?|disponibilidad|horas?|citas?|sitio|plazas?|nada|turnos?|horarios?)`;
 
 /** Que no hace lo que pide. */
 const NO_LO_HACE = [
-  String.raw`\b(?<n>N)\s+no\s+((lo|la|los|las|le|les)\s+)?(hace|hacen|realiza|realizan|ofrece|ofrecen|presta|prestan|lleva|llevan)\b`,
+  String.raw`\b(?<n>N)\s+${YA_NO}\s+((lo|la|los|las|le|les)\s+)?(hace|hacen|realiza|realizan|ofrece|ofrecen|presta|prestan|lleva|llevan)\b`,
   String.raw`\bno\s+(lo|la|los|las)\s+(hace|realiza|ofrece|presta|lleva)\s+(?<n>N)\b`,
   String.raw`\b(?<n>N)\s+(doesnt|does not|dont|do not|wont|will not)\s+(do|offer|perform|provide)\b`,
 ];
 /** Que no tiene hueco o no está. */
 const SIN_HUECO_CON = [
-  String.raw`\bno\s+((me|nos|le|les|te)\s+)?(hay|tengo|tenemos|veo|vemos|encuentro|encontramos|queda|quedan|sale|salen|dispongo|disponemos)\b[^,;.!?]{0,40}?\b(huecos?|disponibilidad|horas?|citas?|sitio|plazas?|nada|turnos?|horarios?)\b[^,;.!?]{0,40}?\bcon\s+(?<n>N)\b`,
+  String.raw`\bno\s+((me|nos|le|les|te)\s+)?(hay|tengo|tenemos|veo|vemos|encuentro|encontramos|queda|quedan|sale|salen|dispongo|disponemos|(he|hemos|ha|han)\s+(encontrado|visto|conseguido)|(he|hemos)\s+podido\s+(encontrar|ver))\b[^,;.!?]{0,40}?\b${LO_QUE_NO_HAY}\b[^,;.!?]{0,40}?\bcon\s+(?<n>N)\b`,
   String.raw`\bno\s+(aparece|aparecen|sale|salen)\s+(\w+\s+){0,2}?con\s+(?<n>N)\b`,
-  String.raw`\bcon\s+(?<n>N)\s+no\s+(hay|queda|quedan|tengo|tenemos|veo|sale|salen|aparece)\b`,
-  String.raw`\b(?<n>N)\s+no\s+(tiene|tendra|tenia)\s+((ningun|ninguna|mas|nada de)\s+)?(huecos?|disponibilidad|horas?|sitio|agenda|citas?|nada|tiempo)\b`,
-  String.raw`\b(?<n>N)\s+no\s+(esta|estara|estaba)\s+(libre|disponible)\b`,
+  /* «con Katy no hay problema» es una frase hecha */
+  String.raw`\bcon\s+(?<n>N)\s+${YA_NO}\s+((me|nos|le|les|te)\s+)?(hay|queda|quedan|tengo|tenemos|veo|sale|salen|aparece)\b(?!\s+(ningun\s+|ninguna\s+|mayor\s+)?(problemas?|inconvenientes?|pegas?|lio|prisa)\b)`,
+  /* «con Katy el lunes no hay huecos», con lo que no hay detrás o nada */
+  String.raw`\bcon\s+(?<n>N)\s+([a-z0-9:]+\s+){1,4}?${YA_NO}\s+((me|nos|le|les|te)\s+)?(hay|queda|quedan|tengo|tenemos|veo|sale|salen)\b(?=\s*([,;:.!?]|$)|[^,;.!?]{0,30}?\b(huecos?|disponibilidad|horas?|sitio|plazas?|nada|turnos?|horarios?)\b)`,
+  String.raw`\b(?<n>N)\s+${YA_NO}\s+(tiene|tendra|tenia)\s+((ningun|ninguna|mas|nada de)\s+)?(?<que>huecos?|disponibilidad|horas?|sitio|agenda|citas?|nada|tiempo)\b`,
+  String.raw`\ba\s+(?<n>N)\s+${YA_NO}\s+(le|les)\s+(queda|quedan|sale|salen)\b`,
+  String.raw`\b(?<n>N)\s+${YA_NO}\s+(esta|estara|estaba)\s+(libre|disponible)\b`,
   String.raw`\b(?<n>N)\s+(esta|tiene\s+la\s+agenda)\s+(completa|completo|llena|lleno|ocupada|ocupado|a tope)\b`,
-  String.raw`\b(?<n>N)\s+no\s+(puede|podra|trabaja|trabajara|atiende|atendera)\b`,
+  /* «no trabaja en Glow Marbella» es de la sede (ver DE_SEDE) */
+  String.raw`\b(?<n>N)\s+${YA_NO}\s+(puede|podra|trabaja|trabajara|atiende|atendera)\b(?!\s+en\b)`,
   String.raw`\bsin\s+(huecos?|disponibilidad)\s+con\s+(?<n>N)\b`,
-  String.raw`\bno\s+(availability|slots?|openings?|free\s+slots?|free\s+times?|times?|appointments?|spots?)\b[^,;.!?]{0,40}?\bwith\s+(?<n>N)\b`,
+  String.raw`\bno\s+(?<que>availability|slots?|openings?|free\s+slots?|free\s+times?|times?|appointments?|spots?)\b[^,;.!?]{0,40}?\bwith\s+(?<n>N)\b`,
   String.raw`\b(arent|are not|isnt|is not)\s+any\s+(\w+\s+){0,2}?(slots?|availability|openings?|times?|spots?)\b[^,;.!?]{0,40}?\bwith\s+(?<n>N)\b`,
+  String.raw`\b(couldnt|could not|cant|cannot|didnt|did not|dont|do not)\s+(find|see|get)\s+(any\s+)?(\w+\s+){0,2}?(?<que>slots?|availability|openings?|times?|spots?|appointments?|anything|space)\b[^,;.!?]{0,40}?\bwith\s+(?<n>N)\b`,
   String.raw`\bnothing\s+(available|free|open|left)\s+with\s+(?<n>N)\b`,
   String.raw`\b(?<n>N)\s+(has\s+no|doesnt\s+have|does\s+not\s+have|has\s+nothing)\b`,
   String.raw`\b(?<n>N)\s+(isnt|is\s+not|wont\s+be|will\s+not\s+be|is\s+no\s+longer)\s+(available|free)\b`,
-  String.raw`\b(?<n>N)\s+is\s+(fully\s+booked|booked\s+up|unavailable)\b`,
-  String.raw`\b(?<n>N)\s+(doesnt|does\s+not|cant|cannot)\s+(work|make\s+it|see\s+you)\b`,
+  /* «Katy's fully booked»: sin el apóstrofo queda «katys» */
+  String.raw`\b(?<n>N)(\s+is|s)\s+(fully\s+booked|booked\s+up|unavailable|not\s+available|not\s+free|no\s+longer\s+available)\b`,
+  String.raw`\b(?<n>N)\s+(doesnt|does\s+not|cant|cannot)\s+(work|make\s+it|see\s+you)\b(?!\s+(at|in)\b)`,
 ];
+/**
+ * Que no trabaja en una sede («Katy no aparece en Glow Benalmádena», «no
+ * encuentro a Katy en…») o que solo trabaja en otra (positiva).
+ */
+const DE_SEDE: Array<{ fuente: string; positiva: boolean }> = [
+  {
+    fuente: String.raw`\b(?<n>N)\s+${YA_NO}\s+(aparece|aparecen|esta|trabaja|trabajara|atiende|atendera|figura)\s+en\b`,
+    positiva: false,
+  },
+  {
+    fuente: String.raw`\bno\s+(encuentro|encontramos|veo|vemos)\s+a\s+(?<n>N)\s+en\b`,
+    positiva: false,
+  },
+  {
+    fuente: String.raw`\b(?<n>N)\s+(doesnt|does\s+not)\s+work\s+(at|in)\b`,
+    positiva: false,
+  },
+  {
+    fuente: String.raw`\b(?<n>N)\s+((solo|solamente|unicamente)\s+(trabaja|atiende|esta|pasa\s+consulta)|(trabaja|atiende|esta)\s+(solo|solamente|unicamente))\s+en\b`,
+    positiva: true,
+  },
+  { fuente: String.raw`\b(?<n>N)\s+only\s+works\s+(at|in)\b`, positiva: true },
+];
+/** Habla de sus citas, no de los huecos de nadie («tus próximas reservas», «you have»). */
+const CITA_SUYA =
+  /\b(tus?|te\s+queda|te\s+quedan|tienes|tenias|you\s+have|you\s+dont\s+have|youve|your)\b/;
+
+/**
+ * El texto con los nombres abreviados de la lista sin sus puntos
+ * («Francesca D.» → «francesca d»): el punto cortaba la frase y el
+ * nombre entero nunca casaba.
+ */
+function sinPuntosEnLosNombres(t: string, nombres: string[]): string {
+  let texto = t;
+  for (const nombre of new Set(nombres)) {
+    const palabras = palabrasDelNombre(nombre);
+    if (!palabras.some((p) => p.abreviada)) continue;
+    const patron = palabras
+      .map((p) => escapar(p.clave) + (p.abreviada ? String.raw`(?:\.+|…)` : ''))
+      .join(String.raw`\s+`);
+    texto = texto.replace(
+      new RegExp(String.raw`\b${patron}`, 'g'),
+      palabras.map((p) => p.clave).join(' '),
+    );
+  }
+  return texto;
+}
 
 /**
  * El profesional (su nombre entero) del que el texto dice que no hace lo
- * que pide o que no tiene hueco sin que nada lo respalde, o undefined.
+ * que pide, que no tiene hueco o que no trabaja en una sede sin que nada
+ * lo respalde, o undefined. `original` es el texto sin normalizar (para
+ * ver la mayúscula del nombre de pila).
  */
-function profesionalSinBuscar(t: string, r: Respaldo): string | undefined {
+function profesionalSinBuscar(
+  t: string,
+  r: Respaldo,
+  original: string,
+): string | undefined {
   const p = r.profesionales;
   if (!p) return undefined;
-  const formas = formasDeLosNombres([
-    ...p.conocidos,
-    ...p.buscados,
-    ...p.noLoHacen,
-  ]);
+  /* Lo que reserva o cancela no se pierde por esto (ver la cabecera). */
+  if (r.tarjetas.has('confirmada') || r.tarjetas.has('cancelada')) {
+    return undefined;
+  }
+  const todos = [...p.conocidos, ...p.buscados, ...p.noLoHacen];
+  /* El nombre de pila solo (o un nombre de una palabra) cuenta escrito
+     con mayúscula en algún sitio del texto. */
+  const conMayuscula = new Set(
+    [...original.matchAll(/\p{L}+/gu)]
+      .filter((m) => /^\p{Lu}/u.test(m[0]))
+      .map((m) => normalizarTexto(m[0])),
+  );
+  const formas = new Map(
+    [...formasDeLosNombres(todos)].filter(
+      ([forma]) => forma.includes(' ') || conMayuscula.has(forma),
+    ),
+  );
   if (formas.size === 0) return undefined;
+  const texto = sinPuntosEnLosNombres(t, todos);
+  /* Los nombres de las sedes no nombran a nadie («Peluquería Lucía»). */
+  const deSedes = (r.sedes ?? [])
+    .map((sede) => normalizarTexto(sede))
+    .filter((sede) => sede.includes(' '))
+    .flatMap((sede) =>
+      [...texto.matchAll(new RegExp(String.raw`\b${escapar(sede)}\b`, 'g'))].map(
+        (m) => [m.index ?? 0, (m.index ?? 0) + sede.length] as const,
+      ),
+    );
+  const enUnaSede = (desde: number, hasta: number) =>
+    deSedes.some(([a, b]) => desde < b && hasta > a);
   /* Las formas largas primero: «katy alvarez» antes que «katy». */
   const nombres = [...formas.keys()]
     .sort((a, b) => b.length - a.length)
@@ -3845,26 +3946,66 @@ function profesionalSinBuscar(t: string, r: Respaldo): string | undefined {
     .join('|');
   const con = (fuente: string) =>
     new RegExp(fuente.replace('N', () => nombres), 'g');
-  const patrones = [
-    ...NO_LO_HACE.map((f) => ({ patron: con(f), deServicio: true })),
-    ...SIN_HUECO_CON.map((f) => ({ patron: con(f), deServicio: false })),
+  type Clase = 'servicio' | 'hueco' | 'sede' | 'solo-en';
+  const patrones: Array<{ patron: RegExp; clase: Clase }> = [
+    ...NO_LO_HACE.map((f) => ({ patron: con(f), clase: 'servicio' as const })),
+    ...SIN_HUECO_CON.map((f) => ({ patron: con(f), clase: 'hueco' as const })),
+    ...DE_SEDE.map((f) => ({
+      patron: con(f.fuente),
+      clase: f.positiva ? ('solo-en' as const) : ('sede' as const),
+    })),
   ];
   const ficha = r.tarjetas.has('sede');
-  for (const frase of frasesDe(t)) {
-    for (const { patron, deServicio } of patrones) {
+  const susCitas =
+    r.tarjetas.has('citas') ||
+    r.tarjetas.has('cancelacion') ||
+    r.tarjetas.has('cancelada');
+  const habitual = p.habitual ?? null;
+  for (const frase of frasesDe(texto)) {
+    for (const { patron, clase } of patrones) {
       for (const m of frase.texto.matchAll(patron)) {
         const indice = m.index ?? 0;
         if (
-          enPregunta(t, frase, frase.inicio + indice) ||
+          enPregunta(texto, frase, frase.inicio + indice) ||
           SI_O_CUANDO.test(antesEnLaFrase(frase.texto, indice))
         ) {
           continue;
         }
-        const quienes = formas.get(m.groups?.n ?? '') ?? [];
+        const nombre = m.groups?.n ?? '';
+        const desde =
+          frase.inicio +
+          indice +
+          Math.max(0, m[0].search(new RegExp(String.raw`\b${escapar(nombre)}\b`)));
+        if (enUnaSede(desde, desde + nombre.length)) continue;
+        /* «No te queda ninguna cita con Katy»: sus citas, no los huecos. */
+        if (
+          /^(citas?|appointments?)$/.test(m.groups?.que ?? '') &&
+          (susCitas || CITA_SUYA.test(frase.texto))
+        ) {
+          continue;
+        }
+        const quienes = formas.get(nombre) ?? [];
         const loDice = (lista: string[]) => quienes.some((q) => lista.includes(q));
-        const respaldado = deServicio
-          ? ficha || loDice(p.noLoHacen)
-          : loDice(p.buscados) || loDice(p.noLoHacen);
+        let respaldado: boolean;
+        if (clase === 'servicio') {
+          respaldado = ficha || loDice(p.noLoHacen);
+        } else if (clase === 'hueco') {
+          respaldado = loDice(p.buscados) || loDice(p.noLoHacen);
+        } else {
+          /* De su habitual se sabe la sede (la nota del turno la dice). */
+          const enSuSede =
+            !!habitual &&
+            quienes.includes(habitual.nombre) &&
+            frase.texto
+              .slice(indice + m[0].length)
+              .trimStart()
+              .startsWith(normalizarTexto(habitual.sede));
+          const deLaHabitual = !!habitual && quienes.includes(habitual.nombre);
+          respaldado =
+            ficha ||
+            loDice(p.noLoHacen) ||
+            (deLaHabitual && (clase === 'solo-en' ? enSuSede : !enSuSede));
+        }
         if (!respaldado && quienes.length > 0) return quienes[0];
       }
     }
@@ -4304,7 +4445,7 @@ export function afirmacionSinRespaldo(
       return { tipo: 'dia_sin_buscar', sobre: null, ...(hora ? { hora } : {}) };
     }
   }
-  const profesional = profesionalSinBuscar(t, r);
+  const profesional = profesionalSinBuscar(t, r, texto);
   if (profesional) {
     return { tipo: 'profesional_sin_buscar', sobre: null, profesional };
   }

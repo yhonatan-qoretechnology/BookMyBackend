@@ -1,4 +1,5 @@
 import {
+  formasDeLosNombres,
   leValeOtroProfesional,
   profesionalesNombrados,
   profesionalNombrado,
@@ -168,5 +169,45 @@ describe('leValeOtroProfesional', () => {
     ['No quiero a nadie más que a Katy', false],
   ])('«%s» → %s', (texto, esperado) => {
     expect(leValeOtroProfesional(texto)).toBe(esperado);
+  });
+});
+
+describe('formasDeLosNombres', () => {
+  it('el nombre entero y el de pila; dos Lauras, «laura» es las dos', () => {
+    expect(
+      Object.fromEntries(
+        formasDeLosNombres(['Katy Alvarez', 'Laura Perez', 'Laura Galvis', 'Francesca D.', 'Valentina Sa...', 'Ana']),
+      ),
+    ).toEqual({
+      'katy alvarez': ['Katy Alvarez'],
+      katy: ['Katy Alvarez'],
+      'laura perez': ['Laura Perez'],
+      laura: ['Laura Perez', 'Laura Galvis'],
+      'laura galvis': ['Laura Galvis'],
+      'francesca d': ['Francesca D.'],
+      francesca: ['Francesca D.'],
+      'valentina sa': ['Valentina Sa...'],
+      valentina: ['Valentina Sa...'],
+      ana: ['Ana'],
+    });
+  });
+
+  /* Revisión de da727bb: «María José no tiene hueco» o «con María López»
+     no se veían como el nombre de María José López Ruiz. */
+  it('con tres palabras o más, también el de pila con cada una de las demás', () => {
+    expect(
+      Object.fromEntries(formasDeLosNombres(['María José López Ruiz', 'Ana M. Gil Sanz'])),
+    ).toEqual({
+      'maria jose lopez ruiz': ['María José López Ruiz'],
+      maria: ['María José López Ruiz'],
+      'maria jose': ['María José López Ruiz'],
+      'maria lopez': ['María José López Ruiz'],
+      'maria ruiz': ['María José López Ruiz'],
+      /* La inicial abreviada no hace forma. */
+      'ana m gil sanz': ['Ana M. Gil Sanz'],
+      ana: ['Ana M. Gil Sanz'],
+      'ana gil': ['Ana M. Gil Sanz'],
+      'ana sanz': ['Ana M. Gil Sanz'],
+    });
   });
 });

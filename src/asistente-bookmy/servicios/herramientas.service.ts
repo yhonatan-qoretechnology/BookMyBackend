@@ -748,6 +748,14 @@ export class HerramientasService {
       extraId && extraId !== servicioId ? [servicioId, extraId] : [servicioId],
     );
     const claveDelProfesional = `${sedeId}:${servicioId}`;
+    /* Su habitual no está entre quienes lo hacen aquí: no lo hace en esta
+       sede (respalda lo que se diga de ella; ver profesionalSinBuscar). */
+    const habitualFuera =
+      habitual?.nombre &&
+      quienes.lista.length > 0 &&
+      !quienes.lista.some((p) => p.id === habitual.id)
+        ? [habitual.nombre]
+        : [];
     const nombrado =
       t.mensaje &&
       !t.profesionalDelMensajeBuscadoEn?.includes(claveDelProfesional) &&
@@ -855,11 +863,12 @@ export class HerramientasService {
       ]
         .filter(Boolean)
         .join(' ');
+      const fuera = [
+        ...new Set([...(noVa.nombre ? [noVa.nombre] : []), ...habitualFuera]),
+      ];
       return {
         ...error(motivo, resumen),
-        ...vistos(quienes.lista, noVa.nombre ? [noVa.nombre] : [], {
-          noLoHacen: noVa.nombre ? [noVa.nombre] : [],
-        }),
+        ...vistos(quienes.lista, fuera, { noLoHacen: fuera }),
       };
     }
 
@@ -924,7 +933,10 @@ export class HerramientasService {
         },
         tarjetas: [],
         resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre}: ninguno · ${pedidoTexto(r.diaPedido)}${cierraResumen}`,
-        ...vistos(quienes.lista, [], { buscado }),
+        ...vistos(quienes.lista, habitualFuera, {
+          buscado,
+          noLoHacen: habitualFuera,
+        }),
       };
     }
 
@@ -997,8 +1009,8 @@ export class HerramientasService {
       resumen: `huecos ${servicioTexto} en ${r.sede.nombre} ${r.dia}: ${guardados.map((h) => h.hora).join(', ')} · ${pedidoTexto(r.diaPedido)}${cierraResumen}`,
       ...vistos(
         quienes.lista,
-        guardados.map((h) => h.profesional),
-        { buscado },
+        [...guardados.map((h) => h.profesional), ...habitualFuera],
+        { buscado, noLoHacen: habitualFuera },
       ),
     };
   }

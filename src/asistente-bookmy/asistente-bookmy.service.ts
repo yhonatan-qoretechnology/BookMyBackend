@@ -83,6 +83,8 @@ import {
   contextoVacio,
   leerContexto,
   MemoriaConversacion,
+  ProfesionalesDeAntes,
+  sumarProfesionalesVistos,
   notaDeContexto,
   recortarHistorial,
 } from './logica/memoria';
@@ -298,6 +300,13 @@ export function respaldoDelTurno(
       buscados: string[];
       noLoHacen: string[];
     };
+    /**
+     * lo mismo de los turnos anteriores (la memoria): con quién se buscó
+     * antes respalda lo que diga de esa persona ahora
+     */
+    profesionalesAntes?: ProfesionalesDeAntes | null;
+    /** el nombre de la sede de su profesional habitual, si se sabe */
+    sedeDelHabitual?: string | null;
   } = {},
   ahora = Date.now(),
 ): Respaldo {
@@ -424,7 +433,13 @@ export function respaldoDelTurno(
     opcionesAntes:
       (Array.isArray(ctx.opciones) && ctx.opciones.length > 0) ||
       (Array.isArray(ctx.huecos) && ctx.huecos.length > 0),
-    profesionales: profesionalesDelTurno(tarjetas, ctx, turno.profesionales),
+    profesionales: profesionalesDelTurno(
+      tarjetas,
+      ctx,
+      turno.profesionales,
+      turno.profesionalesAntes,
+      turno.sedeDelHabitual,
+    ),
     /* Solo se ve la última tarjeta de huecos: sus servicios («A + B» si
        se buscaron juntos), para lo que diga de «los dos servicios». */
     serviciosDeLosHuecos: huecos.length
@@ -448,31 +463,40 @@ export function respaldoDelTurno(
 
 /**
  * Los profesionales de esta respuesta para el filtro: los que vieron las
- * herramientas, más los de los huecos (de esta respuesta y de la memoria),
- * la propuesta y la habitual, que el chat también conoce por su nombre.
- * Sin lo de las herramientas, nada: no se mira.
+ * herramientas (en esta respuesta y en las anteriores del chat), más los
+ * de los huecos (de esta respuesta y de la memoria), la propuesta y la
+ * habitual, que el chat también conoce por su nombre, con la sede de la
+ * habitual si se sabe. Sin lo de las herramientas, nada: no se mira.
  */
 function profesionalesDelTurno(
   tarjetas: Tarjeta[],
   ctx: ContextoConversacion,
   vistos?: { conocidos: string[]; buscados: string[]; noLoHacen: string[] },
+  antes?: ProfesionalesDeAntes | null,
+  sedeDelHabitual?: string | null,
 ): ProfesionalesDelTurno | null {
   if (!vistos) return null;
+  const habitual = ctx.perfil?.profesionalHabitual;
   const conocidos = [
     ...vistos.conocidos,
+    ...(antes?.conocidos ?? []),
     ...tarjetas.flatMap((t) =>
       t.tipo === 'huecos' ? t.huecos.map((h) => h.profesional) : [],
     ),
     ...(Array.isArray(ctx.huecos) ? ctx.huecos.map((h) => h.profesional) : []),
     ...(ctx.propuesta?.tramos ?? []).map((tr) => tr.profesional),
-    ...(ctx.perfil?.profesionalHabitual
-      ? [ctx.perfil.profesionalHabitual.nombre]
-      : []),
+    ...(habitual ? [habitual.nombre] : []),
   ].filter((n): n is string => typeof n === 'string' && !!n.trim());
   return {
     conocidos: [...new Set(conocidos)],
-    buscados: [...new Set(vistos.buscados)],
-    noLoHacen: [...new Set(vistos.noLoHacen)],
+    buscados: [...new Set([...vistos.buscados, ...(antes?.buscados ?? [])])],
+    noLoHacen: [
+      ...new Set([...vistos.noLoHacen, ...(antes?.noLoHacen ?? [])]),
+    ],
+    habitual:
+      habitual?.nombre?.trim() && sedeDelHabitual?.trim()
+        ? { nombre: habitual.nombre, sede: sedeDelHabitual }
+        : null,
   };
 }
 
@@ -1742,6 +1766,8 @@ export class AsistenteBookmyService {
 
     const categorias = await this.categoriasDisponibles();
     const pista = pistaDeAccion(dto);
+    /* Para la nota del turno y para el filtro (dónde trabaja la habitual). */
+    const sedeDelHabitual = await this.sedeDelHabitual(perfil);
     const mensajes: AssistantMessageDto[] = [
       {
         role: 'system',
@@ -1754,7 +1780,7 @@ export class AsistenteBookmyService {
           zona: perfil.zona,
           modoPrueba,
           indicaciones: config.indicaciones,
-          sedeDelHabitual: await this.sedeDelHabitual(perfil),
+          sedeDelHabitual,
         }),
       },
       ...historial.map<AssistantMessageDto>((m) => ({
@@ -1890,6 +1916,9 @@ export class AsistenteBookmyService {
         buscados: [] as string[],
         noLoHacen: [] as string[],
       },
+      /* lo mismo de los turnos anteriores, y la sede de su habitual */
+      profesionalesAntes: ctx.profesionalesVistos ?? null,
+      sedeDelHabitual,
     };
 
     try {
@@ -2236,6 +2265,20 @@ export class AsistenteBookmyService {
       } else if (!dice.ofrece) {
         textoLimpio = `${textoLimpio} ${textoCancelarTambien(idiomaTexto)}`;
       }
+    }
+
+    /* Para los turnos siguientes: lo que vieron las herramientas de los
+       profesionales (con quién buscó, quién no lo hace). */
+    const vistosAhora = enEsteTurno.profesionales;
+    if (
+      vistosAhora.conocidos.length ||
+      vistosAhora.buscados.length ||
+      vistosAhora.noLoHacen.length
+    ) {
+      ctx.profesionalesVistos = sumarProfesionalesVistos(
+        ctx.profesionalesVistos,
+        vistosAhora,
+      );
     }
 
     /* «Cliente habitual · 14 visitas», una vez por conversación. */

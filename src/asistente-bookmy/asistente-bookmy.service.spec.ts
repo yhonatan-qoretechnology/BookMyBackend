@@ -7523,4 +7523,92 @@ describe('AsistenteBookmyService · el profesional que nombra', () => {
       'Quiero una manicura en Glow Benalmádena',
     ]);
   });
+
+  /* Revisión de da727bb: lo que vieron las herramientas en un turno no
+     pasaba al siguiente («como Katy no tenía hueco…» iba a revisión). */
+  it('lo que vieron las herramientas de los profesionales pasa al turno siguiente', async () => {
+    const TEXTO = 'Como Katy Alvarez no hace ese servicio aquí, te propongo a Nayomi Clenshaw.';
+    /* Un turno con buscar_huecos y, después, otro sin herramientas. */
+    const dosTurnos = async (noLoHacen: string[]) => {
+      const m = montar();
+      m.herramientas.ejecutar.mockResolvedValue({
+        datos: { huecos: [] },
+        tarjetas: [],
+        resumen: 'huecos: ninguno',
+        profesionales: {
+          conocidos: ['Katy Alvarez', 'Laura Perez', 'Nayomi Clenshaw'],
+          buscado: 'Laura Perez',
+          noLoHacen,
+        },
+      });
+      m.anthropic.chat
+        .mockResolvedValueOnce({
+          content: null,
+          toolCalls: [
+            {
+              id: 't1',
+              type: 'function',
+              function: {
+                name: 'buscar_huecos',
+                arguments: '{"sede_id":1,"servicio_id":1,"profesional_id":6}',
+              },
+            },
+          ],
+          finishReason: 'tool_calls',
+          model: 'claude',
+        })
+        .mockResolvedValue(dice('Lo he mirado.'));
+      await m.servicio.chat(CLIENTE, { texto: 'Con Laura, por favor' });
+      const antes = leerContexto(m.fila.contexto).profesionalesVistos;
+      m.anthropic.chat.mockReset();
+      m.anthropic.chat.mockResolvedValue(dice(TEXTO));
+      const r = await m.servicio.chat(CLIENTE, {
+        texto: '¿Y con Katy?',
+        conversacionId: 'conv-1',
+      });
+      return { m, r, antes };
+    };
+
+    const conKaty = await dosTurnos(['Katy Alvarez']);
+    expect(conKaty.antes).toEqual({
+      conocidos: ['Katy Alvarez', 'Laura Perez', 'Nayomi Clenshaw'],
+      buscados: ['Laura Perez'],
+      noLoHacen: ['Katy Alvarez'],
+    });
+    /* Lo respalda lo del turno de antes: sin revisión. */
+    expect(conKaty.m.anthropic.chat).toHaveBeenCalledTimes(1);
+    expect(conKaty.r.mensaje.texto).toBe(TEXTO);
+    expect(
+      leerContexto(conKaty.m.fila.contexto).profesionalesVistos?.noLoHacen,
+    ).toEqual(['Katy Alvarez']);
+
+    /* Si antes no salió que Katy no lo hace, va a revisión. */
+    const sinKaty = await dosTurnos([]);
+    expect(sinKaty.m.anthropic.chat).toHaveBeenCalledTimes(2);
+  });
+
+  it('el respaldo junta lo de antes y la sede de la habitual', () => {
+    const ctx = contextoVacio();
+    ctx.perfil = {
+      ...perfil,
+      profesionalHabitual: { id: 7, nombre: 'Paula Flecha', sedeId: 2 },
+    };
+    const r = respaldoDelTurno([], ctx, {
+      profesionales: { conocidos: ['Nayomi Clenshaw'], buscados: [], noLoHacen: [] },
+      profesionalesAntes: {
+        conocidos: ['Katy Alvarez'],
+        buscados: ['Katy Alvarez'],
+        noLoHacen: ['Paula Flecha'],
+      },
+      sedeDelHabitual: 'Glow Fuengirola',
+    });
+    expect(r.profesionales).toEqual({
+      conocidos: ['Nayomi Clenshaw', 'Katy Alvarez', 'Paula Flecha'],
+      buscados: ['Katy Alvarez'],
+      noLoHacen: ['Paula Flecha'],
+      habitual: { nombre: 'Paula Flecha', sede: 'Glow Fuengirola' },
+    });
+    /* sin lo de las herramientas de esta respuesta, nada */
+    expect(respaldoDelTurno([], ctx, { sedeDelHabitual: 'Glow Fuengirola' }).profesionales).toBeNull();
+  });
 });

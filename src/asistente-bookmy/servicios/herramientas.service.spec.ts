@@ -2696,6 +2696,78 @@ describe('HerramientasService · buscar_huecos con el profesional que nombra', (
     });
   });
 
+  /* Revisión de da727bb: «Paula no trabaja en Glow Benalmádena» (su
+     habitual, de Glow Fuengirola) iba a revisión aunque buscar_huecos ya
+     había visto que allí no lo hace. */
+  it('su habitual, que no lo hace en esta sede, va con los que no lo hacen', async () => {
+    const conHabitual = () => {
+      const m = conGlow();
+      m.ctx.perfil = {
+        nombre: 'Lucía Martín',
+        idioma: 'es',
+        visitas: 3,
+        ultimaVisita: null,
+        servicioHabitual: null,
+        profesionalHabitual: { id: 7, nombre: 'Paula Flecha', sedeId: 2 },
+        serviciosQueLeEncantaron: [],
+        ciudad: null,
+        lat: null,
+        lng: null,
+        zona: 'Europe/Madrid',
+        calculadoEn: '2026-12-23T11:00:00Z',
+      };
+      return m;
+    };
+    const t = (m: ReturnType<typeof conGlow>) =>
+      m.turno(1, { mensaje: 'Quiero una manicura el lunes 4 de enero' });
+    const CONOCIDOS = ['Katy Alvarez', 'Laura Perez', 'Nayomi Clenshaw', 'Paula Flecha'];
+
+    /* Con huecos. */
+    const m = conHabitual();
+    const conHuecos = await buscar(m, {}, t(m));
+    expect(conHuecos.datos.huecos).toHaveLength(1);
+    expect(conHuecos.profesionales).toEqual({
+      conocidos: CONOCIDOS,
+      noLoHacen: ['Paula Flecha'],
+    });
+
+    /* Sin huecos. */
+    const vacia = conHabitual();
+    vacia.agenda.buscarHuecos.mockResolvedValue({
+      ...agendaOk(false),
+      sede: { id: 1, nombre: 'Glow Benalmádena', direccion: null },
+      diaPedido: '2027-01-04',
+      dia: null,
+      huecos: [],
+    });
+    const sinHuecos = await buscar(vacia, { profesional_id: 4 }, t(vacia));
+    expect(sinHuecos.datos.huecos).toEqual([]);
+    expect(sinHuecos.profesionales).toEqual({
+      conocidos: CONOCIDOS,
+      buscado: 'Katy Alvarez',
+      noLoHacen: ['Paula Flecha'],
+    });
+
+    /* Con el error de que no lo hace: una vez. */
+    const e = conHabitual();
+    const conError = await buscar(e, { profesional_id: 7 }, t(e));
+    expect(conError.datos.error).toMatch(/^El profesional_id 7 no hace/);
+    expect(conError.profesionales).toEqual({
+      conocidos: CONOCIDOS,
+      noLoHacen: ['Paula Flecha'],
+    });
+
+    /* Si lo hace aquí (o no se sabe quién lo hace), nada. */
+    const aqui = conHabitual();
+    aqui.ctx.perfil!.profesionalHabitual = { id: 4, nombre: 'Katy Alvarez', sedeId: 1 };
+    const conElla = await buscar(aqui, {}, t(aqui));
+    expect(conElla.profesionales?.noLoHacen).toBeUndefined();
+    const sinLista = conHabitual();
+    sinLista.prisma.serviceSedeProfesional.findMany.mockRejectedValue(new Error('caída'));
+    const sinSaber = await buscar(sinLista, {}, t(sinLista));
+    expect(sinSaber.profesionales?.noLoHacen).toBeUndefined();
+  });
+
   it('con un toque, la que nombró antes; sin nombre, que use uno de la lista o ninguno', async () => {
     const m = conGlow();
     const antes = await buscar(

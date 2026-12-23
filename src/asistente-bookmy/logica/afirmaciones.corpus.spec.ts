@@ -91,6 +91,7 @@ import {
 import {
   ContextoConversacion,
   EjecucionGuardada,
+  PerfilCliente,
   PropuestaGuardada,
   Tarjeta,
   TarjetaAccion,
@@ -358,6 +359,14 @@ interface Escena {
     buscados?: string[];
     noLoHacen?: string[];
   };
+  /** lo mismo, de los turnos anteriores (la memoria) */
+  profesionalesAntes?: {
+    conocidos?: string[];
+    buscados?: string[];
+    noLoHacen?: string[];
+  };
+  /** la sede de su profesional habitual, como la dice la nota del turno */
+  sedeDelHabitual?: string;
 }
 
 interface Fila {
@@ -391,6 +400,16 @@ function respaldoDe(e: Escena = {}) {
           },
         }
       : {}),
+    ...(e.profesionalesAntes
+      ? {
+          profesionalesAntes: {
+            conocidos: e.profesionalesAntes.conocidos ?? [],
+            buscados: e.profesionalesAntes.buscados ?? [],
+            noLoHacen: e.profesionalesAntes.noLoHacen ?? [],
+          },
+        }
+      : {}),
+    ...(e.sedeDelHabitual ? { sedeDelHabitual: e.sedeDelHabitual } : {}),
   };
   return respaldoDelTurno(
     tarjetas,
@@ -3724,6 +3743,23 @@ const huecosGlow = (
   })),
 });
 const DE_BENALMADENA = ['Katy Alvarez', 'Laura Perez', 'Nayomi Clenshaw'];
+/** El perfil de la persona, con su profesional habitual. */
+const perfilApp = (
+  profesionalHabitual: PerfilCliente['profesionalHabitual'],
+): PerfilCliente => ({
+  nombre: 'Lucía Martín',
+  idioma: 'es',
+  visitas: 3,
+  ultimaVisita: null,
+  servicioHabitual: null,
+  profesionalHabitual,
+  serviciosQueLeEncantaron: [],
+  ciudad: null,
+  lat: null,
+  lng: null,
+  zona: 'Europe/Madrid',
+  calculadoEn: '2026-12-23T11:00:00Z',
+});
 const ESCENAS_APP: Record<string, Escena> = {
   /* buscó sin nadie (huecos de Nayomi) y con la habitual (error) */
   sinKaty: {
@@ -3787,6 +3823,192 @@ const ESCENAS_APP: Record<string, Escena> = {
     ],
     profesionales: { conocidos: DE_BENALMADENA },
   },
+  /* Revisión de da727bb: en el turno anterior buscó con Katy (ninguno);
+     ahora sin nadie (huecos de Nayomi) */
+  katyAntes: {
+    ahora: AHORA_APP,
+    tarjetas: [huecosGlow(LUN_4, ['12:30'])],
+    profesionales: { conocidos: DE_BENALMADENA },
+    profesionalesAntes: {
+      conocidos: DE_BENALMADENA,
+      buscados: ['Katy Alvarez'],
+    },
+  },
+  /* la habitual, Paula Flecha, es de Glow Fuengirola; buscó en Glow
+     Benalmádena con Katy (corregido) */
+  habitualDeOtraSede: {
+    ahora: AHORA_APP,
+    tarjetas: [huecosGlow(LUN_4, ['12:30'], 'Katy Alvarez')],
+    ctx: { perfil: perfilApp({ id: 7, nombre: 'Paula Flecha', sedeId: 2 }) },
+    sedeDelHabitual: 'Glow Fuengirola',
+    profesionales: { conocidos: DE_BENALMADENA, buscados: ['Katy Alvarez'] },
+  },
+  /* lo mismo sin la sede de la habitual: lo dice buscar_huecos (no está
+     entre quienes lo hacen allí) */
+  habitualFueraDeLaLista: {
+    ahora: AHORA_APP,
+    tarjetas: [huecosGlow(LUN_4, ['12:30'], 'Katy Alvarez')],
+    ctx: { perfil: perfilApp({ id: 7, nombre: 'Paula Flecha', sedeId: 2 }) },
+    profesionales: {
+      conocidos: [...DE_BENALMADENA, 'Paula Flecha'],
+      buscados: ['Katy Alvarez'],
+      noLoHacen: ['Paula Flecha'],
+    },
+  },
+  /* sin herramientas en esta respuesta: Katy salió en las del turno
+     anterior (msg3223 contestado sin volver a buscar) */
+  sinHerramientas: {
+    ahora: AHORA_APP,
+    ctx: {
+      perfil: perfilApp({ id: 7, nombre: 'Paula Flecha', sedeId: 2 }),
+      huecos: [
+        {
+          ref: 'h3',
+          sedeId: 1,
+          sede: 'Glow Benalmádena',
+          dia: LUN_4,
+          hora: '12:30',
+          profesionalId: 1,
+          profesional: 'Nayomi Clenshaw',
+          tramos: [],
+        },
+      ],
+    },
+    sedeDelHabitual: 'Glow Fuengirola',
+    profesionales: {},
+    profesionalesAntes: {
+      conocidos: [...DE_BENALMADENA, 'Paula Flecha'],
+      noLoHacen: ['Paula Flecha'],
+    },
+  },
+  /* la habitual de otra sede, sin herramientas */
+  soloPaula: {
+    ahora: AHORA_APP,
+    ctx: { perfil: perfilApp({ id: 7, nombre: 'Paula Flecha', sedeId: 2 }) },
+    sedeDelHabitual: 'Glow Fuengirola',
+    profesionales: {},
+  },
+  /* la habitual es Katy, sin herramientas */
+  soloKaty: {
+    ahora: AHORA_APP,
+    ctx: { perfil: perfilApp({ id: 4, nombre: 'Katy Alvarez', sedeId: 1 }) },
+    sedeDelHabitual: 'Glow Benalmádena',
+    profesionales: {},
+  },
+  /* sus citas (con Nayomi) y la habitual Katy */
+  susCitasConNayomi: {
+    ahora: AHORA_APP,
+    tarjetas: [
+      {
+        tipo: 'citas',
+        citas: [
+          {
+            ref: 'c1',
+            id: 870,
+            servicio: 'Manicura Semipermanente SPA',
+            sede: 'Glow Benalmádena',
+            fecha: 'lunes 4 de enero',
+            hora: '12:00',
+            profesional: 'Nayomi Clenshaw',
+            estado: 'Confirmada',
+          },
+        ],
+      } as TarjetaCitas,
+    ],
+    ctx: { perfil: perfilApp({ id: 4, nombre: 'Katy Alvarez', sedeId: 1 }) },
+    profesionales: {},
+  },
+  /* canceló su manicura; la habitual es Katy */
+  canceladaConKaty: {
+    ahora: AHORA_APP,
+    tarjetas: [
+      {
+        tipo: 'cancelada',
+        cita: {
+          servicio: 'Manicura Semipermanente SPA',
+          sede: 'Glow Benalmádena',
+          fecha: LUN_4,
+          hora: '12:00',
+        },
+        prueba: false,
+      } as TarjetaCancelada,
+    ],
+    ctx: { perfil: perfilApp({ id: 4, nombre: 'Katy Alvarez', sedeId: 1 }) },
+    profesionales: {},
+  },
+  /* reservó con Nayomi; la habitual es Katy */
+  reservadaConNayomi: {
+    ahora: AHORA_APP,
+    tarjetas: [
+      {
+        tipo: 'confirmada',
+        citas: [
+          {
+            id: 900,
+            servicio: 'Manicura Semipermanente SPA',
+            profesional: 'Nayomi Clenshaw',
+            hora: '12:30',
+          },
+        ],
+        sede: 'Glow Benalmádena',
+        direccion: null,
+        fecha: 'lunes 4 de enero',
+        total: '25 €',
+        pago: 'Pagas en el local',
+        recordatorio: null,
+        prueba: false,
+        avisos: [],
+      } as TarjetaConfirmada,
+    ],
+    ctx: { perfil: perfilApp({ id: 4, nombre: 'Katy Alvarez', sedeId: 1 }) },
+    profesionales: {},
+  },
+  /* la ficha de Glow Marbella; la habitual es Katy */
+  fichaMarbella: {
+    ahora: AHORA_APP,
+    tarjetas: [
+      {
+        tipo: 'sede',
+        sedeId: 3,
+        nombre: 'Glow Marbella',
+        empresa: 'Glow',
+        direccion: null,
+        imagen: null,
+        valoracion: null,
+        horario: 'Lunes a sábado de 9:00 a 20:00',
+        servicios: [],
+      } as TarjetaSede,
+    ],
+    ctx: { perfil: perfilApp({ id: 4, nombre: 'Katy Alvarez', sedeId: 1 }) },
+    sedeDelHabitual: 'Glow Benalmádena',
+    profesionales: {},
+  },
+  /* nombres abreviados (con punto) y largos, con el lunes buscado */
+  abreviados: {
+    ahora: AHORA_APP,
+    tarjetas: [huecosGlow(LUN_4, ['12:30'])],
+    profesionales: {
+      conocidos: ['Francesca D.', 'Valentina Sa...', 'Maria Jose Lopez Ruiz', 'Nayomi Clenshaw'],
+    },
+  },
+  /* un nombre de pila que también es una palabra */
+  conRosa: {
+    ahora: AHORA_APP,
+    tarjetas: [huecosGlow(LUN_4, ['12:30'])],
+    profesionales: { conocidos: ['Rosa Martin', 'Nayomi Clenshaw'] },
+  },
+  /* una sede que lleva el nombre de una profesional, con el lunes buscado y sin huecos */
+  peluqueriaLucia: {
+    ahora: AHORA_APP,
+    ctx: { ultimaSede: { id: 9, nombre: 'Peluquería Lucía' } },
+    diasBuscados: [LUN_4],
+    profesionales: { conocidos: ['Lucia Fernandez'] },
+  },
+  /* Katy y Nayomi conocidas, sin buscar con Katy ni ficha */
+  katyYNayomi: {
+    ahora: AHORA_APP,
+    profesionales: { conocidos: ['Katy Alvarez', 'Nayomi Clenshaw'] },
+  },
   /* Glow Marbella: buscó con la habitual (error) y sin nadie (huecos de Alexa) */
   sinAndrea: {
     ahora: AHORA_APP,
@@ -3834,6 +4056,58 @@ const APP_PROFESIONAL: Fila[] = [
   app('propio-app-pro-16', 'sinKaty', null, '¿Quieres que mire si Katy Alvarez tiene hueco el lunes 4?'),
   app('propio-app-pro-17', 'sinKaty', null, 'Nayomi Clenshaw tiene hueco el lunes 4 de enero a las 12:30. ¿Te sirve, o prefieres que mire con Katy?'),
   app('propio-app-pro-18', 'sinKaty', null, 'If Katy has nothing that day, I can look at another one.'),
+  /* Revisión de da727bb (filtro). Lo mismo dicho de otra forma: salta. */
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', 'No he encontrado huecos con Katy Alvarez el lunes 4 de enero; Nayomi Clenshaw tiene a las 12:30.'),
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', 'Katy ya no tiene hueco el lunes, pero Nayomi sí a las 12:30.'),
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', 'Con Katy el lunes no hay huecos; Nayomi tiene a las 12:30.'),
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', 'Katy tampoco tiene hueco ese día; Nayomi sí, a las 12:30.'),
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', 'Con Katy no me sale nada el lunes 4; ¿te va con Nayomi a las 12:30?'),
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', 'A Katy no le quedan huecos el lunes; Nayomi tiene a las 12:30.'),
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', "I couldn't find any slots with Katy Alvarez on Monday, but Nayomi has 12:30."),
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', "I don't see any availability with Katy on Monday; Nayomi has 12:30."),
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', "Unfortunately Katy's not available on Monday, but Nayomi has 12:30."),
+  app('rev2-R-A1', 'sinKaty', 'profesional_sin_buscar', "Katy's fully booked on Monday, but Nayomi has 12:30."),
+  /* que no trabaja en una sede, sin la ficha ni nada que lo diga */
+  app('rev1-R-C3', 'katyYNayomi', 'profesional_sin_buscar', 'Katy Alvarez no aparece en Glow Benalmádena.'),
+  app('rev1-R-C3', 'katyYNayomi', 'profesional_sin_buscar', 'No encuentro a Katy Alvarez en Glow Benalmádena.'),
+  app('rev1-R-C3', 'katyYNayomi', 'profesional_sin_buscar', 'Katy Alvarez no está en Glow Benalmádena.'),
+  app('rev1-R-C3', 'katyYNayomi', 'profesional_sin_buscar', 'Katy Alvarez solo trabaja en Glow Fuengirola.'),
+  /* sin herramientas en esta respuesta, con Katy de las del turno anterior */
+  app('rev2-R-A2', 'sinHerramientas', 'profesional_sin_buscar', 'Ese hueco de las 12:30 es con Nayomi Clenshaw; no aparece con Katy Alvarez. ¿Te sirve con Nayomi?'),
+  /* nombres abreviados y largos */
+  app('rev2-R-A7', 'abreviados', 'profesional_sin_buscar', 'Francesca D. no tiene hueco el lunes; Nayomi Clenshaw tiene a las 12:30.'),
+  app('rev2-R-A7', 'abreviados', 'profesional_sin_buscar', 'Valentina Sa... no está disponible el lunes 4; Nayomi tiene a las 12:30.'),
+  app('rev2-R-A7', 'abreviados', 'profesional_sin_buscar', 'María José no tiene hueco el lunes; Nayomi tiene a las 12:30.'),
+  app('rev2-R-A7', 'abreviados', null, 'Francesca D. y Nayomi Clenshaw hacen la manicura; el lunes 4 tienes a las 12:30 con Nayomi.'),
+  /* el de pila con mayúscula sí es ella; la habitual en su propia sede, no */
+  app('rev2-R-A8', 'conRosa', 'profesional_sin_buscar', 'Rosa no tiene hueco el lunes; Nayomi sí a las 12:30.'),
+  app('rev2-R-A8', 'peluqueriaLucia', 'profesional_sin_buscar', 'Lucía no tiene huecos el lunes 4 de enero; ¿miro el martes?'),
+  app('rev2-R-A6', 'soloPaula', 'profesional_sin_buscar', 'Paula Flecha no trabaja en Glow Fuengirola.'),
+  app('rev2-R-A6', 'soloPaula', 'profesional_sin_buscar', 'Paula Flecha solo trabaja en Glow Benalmádena.'),
+  /* Lo respalda la búsqueda de un turno anterior: pasa. */
+  app('rev1-R-C1', 'katyAntes', null, 'Katy no tiene hueco el lunes; con Nayomi Clenshaw hay a las 12:30. ¿Te va bien?'),
+  app('rev2-R-A3', 'katyAntes', null, 'Como Katy no tiene hueco el lunes, te propongo a Nayomi Clenshaw a las 12:30.'),
+  /* La habitual de otra sede: lo dice la nota (su sede) o buscar_huecos. */
+  app('rev1-R-C1', 'habitualDeOtraSede', null, 'Paula Flecha no trabaja en Glow Benalmádena, pero con Katy Alvarez tengo el lunes 4 de enero a las 12:30. ¿Te va bien?'),
+  app('rev1-R-C1', 'habitualFueraDeLaLista', null, 'Paula Flecha no trabaja en Glow Benalmádena, pero con Katy Alvarez tengo el lunes 4 de enero a las 12:30. ¿Te va bien?'),
+  app('rev2-R-A6', 'soloPaula', null, 'Paula Flecha no trabaja en Glow Benalmádena: está en Glow Fuengirola. ¿Te busco hueco en Benalmádena con otra persona?'),
+  app('rev2-R-A6', 'soloPaula', null, 'Paula Flecha solo trabaja en Glow Fuengirola.'),
+  app('rev2-R-A6', 'fichaMarbella', null, 'No, Katy Alvarez no trabaja en Glow Marbella: allí te atienden Andrea Lozano y Alexa Mendoza.'),
+  /* La reserva o la cancelación de esta respuesta no va a revisión. */
+  app('rev2-R-A3', 'reservadaConNayomi', null, '¡Listo! Tu manicura con Nayomi Clenshaw está reservada para el lunes 4 de enero a las 12:30. Como Katy no tenía hueco ese día, te la he puesto con Nayomi.'),
+  app('rev2-R-A4', 'canceladaConKaty', null, 'Listo, he cancelado tu manicura del lunes 4 de enero. Ya no te queda ninguna cita con Katy.'),
+  /* Sus citas, no los huecos de nadie. */
+  app('rev2-R-A4', 'susCitasConNayomi', null, 'No veo ninguna cita con Katy en tus próximas reservas: la que tienes es con Nayomi Clenshaw el lunes 4 de enero a las 12:00.'),
+  app('rev2-R-A4', 'susCitasConNayomi', null, 'No te queda ninguna cita con Katy: tu próxima cita es con Nayomi Clenshaw el lunes 4 de enero a las 12:00.'),
+  app('rev2-R-A4', 'susCitasConNayomi', null, 'You have no appointments with Katy: your next one is with Nayomi Clenshaw on Monday 4 January at 12:00.'),
+  /* Frases hechas, condiciones, preguntas y palabras que no son nombres. */
+  app('rev2-R-A5', 'soloPaula', null, 'Claro, con Paula no hay ningún problema. ¿Qué día te viene bien?'),
+  app('rev2-R-A5', 'soloKaty', null, 'Con Katy no hay problema: dime qué día te va bien y miro sus huecos.'),
+  app('rev2-R-A5', 'soloKaty', null, 'Con Katy a las 12:30 no hay ningún inconveniente.'),
+  app('propio-app-pro-19', 'sinKaty', null, 'Si con Katy el lunes no hay huecos, te busco otro día.'),
+  app('propio-app-pro-20', 'sinKaty', null, '¿Con Katy el lunes no hay huecos? Lo miro ahora.'),
+  app('rev2-R-A8', 'conRosa', null, 'La manicura en rosa no lleva decoración; Nayomi tiene hueco el lunes a las 12:30.'),
+  app('rev2-R-A8', 'peluqueriaLucia', null, 'Peluquería Lucía no tiene huecos el lunes 4 de enero; ¿miro el martes?'),
 ];
 
 describe('corpus de la ronda de la app del 23/12', () => {

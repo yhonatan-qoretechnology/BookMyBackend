@@ -514,6 +514,8 @@ export function profesionalNombrado(
  * Cómo puede salir cada nombre en un texto sin tildes ni mayúsculas: el
  * nombre entero («katy alvarez») y el de pila («katy»), cada forma con
  * los nombres a los que puede referirse (dos Lauras: «laura» es las dos).
+ * Con tres palabras o más, también las dos primeras («maria jose» de
+ * María José López Ruiz) y el de pila con cada apellido («maria lopez»).
  */
 export function formasDeLosNombres(nombres: string[]): Map<string, string[]> {
   const formas = new Map<string, string[]>();
@@ -529,6 +531,11 @@ export function formasDeLosNombres(nombres: string[]): Map<string, string[]> {
     const pila = palabras[0];
     if (palabras.length > 1 && !pila.abreviada && pila.clave.length >= 3) {
       apunta(pila.clave, nombre);
+    }
+    if (palabras.length > 2 && !pila.abreviada) {
+      for (const otra of palabras.slice(1)) {
+        if (!otra.abreviada) apunta(`${pila.clave} ${otra.clave}`, nombre);
+      }
     }
   }
   return formas;

@@ -28,6 +28,55 @@ export interface MemoriaConversacion extends ContextoConversacion {
    * se apunta aquí. Null hasta su primer mensaje claro.
    */
   idiomaEscrito: Idioma | null;
+  /**
+   * Lo que vieron las herramientas de los profesionales en los turnos
+   * anteriores (ver respaldoDelTurno): lo que el texto diga de ellos en
+   * otro turno («como Katy no tenía hueco…») lo respalda la búsqueda de
+   * antes. Falta en las memorias de antes de existir.
+   */
+  profesionalesVistos?: ProfesionalesDeAntes;
+}
+
+/** Los profesionales que vieron las herramientas, por su nombre entero. */
+export interface ProfesionalesDeAntes {
+  conocidos: string[];
+  /** con quién se buscaron huecos */
+  buscados: string[];
+  /** los que, según una herramienta, no hacen lo pedido en esa sede */
+  noLoHacen: string[];
+}
+
+/** Cuántos nombres se guardan de cada lista (los últimos). */
+const MAX_PROFESIONALES_VISTOS = 40;
+
+/** Lo de antes más lo de este turno, sin repetir y con tope (para la memoria). */
+export function sumarProfesionalesVistos(
+  antes: ProfesionalesDeAntes | null | undefined,
+  ahora: ProfesionalesDeAntes,
+): ProfesionalesDeAntes {
+  const junta = (a: string[] | undefined, b: string[]) =>
+    [...new Set([...(a ?? []), ...b])].slice(-MAX_PROFESIONALES_VISTOS);
+  return {
+    conocidos: junta(antes?.conocidos, ahora.conocidos),
+    buscados: junta(antes?.buscados, ahora.buscados),
+    noLoHacen: junta(antes?.noLoHacen, ahora.noLoHacen),
+  };
+}
+
+function leerProfesionalesVistos(valor: unknown): ProfesionalesDeAntes | null {
+  if (!valor || typeof valor !== 'object') return null;
+  const v = valor as Record<string, unknown>;
+  const nombres = (x: unknown) =>
+    Array.isArray(x)
+      ? x
+          .filter((n): n is string => typeof n === 'string' && !!n.trim())
+          .slice(-MAX_PROFESIONALES_VISTOS)
+      : [];
+  return {
+    conocidos: nombres(v.conocidos),
+    buscados: nombres(v.buscados),
+    noLoHacen: nombres(v.noLoHacen),
+  };
 }
 
 export function contextoVacio(): MemoriaConversacion {
@@ -53,6 +102,7 @@ export function leerContexto(valor: unknown): MemoriaConversacion {
   const base = contextoVacio();
   if (!valor || typeof valor !== 'object') return base;
   const v = valor as Partial<MemoriaConversacion>;
+  const vistos = leerProfesionalesVistos(v.profesionalesVistos);
   return {
     ...base,
     contador: typeof v.contador === 'number' ? v.contador : 0,
@@ -70,6 +120,7 @@ export function leerContexto(valor: unknown): MemoriaConversacion {
       v.idiomaEscrito === 'es' || v.idiomaEscrito === 'en'
         ? v.idiomaEscrito
         : null,
+    ...(vistos ? { profesionalesVistos: vistos } : {}),
   };
 }
 
