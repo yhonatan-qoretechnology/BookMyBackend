@@ -2570,6 +2570,134 @@ export function preguntaQuienEstaLibre(
   );
 }
 
+/* ── Lo que pide para cada cliente en un mismo mensaje (S4) ───── */
+
+/**
+ * Reservar, como orden: «resérvale», «resérvaselo», «ponle», «apúntale»,
+ * «dale cita», «prepárale la reserva», «book», «schedule». «Reserva»
+ * solo como verbo: «la reserva de Ana» no es pedir una.
+ */
+const ORDEN_DE_RESERVA = String.raw`(?:reservale|reservales|reservalo|reservala|reservame|reservaselo|reservasela|reservaselos|reservar|reservarle|reservarla|reservarlo|(?<!\b(?:la|las|su|sus|tu|tus|mi|mis|esa|esta|una|otra|de|del|nueva)\s)reserva(?!\s+(?:de|del)\b)|haz(?:le|me|les)?\s+(?:una\s+|la\s+)?(?:reserva|cita)|ponle|ponles|ponla|ponlo|ponme|ponselo|ponsela|pon|apuntale|apuntala|apuntalo|apuntame|apunta|agendale|agendala|agendalo|citale|citala|citalo|dale\s+(?:una\s+)?(?:cita|hora|turno)|prepara(?:le|me)?\s+(?:una\s+|la\s+|su\s+)?(?:reserva|cita)|book|schedule|reserve|put\s+(?:her|him|them)\s+(?:down|in))`;
+
+/** Mirar, como orden: «busca», «búscale», «mira», «dime», «find», «check». */
+const ORDEN_DE_MIRAR = String.raw`(?:buscale|buscales|buscame|buscar|busca|mirale|mirame|mira|dime|dame|ensename|ensenale|sacame|saca|comprueba|consulta|find|check|look|show|tell)`;
+
+const PIDE_RESERVA = new RegExp(String.raw`\b${ORDEN_DE_RESERVA}\b`);
+
+/** Huecos, sin reservar: «busca huecos», «¿hay hueco…?», «¿quién está libre?», «any slots». */
+const PIDE_HUECOS =
+  /\b(?:hueco|huecos|disponibilidad|disponible|disponibles|libre|libres|slot|slots|opening|openings|availability|available|free)\b/;
+
+/**
+ * Dónde empieza otro pedido del mismo mensaje: tras un punto, o tras una
+ * coma o una «y» si sigue otra orden («… en Demo Centro y busca huecos
+ * para David», «…, and find slots for David»).
+ */
+const CORTE_DE_PEDIDO = new RegExp(
+  String.raw`[;!?¿¡]+|\.(?=\s|$)|,?\s+(?:y|e|and)\s+(?:(?:luego|despues|tambien|ademas|then|also)\s+)?(?=(?:${ORDEN_DE_RESERVA}|${ORDEN_DE_MIRAR})\b)|,\s*(?:(?:luego|despues|tambien|ademas|then|also)\s+)?(?=(?:${ORDEN_DE_RESERVA}|${ORDEN_DE_MIRAR})\b)`,
+  'g',
+);
+
+/** Un pedido de un mensaje: un trozo con su cliente, qué pide y a qué hora. */
+export interface PedidoDelMensaje {
+  /** el trozo, tal como lo escribió */
+  texto: string;
+  /** los clientes conocidos que nombra (o, sin nombrar a nadie, los del trozo de antes: «… y resérvaselo») */
+  clientes: number[];
+  /** pide reservar */
+  reserva: boolean;
+  /** pide huecos, sin reservar */
+  huecos: boolean;
+  /** la hora que dice ese trozo */
+  hora: string | null;
+}
+
+/**
+ * Los pedidos de un mensaje, trozo a trozo: «Resérvale a Ana Molina un
+ * corte el lunes 28 a las 16:00 y busca huecos para David Ortiz ese día»
+ * son dos: reservar a Ana a las 16:00 y huecos para David (S4).
+ */
+export function pedidosDelMensaje(
+  ctx: MemoriaNegocio,
+  texto: string | null | undefined,
+): PedidoDelMensaje[] {
+  if (!texto?.trim()) return [];
+  /* Sin tildes ni mayúsculas, pero con las mismas posiciones (sin
+     recortar): los trozos se sacan del texto tal cual. */
+  const plano = texto
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[’‘]/g, "'");
+  const fuente = plano.length === texto.length ? texto : plano;
+  const tramos: Array<[number, number]> = [];
+  let desde = 0;
+  for (const m of plano.matchAll(CORTE_DE_PEDIDO)) {
+    tramos.push([desde, m.index]);
+    desde = m.index + m[0].length;
+  }
+  tramos.push([desde, plano.length]);
+  const pedidos: PedidoDelMensaje[] = [];
+  let anteriores: number[] = [];
+  for (const [a, b] of tramos) {
+    const normal = plano.slice(a, b).trim();
+    if (!normal) continue;
+    const crudo = fuente.slice(a, b).trim();
+    const nombrados = clientesMencionados(ctx, crudo);
+    const reserva = PIDE_RESERVA.test(normal);
+    const clientes = nombrados.length ? nombrados : anteriores;
+    pedidos.push({
+      texto: crudo,
+      clientes,
+      reserva,
+      huecos: !reserva && PIDE_HUECOS.test(normal),
+      hora: diaNuevoQueDice(crudo).hora,
+    });
+    anteriores = clientes;
+  }
+  return pedidos;
+}
+
+/** Lo que pide un mensaje para un cliente: reservar (a qué horas) o solo huecos. */
+export interface LoQuePidePara {
+  reserva: boolean;
+  /** pide huecos y no reservar: se enseñan, sin preparar nada */
+  soloHuecos: boolean;
+  /** las horas de los trozos en que pide reservarle */
+  horas: string[];
+}
+
+/**
+ * Lo que el mensaje pide para ese cliente (S4). Cuentan los trozos que lo
+ * nombran (o que siguen a uno que lo nombra) y, con sinNombre, también los
+ * que no nombran a nadie (el cliente de esta conversación). Null si
+ * ningún trozo es suyo.
+ */
+export function loQuePideParaElCliente(
+  ctx: MemoriaNegocio,
+  texto: string | null | undefined,
+  clienteId: number,
+  sinNombre: boolean,
+): LoQuePidePara | null {
+  const suyos = pedidosDelMensaje(ctx, texto).filter((p) =>
+    p.clientes.length ? p.clientes.includes(clienteId) : sinNombre,
+  );
+  if (!suyos.length) return null;
+  const reserva = suyos.some((p) => p.reserva);
+  return {
+    reserva,
+    soloHuecos: !reserva && suyos.some((p) => p.huecos),
+    horas: [
+      ...new Set(
+        suyos
+          .filter((p) => p.reserva)
+          .map((p) => p.hora)
+          .filter((h): h is string => !!h),
+      ),
+    ],
+  };
+}
+
 /** ¿Pide adelantar la cita? Entonces el día nuevo puede ser antes que el suyo. */
 export function pideAdelantar(texto: string | null | undefined): boolean {
   if (!texto) return false;

@@ -93,6 +93,8 @@ import {
   hayOtroClienteDespues,
   HuecoNegocio,
   llamaPorOtro,
+  LoQuePidePara,
+  loQuePideParaElCliente,
   MemoriaNegocio,
   palabrasDeUnNombre,
   MoverPedido,
@@ -106,6 +108,7 @@ import {
   OtraCitaDelCliente,
   palabrasParecidas,
   paraNadieEnConcreto,
+  pedidosDelMensaje,
   PersonaNombrada,
   personasDelMensaje,
   pideAdelantar,
@@ -1759,6 +1762,40 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * ¿El mensaje hace pedidos para clientes distintos, cada uno en su
+   * trozo («resérvale a Ana… y busca huecos para David»)? (S4)
+   */
+  private pideParaVarios(t: TurnoHerramientasNegocio): boolean {
+    const de = new Set(
+      pedidosDelMensaje(t.ctx, t.mensaje)
+        .filter((p) => p.clientes.length > 0)
+        .map((p) => [...p.clientes].sort((a, b) => a - b).join(',')),
+    );
+    return de.size > 1;
+  }
+
+  /**
+   * Lo que pide el mensaje para cada cliente que nombra (S4): reservar (y
+   * a qué horas) o solo huecos. Nada en un botón.
+   */
+  private loQuePideCadaCliente(
+    t: TurnoHerramientasNegocio,
+  ): Array<{ cliente: ClienteRecordado; pide: LoQuePidePara }> {
+    const mensaje = t.mensaje;
+    if (!mensaje) return [];
+    const ids = [
+      ...new Set(pedidosDelMensaje(t.ctx, mensaje).flatMap((p) => p.clientes)),
+    ];
+    return ids.flatMap((id) => {
+      const cliente = t.ctx.clientes.find((c) => c.id === id);
+      const pide = cliente
+        ? loQuePideParaElCliente(t.ctx, mensaje, id, false)
+        : null;
+      return cliente && pide ? [{ cliente, pide }] : [];
+    });
+  }
+
+  /**
    * Para quién son los huecos de una reserva nueva: el cliente de esta
    * conversación mientras no salga otro (que el mensaje nombre a otra
    * persona, o que después se buscara, se eligiera o se usara otro
@@ -1775,7 +1812,13 @@ export class HerramientasNegocioService {
     if (!foco) return { cliente: null, ultimo: null };
     if (hablaDeUnTercero(t.mensaje)) return { cliente: null, ultimo: foco };
     const { clientes, otraPersona } = personasDelMensaje(t.ctx, t.mensaje);
-    if (clientes.includes(foco.id)) return { cliente: foco, ultimo: null };
+    /* Pide cosas para varios («resérvale a Ana… y busca huecos para
+       David»): no se sabe de cuál de ellos son estos huecos (S4). */
+    if (clientes.includes(foco.id)) {
+      return this.pideParaVarios(t)
+        ? { cliente: null, ultimo: foco }
+        : { cliente: foco, ultimo: null };
+    }
     if (clientes.length || otraPersona) return { cliente: null, ultimo: null };
     if (t.sesion.alcance.sedeFija != null && foco.deFuera) {
       return { cliente: null, ultimo: foco };
@@ -3057,13 +3100,58 @@ export class HerramientasNegocioService {
       aEsaHora.find((h) => h.profesionalId === preferido) ??
       (profesionalId == null ? aEsaHora[0] : undefined) ??
       null;
-    const notaHoraLibre = libreALaHora
-      ? cita
-        ? ` La hora pedida (${libreALaHora.hora}) está libre con ${libreALaHora.profesional} (${libreALaHora.ref}): si no falta nada, prepara ya el cambio con preparar_cambio, cita_ref ${citaRef} y ese hueco, sin preguntar cuál prefiere.`
-        : paraCliente
-          ? ` La hora pedida (${libreALaHora.hora}) está libre con ${libreALaHora.profesional} (${libreALaHora.ref}): si no falta nada, prepara ya la reserva con preparar_reserva, ese hueco y ${paraCliente.ref}, sin preguntar cuál prefiere.`
-          : ` La hora pedida (${libreALaHora.hora}) está libre con ${libreALaHora.profesional} (${libreALaHora.ref}): en cuanto sepas para quién es, prepara la reserva con ese hueco.`
-      : '';
+    /* Se prepara ya solo si es la hora que pide para ese cliente: nunca si
+       para él solo pide huecos, ni con la hora de otro, ni si su reserva a
+       esa hora ya está preparada. Sin cliente, si es la que pide para uno
+       que nombra, para ese (S4). */
+    const pidePara = cita ? [] : this.loQuePideCadaCliente(t);
+    const soloHuecos = pidePara
+      .filter((x) => x.pide.soloHuecos)
+      .map((x) => x.cliente);
+    const delCliente =
+      paraCliente && t.mensaje
+        ? loQuePideParaElCliente(t.ctx, t.mensaje, paraCliente.id, true)
+        : null;
+    const aEsaHoraPara = libreALaHora
+      ? pidePara
+          .filter((x) => x.pide.horas.includes(libreALaHora.hora))
+          .map((x) => x.cliente)
+      : [];
+    const deOtro =
+      !paraCliente && aEsaHoraPara.length === 1 ? aEsaHoraPara[0] : null;
+    const pendiente = propuestaVigente(t.ctx);
+    const yaPreparada = (c: ClienteRecordado | null) =>
+      !!c &&
+      !!libreALaHora &&
+      pendiente?.tipo === 'RESERVA' &&
+      pendiente.clienteId === c.id &&
+      pendiente.reserva?.dia === libreALaHora.dia &&
+      pendiente.reserva?.hora === libreALaHora.hora;
+    const empuja =
+      !!libreALaHora &&
+      (cita != null ||
+        (paraCliente
+          ? !delCliente?.soloHuecos &&
+            (!delCliente?.horas.length ||
+              delCliente.horas.includes(libreALaHora.hora)) &&
+            !yaPreparada(paraCliente)
+          : deOtro
+            ? !yaPreparada(deOtro)
+            : soloHuecos.length === 0));
+    const notaHoraLibre =
+      libreALaHora && empuja
+        ? cita
+          ? ` La hora pedida (${libreALaHora.hora}) está libre con ${libreALaHora.profesional} (${libreALaHora.ref}): si no falta nada, prepara ya el cambio con preparar_cambio, cita_ref ${citaRef} y ese hueco, sin preguntar cuál prefiere.`
+          : paraCliente
+            ? ` La hora pedida (${libreALaHora.hora}) está libre con ${libreALaHora.profesional} (${libreALaHora.ref}): si no falta nada, prepara ya la reserva con preparar_reserva, ese hueco y ${paraCliente.ref}, sin preguntar cuál prefiere.`
+            : deOtro
+              ? ` La hora pedida (${libreALaHora.hora}) está libre con ${libreALaHora.profesional} (${libreALaHora.ref}) y es la que pide para ${nombreEntreComillas(deOtro.nombre)} (${deOtro.ref}): si no falta nada, prepara ya su reserva con preparar_reserva, ese hueco y ${deOtro.ref}, sin preguntar cuál prefiere.`
+              : ` La hora pedida (${libreALaHora.hora}) está libre con ${libreALaHora.profesional} (${libreALaHora.ref}): en cuanto sepas para quién es, prepara la reserva con ese hueco.`
+        : '';
+    const notaSoloHuecos =
+      soloHuecos.length && this.pideParaVarios(t)
+        ? ` Para ${soloHuecos.map((c) => `${nombreEntreComillas(c.nombre)} (${c.ref})`).join(' y ')} solo te pidió huecos: enséñaselos y que elija uno; no le prepares la reserva.`
+        : '';
     /* Cuántas horas libres de ese día no salen (cada hora una vez, no una
        por profesional). Con franja solo se saben las de la franja: del día
        entero no se sabe (null). */
@@ -3120,7 +3208,7 @@ export class HerramientasNegocioService {
         ...(delMensaje.delMensaje && delMensaje.delMensaje !== r.dia
           ? { otro_dia_que_el_del_mensaje: true }
           : {}),
-        ...(libreALaHora
+        ...(libreALaHora && empuja
           ? {
               hora_pedida_libre: {
                 ref: libreALaHora.ref,
@@ -3154,7 +3242,7 @@ export class HerramientasNegocioService {
                   : ultimo
                     ? `Aún no hay cliente elegido para estos huecos: pregunta para quién es. El último elegido fue ${nombreEntreComillas(ultimo.nombre)} (${ultimo.ref}): no lo des por hecho.`
                     : 'Aún no hay cliente elegido: pregunta para quién es.'
-            } ${
+            }${notaSoloHuecos} ${
               pidioMover
                 ? 'Menciona una o dos horas y pregúntale de tú: «¿Quieres mover su cita o hacer una reserva nueva?».'
                 : notaHoraLibre.trim() ||
@@ -3808,6 +3896,23 @@ export class HerramientasNegocioService {
           ref: cliente.ref,
         }),
         `preparar_reserva: el cliente ${cliente.id} no es la persona del mensaje (${noCuadra.tipo})`,
+      );
+    }
+    /* Para ese cliente el mensaje solo pide huecos («… y busca huecos para
+       David Ortiz ese día»): se enseñan y elige; su reserva no se prepara
+       y lo pendiente de lo otro que pidió sigue en pie (S4). */
+    if (
+      t.mensaje &&
+      loQuePideParaElCliente(t.ctx, t.mensaje, cliente.id, false)?.soloHuecos
+    ) {
+      const pendiente = propuestaVigente(t.ctx);
+      return error(
+        `Para ${nombreEntreComillas(cliente.nombre)} solo te pidió huecos: enséñaselos en su tarjeta y que elija uno; no prepares su reserva.${
+          pendiente
+            ? ` La propuesta pendiente ${pendiente.ref} (de ${nombreEntreComillas(pendiente.clienteNombre)}) sigue en pie: no la sustituyas.`
+            : ''
+        }`,
+        `preparar_reserva: para el cliente ${cliente.id} solo pidió huecos`,
       );
     }
     if (!sedeDelAlcance(a, hueco.sedeId)) {

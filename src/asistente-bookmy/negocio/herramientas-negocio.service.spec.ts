@@ -5876,3 +5876,146 @@ describe('HerramientasNegocioService · séptima ronda: el apodo que acaba de bu
     );
   });
 });
+
+/* ── Octava ronda (23/12): dos pedidos en un mensaje (S4) ── */
+
+describe('HerramientasNegocioService · reservar a uno y huecos para otro en el mismo mensaje (S4)', () => {
+  /* El mensaje 3427 de la prueba en vivo: en la 3429 los huecos de David
+     empujaron a reservarle la hora de Ana y la reserva de Ana se perdió. */
+  const MENSAJE =
+    'Resérvale a Ana Molina un corte el lunes 28 a las 16:00 en Demo Centro y busca huecos para David Ortiz ese día';
+  const ANA_MOLINA = { id: 36, nombre: 'Ana Molina', contacto: '…201' };
+  const DAVID = { id: 43, nombre: 'David Ortiz', contacto: '…202' };
+
+  /** Ana (k1) y David (k2) buscados en este turno; Ana en foco y con su reserva de las 16:00 preparada (p3). */
+  function memoriaConLosDos(): MemoriaNegocio {
+    const ctx = memoriaNegocioVacia();
+    ctx.contador = 4;
+    ctx.clientes = [
+      { ref: 'k1', ...ANA_MOLINA, deFuera: false, creadoAqui: false, turno: 4 },
+      { ref: 'k2', ...DAVID, deFuera: false, creadoAqui: false, turno: 4 },
+    ];
+    ctx.clienteFoco = 36;
+    const p = propuestaDeReserva(4);
+    ctx.propuesta = {
+      ...p,
+      clienteId: 36,
+      clienteNombre: 'Ana Molina',
+      cliente: ANA_MOLINA,
+      reserva: { ...p.reserva!, dia: '2026-12-28', hora: '16:00' },
+    };
+    return ctx;
+  }
+
+  it('los huecos de David no empujan a reservarle la hora de Ana: se enseñan, sin cliente y diciendo que para él solo pidió huecos', async () => {
+    const { servicio, agenda } = montar();
+    agenda.buscarHuecos.mockResolvedValue(
+      agendaCon(
+        [
+          [960, 21],
+          [990, 21],
+        ],
+        '2026-12-28',
+      ),
+    );
+    const ctx = memoriaConLosDos();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      {
+        sede_id: 3,
+        servicio_id: 11,
+        fecha: '2026-12-28',
+        hora_preferida: '16:00',
+      },
+      turnoDe(ctx, { mensaje: MENSAJE }),
+    );
+
+    expect(r.datos.error).toBeUndefined();
+    expect(r.tarjetas).toHaveLength(1);
+    expect(r.datos.hora_pedida_libre).toBeUndefined();
+    expect(r.datos.nota).not.toContain('prepara ya');
+    expect(r.datos.nota).toContain(
+      'Para «David Ortiz» (k2) solo te pidió huecos: enséñaselos y que elija uno; no le prepares la reserva.',
+    );
+    /* nombra a los dos: estos huecos no son de Ana sin más */
+    expect(r.datos.para_cliente).toBeNull();
+    expect(ctx.huecos.every((h) => h.clienteId === null)).toBe(true);
+    expect(ctx.propuesta?.ref).toBe('p3');
+  });
+
+  it('preparar la reserva de David, que solo pidió huecos, no se hace y la de Ana sigue pendiente', async () => {
+    const { servicio, agenda } = montar();
+    const ctx = memoriaConLosDos();
+    ctx.huecos = [{ ...hueco('h5', '16:30'), dia: '2026-12-28' }];
+
+    const r = await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h5', cliente_ref: 'k2' },
+      turnoDe(ctx, { mensaje: MENSAJE }),
+    );
+
+    expect(r.datos.error).toContain(
+      'Para «David Ortiz» solo te pidió huecos: enséñaselos en su tarjeta y que elija uno; no prepares su reserva. La propuesta pendiente p3 (de «Ana Molina») sigue en pie: no la sustituyas.',
+    );
+    expect(r.resumen).toBe(
+      'preparar_reserva: para el cliente 43 solo pidió huecos',
+    );
+    expect(ctx.propuesta?.ref).toBe('p3');
+    expect(ctx.propuesta?.clienteId).toBe(36);
+    sinLlamadas(agenda.buscarHuecos);
+  });
+
+  it('la hora de Ana sí se prepara ya: es la que pide para ella (y en inglés igual)', async () => {
+    const { servicio, agenda } = montar();
+    agenda.buscarHuecos.mockResolvedValue(agendaCon([[960, 21]], '2026-12-28'));
+    for (const mensaje of [
+      MENSAJE,
+      'Book Ana Molina a haircut on Monday 28 at 4pm and find slots for David Ortiz that day',
+    ]) {
+      const ctx = memoriaConLosDos();
+      ctx.propuesta = null;
+
+      const r = await servicio.ejecutar(
+        'buscar_huecos',
+        {
+          sede_id: 3,
+          servicio_id: 11,
+          fecha: '2026-12-28',
+          hora_preferida: '16:00',
+        },
+        turnoDe(ctx, { mensaje }),
+      );
+
+      const libre = r.datos.hora_pedida_libre as Record<string, string>;
+      expect(libre).toEqual(expect.objectContaining({ hora: '16:00' }));
+      expect(r.datos.nota).toContain(
+        `y es la que pide para «Ana Molina» (k1): si no falta nada, prepara ya su reserva con preparar_reserva, ese hueco y k1`,
+      );
+      expect(r.datos.nota).toContain(
+        'Para «David Ortiz» (k2) solo te pidió huecos',
+      );
+    }
+  });
+
+  it('«¿Hay hueco el viernes a las 10 para Ana?» solo pide huecos: no empuja a preparar (S4)', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConAnaYHueco();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      {
+        sede_id: 3,
+        servicio_id: 11,
+        fecha: '2026-12-23',
+        hora_preferida: '10:00',
+      },
+      turnoDe(ctx, { mensaje: '¿Hay hueco mañana a las 10 para Ana?' }),
+    );
+
+    expect(r.datos.hora_pedida_libre).toBeUndefined();
+    expect(r.datos.nota).not.toContain('prepara ya');
+    expect(r.datos.nota).toContain('Menciona una o dos horas');
+    expect(r.datos.para_cliente).toBe('k1');
+  });
+});
