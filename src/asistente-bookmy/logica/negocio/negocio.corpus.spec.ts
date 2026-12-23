@@ -618,6 +618,49 @@ const SI_CORPUS: FilaSi[] = [
       ['Ana dice que sí', false],
     ]),
   ),
+  /* Octava ronda (23/12, L22 msg 3542): lo que dijo el cliente, contado,
+     con una orden de quien escribe detrás (o delante) es su «sí»; contado
+     solo, con un «sí» a secas, de otra persona o con algo más, no. */
+  ...TODOS_LOS_TIPOS.flatMap((tipo) =>
+    si(`ronda8-contado-${tipo.toLowerCase()}`, tipo, ANA, [
+      ['dice que si, confirmalo', true],
+      ['Dice que sí, confírmalo', true],
+      ['Ana dice que sí, confírmala', true],
+      ['Me ha dicho que sí, hazlo', true],
+      ['Ya lo ha confirmado, adelante', true],
+      ['La clienta dice que sí, dale', true],
+      ['Confírmala, que dice que sí', true],
+      ['She said yes, go ahead', true],
+      ['dice que sí', false],
+      ['Ana dice que sí', false],
+      ['Ana ya lo confirmó', false],
+      ['Me ha dicho que sí', false],
+      ['Dice que sí, sí', false],
+      ['Dice que sí, vale', false],
+      ['Dice que sí, confirmado', false],
+      ['Marta dice que sí, confírmalo', false],
+      ['He said yes, go ahead', false],
+      ['Dice que no, confírmalo', false],
+      ['Dice que sí, confírmalo para el jueves', false],
+      ['Dice que sí pero a las 11, confírmalo', false],
+      ['Dice que sí, ¿lo confirmas?', false],
+    ]),
+  ),
+  ...si('ronda8-contado-elena', 'RESERVA', 'Elena Soto', [
+    ['Elena ya lo confirmó, hazlo', true],
+    ['Elena confirmó, resérvala', true],
+    ['Elena ya lo confirmó', false],
+    ['Elena confirmó, ok', false],
+    ['Marta ya lo confirmó, hazlo', false],
+  ]),
+  ...si('ronda8-contado-carlos', 'CAMBIO', 'Carlos Vidal', [
+    ['dice que si, confirmalo', true],
+    ['Carlos dice que sí, muévela', true],
+    ['Él dice que sí, adelante', true],
+    ['Ella dice que sí, adelante', false],
+    ['Dice que sí, cancélala', false],
+    ['Carlos dice que sí', false],
+  ]),
 ];
 
 describe('corpus del «sí» a una propuesta del negocio', () => {

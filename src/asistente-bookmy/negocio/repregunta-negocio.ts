@@ -207,21 +207,40 @@ const SI_CON_SIGNOS = new RegExp(
 );
 
 /**
+ * El «sí» o la orden de quien escribe que puede ir con lo que hizo otro
+ * (octava ronda): «Marta dice que sí, confírmalo», «Confírmalo, que dice
+ * que sí». Solo esto: «reserva otra», «cancélala» o «para el jueves»
+ * pueden ser otra cosa.
+ */
+const SI_DEL_DUENO = String.raw`(?:si|ok|okay|okey|vale|yes|yep|yeah|sure|dale|venga|claro|adelante|hazlo|go\s+ahead|do\s+it|confirm\w*(?:\s+it)?)`;
+
+/**
  * Lo que hizo o dijo otro, sin nada detrás que cambie algo: «confirmó»,
  * «ya lo ha confirmado», «dice que sí», «está de acuerdo», «dio el visto
  * bueno», «confirmed», «says yes»; con su objeto («la cita»), por dónde
- * («por WhatsApp») y un «gracias», si los lleva.
+ * («por WhatsApp») y un «gracias», si los lleva, y un «sí» o una orden de
+ * quien escribe detrás (octava ronda).
  */
-const CONFIRMO_OTRO = new RegExp(
-  String.raw`^(.+?)\s+(?:ya\s+)?(?:(?:me|nos|te|lo|la|le|les)\s+){0,2}(?:(?:ha|han|habia|habian)\s+)?(?:(?:me|nos|lo|la)\s+)?` +
-    String.raw`(?:confirmo|confirmaron|confirmado|confirma|confirman|acepto|aceptaron|aceptado|acepta|aceptan` +
-    String.raw`|(?:dice|dicen|dijo|dijeron|dicho)\s+que\s+si|esta\s+de\s+acuerdo|estan\s+de\s+acuerdo` +
-    String.raw`|(?:da|dio|dado|dan|dieron)\s+(?:el\s+)?(?:ok|visto\s+bueno)` +
-    String.raw`|(?:(?:has|have)\s+)?(?:already\s+)?(?:confirmed|accepted|agreed|approved|confirms|accepts|agrees|approves)` +
-    String.raw`|(?:says|said)\s+yes|(?:is|was)\s+(?:ok|okay|fine)\s+with\s+it)` +
-    String.raw`(?:\s+(?:(?:la|el|lo|the)\s+(?:cita|reserva|cambio|cancelacion|alta|hora|appointment|booking|reservation|change|cancellation|time)|it|to\s+it))?` +
-    String.raw`(?:\s+(?:por|by|via|over|on)\s+(?:whatsapp|telefono|email|mail|correo|sms|mensaje|instagram|phone|text|message))?` +
-    String.raw`(?:\s+(?:muchas\s+)?(?:gracias|thanks|thank\s+you))?$`,
+const LO_QUE_HIZO_OTRO =
+  String.raw`(?:ya\s+)?(?:(?:me|nos|te|lo|la|le|les)\s+){0,2}(?:(?:ha|han|habia|habian)\s+)?(?:(?:me|nos|lo|la)\s+)?` +
+  String.raw`(?:confirmo|confirmaron|confirmado|confirma|confirman|acepto|aceptaron|aceptado|acepta|aceptan` +
+  String.raw`|(?:dice|dicen|dijo|dijeron|dicho)\s+que\s+(?:si|vale|ok|bien|le\s+va\s+bien)|esta\s+de\s+acuerdo|estan\s+de\s+acuerdo` +
+  String.raw`|(?:da|dio|dado|dan|dieron)\s+(?:el\s+)?(?:ok|visto\s+bueno)` +
+  String.raw`|(?:(?:has|have)\s+)?(?:already\s+)?(?:confirmed|accepted|agreed|approved|confirms|accepts|agrees|approves)` +
+  String.raw`|(?:says|said)\s+yes|(?:is|was)\s+(?:ok|okay|fine)\s+with\s+it)` +
+  String.raw`(?:\s+(?:(?:la|el|lo|the)\s+(?:cita|reserva|cambio|cancelacion|alta|hora|appointment|booking|reservation|change|cancellation|time)|it|to\s+it))?` +
+  String.raw`(?:\s+(?:por|by|via|over|on)\s+(?:whatsapp|telefono|email|mail|correo|sms|mensaje|instagram|phone|text|message))?` +
+  String.raw`(?:\s+(?:muchas\s+)?(?:gracias|thanks|thank\s+you))?` +
+  String.raw`(?:\s+${SI_DEL_DUENO}){0,2}$`;
+
+/** …con quién lo hizo delante («Ana confirmó», «Marta dice que sí»)… */
+const CONFIRMO_OTRO = new RegExp(String.raw`^(.+?)\s+` + LO_QUE_HIZO_OTRO);
+/** …o sin decirlo («dice que sí», «ya lo ha confirmado»): octava ronda, L22. */
+const CONFIRMO_SIN_DECIR_QUIEN = new RegExp('^' + LO_QUE_HIZO_OTRO);
+
+/** Su «sí» o su orden delante de lo que hizo otro: «Confírmalo, que …». */
+const SI_DEL_DUENO_DELANTE = new RegExp(
+  String.raw`^(?:${SI_DEL_DUENO}\s+){1,2}(?:(?:que|porque|pues|ya\s+que|since|because|as)\s+)?(?=\S+\s)`,
 );
 
 /** «sí, para …» / «yes, for …». */
@@ -309,14 +328,17 @@ function esSuCliente(
 
 /**
  * La lista cerrada de lo que escribió que no cambia nada de la propuesta
- * (D3): que otro lo confirmó, con cualquier nombre («Ana confirmó», «Marta
- * dice que sí», «la clienta aceptó», «Ana confirmed»); un «sí» con solo un
- * emoji o un signo («Sí 👍», «Sí！», «¿Sí?»); o «sí, para» su cliente («Sí,
- * para Ana», «Sí, para la señora López», «yes, for Ana»). Todo lo demás
- * («sí, con pedro», «sí, en la sede norte», «sí, a las 22:00», «sí, una
- * hora antes», «sí, su email es …», «Ana confirmó. Dime la dirección»,
- * «Sí, para el señor Martínez» con otro apellido) puede cambiarla: ahí
- * vale la respuesta del modelo.
+ * (D3): que otro lo confirmó, con cualquier nombre o sin decir quién
+ * («Ana confirmó», «Marta dice que sí», «la clienta aceptó», «Ana
+ * confirmed», «dice que sí»), también con un «sí» o un «confírmalo» de
+ * quien escribe al lado («Marta dice que sí, confírmalo», octava ronda);
+ * un «sí» con solo un emoji o un signo («Sí 👍», «Sí！», «¿Sí?»); o «sí,
+ * para» su cliente («Sí, para Ana», «Sí, para la señora López», «yes, for
+ * Ana»). Todo lo demás («sí, con pedro», «sí, en la sede norte», «sí, a
+ * las 22:00», «sí, una hora antes», «sí, su email es …», «Ana confirmó.
+ * Dime la dirección», «Sí, para el señor Martínez» con otro apellido,
+ * «dice que sí, pero a las 11») puede cambiarla: ahí vale la respuesta
+ * del modelo.
  */
 export function noCambiaNadaNegocio(
   mensaje: string,
@@ -326,10 +348,8 @@ export function noCambiaNadaNegocio(
     return true;
   }
   if (SIGNO_DE_PREGUNTA.test(mensaje.normalize('NFKC'))) return false;
-  const t = sinSignos(mensaje).replace(
-    new RegExp(String.raw`^${SI}\s+(?=\S+\s)`),
-    '',
-  );
+  const t = sinSignos(mensaje).replace(SI_DEL_DUENO_DELANTE, '');
+  if (CONFIRMO_SIN_DECIR_QUIEN.test(t)) return true;
   const otro = CONFIRMO_OTRO.exec(t);
   if (otro && esAlguien(otro[1].split(' '))) return true;
   const para = SI_PARA.exec(sinSignos(mensaje));

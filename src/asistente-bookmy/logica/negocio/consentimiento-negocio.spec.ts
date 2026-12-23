@@ -648,3 +648,102 @@ describe('FL-06: los «sí» informales', () => {
     }
   });
 });
+
+/* Octava ronda (23/12, L22 msg 3542): lo que el cliente dijo, contado, no
+   es el «sí» de quien escribe; la orden suya que va con ello, sí. */
+describe('el «sí» del cliente, contado, con la orden de quien escribe (octava ronda)', () => {
+  const CARLOS = 'Carlos Vidal';
+  const ELENA = 'Elena Soto';
+
+  it.each([
+    /* L22, msg 3542: el cambio de Carlos Vidal */
+    ['dice que si, confirmalo', 'CAMBIO', CARLOS],
+    ['Dice que sí, confírmalo', 'CAMBIO', CARLOS],
+    ['dice que sí confírmalo', 'CAMBIO', CARLOS],
+    ['Carlos dice que sí, confírmalo', 'CAMBIO', CARLOS],
+    ['Él dice que sí, adelante', 'CAMBIO', CARLOS],
+    ['Me ha dicho que sí, muévela', 'CAMBIO', CARLOS],
+    ['Dice que le va bien, adelante', 'CAMBIO', CARLOS],
+    ['Ana dice que sí, confírmala', 'RESERVA', ANA],
+    ['La señora López dice que sí, resérvala', 'RESERVA', ANA],
+    ['La clienta dice que sí, hazlo', 'RESERVA', ANA],
+    /* L22 y el encargo: «Elena ya lo confirmó» con su orden detrás */
+    ['Elena ya lo confirmó, hazlo', 'RESERVA', ELENA],
+    ['Elena me lo ha confirmado, adelante', 'RESERVA', ELENA],
+    ['Ya me ha dicho que sí, dale', 'RESERVA', ANA],
+    ['Ana está de acuerdo, cancélala', 'CANCELACION', ANA],
+    ['Dice que sí, confírmalo por favor', 'CANCELACION', ANA],
+    ['Dice que sí, dale de alta', 'ALTA_CLIENTE', ANA],
+    /* la orden delante y lo contado detrás */
+    ['Confírmalo, que dice que sí', 'RESERVA', ANA],
+    ['Hazlo, ya me lo ha confirmado', 'RESERVA', ANA],
+    ['Confirmo, Ana dice que sí', 'RESERVA', ANA],
+    ['She said yes, go ahead', 'RESERVA', ANA],
+    ['Ana has agreed, book it', 'RESERVA', ANA],
+    ['Go ahead, she said yes', 'RESERVA', ANA],
+  ] as const)(
+    '«%s» (%s de %s): la orden es de quien escribe',
+    (texto, tipo, cliente) => {
+      expect(esSoloUnSiNegocio(texto, para(tipo, cliente))).toBe(true);
+    },
+  );
+
+  it.each([
+    /* lo contado solo: puede ser lo que le dijo el cliente */
+    ['dice que sí', ANA],
+    ['Dice que sí.', ANA],
+    ['Ana dice que sí', ANA],
+    ['Elena ya lo confirmó', ELENA],
+    ['Me ha dicho que sí', ANA],
+    ['She said yes', ANA],
+    /* con un «sí» a secas detrás: ¿es suyo o del cliente? */
+    ['Dice que sí, sí', ANA],
+    ['Dice que sí, vale', ANA],
+    ['Dice que sí, ok', ANA],
+    ['Dice que sí, confirmado', ANA],
+    ['Ana confirmó, gracias', ANA],
+    ['Elena confirmó, ok', ELENA],
+    /* otra persona, una condición, otra cosa o una pregunta */
+    ['Marta dice que sí, confírmalo', ANA],
+    ['Pedro dice que sí, confírmala', ANA],
+    ['El señor López dice que sí, confírmala', ANA],
+    ['Él dice que sí, adelante', ANA],
+    ['He said yes, go ahead', ANA],
+    ['Dice que no, confírmalo', ANA],
+    ['Creo que sí, confírmalo', ANA],
+    ['Dice que sí, confírmalo para el jueves', ANA],
+    ['Dice que sí pero a las 11, confírmalo', ANA],
+    ['Dice que sí, ¿lo confirmas?', ANA],
+    ['Dice que sí, confirmó', ANA],
+    ['Ana dice que sí, Ana confirma', ANA],
+    ['Ana confirma, ya lo confirmó', ANA],
+  ])('«%s» (%s): no confirma en ninguna propuesta', (texto, cliente) => {
+    for (const tipo of TIPOS) {
+      expect([tipo, esSoloUnSiNegocio(texto, para(tipo, cliente))]).toEqual([
+        tipo,
+        false,
+      ]);
+    }
+  });
+
+  it('sin cliente en la propuesta, solo vale lo contado sin decir quién', () => {
+    for (const tipo of TIPOS) {
+      expect(
+        esSoloUnSiNegocio('Dice que sí, confírmalo', para(tipo, null)),
+      ).toBe(true);
+      expect(
+        esSoloUnSiNegocio('Ana dice que sí, confírmalo', para(tipo, null)),
+      ).toBe(false);
+    }
+  });
+
+  it('la orden tiene que ser de la propuesta: «cancélala» no reserva ni mueve', () => {
+    const dice = 'Dice que sí, cancélala';
+    expect(TIPOS.map((tipo) => esSoloUnSiNegocio(dice, para(tipo)))).toEqual([
+      false,
+      true,
+      false,
+      false,
+    ]);
+  });
+});

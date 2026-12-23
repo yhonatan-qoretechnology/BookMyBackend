@@ -31,6 +31,10 @@
         a un alta.
      4. Lo que queda lo juzga esSoloUnSi (logica/intencion.ts)
         tal cual: mismas palabras, mismo tope, misma cortesía.
+     5. Lo que dijo el cliente, contado («dice que sí», «Elena ya
+        lo confirmó»), nunca es el «sí» de quien escribe; con una
+        orden suya al lado («dice que sí, confírmalo», «hazlo, que
+        ya me lo confirmó») vale la orden (octava ronda, 23/12).
 ============================================================ */
 
 import { esSoloUnSi } from '../intencion';
@@ -1561,39 +1565,259 @@ function traducir(
   });
 }
 
+/* ── Lo que dijo el cliente, contado (octava ronda) ────────── */
+
+/*
+ * Octava ronda (23/12, L22 msg 3542): «dice que sí, confírmalo» es la
+ * orden de quien escribe justo después de la tarjeta; lo contado del
+ * cliente solo dice por qué. Vale si lo contado es de esta lista cerrada,
+ * lo dice el cliente de la propuesta (o nadie: «dice que sí») y lo demás
+ * es un «sí» con una orden suya: confirmar, reservar, cancelar o mover,
+ * «hazlo», «adelante», «dale», «go ahead». Lo contado solo («Ana dice que
+ * sí», «Elena ya lo confirmó»), con un «sí» a secas («dice que sí,
+ * vale»), de otra persona («Marta dice que sí, confírmalo») o con algo
+ * más sigue sin valer. Se lee sobre el texto en minúsculas, con sus
+ * tildes: «confirmó» es lo que hizo otro; «confirmo», lo que hace él.
+ */
+
+/** Lo que va antes de lo contado: «ya», «me», «me lo», «already». */
+const ANTES_DE_LO_CONTADO = String.raw`(?:(?:ya|tambi[eé]n|already|also)\s+)?(?:(?:me|nos|se|lo|la|le)\s+){0,2}`;
+
+/** «que sí», «que vale», «que le va bien». */
+const QUE_SI = String.raw`que\s+(?:s[ií]|vale|ok|okay|okey|bien|perfecto|de\s+acuerdo|adelante|le\s+(?:va|viene|parece)\s+bien)`;
+
+/** Lo contado que nunca es de quien escribe: puede ir sin decir quién. */
+const CONTADO = [
+  String.raw`(?:(?:ha|han|hab[ií]an?)\s+dicho|dice|dicen|dijo|dijeron)\s+${QUE_SI}`,
+  String.raw`(?:ha|han|hab[ií]an?)\s+(?:confirmado|aceptado|dado\s+el\s+(?:ok|visto\s+bueno))`,
+  String.raw`confirmó|aceptó|confirmaron|aceptaron`,
+  String.raw`(?:dio|dieron)\s+el\s+(?:ok|visto\s+bueno)`,
+  String.raw`est[aá]n?\s+(?:de\s+acuerdo|conformes?)`,
+  String.raw`le\s+(?:va|viene|parece)\s+bien`,
+  String.raw`(?:says|said|(?:has|have)\s+said)\s+(?:yes|ok|okay)`,
+  String.raw`(?:has|have)\s+(?:already\s+)?(?:confirmed|agreed|accepted|approved)`,
+  String.raw`(?:is|are|was|were)\s+(?:ok|okay|fine|happy)\s+with\s+(?:it|that)`,
+].join('|');
+
+/** Lo contado que, sin decir quién, es lo que dice él: «confirma», «confirmo», «confirmed». */
+const CONTADO_CON_QUIEN = String.raw`confirma|confirman|acepta|aceptan|confirmo|acepto|confirmed|agreed|accepted|approved|confirms|agrees|accepts|approves`;
+
+/** Lo que puede ir detrás: la cita, por dónde lo dijo y un «ya». */
+const DETRAS_DE_LO_CONTADO = String.raw`(?:\s+(?:(?:la|el|su|the|her|his)\s+(?:cita|reserva|cambio|cancelaci[oó]n|alta|hora|appointment|booking|reservation|change|cancellation|time)|it|to\s+it))?(?:\s+(?:por|by|via|over|on)\s+(?:(?:el|the)\s+)?(?:whatsapp|tel[eé]fono|e-?mail|mail|correo|sms|mensaje|instagram|phone|text|message))?(?:\s+(?:ya|already))?`;
+
+/** Quién lo dijo: hasta cinco palabras («la señora López», «Ana», «she»). */
+const QUIEN = String.raw`(?<quien>(?:[\p{L}\p{M}'’.]+\s+){0,5}?)`;
+
+const LO_CONTADO = String.raw`${ANTES_DE_LO_CONTADO}(?:(?<contado>${CONTADO})|(?:${CONTADO_CON_QUIEN}))${DETRAS_DE_LO_CONTADO}`;
+
+/** Lo contado delante: «Ana dice que sí, confírmala». */
+const CONTADO_DELANTE = new RegExp(
+  String.raw`^\s*${QUIEN}${LO_CONTADO}(?![\p{L}\p{N}])`,
+  'u',
+);
+
+/** …o detrás, tras una coma o un «que»: «Confírmalo, que dice que sí». */
+const CONTADO_DETRAS = new RegExp(
+  String.raw`(?:[,;:.!…]+\s*|\s+)(?:(?:que|porque|pues|ya\s+que|since|because|as)\s+)?${QUIEN}${LO_CONTADO}[\s,;:.!…]*$`,
+  'u',
+);
+
+/** Lo más largo que se mira así: un «sí» con lo contado es corto. */
+const MAX_LARGO_CONTADO = 400;
+
+/** Los pronombres con los que se nombra al cliente, y su sexo. */
+const PRONOMBRES_DEL_CLIENTE = new Map<string, Sexo>([
+  ['ella', 'mujer'],
+  ['she', 'mujer'],
+  ['el', 'hombre'],
+  ['he', 'hombre'],
+]);
+
+/** «la clienta», «el cliente», «the client»: el cliente sin su nombre. */
+const CLIENTE_SIN_NOMBRE = new Set([
+  'cliente',
+  'clienta',
+  'client',
+  'customer',
+]);
+const DELANTE_DEL_CLIENTE = new Set(['el', 'la', 'mi', 'the', 'my']);
+
+/**
+ * ¿Es quien lo dijo el cliente de la propuesta? Su nombre (o parte), con
+ * su tratamiento si es de su sexo («la señora López»), «la clienta», «el
+ * cliente», «ella» o «she» (si no es de otro sexo). Sin nadie delante, solo
+ * con lo contado que nunca es de quien escribe.
+ */
+function loDiceSuCliente(
+  quien: string,
+  nombre: string[],
+  sinQuien: boolean,
+): boolean {
+  const palabras = palabrasDelMensaje(quien, new Set(nombre));
+  if (palabras.length === 0) return sinQuien;
+  const p = palabras.map((x) => x.p);
+  const sexo = sexoDe(nombre[0]);
+  const pronombre = p.length === 1 ? PRONOMBRES_DEL_CLIENTE.get(p[0]) : null;
+  if (pronombre) return !sexo || pronombre === sexo;
+  const ultima = p[p.length - 1];
+  if (
+    CLIENTE_SIN_NOMBRE.has(ultima) &&
+    (p.length === 1 || (p.length === 2 && DELANTE_DEL_CLIENTE.has(p[0])))
+  ) {
+    const deMujer = ultima === 'clienta' || p[0] === 'la';
+    return !(deMujer && sexo === 'hombre');
+  }
+  if (nombre.length === 0) return false;
+  const sin = sinElCliente(palabras, nombre);
+  return !!sin && sin.palabras.length === 1 && sin.palabras[0] === CLIENTE;
+}
+
+/**
+ * Lo que queda al quitar lo que el cliente dijo, contado, si es de la
+ * lista cerrada y lo dice su cliente (o nadie). null si no lo hay: el
+ * mensaje se lee entero, como siempre.
+ */
+function sinLoQueDijoElCliente(
+  limpio: string,
+  p: PropuestaParaConsentimiento,
+): string | null {
+  if (limpio.length > MAX_LARGO_CONTADO) return null;
+  const texto = limpio.toLowerCase();
+  const nombre = p.clienteNombre ? palabrasDelNombre(p.clienteNombre) : [];
+  const delante = CONTADO_DELANTE.exec(texto);
+  if (
+    delante &&
+    loDiceSuCliente(
+      delante.groups?.quien ?? '',
+      nombre,
+      !!delante.groups?.contado,
+    )
+  ) {
+    return texto.slice(delante[0].length);
+  }
+  const detras = CONTADO_DETRAS.exec(texto);
+  if (
+    detras &&
+    loDiceSuCliente(
+      detras.groups?.quien ?? '',
+      nombre,
+      !!detras.groups?.contado,
+    )
+  ) {
+    return texto.slice(0, detras.index);
+  }
+  return null;
+}
+
+/**
+ * Las órdenes de quien escribe: confirmar, reservar, cancelar (mover se
+ * lee así), «hazlo», «adelante», «dale», «go ahead», «do it». Un «sí», un
+ * «vale», un «ok» o un «confirmado» solos pueden ser lo que dijo el
+ * cliente: con lo contado al lado, no bastan.
+ */
+const ORDENES = new Set([
+  'confirma',
+  'confirmala',
+  'confirmalo',
+  'confirmamela',
+  'confirmamelo',
+  'confirmar',
+  'confirmarla',
+  'confirmarlo',
+  'confirmo',
+  'confirm',
+  'reserva',
+  'reservala',
+  'reservalo',
+  'reservamela',
+  'reservamelo',
+  'reservar',
+  'reservarla',
+  'reservarlo',
+  'book',
+  'cancela',
+  'cancelala',
+  'cancelalo',
+  'cancelamela',
+  'cancelamelo',
+  'cancelar',
+  'cancelarla',
+  'cancelarlo',
+  'anula',
+  'anulala',
+  'anulalo',
+  'anular',
+  'anularla',
+  'anularlo',
+  'cancel',
+  'adelante',
+  'hazlo',
+  'dale',
+]);
+
+const esUnaOrden = (p: string[]): boolean =>
+  p.some(
+    (w, i) =>
+      ORDENES.has(w) ||
+      (w === 'go' && p[i + 1] === 'ahead') ||
+      (w === 'do' && p[i + 1] === 'it'),
+  );
+
 /* ── El «sí» ───────────────────────────────────────────────── */
+
+/**
+ * Las palabras del mensaje como las lee la app, si es un «sí» claro a la
+ * propuesta y nada más; null si no lo es.
+ */
+function palabrasDelSi(
+  limpio: string,
+  p: PropuestaParaConsentimiento,
+): string[] | null {
+  if (LO_QUE_HIZO_OTRO.test(limpio)) return null;
+  const nombre = p.clienteNombre ? palabrasDelNombre(p.clienteNombre) : [];
+  const mensaje = palabrasDelMensaje(limpio, new Set(nombre));
+  if (mensaje.length === 0 || mensaje.length > MAX_PALABRAS) return null;
+  const sin = sinElCliente(mensaje, nombre);
+  if (!sin) return null;
+  /* «Ana confirma», «Confirmed, Ana»: lo cuenta del cliente */
+  if (sin.suelto && sin.palabras.some((w) => LO_DICE_DE_OTRO.has(w))) {
+    return null;
+  }
+  /* «his appointment» con Ana o «book her» con Pedro: es otra persona */
+  const otroSexo = DE_OTRO_SEXO[sexoDe(nombre[0]) ?? ''];
+  if (otroSexo && sin.palabras.some((w) => otroSexo.has(w))) return null;
+  let palabras = coloquial(sin.palabras).map(sinPronombre);
+  palabras = conFrases(palabras, frasesDe(p));
+  const conCliente = conElCliente(palabras, p.tipo);
+  if (!conCliente) return null;
+  palabras = conDeterminantes(conCliente);
+  const deOtra = DE_OTRA_ACCION[p.tipo];
+  if (deOtra && palabras.some((w) => deOtra.has(w))) return null;
+  palabras = traducir(palabras, p);
+  if (palabras.length === 0) return null;
+  return esSoloUnSi(palabras.join(' '), COMO_EN_LA_APP[p.tipo])
+    ? palabras
+    : null;
+}
 
 /**
  * true si el mensaje es un «sí» claro a la propuesta pendiente y nada
  * más (puede nombrar a su cliente). Cualquier duda, cambio o petición
- * nueva da false: entonces no se ejecuta nada.
+ * nueva da false: entonces no se ejecuta nada. Con lo que dijo el
+ * cliente, contado, solo vale si lo demás es una orden suya (octava
+ * ronda): «dice que sí, confírmalo» sí; «dice que sí» o «dice que sí,
+ * vale», no.
  */
 export function esSoloUnSiNegocio(
   texto: string,
   p: PropuestaParaConsentimiento,
 ): boolean {
   const limpio = textoDelSi(texto);
-  if (limpio === null || LO_QUE_HIZO_OTRO.test(limpio)) return false;
-  const nombre = p.clienteNombre ? palabrasDelNombre(p.clienteNombre) : [];
-  const mensaje = palabrasDelMensaje(limpio, new Set(nombre));
-  if (mensaje.length === 0 || mensaje.length > MAX_PALABRAS) return false;
-  const sin = sinElCliente(mensaje, nombre);
-  if (!sin) return false;
-  /* «Ana confirma», «Confirmed, Ana»: lo cuenta del cliente */
-  if (sin.suelto && sin.palabras.some((w) => LO_DICE_DE_OTRO.has(w))) {
-    return false;
+  if (limpio === null) return false;
+  const resto = sinLoQueDijoElCliente(limpio, p);
+  if (resto !== null) {
+    const palabras = palabrasDelSi(resto, p);
+    return !!palabras && esUnaOrden(palabras);
   }
-  /* «his appointment» con Ana o «book her» con Pedro: es otra persona */
-  const otroSexo = DE_OTRO_SEXO[sexoDe(nombre[0]) ?? ''];
-  if (otroSexo && sin.palabras.some((w) => otroSexo.has(w))) return false;
-  let palabras = coloquial(sin.palabras).map(sinPronombre);
-  palabras = conFrases(palabras, frasesDe(p));
-  const conCliente = conElCliente(palabras, p.tipo);
-  if (!conCliente) return false;
-  palabras = conDeterminantes(conCliente);
-  const deOtra = DE_OTRA_ACCION[p.tipo];
-  if (deOtra && palabras.some((w) => deOtra.has(w))) return false;
-  palabras = traducir(palabras, p);
-  if (palabras.length === 0) return false;
-  return esSoloUnSi(palabras.join(' '), COMO_EN_LA_APP[p.tipo]);
+  return palabrasDelSi(limpio, p) !== null;
 }

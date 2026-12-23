@@ -593,6 +593,79 @@ describe('la lista cerrada de lo que no cambia nada (D3, RT-01, RT-02, VD-05)', 
   });
 });
 
+/* Octava ronda (23/12, L22 msgs 3541-3545): la puerta bloqueó el «sí» que
+   contaba del cliente y la respuesta salió sin la tarjeta; el «sí» de
+   después tampoco valió. Lo contado sin decir quién («dice que sí») y lo
+   contado con una orden suya al lado también están en la lista cerrada. */
+describe('lo contado del cliente en la lista cerrada (octava ronda)', () => {
+  /* L22, msg 3543: la respuesta del modelo tras la puerta, sin tarjeta */
+  const RESPUESTA =
+    'Que Ana haya dicho que sí no confirma la reserva por ti. ¿La confirmas tú?';
+
+  it('lo contado sin decir quién, o con una orden de quien escribe al lado, no cambia nada', () => {
+    for (const mensaje of [
+      'dice que sí',
+      'Dice que sí.',
+      'dicen que sí',
+      'me ha dicho que sí',
+      'Me dijo que vale',
+      'ya lo ha confirmado',
+      'está de acuerdo',
+      'said yes',
+      'Marta dice que sí, confírmalo',
+      'Pedro dice que sí, hazlo',
+      'dice que sí, vale',
+      'Confírmalo, que Marta dice que sí',
+      'Sí, confírmalo, Pedro ya lo confirmó',
+    ]) {
+      expect([
+        mensaje,
+        noCambiaNadaNegocio(mensaje, { clienteNombre: 'Ana López' }),
+      ]).toEqual([mensaje, true]);
+    }
+  });
+
+  it('con algo que puede cambiarla, una negación o una pregunta, no', () => {
+    for (const mensaje of [
+      'dice que no',
+      'no dice que sí',
+      'creo que sí',
+      'dice que sí, pero a las 11',
+      'dice que sí, con Pedro',
+      'Marta dice que sí, reserva otra para mañana',
+      'dice que sí, ¿lo confirmas?',
+      '¿dice que sí?',
+      'nadie dice que sí',
+    ]) {
+      expect([
+        mensaje,
+        noCambiaNadaNegocio(mensaje, { clienteNombre: 'Ana López' }),
+      ]).toEqual([mensaje, false]);
+    }
+  });
+
+  it('L22: con confirmar bloqueado o la respuesta pidiendo su «sí», vuelve la tarjeta', () => {
+    for (const mensaje of [
+      'dice que si, confirmalo',
+      'dice que sí',
+      'Marta dice que sí, confírmalo',
+    ]) {
+      expect([
+        mensaje,
+        vuelve(RESPUESTA, { mensaje, confirmarBloqueado: true }),
+        vuelve(RESPUESTA, { mensaje }),
+      ]).toEqual([mensaje, true, true]);
+    }
+    /* Lo que puede cambiarla deja la respuesta del modelo. */
+    expect(
+      vuelve(RESPUESTA, {
+        mensaje: 'dice que sí, pero a las 11',
+        confirmarBloqueado: true,
+      }),
+    ).toBe(false);
+  });
+});
+
 describe('tarjetaQueFaltaNegocio', () => {
   const RESUMEN = {
     tipo: 'resumen',

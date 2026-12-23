@@ -349,6 +349,27 @@ describe('turno del negocio con la puerta del «sí» de verdad', () => {
     },
   );
 
+  /* Octava ronda (23/12, L22 msg 3542): lo que dijo el cliente, contado,
+     con la orden de quien escribe justo después de la tarjeta. */
+  it.each(['dice que si, confirmalo', 'Ana dice que sí, confírmala'])(
+    '«%s» tras la tarjeta de Ana: la orden es suya, confirma y reserva',
+    async (dice) => {
+      const m = montar();
+      m.openai.chat
+        .mockResolvedValueOnce(pideConfirmar())
+        .mockResolvedValueOnce(texto('Hecho, ya está reservada.'));
+
+      const r = await escribe(m, dice);
+
+      expect(m.openai.chat.mock.calls[0][3]).toEqual(
+        expect.objectContaining({ herramientaObligatoria: 'confirmar' }),
+      );
+      expect(m.acciones.reservar).toHaveBeenCalledTimes(1);
+      expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
+      expect(r.mensaje.texto).toBe(HECHO_FIJO);
+    },
+  );
+
   it.each([
     'sí, pero para Marta',
     'sí, a las 11',
@@ -545,6 +566,71 @@ describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)',
         ) as Prisma.JsonValue,
       });
 
+      expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
+      expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
+      expect(r2.mensaje.texto).toBe(HECHO_FIJO);
+    },
+  );
+
+  /* Octava ronda (23/12), L22 msgs 3541-3549: tras «espera que le pregunto»
+     la respuesta salió sin tarjeta (3541); «dice que si, confirmalo» (3542)
+     no podía valer ahí y la respuesta volvió a salir sin ella (3543), así
+     que el «si» de después (3545) tampoco valió. */
+  it.each([
+    'dice que si, confirmalo',
+    'dice que sí',
+    'Marta dice que sí, confírmalo',
+  ])(
+    'L22: «%s» tras una respuesta sin la tarjeta: no reserva, vuelve la tarjeta con la pregunta fija y el «si» de después reserva',
+    async (dijo) => {
+      const m = montar();
+      m.prisma.asistenteMensaje.findMany.mockResolvedValue(
+        despuesDe(
+          {
+            texto:
+              'Claro, espera a saber si le va bien. La reserva de Ana sigue pendiente de tu confirmación.',
+            tarjetas: [],
+          },
+          'espera que le pregunto a ver si le va bien',
+        ),
+      );
+      m.openai.chat
+        .mockResolvedValueOnce(pideConfirmar())
+        .mockResolvedValueOnce(
+          texto(
+            'Que Ana haya dicho que sí no confirma la reserva por ti. ¿La confirmas tú?',
+          ),
+        );
+
+      const r1 = await escribe(m, dijo, { turnos: 3 });
+
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+      expect(auditoria(m)).toContainEqual({
+        herramienta: 'confirmar',
+        resumen: 'confirmar p3: bloqueado (sin un «sí» claro)',
+      });
+      expect(r1.mensaje.tarjetas).toEqual([RESUMEN]);
+      esLaPreguntaFija(r1.mensaje.texto);
+      expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
+
+      const m2 = montar();
+      m2.prisma.asistenteMensaje.findMany.mockResolvedValue(
+        despuesDe(r1.mensaje, dijo),
+      );
+      m2.openai.chat
+        .mockResolvedValueOnce(pideConfirmar())
+        .mockResolvedValueOnce(texto(hecho));
+
+      const r2 = await escribe(m2, 'si', {
+        turnos: 4,
+        contexto: JSON.parse(
+          JSON.stringify(memoriaFinal(m)),
+        ) as Prisma.JsonValue,
+      });
+
+      expect(m2.openai.chat.mock.calls[0][3]).toEqual(
+        expect.objectContaining({ herramientaObligatoria: 'confirmar' }),
+      );
       expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
       expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
       expect(r2.mensaje.texto).toBe(HECHO_FIJO);
