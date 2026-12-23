@@ -110,3 +110,50 @@ describe('Proveedores de IA · herramienta obligatoria', () => {
     });
   });
 });
+
+describe('Proveedores de IA · esfuerzo de razonamiento de OpenAI', () => {
+  const openai = {
+    choices: [{ message: { content: 'Hola' }, finish_reason: 'stop' }],
+    model: 'gpt',
+  };
+
+  it.each(['gpt-6-luna', 'gpt-6-luna-2026-10-14', 'gpt-5.4-mini', 'gpt-5.4-nano', 'GPT-5.2'])(
+    '%s va con reasoning_effort «none» (herramientas en Chat Completions)',
+    async (modelo) => {
+      const m = montar(openai);
+      await new OpenAiProvider(m.http, m.entorno).chat(
+        mensajes,
+        herramientas,
+        true,
+        { modelo, maxTokens: 700 },
+      );
+      expect(m.cuerpo().reasoning_effort).toBe('none');
+      expect(m.cuerpo().max_completion_tokens).toBe(700);
+      expect(m.cuerpo().tool_choice).toBe('auto');
+    },
+  );
+
+  it.each(['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o', 'gpt-5', 'gpt-5-mini', 'gpt-5.1-chat-latest', 'o4-mini', 'gpt-60'])(
+    '%s no lleva reasoning_effort: la petición queda como antes',
+    async (modelo) => {
+      const m = montar(openai);
+      await new OpenAiProvider(m.http, m.entorno).chat(
+        mensajes,
+        herramientas,
+        true,
+        { modelo },
+      );
+      expect('reasoning_effort' in m.cuerpo()).toBe(false);
+    },
+  );
+
+  it('sin modelo en la llamada, mira el de la variable de entorno', async () => {
+    const m = montar(openai);
+    (m.entorno.get as jest.Mock).mockImplementation((clave: string) =>
+      clave === 'OPENAI_MODEL' ? 'gpt-6-luna' : 'clave',
+    );
+    await new OpenAiProvider(m.http, m.entorno).chat(mensajes, [], false);
+    expect(m.cuerpo().model).toBe('gpt-6-luna');
+    expect(m.cuerpo().reasoning_effort).toBe('none');
+  });
+});

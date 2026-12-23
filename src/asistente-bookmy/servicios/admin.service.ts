@@ -42,6 +42,10 @@ export const esIdValido = (id: unknown): id is number => typeof id === 'number' 
 export const PRECIOS_USD_POR_MILLON: Readonly<Record<string, { entrada: number; salida: number }>> = {
   'gpt-4o-mini': { entrada: 0.15, salida: 0.6 },
   'gpt-4.1-mini': { entrada: 0.4, salida: 1.6 },
+  /* gpt-4o-mini y gpt-4.1-mini se apagan el 14/01/2027; OpenAI propone gpt-6-luna. */
+  'gpt-6-luna': { entrada: 0.1, salida: 0.5 },
+  'gpt-5.4-mini': { entrada: 0.75, salida: 4.5 },
+  'gpt-5.4-nano': { entrada: 0.2, salida: 1.25 },
 };
 
 /**

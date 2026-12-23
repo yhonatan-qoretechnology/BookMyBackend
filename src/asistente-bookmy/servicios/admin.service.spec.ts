@@ -202,10 +202,13 @@ afterEach(() => {
 /* ── Gasto de IA ───────────────────────────────────────────── */
 
 describe('precio de cada modelo', () => {
-  it('trae los dos modelos de OpenAI con su precio por millón de tokens', () => {
+  it('trae los modelos de OpenAI con su precio por millón de tokens', () => {
     expect(PRECIOS_USD_POR_MILLON).toEqual({
       'gpt-4o-mini': { entrada: 0.15, salida: 0.6 },
       'gpt-4.1-mini': { entrada: 0.4, salida: 1.6 },
+      'gpt-6-luna': { entrada: 0.1, salida: 0.5 },
+      'gpt-5.4-mini': { entrada: 0.75, salida: 4.5 },
+      'gpt-5.4-nano': { entrada: 0.2, salida: 1.25 },
     });
   });
 
@@ -215,6 +218,10 @@ describe('precio de cada modelo', () => {
     [' GPT-4o-Mini ', 0.15],
     ['gpt-4.1-mini', 0.4],
     ['gpt-4.1-mini-2025-04-14', 0.4],
+    ['gpt-6-luna', 0.1],
+    ['gpt-6-luna-2026-10-14', 0.1],
+    ['gpt-5.4-mini', 0.75],
+    ['gpt-5.4-nano', 0.2],
   ])('%j tiene precio (entrada %d)', (modelo, entrada) => {
     expect(precioDelModelo(modelo)?.entrada).toBe(entrada);
   });

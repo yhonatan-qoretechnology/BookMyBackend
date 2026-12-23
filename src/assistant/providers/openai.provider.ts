@@ -17,6 +17,23 @@ import {
 
 const OPENAI_CHAT_URL = 'https://api.openai.com/v1/chat/completions';
 
+/**
+ * El esfuerzo de razonamiento que se manda con cada modelo, o null si no se
+ * manda nada.
+ *
+ * - gpt-6-* y gpt-5.1 o posteriores (gpt-5.2, gpt-5.4-mini…) van con «none».
+ *   gpt-6-luna, el sustituto de gpt-4o-mini y gpt-4.1-mini, trae «medium» por
+ *   defecto, y en Chat Completions solo acepta herramientas con «none».
+ * - Los demás no llevan el parámetro: gpt-4o-mini y gpt-4.1-mini no lo
+ *   admiten, y las variantes «-chat» tampoco. Con ellos la petición queda
+ *   igual que antes.
+ */
+export function esfuerzoDeRazonamiento(modelo: string): 'none' | null {
+  const id = modelo.trim().toLowerCase();
+  if (id.includes('-chat')) return null;
+  return /^gpt-(?:6(?![0-9])|5\.[1-9])/.test(id) ? 'none' : null;
+}
+
 @Injectable()
 export class OpenAiProvider implements LlmProvider {
   private readonly logger = new Logger(OpenAiProvider.name);
@@ -47,9 +64,11 @@ export class OpenAiProvider implements LlmProvider {
     opciones?: LlmOpcionesChat,
   ): Promise<LlmChatResult> {
     const modelo = opciones?.modelo || this.model;
+    const esfuerzo = esfuerzoDeRazonamiento(modelo);
     const body: Record<string, unknown> = {
       model: modelo,
       ...(opciones?.maxTokens ? { max_completion_tokens: opciones.maxTokens } : {}),
+      ...(esfuerzo ? { reasoning_effort: esfuerzo } : {}),
       messages: messages.map((m) => ({
         role: m.role,
         content: m.content ?? null,
