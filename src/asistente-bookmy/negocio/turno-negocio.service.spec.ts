@@ -27,6 +27,7 @@ jest.mock('../logica/negocio/afirmaciones-negocio', () => {
     busquedaDeHuecosDe: real.busquedaDeHuecosDe,
     agendaMiradaDe: real.agendaMiradaDe,
     detallesDePropuesta: real.detallesDePropuesta,
+    fallaPorHoraOcupada: real.fallaPorHoraOcupada,
   };
 });
 
@@ -63,6 +64,7 @@ import {
   HuecoNegocio,
   MemoriaNegocio,
   memoriaNegocioVacia,
+  PropuestaDescartada,
   PropuestaNegocio,
 } from './memoria-negocio';
 import {
@@ -81,7 +83,9 @@ import {
   EntradaTurnoNegocio,
   ordenarTarjetasNegocio,
   prepararBoton,
+  siAUnaQueYaNoEsta,
   siClaroParaNegocio,
+  textoDeLaQueYaNoEsta,
   turnoNegocioEnCurso,
   TurnoNegocioService,
 } from './turno-negocio.service';
@@ -1436,6 +1440,8 @@ describe('turno del chat del negocio · filtro de afirmaciones', () => {
     expect(respaldo).toEqual({
       idioma: 'es',
       hoy: '2026-12-22',
+      /* lo que escribió: el texto del filtro ofrece la hora que dio (FS-09) */
+      mensaje: 'Reserva a Ana',
       tarjetas: [],
       herramientas: [],
       resultados: [],
@@ -1527,18 +1533,19 @@ describe('turno del chat del negocio · filtro de afirmaciones', () => {
     });
   });
 
-  it('la llamada de un botón cuenta con el nombre de su herramienta', async () => {
+  it('la llamada de un botón cuenta con el nombre de su herramienta (y si falló por la hora ocupada, FD-08)', async () => {
     const m = montar();
     m.herramientas.ejecutar.mockResolvedValueOnce(
       resultado({
-        datos: { error: 'Esa propuesta ya no está.' },
-        resumen: 'sin propuesta',
+        datos: { error: 'No se pudo reservar.' },
+        resumen: 'no salió',
       }),
     );
-    m.openai.chat.mockResolvedValueOnce(texto('Esa propuesta ya no vale.'));
+    m.openai.chat.mockResolvedValueOnce(texto('No ha salido.'));
 
     await m.servicio.responder(
       entrada({
+        contexto: memoria({ propuesta: propuesta({ ref: 'p3' }) }),
         texto: 'Confirmar',
         accion: { tipo: 'confirmar', ref: 'p3' },
       }),
@@ -1547,8 +1554,9 @@ describe('turno del chat del negocio · filtro de afirmaciones', () => {
     const [, respaldo] = filtroMock.mock.calls[0];
     expect(respaldo.herramientas).toEqual(['confirmar']);
     expect(respaldo.resultados).toEqual([
-      { herramienta: 'confirmar', ok: false },
+      { herramienta: 'confirmar', ok: false, ocupada: false },
     ]);
+    expect(respaldo.mensaje).toBeNull();
   });
 
   it('si aun así lo dice, va el texto fijo del filtro (sin más llamadas)', async () => {
@@ -3031,3 +3039,287 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
 function sinLlamar(...mocks: jest.Mock[]) {
   for (const m of mocks) expect(m).not.toHaveBeenCalled();
 }
+
+/* ── Ronda 5 ─────────────────────────────────────────────── */
+
+describe('turno del chat del negocio · lo rechazado y lo que ya no está (FL-11, FD-10)', () => {
+  it.each(['olvidalo', 'NO, esa es de marta, no la toques!'])(
+    '«%s»: la propuesta pendiente se descarta y queda apuntada como rechazada (FL-11)',
+    async (dijo) => {
+      const m = montar();
+      m.openai.chat.mockResolvedValueOnce(texto('Vale, la dejo.'));
+
+      await m.servicio.responder(
+        entrada({
+          contexto: memoria({
+            clientes: [ANA],
+            clienteFoco: 40,
+            propuesta: propuesta(),
+          }),
+          texto: dijo,
+        }),
+      );
+
+      const guardada = cierre(m).data.contexto as MemoriaNegocio;
+      expect(guardada.propuesta).toBeNull();
+      expect(guardada.descartadas).toEqual([
+        expect.objectContaining({
+          ref: 'p5',
+          tipo: 'RESERVA',
+          clienteNombre: 'Ana López',
+          por: 'rechazada',
+        }),
+      ]);
+    },
+  );
+
+  it('Confirmar en una propuesta descartada antes: el texto lo dice el servidor, no «esa hora ya no está» (FD-10)', async () => {
+    const m = montar();
+    m.herramientas.ejecutar.mockResolvedValueOnce(
+      resultado({
+        datos: {
+          error:
+            'No hay ninguna propuesta pendiente con esa referencia: la reserva de «Ana López» (p8) quedó descartada al preparar otra propuesta y no se ha hecho.',
+        },
+        resumen: 'confirmar p8: descartada antes (reemplazada), no se hace',
+        descartadaAntes: {
+          ref: 'p8',
+          tipo: 'RESERVA',
+          clienteNombre: 'Ana López',
+          turno: 2,
+          por: 'reemplazada',
+        },
+      }),
+    );
+    m.openai.chat.mockResolvedValueOnce(
+      texto('Las 10:30 con Marco ya no están disponibles.'),
+    );
+
+    const r = await m.servicio.responder(
+      entrada({
+        contexto: memoria({ propuesta: propuesta({ ref: 'p16' }) }),
+        texto: 'Confirmar',
+        accion: { tipo: 'confirmar', ref: 'p8' },
+      }),
+    );
+
+    /* El texto fijo de la que ya no está, sin el modelo y sin tarjetas (E6). */
+    expect(r.mensaje.texto).toBe(
+      'Esa propuesta ya no está: quedó descartada al preparar otra, así que no he hecho nada. Si aún quieres la reserva de Ana López, dímelo y la preparo de nuevo.',
+    );
+    expect(r.mensaje.tarjetas).toEqual([]);
+    sinLlamar(m.openai.chat);
+    /* la pendiente (p16) sigue ahí */
+    expect((cierre(m).data.contexto as MemoriaNegocio).propuesta?.ref).toBe(
+      'p16',
+    );
+  });
+
+  it('Confirmar en una propuesta caducada o que ya ni se recuerda: el mismo texto corto, sin el modelo (E6)', async () => {
+    const m = montar();
+    m.herramientas.ejecutar.mockResolvedValueOnce(
+      resultado({
+        datos: { error: 'No hay ninguna propuesta pendiente con esa referencia.' },
+        resumen: 'confirmar p3: sin propuesta',
+      }),
+    );
+
+    const r = await m.servicio.responder(
+      entrada({
+        texto: 'Confirmar',
+        accion: { tipo: 'confirmar', ref: 'p3' },
+      }),
+    );
+
+    expect(r.mensaje.texto).toBe(
+      'Esa propuesta ya no está: se descartó o caducó sin confirmarse, así que no he hecho nada. Si aún la quieres, dímelo y la preparo de nuevo.',
+    );
+    sinLlamar(m.openai.chat);
+  });
+
+  it('la propuesta de este turno sustituyó la de otro cliente: el texto fijo lo dice delante (E6)', async () => {
+    const m = montar();
+    m.herramientas.ejecutar.mockImplementationOnce((_n, _a, t) => {
+      t.ctx.propuesta = propuesta({ turno: t.turno });
+      return Promise.resolve(
+        resultado({
+          tarjetas: [tarjeta({ tipo: 'resumen', propuesta: 'p5' })],
+        }),
+      );
+    });
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide(['preparar_reserva', { hueco_ref: 'h3', cliente_ref: 'k1' }]),
+      )
+      .mockResolvedValueOnce(texto('Te dejo la reserva. ¿La confirmo?'));
+
+    const r = await m.servicio.responder(
+      entrada({
+        contexto: memoria({
+          clientes: [ANA],
+          propuesta: propuesta({
+            ref: 'p8',
+            clienteId: 38,
+            clienteNombre: 'Marta Reyes',
+          }),
+        }),
+        texto: 'Reserva a Ana a las 10',
+      }),
+    );
+
+    expect(r.mensaje.texto).toMatch(
+      /^La reserva de Marta Reyes que preparé queda descartada; si la quieres, dímelo\./,
+    );
+  });
+
+  it('el aviso de la que ya no está, en inglés y por cada motivo', () => {
+    const d = (por: PropuestaDescartada['por'], extra = {}) =>
+      ({
+        ref: 'p8',
+        tipo: 'CAMBIO',
+        clienteNombre: 'Ana López',
+        turno: 3,
+        por,
+        ...extra,
+      }) as PropuestaDescartada;
+    expect(textoDeLaQueYaNoEsta(d('rechazada'), 'es')).toBe(
+      'Esa propuesta ya no está: me dijiste que no la querías, así que no he hecho nada. Si aún quieres el cambio de la cita de Ana López, dímelo y lo preparo de nuevo.',
+    );
+    expect(textoDeLaQueYaNoEsta(d('caducada'), 'es')).toBe(
+      'Esa propuesta ya no está: caducó sin confirmarse, así que no he hecho nada. Si aún quieres el cambio de la cita de Ana López, dímelo y lo preparo de nuevo.',
+    );
+    expect(
+      textoDeLaQueYaNoEsta(
+        d('mover', { tipo: 'RESERVA', servicio: 'Corte' }),
+        'en',
+      ),
+    ).toBe(
+      "That proposal is no longer there: it was dropped when we started moving an appointment, so I haven't done anything. If you still want the booking for Ana López, tell me and I'll prepare it again.",
+    );
+    /* sustituida por la de otro cliente: la nombra */
+    expect(
+      textoDeLaQueYaNoEsta(
+        d('reemplazada', {
+          tipo: 'RESERVA',
+          clienteId: 40,
+          sustituta: {
+            tipo: 'RESERVA',
+            clienteId: 38,
+            clienteNombre: 'Marta Reyes',
+            servicio: 'Corte',
+          },
+        }),
+        'es',
+      ),
+    ).toBe(
+      'Esa propuesta ya no está: quedó descartada al preparar la reserva de Marta Reyes, así que no he hecho nada. Si aún quieres la reserva de Ana López, dímelo y la preparo de nuevo.',
+    );
+    expect(textoDeLaQueYaNoEsta(null, 'en')).toBe(
+      "That proposal is no longer there: it was dropped or expired before it was confirmed, so I haven't done anything. If you still want it, tell me and I'll prepare it again.",
+    );
+  });
+
+  it('un «sí» escrito a la tarjeta de una propuesta que caducó: el texto fijo, sin el modelo, y queda apuntada (E6)', async () => {
+    const m = montar();
+    siMock.mockReturnValue(true);
+    m.prisma.asistenteMensaje.findMany.mockResolvedValue([
+      { rol: 'user', texto: 'Reserva a Ana a las 10', tarjetas: null },
+      { rol: 'assistant', texto: 'Te la dejo preparada.', tarjetas: [RESUMEN_P5] },
+    ]);
+
+    const r = await m.servicio.responder(
+      entrada({
+        contexto: memoria({
+          clientes: [ANA],
+          propuesta: propuesta({ expiraEn: enMinutos(-1) }),
+        }),
+        texto: 'sí',
+      }),
+    );
+
+    expect(r.mensaje.texto).toBe(
+      'Esa propuesta ya no está: caducó sin confirmarse, así que no he hecho nada. Si aún quieres la reserva de Ana López, dímelo y la preparo de nuevo.',
+    );
+    sinLlamar(m.openai.chat, m.herramientas.ejecutar);
+    const guardada = cierre(m).data.contexto as MemoriaNegocio;
+    expect(guardada.propuesta).toBeNull();
+    expect(guardada.descartadas).toEqual([
+      expect.objectContaining({ ref: 'p5', por: 'caducada' }),
+    ]);
+  });
+
+  it('el «sí» a una tarjeta que ya no está: solo un «sí» claro, sin otra pendiente y con una sola tarjeta de propuesta', () => {
+    siMock.mockReturnValue(true);
+    const base = {
+      texto: 'sí',
+      toque: false,
+      ctx: memoria({
+        descartadas: [
+          {
+            ref: 'p5',
+            tipo: 'RESERVA',
+            clienteNombre: 'Ana López',
+            turno: 3,
+            por: 'reemplazada',
+          },
+        ],
+      }),
+      tarjetasAnteriores: [RESUMEN_P5],
+    };
+    expect(siAUnaQueYaNoEsta(base)).toMatchObject({
+      ref: 'p5',
+      descartada: { ref: 'p5', por: 'reemplazada' },
+      caducada: null,
+    });
+    expect(siAUnaQueYaNoEsta({ ...base, toque: true })).toBeNull();
+    /* con otra pendiente, la puerta de siempre */
+    expect(
+      siAUnaQueYaNoEsta({
+        ...base,
+        ctx: memoria({ propuesta: propuesta({ ref: 'p9' }) }),
+      }),
+    ).toBeNull();
+    /* lo ya hecho lo contesta confirmar (ya_hecha) */
+    expect(
+      siAUnaQueYaNoEsta({
+        ...base,
+        ctx: memoria({
+          ultimaEjecutada: {
+            ref: 'p5',
+            tipo: 'RESERVA',
+            turno: 3,
+            clienteNombre: 'Ana López',
+            tarjeta: HECHA,
+          },
+        }),
+      }),
+    ).toBeNull();
+    expect(
+      siAUnaQueYaNoEsta({
+        ...base,
+        tarjetasAnteriores: [RESUMEN_P5, tarjeta({ tipo: 'resumen', propuesta: 'p6' })],
+      }),
+    ).toBeNull();
+    siMock.mockReturnValue(false);
+    expect(siAUnaQueYaNoEsta(base)).toBeNull();
+  });
+
+  it('las herramientas saben qué botón tocó (elegir_cliente) para no heredar filtros (FN-06)', async () => {
+    const m = montar();
+    m.openai.chat
+      .mockResolvedValueOnce(pide(['agenda', { sede_id: 4 }]))
+      .mockResolvedValueOnce(texto('Mira.'));
+
+    await m.servicio.responder(
+      entrada({
+        contexto: memoria({ clientes: [ANA] }),
+        texto: 'Ana',
+        accion: { tipo: 'elegir_cliente', ref: 'k1' },
+      }),
+    );
+
+    const t = m.herramientas.ejecutar.mock.calls[0][2];
+    expect(t.mensaje).toBeNull();
+    expect(t.boton).toBe('elegir_cliente');
+  });
+});

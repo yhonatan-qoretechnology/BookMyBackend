@@ -381,3 +381,63 @@ describe('prepararBoton · elegir un cliente lo hace de ahora', () => {
     expect(ctx.clientes.find((c) => c.id === 40)?.turno).toBe(1);
   });
 });
+
+describe('prepararBoton · un hueco de reserva con un cambio pendiente del mismo cliente (FS-03)', () => {
+  /** El cambio pendiente p21 de la cita c7 de un cliente. */
+  const cambioDe = (clienteId: number): Partial<MemoriaNegocio> => ({
+    citas: [CITA],
+    propuesta: {
+      ref: 'p21',
+      tipo: 'CAMBIO',
+      turno: 2,
+      expiraEn: new Date(AHORA.getTime() + 10 * 60_000).toISOString(),
+      clienteId,
+      clienteNombre: clienteId === 40 ? 'Ana López' : 'Luis Gil',
+      cliente: null,
+      citaId: 700,
+    },
+  });
+
+  it('no prepara otra cita sin decirlo: pregunta si mover su cita o hacer una reserva nueva', () => {
+    const ctx = memoria({
+      clientes: [ANA],
+      clienteFoco: 40,
+      huecos: [hueco('h25', { clienteId: 40 })],
+      ...cambioDe(40),
+    });
+
+    const b = prepararBoton({ tipo: 'elegir_hueco', ref: 'h25' }, ctx, 5);
+
+    expect(b.herramienta).toBeNull();
+    expect(b.pista).toContain(
+      'hay un cambio pendiente (p21) de la cita c7 de «Ana López»',
+    );
+    expect(b.pista).toContain(
+      '«¿Quieres mover su cita a esa hora o hacer una reserva nueva?»',
+    );
+    /* el cambio sigue pendiente */
+    expect(ctx.propuesta?.ref).toBe('p21');
+  });
+
+  it('si la búsqueda pedía otra cita, o el cambio es de otro cliente, el hueco es una reserva', () => {
+    const casos: Array<[Partial<MemoriaNegocio>, HuecoNegocio]> = [
+      [cambioDe(40), { ...hueco('h25', { clienteId: 40 }), otraCita: true }],
+      [cambioDe(41), hueco('h25', { clienteId: 40 })],
+    ];
+    for (const [extra, h] of casos) {
+      const ctx = memoria({
+        clientes: [ANA, LUIS],
+        clienteFoco: 40,
+        huecos: [h],
+        ...extra,
+      });
+
+      expect(
+        prepararBoton({ tipo: 'elegir_hueco', ref: 'h25' }, ctx, 5).herramienta,
+      ).toEqual({
+        nombre: 'preparar_reserva',
+        args: { hueco_ref: 'h25', cliente_ref: 'k1' },
+      });
+    }
+  });
+});

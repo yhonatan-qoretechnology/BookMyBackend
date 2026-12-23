@@ -48,6 +48,12 @@ export type ResultadoHuecos =
       huecos: HuecoCalculado[];
       libresEseDia: number;
       otrosDias: string[];
+      /**
+       * Opcional: los días mirados antes de encontrar hueco en los que la
+       * sede cierra (festivo, sin horario o cerrado todo el día). Sin él,
+       * ninguno. «El 25 cierra» no es «el 25 no queda hueco».
+       */
+      cerrados?: string[];
     };
 
 export interface ParametrosHuecos {
@@ -305,17 +311,25 @@ export class AgendaAsistenteService {
     let elegidos: HuecoCalculado[] = [];
     let libresEseDia = 0;
     const otrosDias: string[] = [];
+    const cerrados: string[] = [];
 
     for (let dia = diaPedido; dia <= ultimoDia; dia = sumarDias(dia, 1)) {
       const anio = Number(dia.slice(0, 4));
       if (!festivosPorAnio.has(anio)) festivosPorAnio.set(anio, await this.festivosDelAnio(sede.id, anio));
 
+      const horario = tramosDelDia(diaSemanaDeDia(dia), sede.HorarioSede, sede.horario);
+      const festivo = festivosPorAnio.get(anio)!.has(dia);
+      const cierres = cierresDelDia(dia, sede.DiaCerradoSede, sede.diasCerrado, zona);
+      if (!diaEncontrado && (festivo || horario.length === 0 || cierres.some((c) => c.todoElDia))) {
+        cerrados.push(dia);
+      }
+
       const huecos = calcularHuecosDia({
         dia,
         tz: zona,
-        horario: tramosDelDia(diaSemanaDeDia(dia), sede.HorarioSede, sede.horario),
-        festivo: festivosPorAnio.get(anio)!.has(dia),
-        cierres: cierresDelDia(dia, sede.DiaCerradoSede, sede.diasCerrado, zona),
+        horario,
+        festivo,
+        cierres,
         profesionales: aptos,
         secuencia,
         ahoraMs,
@@ -371,6 +385,7 @@ export class AgendaAsistenteService {
       huecos: elegidos,
       libresEseDia,
       otrosDias,
+      ...(cerrados.length ? { cerrados } : {}),
     };
   }
 }

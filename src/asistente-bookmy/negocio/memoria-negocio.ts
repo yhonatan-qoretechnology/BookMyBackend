@@ -26,7 +26,13 @@ import {
 } from '../logica/formato';
 import { normalizarClave } from '../logica/horario';
 import { TipoPropuestaNegocio } from '../logica/negocio/consentimiento-negocio';
-import { diaEnZona, minutosEnZona, sumarDias } from '../logica/tiempo';
+import {
+  DIA_DE_LA_SEMANA,
+  diaEnZona,
+  diaSemanaDeDia,
+  minutosEnZona,
+  sumarDias,
+} from '../logica/tiempo';
 import { SesionNegocio, TarjetaNegocio } from './asistente-negocio.tipos';
 
 export const VERSION_MEMORIA_NEGOCIO = 'negocio-1';
@@ -103,6 +109,12 @@ export interface HuecoNegocio {
    * hablaba el mensaje (o el de la última agenda de un cliente), si se sabe.
    */
   pidioMover?: { clienteId: number | null } | null;
+  /**
+   * Hueco de reserva nueva de una búsqueda que pedía reservar con
+   * palabras («resérvale otra», «una cita nueva»): aunque haya un cambio
+   * pendiente del mismo cliente, es una reserva (no se pregunta).
+   */
+  otraCita?: true;
 }
 
 /** Un servicio ya visto en el chat, con su id: así no hay que inventarlo. */
@@ -159,8 +171,19 @@ export interface OtraCitaDelCliente {
   /** HH:MM, en la hora de su sede */
   hora: string;
   servicio: string;
+  /**
+   * El nombre del servicio en cada idioma, solo si cambia de uno a otro:
+   * el «Ojo» de un texto en otro idioma lo nombra en el suyo (FD-11).
+   */
+  servicioPorIdioma?: ServicioPorIdioma;
   profesional: string | null;
   sedeNombre: string | null;
+}
+
+/** El nombre de un servicio en español y en inglés. */
+export interface ServicioPorIdioma {
+  es: string;
+  en: string;
 }
 
 /** La propuesta que espera su Confirmar. Una a la vez. */
@@ -198,6 +221,12 @@ export interface PropuestaNegocio {
    * no va al lado de la propuesta: si no, un «sí» escrito no valdría.
    */
   huecoRef?: string;
+  /**
+   * El nombre de su servicio en cada idioma, solo si cambia de uno a
+   * otro: la tarjeta que vuelve en otro idioma lo nombra en el suyo
+   * (FD-11). Las de antes no lo traen.
+   */
+  servicioPorIdioma?: ServicioPorIdioma;
   /** CANCELACION y CAMBIO: la cita y cómo se enseña */
   citaId?: number;
   cita?: DatosDeCita;
@@ -224,9 +253,59 @@ export interface PropuestaNegocio {
       profesional: string;
     };
   };
-  /** ALTA_CLIENTE: lo que escribió quien da el alta. Nunca una contraseña. */
-  alta?: { nombre: string; telefono: string; email: string };
+  /**
+   * ALTA_CLIENTE: lo que escribió quien da el alta. Nunca una contraseña.
+   * parecidos: los nombres de clientes de su cartera que se parecen al del
+   * alta (puede ser una errata): el texto fijo los nombra antes del «sí».
+   */
+  alta?: {
+    nombre: string;
+    telefono: string;
+    email: string;
+    parecidos?: string[];
+  };
+  /**
+   * La propuesta pendiente que esta reemplazó (de otro cliente o de otro
+   * tipo): el texto fijo dice que esa queda descartada.
+   */
+  reemplaza?: {
+    ref: string;
+    tipo: TipoPropuestaNegocio;
+    clienteNombre: string | null;
+  };
 }
+
+/** Por qué se descartó una propuesta sin hacerse. */
+export type MotivoDescarte = 'reemplazada' | 'rechazada' | 'mover' | 'caducada';
+
+/** Lo justo de una propuesta para nombrarla después («la reserva de Corte para Ana»). */
+export interface PropuestaNombrada {
+  tipo: TipoPropuestaNegocio;
+  clienteId: number | null;
+  clienteNombre: string | null;
+  servicio: string | null;
+}
+
+/**
+ * Una propuesta que se descartó sin hacerse: si luego llega su Confirmar,
+ * se dice qué pasó con ella (nunca se hace).
+ */
+export interface PropuestaDescartada {
+  ref: string;
+  tipo: TipoPropuestaNegocio;
+  clienteNombre: string | null;
+  /** el turno en que se descartó */
+  turno: number;
+  por: MotivoDescarte;
+  /** opcionales (las de antes no los traen): para nombrarla en el aviso */
+  clienteId?: number | null;
+  servicio?: string | null;
+  /** la que la sustituyó, si se descartó al preparar otra */
+  sustituta?: PropuestaNombrada;
+}
+
+/** Propuestas descartadas que se recuerdan como mucho (las últimas). */
+const MAX_DESCARTADAS = 5;
 
 /** Un «muévela» sin saber qué cita: de quién hablaba y qué citas podían ser. */
 export interface MoverPedido {
@@ -297,6 +376,12 @@ export interface MemoriaNegocio {
   enCurso: TurnoEnCurso | null;
   /** el idioma en que escribió claro por última vez */
   idiomaEscrito: Idioma | null;
+  /**
+   * Las últimas propuestas que se descartaron sin hacerse (otra las
+   * reemplazó, las rechazó por escrito o se empezó a mover una cita). Sin
+   * el campo, ninguna.
+   */
+  descartadas?: PropuestaDescartada[];
 }
 
 export function memoriaNegocioVacia(): MemoriaNegocio {
@@ -435,6 +520,55 @@ function leerProfesionales(valor: unknown): ProfesionalVisto[] {
   }));
 }
 
+const MOTIVOS_DE_DESCARTE: readonly MotivoDescarte[] = [
+  'reemplazada',
+  'rechazada',
+  'mover',
+  'caducada',
+];
+
+function leerNombrada(valor: unknown): PropuestaNombrada | null {
+  if (!esObjeto(valor) || !TIPOS.includes(valor.tipo as TipoPropuestaNegocio)) {
+    return null;
+  }
+  return {
+    tipo: valor.tipo as TipoPropuestaNegocio,
+    clienteId: typeof valor.clienteId === 'number' ? valor.clienteId : null,
+    clienteNombre:
+      typeof valor.clienteNombre === 'string' ? valor.clienteNombre : null,
+    servicio: typeof valor.servicio === 'string' ? valor.servicio : null,
+  };
+}
+
+function leerDescartadas(valor: unknown): PropuestaDescartada[] {
+  if (!Array.isArray(valor)) return [];
+  return valor
+    .filter(
+      (d): d is PropuestaDescartada =>
+        esObjeto(d) &&
+        typeof d.ref === 'string' &&
+        typeof d.turno === 'number' &&
+        TIPOS.includes(d.tipo as TipoPropuestaNegocio) &&
+        MOTIVOS_DE_DESCARTE.includes(d.por as MotivoDescarte),
+    )
+    .map((d) => {
+      const leida: PropuestaDescartada = {
+        ref: d.ref,
+        tipo: d.tipo,
+        clienteNombre:
+          typeof d.clienteNombre === 'string' ? d.clienteNombre : null,
+        turno: d.turno,
+        por: d.por,
+      };
+      if (typeof d.clienteId === 'number') leida.clienteId = d.clienteId;
+      if (typeof d.servicio === 'string') leida.servicio = d.servicio;
+      const sustituta = leerNombrada(d.sustituta);
+      if (sustituta) leida.sustituta = sustituta;
+      return leida;
+    })
+    .slice(-MAX_DESCARTADAS);
+}
+
 /**
  * Lee el JSON guardado sin fiarse de su forma. Una conversación recién
  * creada con la memoria de la app (u otra forma cualquiera) empieza
@@ -476,8 +610,120 @@ export function leerMemoriaNegocio(
         ? v.idiomaEscrito
         : null,
   };
+  const descartadas = leerDescartadas(v.descartadas);
+  if (descartadas.length) leida.descartadas = descartadas;
   citaAMoverVigente(leida, ahora);
   return leida;
+}
+
+/* ── Propuestas descartadas ───────────────────────────────── */
+
+/**
+ * Apunta una propuesta que se descarta sin hacerse (las últimas
+ * MAX_DESCARTADAS): si luego llega su Confirmar, se dice qué pasó.
+ */
+export function apuntarDescartada(
+  ctx: MemoriaNegocio,
+  p: Pick<PropuestaNegocio, 'ref' | 'tipo' | 'clienteNombre'> &
+    Partial<Pick<PropuestaNegocio, 'clienteId' | 'reserva' | 'cambio' | 'cita'>>,
+  por: MotivoDescarte,
+  turno: number,
+  sustituta?: PropuestaNegocio | null,
+): void {
+  const apuntada: PropuestaDescartada = {
+    ref: p.ref,
+    tipo: p.tipo,
+    clienteNombre: p.clienteNombre ?? null,
+    turno,
+    por,
+  };
+  if (typeof p.clienteId === 'number') apuntada.clienteId = p.clienteId;
+  const servicio = servicioDeLaPropuesta(p);
+  if (servicio) apuntada.servicio = servicio;
+  if (sustituta) apuntada.sustituta = propuestaNombrada(sustituta);
+  ctx.descartadas = [
+    ...(ctx.descartadas ?? []).filter((d) => d.ref !== p.ref),
+    apuntada,
+  ].slice(-MAX_DESCARTADAS);
+}
+
+/** El servicio de una propuesta (el de su reserva, su cambio o su cita), si lo lleva. */
+function servicioDeLaPropuesta(
+  p: Partial<Pick<PropuestaNegocio, 'reserva' | 'cambio' | 'cita'>>,
+): string | null {
+  return (
+    p.reserva?.tramo?.servicio ?? p.cambio?.servicio ?? p.cita?.servicio ?? null
+  );
+}
+
+/** Lo justo de una propuesta para nombrarla en un aviso. */
+export function propuestaNombrada(p: PropuestaNegocio): PropuestaNombrada {
+  return {
+    tipo: p.tipo,
+    clienteId: p.clienteId ?? null,
+    clienteNombre: p.clienteNombre ?? p.alta?.nombre ?? null,
+    servicio: servicioDeLaPropuesta(p),
+  };
+}
+
+/** La propuesta descartada con esa referencia, si se recuerda. */
+export function propuestaDescartada(
+  ctx: MemoriaNegocio,
+  ref: string | null | undefined,
+): PropuestaDescartada | null {
+  if (!ref) return null;
+  return ctx.descartadas?.find((d) => d.ref === ref) ?? null;
+}
+
+/**
+ * Pone la propuesta nueva como la pendiente. Si había otra que aún valía,
+ * queda descartada (apuntada) y, si era de otro cliente o de otro tipo, la
+ * nueva lo lleva en `reemplaza` para que el texto fijo lo diga.
+ */
+export function ponerPropuesta(
+  ctx: MemoriaNegocio,
+  nueva: PropuestaNegocio,
+  ahora = Date.now(),
+): void {
+  const vieja = propuestaVigente(ctx, ahora);
+  if (vieja && vieja.ref !== nueva.ref) {
+    apuntarDescartada(ctx, vieja, 'reemplazada', nueva.turno, nueva);
+    if (vieja.clienteId !== nueva.clienteId || vieja.tipo !== nueva.tipo) {
+      nueva.reemplaza = {
+        ref: vieja.ref,
+        tipo: vieja.tipo,
+        clienteNombre: vieja.clienteNombre,
+      };
+    }
+  }
+  ctx.propuesta = nueva;
+}
+
+/* ── Citas que se acaban de reservar o mover ─────────────── */
+
+/** Citas que se recuerdan como mucho. */
+const MAX_CITAS_RECORDADAS = 60;
+
+/**
+ * Apunta la cita que se acaba de reservar o mover (con su día y su hora
+ * nuevos): así se puede cancelar o mover enseguida con su cita_ref, sin
+ * que una cita vieja ocupe su sitio. Con la ref que ya tenía (la que se
+ * da o la de la memoria) o una nueva.
+ */
+export function recordarCitaHecha(
+  ctx: MemoriaNegocio,
+  c: Omit<CitaRecordada, 'ref'> & { ref?: string | null },
+): CitaRecordada {
+  const ya = ctx.citas.find((x) => x.id === c.id);
+  const cita: CitaRecordada = {
+    ...c,
+    ref: c.ref || ya?.ref || siguienteRefNegocio(ctx, 'c'),
+  };
+  ctx.citas = [cita, ...ctx.citas.filter((x) => x.id !== c.id)].slice(
+    0,
+    MAX_CITAS_RECORDADAS,
+  );
+  return cita;
 }
 
 /* ── La cita que quiere mover ─────────────────────────────── */
@@ -977,6 +1223,984 @@ export function llamaPorOtro(texto: string | null | undefined): boolean {
       t,
     ) || UN_PARIENTE.test(t)
   );
+}
+
+/* ── Nombres que se parecen ───────────────────────────────── */
+
+/**
+ * Una palabra como suena: sin tildes ni mayúsculas, «ll» e «y» como «i»,
+ * «z» y «ce/ci» como «s», «v» como «b» y sin «h». «Reyez» y «Reyes»,
+ * «Yolanda» e «Iolanda» o «Elena» y «Helena» suenan igual. (La búsqueda
+ * aproximada de clientes hace lo mismo en la base de datos.)
+ */
+export function claveFonetica(palabra: string): string {
+  return normalizarClave(palabra)
+    .replace(/ll/g, 'i')
+    .replace(/y/g, 'i')
+    .replace(/z/g, 's')
+    .replace(/v/g, 'b')
+    .replace(/h/g, '')
+    .replace(/c(?=[ei])/g, 's');
+}
+
+/** Distancia de edición (con letras cambiadas de sitio), o tope + 1 si pasa de tope. */
+function distanciaDeEdicion(a: string, b: string, tope: number): number {
+  if (Math.abs(a.length - b.length) > tope) return tope + 1;
+  const filas: number[][] = [];
+  for (let i = 0; i <= a.length; i++) {
+    filas.push([i, ...new Array<number>(b.length).fill(0)]);
+  }
+  for (let j = 0; j <= b.length; j++) filas[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const coste = a[i - 1] === b[j - 1] ? 0 : 1;
+      let d = Math.min(
+        filas[i - 1][j] + 1,
+        filas[i][j - 1] + 1,
+        filas[i - 1][j - 1] + coste,
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d = Math.min(d, filas[i - 2][j - 2] + 1);
+      }
+      filas[i][j] = d;
+    }
+  }
+  return filas[a.length][b.length];
+}
+
+/** «Mario» y «María», «Luis» y «Luisa»: no son la misma persona con una errata. */
+function esOtroGenero(a: string, b: string): boolean {
+  if (a.length === b.length && a.length > 1) {
+    return (
+      a.slice(0, -1) === b.slice(0, -1) && /[ao]$/.test(a) && /[ao]$/.test(b)
+    );
+  }
+  const [corta, larga] = a.length < b.length ? [a, b] : [b, a];
+  return larga === `${corta}a`;
+}
+
+/**
+ * ¿Es la misma palabra de un nombre, con una errata como mucho? Sin
+ * tildes, como suena y, según lo larga que sea la escrita: hasta 3
+ * letras, igual; de 4 a 7, una letra de diferencia; de 8 o más, dos. La
+ * primera letra (como suena) no cambia, ni el género («Mario» no es
+ * «María»).
+ */
+export function palabrasParecidas(escrita: string, otra: string): boolean {
+  const a = claveFonetica(escrita);
+  const b = claveFonetica(otra);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const largo = normalizarClave(escrita).length;
+  const tope = largo <= 3 ? 0 : largo <= 7 ? 1 : 2;
+  if (tope === 0 || a[0] !== b[0] || esOtroGenero(a, b)) return false;
+  return distanciaDeEdicion(a, b, tope) <= tope;
+}
+
+/** Las palabras de un nombre que cuentan (sin «de», «del», «la»…). */
+function palabrasDeNombre(nombre: string): string[] {
+  return palabrasDe(nombre).filter(
+    (p) => p.length >= 2 && !NO_ES_NOMBRE.has(p) && p !== 'de' && p !== 'la',
+  );
+}
+
+/* ── A quién nombra el mensaje (aunque el chat no lo conozca) ─ */
+
+/** De quién es la cita o la reserva, quién llama o escribe, o de quién es pariente. */
+export type PapelDeLaPersona = 'sujeto' | 'llama' | 'ancla';
+
+/** Alguien nombrado en el mensaje: su nombre tal cual y qué papel tiene. */
+export interface PersonaNombrada {
+  /** las palabras que tienen que cuadrar con su nombre (claves sin tildes) */
+  palabras: string[];
+  /** detrás, en minúscula y sin que nadie las conozca: pueden ser su apellido o no */
+  dudosas: string[];
+  /** como se escribió: «Begoña Lasa» */
+  texto: string;
+  papel: PapelDeLaPersona;
+}
+
+/** Lo que da nombre a una cita: «la cita de X», «la reserva de X», «la agenda de X». */
+const NOMBRES_DE_CITA = new Set(
+  'cita citas reserva reservas turno turnos hueco huecos agenda hora horas visita visitas sesion sesiones'.split(
+    ' ',
+  ),
+);
+
+/**
+ * Servicios corrientes: «la manicura de X» habla de la cita de X, y «la
+ * de manicura» no es una persona. Los del negocio que ya salieron, aparte.
+ */
+const SERVICIOS_CORRIENTES = new Set(
+  'corte cortes manicura manicuras pedicura pedicuras tinte tintes color mechas peinado peinados depilacion depilaciones masaje masajes tratamiento tratamientos limpieza facial faciales unas una barba pelo cabello alisado keratina permanente maquillaje cejas pestanas lavado secado brushing extensiones recogido laser cera spa pack bono consulta revision sesion haircut cut nails manicure pedicure massage dye beard wax waxing treatment session facial blowdry trim'.split(
+    ' ',
+  ),
+);
+
+/** «don», «señora», «Mr»… delante del nombre. */
+const TRATAMIENTOS = new Set(
+  'don dona senor senora sr sra srta senorita mr mrs ms miss'.split(' '),
+);
+
+/**
+ * Lo que corta un nombre o no puede ser uno: artículos, preposiciones,
+ * días, horas, verbos y muletillas corrientes. (Sin tildes.)
+ */
+const NO_ES_DEL_NOMBRE = new Set([
+  ...NO_ES_PERSONA,
+  ...'de del a al en con por para y e o u ni que q pero sino como cuando donde porque pq xq x sin sobre tras desde hasta entre hacia segun es era sera fue esta estaba ha han he hay tiene tenia viene vino va iba quiere queria necesita pide pidio dice dijo llama llamo escribe escribio puede podria no si ya tambien tampoco mejor bueno pues vale ok okay porfa porfavor favor gracias ahora sigue siguen queda quedo me te se le les nos os mas menos muy algo nada todo toda aqui alli arriba abajo encima debajo izquierda derecha anterior proxima misma mismo ese esa eso esto este esta asi tal vez pagar cobrar avisar venir ir llegar esperar empezar terminar acabar cortar peinar recordar preguntar decir hablar contestar responder enviar mandar poner quitar volver salir entrar hacer tener querer poder deber pie acuerdo verdad seguro claro genial perfecto oye mira hola buenas'.split(
+    ' ',
+  ),
+  ...'and or but with from at in on to by of if so is was are were has have had will would can could please pls thanks thank ok okay yes no not just also too then now later before after up down want need like call tell ask see look show give put get make let try keep go come called texted rang phoned emailed says said wrote messaged asked wants needs'.split(
+    ' ',
+  ),
+]);
+
+/** Verbos de pedir algo de una cita (con o sin pronombres): «pásala», «ponle», «cancélalo». */
+const VERBO_DE_CITA =
+  /^(?:pas|pon|muev|mov|cambi|cancel|anul|reserv|apunt|busc|mir|dej|adelant|atras|retras|reprogram|traslad|confirm|avis|llam|escrib|mand|envi|quit|borr|elimin|agend)(?:a|e|o|ale|ala|alo|ales|alas|alos|ele|ela|elo|eles|elas|elos|ame|amela|amelo|asela|aselo|aselas|aselos|le|la|lo|les|las|los|selo|sela)?$|^(?:haz|hazle|hazla|hazlo|dale|dales|daselo|dasela|dile|diles|dimelo|dimela|move|book|cancel|reschedule|shift|find|check)$/;
+
+/** Un infinitivo con pronombre («moverla», «pasarle»): nunca un nombre en minúscula. */
+const VERBO_CON_PRONOMBRE =
+  /^\w{2,}(?:ar|er|ir)(?:se|lo|la|le|los|las|les|me|te|nos|selo|sela|melo|mela)$/;
+
+/** Un infinitivo suelto («para cortarse», «para mover»): tras «para», nunca un nombre en minúscula. */
+const INFINITIVO = /^\w{2,}(?:ar|er|ir)$/;
+
+/** Lo que dice quien llama o escribe: «ha llamado», «me acaba de escribir», «called». */
+const LLAMA_DETRAS =
+  /^\s*(?:me\s+)?(?:ha|han|acaba\s+de|acaban\s+de)\s+(?:llamar|llamado|escribir|escrito|mandar|mandado|enviar|enviado|pedir|pedido|decir|dicho|avisar|avisado)\b|^\s*(?:me\s+)?(?:llamo|llama|escribio|escribe|dice|dijo|pide|pidio|avisa|aviso|manda|mando)\b|^\s*(?:called|texted|rang|phoned|emailed|says|said|wrote|messaged|asked)\b/;
+
+/** «ha llamado X», «de parte de X», «on behalf of X»: X llama o escribe. */
+const LLAMA_DELANTE =
+  /(?:\b(?:ha|han|acaba\s+de|acaban\s+de)\s+(?:llamar|llamado|escribir|escrito)|\b(?:llamo|escribio)|\bde\s+parte\s+de|\ben\s+nombre\s+de|\bon\s+behalf\s+of|\b(?:called|texted)\s+by)\s+$/;
+
+/** «X quiere…», «X necesita…»: X pide algo (para sí o, con un pariente, para otro). */
+const PIDE_DETRAS =
+  /^\s*(?:quiere|queria|querria|necesita|necesitaria|pide|busca|wants|needs|would\s+like|asks)\b/;
+
+/** Un pariente: «la hermana de X», «su hija», «X's daughter». */
+const PARIENTE_SUELTO = new RegExp(String.raw`^(?:${PARIENTES}|${RELATIVES})$`);
+
+/** Las palabras del mensaje con su posición y lo que hay entre ellas. */
+interface PalabraDelMensaje {
+  cruda: string;
+  clave: string;
+  desde: number;
+  hasta: number;
+  /** «Begoña's» */
+  posesivo: boolean;
+}
+
+function palabrasDelMensaje(texto: string): PalabraDelMensaje[] {
+  return [...texto.matchAll(/[\p{L}\p{N}'’]+/gu)].map((m) => ({
+    cruda: m[0],
+    clave: normalizarClave(m[0])
+      .replace(/['’]s$/, '')
+      .replace(/^['’]+|['’]+$/g, ''),
+    desde: m.index,
+    hasta: m.index + m[0].length,
+    posesivo: /['’]s$/i.test(m[0]),
+  }));
+}
+
+/** Opciones de personasNombradas: lo que el chat conoce y lo que no es una persona. */
+export interface OpcionesDePersonas {
+  /** nombres que conoce (clientes y profesionales): su apellido en minúscula cuenta */
+  conocidos?: string[];
+  /** palabras que no son de una persona (las sedes, los servicios del negocio) */
+  noSonPersonas?: string[];
+}
+
+/**
+ * Las personas que nombra el mensaje y qué papel tienen, aunque el chat
+ * aún no las conozca: «la cita de X», «la de X», «lo de X», «la manicura
+ * de X», «para X», «a X ponle…», «mueve a X», «X quiere…», «X's
+ * appointment», «move X to…» (de quién es la cita o la reserva); «X ha
+ * llamado», «ha llamado X», «de parte de X», «X called» (quien llama o
+ * escribe); «la hermana de X», «X's daughter» (de quién es pariente). El
+ * nombre: la palabra de detrás y hasta dos más pegadas (sus apellidos),
+ * que cuentan si van en mayúscula o el chat las conoce; en minúscula y
+ * desconocidas, quedan como dudosas. Nunca un día, una hora, un servicio,
+ * una sede, un pronombre o un verbo.
+ */
+export function personasNombradas(
+  texto: string | null | undefined,
+  opciones: OpcionesDePersonas = {},
+): PersonaNombrada[] {
+  if (!texto) return [];
+  const lista = palabrasDelMensaje(texto);
+  const conMayusculas = /\p{Ll}/u.test(texto) && /\p{Lu}/u.test(texto);
+  const conocidas = new Set(
+    (opciones.conocidos ?? []).flatMap((n) => palabrasDeNombre(n)),
+  );
+  const noSon = new Set(
+    (opciones.noSonPersonas ?? []).flatMap((n) => palabrasDe(n)),
+  );
+  const tercero =
+    hablaDeUnTercero(texto) || UN_PARIENTE.test(normalizarMensaje(texto));
+  const entre = (i: number): string =>
+    i <= 0 || i >= lista.length
+      ? ''
+      : texto.slice(lista[i - 1].hasta, lista[i].desde);
+  const pegada = (i: number): boolean =>
+    i > 0 && i < lista.length && /^\s+$/.test(entre(i));
+  const iniciaFrase = (i: number): boolean =>
+    i === 0 || /[.!?¿¡:;,\n]/.test(entre(i));
+  const clave = (i: number): string => lista[i]?.clave ?? '';
+  const noEsPersona = (p: string) =>
+    SERVICIOS_CORRIENTES.has(p) || noSon.has(p);
+  const enMayuscula = (i: number) =>
+    conMayusculas && /^\p{Lu}/u.test(lista[i]?.cruda ?? '');
+  /** ¿Puede ir en un nombre? tras «para», tampoco un infinitivo en minúscula */
+  const vale = (i: number, primera: boolean, trasPara = false): boolean => {
+    const w = lista[i];
+    if (!w) return false;
+    const p = w.clave;
+    if (p.length < 2 || /\d/.test(p)) return false;
+    if (NO_ES_DEL_NOMBRE.has(p) || TRATAMIENTOS.has(p) || noEsPersona(p)) {
+      return false;
+    }
+    if (PARIENTE_SUELTO.test(p) || NOMBRES_DE_CITA.has(p)) return false;
+    if (conocidas.has(p)) return true;
+    if (VERBO_DE_CITA.test(p)) return false;
+    if (!enMayuscula(i) && VERBO_CON_PRONOMBRE.test(p)) return false;
+    if (trasPara && !enMayuscula(i) && INFINITIVO.test(p)) return false;
+    return primera ? p.length >= 3 || enMayuscula(i) : true;
+  };
+  /** El nombre que empieza en i: hasta tres palabras pegadas. */
+  const nombreDesde = (
+    i: number,
+    papel: PapelDeLaPersona,
+    trasPara = false,
+  ): { persona: PersonaNombrada; fin: number } | null => {
+    let j = i;
+    /* «para el señor Martínez», «la cita de doña Rosa» */
+    if (['el', 'la'].includes(clave(j)) && TRATAMIENTOS.has(clave(j + 1))) j++;
+    while (TRATAMIENTOS.has(clave(j)) && pegada(j + 1)) j++;
+    if (!vale(j, true, trasPara)) return null;
+    const palabras = [lista[j].clave];
+    const dudosas: string[] = [];
+    let fin = j;
+    for (let k = j + 1; k < lista.length && k <= j + 2; k++) {
+      if (!pegada(k) || lista[k - 1].posesivo || !vale(k, false, trasPara)) {
+        break;
+      }
+      const segura = enMayuscula(k) || conocidas.has(lista[k].clave);
+      if (segura && dudosas.length === 0) palabras.push(lista[k].clave);
+      else dudosas.push(lista[k].clave);
+      fin = k;
+    }
+    return {
+      persona: {
+        palabras,
+        dudosas,
+        texto: texto
+          .slice(lista[j].desde, lista[fin].hasta)
+          .replace(/['’]s$/i, ''),
+        papel,
+      },
+      fin,
+    };
+  };
+
+  const halladas: PersonaNombrada[] = [];
+  const apuntar = (i: number, papel: PapelDeLaPersona, trasPara = false) => {
+    const n = nombreDesde(i, papel, trasPara);
+    if (n) halladas.push(n.persona);
+  };
+  const ARTICULOS = ['la', 'lo', 'el', 'las', 'los'];
+  const DETERMINANTES = [
+    ...ARTICULOS,
+    'su',
+    'una',
+    'un',
+    'esa',
+    'ese',
+    'esta',
+    'este',
+  ];
+  const POSESIVOS = [
+    'su',
+    'sus',
+    'mi',
+    'mis',
+    'tu',
+    'tus',
+    'her',
+    'his',
+    'my',
+    'your',
+    'their',
+  ];
+  const ENLACES = [
+    'y',
+    'e',
+    'pero',
+    'tambien',
+    'luego',
+    'que',
+    'and',
+    'but',
+    'also',
+  ];
+  const DE_LA_CITA_EN_INGLES =
+    /^(?:appointment|appointments|booking|bookings|slot|slots|visit|session|haircut|manicure|pedicure|cut|color|colour)$/;
+  for (let i = 0; i < lista.length; i++) {
+    const a1 = clave(i - 1);
+    const a2 = clave(i - 2);
+    const a3 = clave(i - 3);
+    const p = clave(i);
+    /* «la cita de X», «la agenda del señor X» */
+    if ((a1 === 'de' || a1 === 'del') && NOMBRES_DE_CITA.has(a2)) {
+      apuntar(i, 'sujeto');
+      continue;
+    }
+    /* «la de X», «lo de X», «el de X» */
+    if (a1 === 'de' && ARTICULOS.includes(a2)) {
+      apuntar(i, 'sujeto');
+      continue;
+    }
+    /* «la manicura de X», «el corte de X» */
+    if (a1 === 'de' && noEsPersona(a2) && DETERMINANTES.includes(a3)) {
+      apuntar(i, 'sujeto');
+      continue;
+    }
+    /* «la hermana de X», «hija de X»: X es de quien es pariente */
+    if ((a1 === 'de' || a1 === 'del') && PARIENTE_SUELTO.test(a2)) {
+      apuntar(i, 'ancla');
+      continue;
+    }
+    /* «su madre X», «mi hermana X»: X es el pariente (quien llama) */
+    if (PARIENTE_SUELTO.test(a1) && POSESIVOS.includes(a2) && pegada(i)) {
+      apuntar(i, 'llama');
+      continue;
+    }
+    /* «para X», «for X» */
+    if (a1 === 'para' || a1 === 'for') {
+      apuntar(i, 'sujeto', true);
+      continue;
+    }
+    /* «mueve a X», «pásale a X», «resérvale a X» */
+    if (a1 === 'a' && VERBO_DE_CITA.test(a2)) {
+      apuntar(i, 'sujeto');
+      continue;
+    }
+    /* «ha llamado X», «de parte de X» */
+    if (
+      LLAMA_DELANTE.test(
+        `${normalizarMensaje(texto.slice(0, lista[i].desde))} `,
+      )
+    ) {
+      apuntar(i, 'llama');
+      continue;
+    }
+    /* «y a X ponle…», «a X resérvale…» (al empezar la frase) */
+    if (p === 'a' && (iniciaFrase(i) || ENLACES.includes(a1))) {
+      const n = nombreDesde(i + 1, 'sujeto');
+      if (n && VERBO_DE_CITA.test(clave(n.fin + 1))) halladas.push(n.persona);
+      continue;
+    }
+    /* Donde empieza un nombre: «X's appointment», «move X to…», «X ha
+       llamado» o «X quiere…» al empezar la frase */
+    if (pegada(i) && vale(i - 1, false)) continue;
+    const n = nombreDesde(i, 'sujeto');
+    if (!n) continue;
+    const sig = clave(n.fin + 1);
+    if (lista[n.fin].posesivo) {
+      if (PARIENTE_SUELTO.test(sig)) n.persona.papel = 'ancla';
+      else if (
+        !NOMBRES_DE_CITA.has(sig) &&
+        !noEsPersona(sig) &&
+        !DE_LA_CITA_EN_INGLES.test(sig)
+      ) {
+        continue;
+      }
+      halladas.push(n.persona);
+      continue;
+    }
+    if (/^(?:move|reschedule|book|cancel|shift)$/.test(a1)) {
+      if (/^(?:to|for|on|until|at|in|from)$/.test(sig))
+        halladas.push(n.persona);
+      continue;
+    }
+    const empieza = iniciaFrase(i) || ENLACES.includes(a1);
+    if (!empieza) continue;
+    const detras = normalizarMensaje(texto.slice(lista[n.fin].hasta));
+    if (LLAMA_DETRAS.test(detras)) {
+      n.persona.papel = 'llama';
+      halladas.push(n.persona);
+    } else if (PIDE_DETRAS.test(detras)) {
+      n.persona.papel = tercero ? 'llama' : 'sujeto';
+      halladas.push(n.persona);
+    }
+  }
+  /* Una vez cada una (con el papel más claro). */
+  const orden: Record<PapelDeLaPersona, number> = {
+    sujeto: 0,
+    ancla: 1,
+    llama: 2,
+  };
+  const unicas = new Map<string, PersonaNombrada>();
+  for (const h of halladas) {
+    const k = h.palabras.join(' ');
+    const ya = unicas.get(k);
+    if (!ya || orden[h.papel] < orden[ya.papel]) unicas.set(k, h);
+  }
+  return [...unicas.values()];
+}
+
+/** Por qué el cliente de una herramienta no es la persona de la que habla el mensaje. */
+export type ClienteQueNoCuadra =
+  /** nombra a otra persona (o a varias) y el cliente no es ninguna */
+  | {
+      tipo: 'otra';
+      quien: PersonaNombrada[];
+      /** el cliente conocido que sí es esa persona, si el chat lo conoce */
+      conocido: { id: number; nombre: string } | null;
+    }
+  /** el nombre es de más de un cliente que conoce el chat */
+  | {
+      tipo: 'tocayos';
+      quien: PersonaNombrada;
+      clientes: Array<{ id: number; nombre: string }>;
+    }
+  /** habla de un tercero («su hija») y el cliente es quien llama o el del chat */
+  | { tipo: 'tercero'; quien: PersonaNombrada | null }
+  /** llama o escribe otra persona y el cliente es el del chat, que no nombra */
+  | { tipo: 'llama'; quien: PersonaNombrada };
+
+/** Cuántas palabras de la persona salen en su nombre (null si alguna segura no sale). */
+function puntosDeNombre(p: PersonaNombrada, nombre: string): number | null {
+  const suyas = palabrasDeNombre(nombre);
+  const sale = (w: string) => suyas.some((s) => palabrasParecidas(w, s));
+  if (!p.palabras.every(sale)) return null;
+  return p.palabras.length + p.dudosas.filter(sale).length;
+}
+
+/** ¿Es un profesional (todas sus palabras salen en el nombre de uno)? */
+function esDeUnProfesional(
+  p: PersonaNombrada,
+  profesionales: string[],
+): boolean {
+  return profesionales.some((n) => puntosDeNombre(p, n) != null);
+}
+
+/**
+ * ¿Es este cliente la persona de la que habla el mensaje? Null si sí (o
+ * si no se sabe). Si nombra a alguien (de quién es la cita o la reserva)
+ * y el cliente no es ninguno de ellos: «otra» (con el cliente conocido
+ * que sí lo es, si lo hay). Si el nombre es de dos clientes que conoce el
+ * chat y ninguno es más reciente: «tocayos». Si habla de un tercero («su
+ * hija», «para otra persona») y el cliente es quien llama, su pariente o
+ * el de esta conversación: «tercero». Si solo dice quién llama («Carlos
+ * me acaba de escribir») y el cliente es el de esta conversación, que no
+ * nombra: «llama». Los profesionales no cuentan como personas («la de
+ * Lucía»), ni los servicios ni las sedes.
+ */
+export function clienteQueNoCuadra(
+  ctx: MemoriaNegocio,
+  texto: string | null | undefined,
+  cliente: { id: number; nombre: string },
+  opciones: { profesionales?: string[]; noSonPersonas?: string[] } = {},
+): ClienteQueNoCuadra | null {
+  if (!texto) return null;
+  const conocidos = clientesConocidos(ctx);
+  const profesionales = [
+    ...ctx.profesionales.map((x) => x.nombre),
+    ...(opciones.profesionales ?? []),
+  ];
+  const personas = personasNombradas(texto, {
+    conocidos: [...conocidos.values(), cliente.nombre, ...profesionales],
+    noSonPersonas: [
+      ...ctx.servicios.map((x) => x.nombre),
+      ...(opciones.noSonPersonas ?? []),
+    ],
+  }).filter(
+    (p) =>
+      puntosDeNombre(p, cliente.nombre) != null ||
+      !esDeUnProfesional(p, profesionales),
+  );
+  const sujetos = personas.filter((p) => p.papel === 'sujeto');
+  const llaman = personas.filter((p) => p.papel === 'llama');
+  const anclas = personas.filter((p) => p.papel === 'ancla');
+  /* «para su hermana», «la de su hija», «la hermana de Ana». Un pariente
+     que llama o acompaña («su madre me ha llamado», «viene con su hija»)
+     no es un tercero: la cita sigue siendo del cliente. */
+  const tercero = hablaDeUnTercero(texto) || anclas.length > 0;
+  const turnoDe = (id: number): number =>
+    Math.max(
+      -1,
+      ...ctx.clientes
+        .filter((c) => c.id === id && typeof c.turno === 'number')
+        .map((c) => c.turno as number),
+    );
+  if (sujetos.length) {
+    const suyo = sujetos
+      .map((p) => ({ p, puntos: puntosDeNombre(p, cliente.nombre) }))
+      .filter((x) => x.puntos != null)
+      .sort((a, b) => (b.puntos ?? 0) - (a.puntos ?? 0))[0];
+    const otrosQueCuadran = (p: PersonaNombrada) =>
+      [...conocidos]
+        .filter(([id]) => id !== cliente.id)
+        .map(([id, nombre]) => ({
+          id,
+          nombre,
+          puntos: puntosDeNombre(p, nombre),
+        }))
+        .filter((x) => x.puntos != null);
+    if (suyo) {
+      const otros = otrosQueCuadran(suyo.p);
+      const mejor = otros.filter((o) => (o.puntos ?? 0) > (suyo.puntos ?? 0));
+      if (mejor.length === 1) {
+        return {
+          tipo: 'otra',
+          quien: [suyo.p],
+          conocido: { id: mejor[0].id, nombre: mejor[0].nombre },
+        };
+      }
+      const iguales = otros.filter((o) => o.puntos === suyo.puntos);
+      const masReciente = iguales.every(
+        (o) => turnoDe(cliente.id) > turnoDe(o.id),
+      );
+      if (iguales.length && !masReciente) {
+        return {
+          tipo: 'tocayos',
+          quien: suyo.p,
+          clientes: [
+            { id: cliente.id, nombre: cliente.nombre },
+            ...iguales.map((o) => ({ id: o.id, nombre: o.nombre })),
+          ],
+        };
+      }
+      return null;
+    }
+    const delPrimero = otrosQueCuadran(sujetos[0]).sort(
+      (a, b) => (b.puntos ?? 0) - (a.puntos ?? 0),
+    );
+    const unico =
+      delPrimero.length === 1 ||
+      (delPrimero.length > 1 &&
+        (delPrimero[0].puntos ?? 0) > (delPrimero[1].puntos ?? 0));
+    return {
+      tipo: 'otra',
+      quien: sujetos,
+      conocido: unico
+        ? { id: delPrimero[0].id, nombre: delPrimero[0].nombre }
+        : null,
+    };
+  }
+  if (tercero) {
+    const deQuien = [...llaman, ...anclas].find(
+      (p) => puntosDeNombre(p, cliente.nombre) != null,
+    );
+    if (deQuien) return { tipo: 'tercero', quien: deQuien };
+    if (!llaman.length && !anclas.length && ctx.clienteFoco === cliente.id) {
+      return { tipo: 'tercero', quien: null };
+    }
+    return null;
+  }
+  if (
+    llaman.length &&
+    !llaman.some((p) => puntosDeNombre(p, cliente.nombre) != null) &&
+    ctx.clienteFoco === cliente.id
+  ) {
+    return { tipo: 'llama', quien: llaman[0] };
+  }
+  return null;
+}
+
+/* ── Qué días y qué horas dice el mensaje ─────────────────── */
+
+/**
+ * El papel de un día o una hora del mensaje: el de la cita que ya existe
+ * («la del lunes», «del lunes 28 a las 16:00», «en vez del miércoles»,
+ * «el sábado no puede»), el nuevo o el pedido («al jueves», «para el
+ * lunes», «to Thursday») o sin marca («el jueves», «on Monday»).
+ */
+export type PapelDelDia = 'cita' | 'nuevo' | 'neutro';
+
+/** Un día (o solo una hora) que dice el mensaje. */
+export interface DiaDelMensaje {
+  papel: PapelDelDia;
+  /** 0 = domingo, si nombra un día de la semana */
+  diaSemana: number | null;
+  /** el número del día del mes, si lo dice */
+  numero: number | null;
+  /** hoy (0), mañana (1), pasado mañana (2) */
+  relativo: number | null;
+  /** HH:mm, si dice una hora */
+  hora: string | null;
+  /** como se escribió (sin tildes) */
+  texto: string;
+}
+
+const DIA_SEMANA_RE = String.raw`(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday)`;
+
+/** Lo que va delante y dice de qué día se habla. */
+const DELANTE_DE_LA_CITA =
+  /(?:\ben\s+(?:vez|lugar)\s+del?|\binstead\s+of|\b(?:la|el|las|los|lo)\s+del?|\bdel|\bde|\bfrom)\s+$/;
+const DELANTE_DEL_NUEVO =
+  /(?:\bal|\ba|\bpara\s+el|\bpara|\bhasta\s+el|\bto|\buntil|\btill|\bfor|\bmove\s+(?:it|her|him|them)\s+to)\s+$/;
+const COMO_EL = /\bcomo\s+(?:el|la)\s+$|\blike\s+(?:on\s+)?$/;
+/** «es el 30», «era hoy»: dice qué día es, no pide uno. */
+const ES_ANTES = /\b(?:es|era|sera|is|was)\s+$/;
+
+/** Una hora: «a las 16:00», «las 10», «10:30», «a la una», «at 4pm». */
+const HORA_RE =
+  /\b(?:(?:a|sobre|hacia|para|de|desde|hasta)\s+)?(?:las?\s+)(\d{1,2})(?:\s*[:.h]\s*(\d{2}))?\s*(?:h|hs|horas)?\b|\b(\d{1,2})\s*[:.]\s*(\d{2})\b|\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b|\b(\d{1,2})\s*(am|pm)\b/g;
+
+function horaDe(h: number, m: number, ampm?: string): string | null {
+  let hh = h;
+  if (ampm === 'pm' && hh < 12) hh += 12;
+  if (ampm === 'am' && hh === 12) hh = 0;
+  if (hh > 23 || m > 59) return null;
+  return `${String(hh).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** Lo que va detrás y dice que ese día no: «el sábado no puede», «para hoy no». */
+const NO_ESE_DIA =
+  /^\s*(?:\d{1,2}(?::\d{2})?\s*)?(?:,\s*)?(?:ya\s+)?no\b|^\s*(?:\d{1,2}\s*)?(?:she|he|they)?\s*(?:can'?t|cannot|isn'?t\s+able)\b/;
+
+/** El papel por lo que va delante (y por un «no» detrás: ese día no es el nuevo). */
+function papelPor(antes: string, despues: string): PapelDelDia | 'como' {
+  if (COMO_EL.test(antes)) return 'como';
+  if (NO_ESE_DIA.test(despues)) return 'cita';
+  if (DELANTE_DE_LA_CITA.test(antes)) return 'cita';
+  if (DELANTE_DEL_NUEVO.test(antes)) return 'nuevo';
+  return 'neutro';
+}
+
+/**
+ * Los días y las horas que dice el mensaje, con su papel: «la cita de
+ * Tomás del lunes 28 a las 16:00» (cita: lunes 28, 16:00), «pásala al
+ * jueves» (nuevo: jueves), «de la del lunes al jueves» (cita: lunes;
+ * nuevo: jueves), «el sábado no puede, pásaselo al lunes» (cita: sábado;
+ * nuevo: lunes), «resérvale el lunes 28 a las 10» (neutro). «Por la
+ * mañana» no es mañana; «como el martes» y «eso es hoy» no piden un día.
+ * La hora pegada a un día va con él; la suelta lleva su propio papel
+ * («la de las 10»: cita; «a las 12»: neutro).
+ */
+export function diasDelMensaje(
+  texto: string | null | undefined,
+): DiaDelMensaje[] {
+  if (!texto) return [];
+  const t = normalizarMensaje(texto);
+  const dias: Array<DiaDelMensaje & { desde: number; hasta: number }> = [];
+  const ocupado: Array<[number, number]> = [];
+  const libre = (a: number, b: number) =>
+    !ocupado.some(([x, y]) => a < y && b > x);
+
+  const conDia = new RegExp(
+    String.raw`\b(?:(?:proxim[oa]|siguiente|next|this|este|esta)\s+)?(${DIA_SEMANA_RE})(?:\s+(?:dia\s+)?(\d{1,2})(?:st|nd|rd|th)?\b(?!\s*[:.h]\s*\d|\s*(?:h|hs|horas|hrs|am|pm|min|minutos)\b))?`,
+    'g',
+  );
+  for (const m of t.matchAll(conDia)) {
+    const desde = m.index;
+    const hasta = desde + m[0].length;
+    const papel = papelPor(t.slice(0, desde), t.slice(hasta));
+    ocupado.push([desde, hasta]);
+    if (papel === 'como') continue;
+    dias.push({
+      papel,
+      diaSemana: DIA_DE_LA_SEMANA.get(m[1]) ?? null,
+      numero: m[2] ? Number(m[2]) : null,
+      relativo: null,
+      hora: null,
+      texto: m[0],
+      desde,
+      hasta,
+    });
+  }
+  const relativos =
+    /\b(pasado\s+manana|day\s+after\s+tomorrow|manana|hoy|tomorrow|today)\b/g;
+  for (const m of t.matchAll(relativos)) {
+    const desde = m.index;
+    const hasta = desde + m[0].length;
+    if (!libre(desde, hasta)) continue;
+    const antes = t.slice(0, desde);
+    /* «por la mañana», «esta mañana», «de la mañana»: la franja, no el día */
+    if (
+      m[1] === 'manana' &&
+      /\b(?:la|las|esta|cada|toda|una)\s+$/.test(antes)
+    ) {
+      continue;
+    }
+    if (ES_ANTES.test(antes)) continue;
+    const papel = papelPor(antes, t.slice(hasta));
+    ocupado.push([desde, hasta]);
+    if (papel === 'como') continue;
+    dias.push({
+      papel,
+      diaSemana: null,
+      numero: null,
+      relativo: /pasado|after/.test(m[1])
+        ? 2
+        : /manana|tomorrow/.test(m[1])
+          ? 1
+          : 0,
+      hora: null,
+      texto: m[0],
+      desde,
+      hasta,
+    });
+  }
+  /* «el 28», «del 28», «al 28», «para el 28»; «es el 30» completa el día de antes */
+  const numeros =
+    /\b(?:el|del|al|para\s+el|hasta\s+el|on\s+the|the)\s+(?:dia\s+)?(\d{1,2})(?:st|nd|rd|th)?\b(?!\s*[:.h]\s*\d|\s*(?:h|hs|horas|hrs|am|pm|min|minutos|euros|eur|personas|people)\b)/g;
+  for (const m of t.matchAll(numeros)) {
+    const desde = m.index;
+    const hasta = desde + m[0].length;
+    const n = Number(m[1]);
+    if (!libre(desde, hasta) || n < 1 || n > 31) continue;
+    const antes = t.slice(0, desde);
+    const previo = dias.filter((d) => d.hasta <= desde).at(-1);
+    if (
+      ES_ANTES.test(antes) &&
+      previo &&
+      previo.numero == null &&
+      previo.diaSemana != null &&
+      /^\s*$/.test(
+        t.slice(previo.hasta, desde).replace(/\b(?:es|era|sera|is|was)\b/, ''),
+      )
+    ) {
+      previo.numero = n;
+      ocupado.push([desde, hasta]);
+      continue;
+    }
+    const articulo = /^(?:del|al)/.test(m[0]) ? `${m[0].slice(0, 3)} ` : '';
+    const papel = papelPor(`${antes}${articulo}`, t.slice(hasta));
+    ocupado.push([desde, hasta]);
+    if (papel === 'como') continue;
+    dias.push({
+      papel,
+      diaSemana: null,
+      numero: n,
+      relativo: null,
+      hora: null,
+      texto: m[0],
+      desde,
+      hasta,
+    });
+  }
+  /* Las horas: con el día de delante si van pegadas; si no, sueltas. */
+  for (const m of t.matchAll(HORA_RE)) {
+    const desde = m.index;
+    const hasta = desde + m[0].length;
+    if (!libre(desde, hasta)) continue;
+    const h = Number(m[1] ?? m[3] ?? m[5] ?? m[8]);
+    const min = Number(m[2] ?? m[4] ?? m[6] ?? 0);
+    const tarde =
+      /^\s*(?:de|por|en)\s+la\s+(?:tarde|noche)\b|^\s*(?:in\s+the\s+)?(?:afternoon|evening)\b/.test(
+        t.slice(hasta),
+      );
+    const hora = horaDe(h < 12 && tarde ? h + 12 : h, min, m[7] ?? m[9]);
+    if (!hora) continue;
+    ocupado.push([desde, hasta]);
+    const previo = dias.filter((d) => d.hasta <= desde).at(-1);
+    if (
+      previo &&
+      previo.hora == null &&
+      /^[\s,]*(?:(?:a|at|sobre|hacia)\s*)?$/.test(t.slice(previo.hasta, desde))
+    ) {
+      previo.hora = hora;
+      previo.hasta = hasta;
+      continue;
+    }
+    const antes = t.slice(0, desde);
+    const papel: PapelDelDia | 'como' =
+      /^(?:de|desde)\s/.test(m[0]) ||
+      /\b(?:la|el|las|los|lo)\s+de\s+$/.test(antes)
+        ? 'cita'
+        : /^(?:a|para|hasta)\s/.test(m[0])
+          ? NO_ESE_DIA.test(t.slice(hasta))
+            ? 'cita'
+            : 'neutro'
+          : papelPor(antes, t.slice(hasta));
+    if (papel === 'como') continue;
+    dias.push({
+      papel,
+      diaSemana: null,
+      numero: null,
+      relativo: null,
+      hora,
+      texto: m[0],
+      desde,
+      hasta,
+    });
+  }
+  return dias
+    .sort((a, b) => a.desde - b.desde)
+    .map((d) => ({
+      papel: d.papel,
+      diaSemana: d.diaSemana,
+      numero: d.numero,
+      relativo: d.relativo,
+      hora: d.hora,
+      texto: d.texto,
+    }));
+}
+
+/** ¿Pide la misma hora que tiene la cita? «a la misma hora», «same time». */
+export function pideLaMismaHora(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  const t = normalizarMensaje(texto);
+  /* «a la misma hora que la de Luis» es la hora de otra cita: no esta. */
+  return /\bmisma\s+hora\b(?!\s+(?:que|de|del)\b)|\bsame\s+time\b(?!\s+(?:as|than)\b)|\ba\s+la\s+misma\s*(?:$|[.,;:!?])/.test(
+    t,
+  );
+}
+
+/**
+ * ¿Pide huecos sin que sean para nadie en concreto? «por si llama
+ * alguien», «x si llama alguien», «para un cliente nuevo», «para
+ * cualquiera», «in case someone calls», «for a new client».
+ */
+export function paraNadieEnConcreto(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  return /\b(?:por|x)\s+si\s+(?:me\s+)?(?:llama|llamara|llaman|viene|viniera|vienen|escribe|escribiera|pregunta|preguntan|pide|piden)\b|\bpara\s+(?:un|una)\s+(?:cliente|clienta)\s+(?:nuev[oa]|cualquiera)\b|\bpara\s+(?:cualquier[ao]?|quien\s+sea|nadie\s+en\s+concreto)\b|\bsin\s+cliente\b|\bin\s+case\s+(?:someone|somebody|anyone|anybody)\b|\bfor\s+(?:a\s+)?new\s+(?:client|customer)\b|\bfor\s+(?:anyone|anybody|whoever)\b/.test(
+    normalizarMensaje(texto),
+  );
+}
+
+/**
+ * ¿Pregunta quién está libre («¿quién está libre a las 5?», «¿quiénes
+ * tienen hueco?», «who's free at 5?»)? Entonces se buscan todos los
+ * profesionales libres a esa hora, en todas sus sedes.
+ */
+export function preguntaQuienEstaLibre(
+  texto: string | null | undefined,
+): boolean {
+  if (!texto) return false;
+  return /\bquien(?:es)?\s+(?:esta|estan|estaria|estarian|queda|quedan|hay)\s+(?:libres?|disponibles?)\b|\bquien(?:es)?\s+(?:tiene|tienen|tendria|tendrian)\s+(?:hueco|huecos|sitio|un\s+hueco)\b|\bquien(?:es)?\s+(?:puede|pueden|podria|podrian)\s+(?:atender|cogerl[oa]|hacerl[oa]|a\s+esa\s+hora)\b|\bwho(?:'s|\s+is|\s+are)?\s+(?:free|available)\b|\bwho\s+(?:can|could)\s+(?:take|do|see)\b/.test(
+    normalizarMensaje(texto),
+  );
+}
+
+/** ¿Pide adelantar la cita? Entonces el día nuevo puede ser antes que el suyo. */
+export function pideAdelantar(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  return /\badelant\w*|\bantes\b|\bearlier\b|\bsooner\b|\bbring\s+(?:it\s+)?forward\b/.test(
+    normalizarMensaje(texto),
+  );
+}
+
+/**
+ * ¿Cuadra un día (YYYY-MM-DD) y su hora (HH:mm) con lo que dice el
+ * mensaje de ese día? Con el día de la semana, el número o «mañana», y
+ * con la hora (sin minutos dichos, vale cualquier minuto de esa hora; «a
+ * las 4» también puede ser las 16).
+ */
+export function cuadraConElDia(
+  d: Pick<DiaDelMensaje, 'diaSemana' | 'numero' | 'relativo' | 'hora'>,
+  dia: string,
+  hora: string | null,
+  hoy: string,
+): boolean {
+  if (d.diaSemana != null && diaSemanaDeDia(dia) !== d.diaSemana) return false;
+  if (d.numero != null && Number(dia.slice(8, 10)) !== d.numero) return false;
+  if (d.relativo != null && sumarDias(hoy, d.relativo) !== dia) return false;
+  if (d.hora && hora) {
+    const [h, m] = d.hora.split(':').map(Number);
+    const [hh, mm] = hora.split(':').map(Number);
+    if (!(h < 12 ? [h, h + 12] : [h]).includes(hh)) return false;
+    if (m !== 0 && mm !== m) return false;
+  }
+  return true;
+}
+
+/**
+ * Los días que puede ser un día de la semana (con número o no) contando
+ * desde hoy: el primero que cuadra (hoy incluido; si `desdeManana`, desde
+ * mañana) y, si solo dice el día de la semana, el de la semana siguiente.
+ * Vacío si no hay ninguno en dos meses (un «jueves 30» que no existe).
+ */
+export function diasQuePuedeSer(
+  d: Pick<DiaDelMensaje, 'diaSemana' | 'numero' | 'relativo'>,
+  hoy: string,
+  desdeManana = false,
+): string[] {
+  if (d.relativo != null) return [sumarDias(hoy, d.relativo)];
+  if (d.diaSemana == null && d.numero == null) return [];
+  for (let n = desdeManana ? 1 : 0; n <= 62; n++) {
+    const dia = sumarDias(hoy, n);
+    if (d.diaSemana != null && diaSemanaDeDia(dia) !== d.diaSemana) continue;
+    if (d.numero != null && Number(dia.slice(8, 10)) !== d.numero) continue;
+    return d.numero == null ? [dia, sumarDias(dia, 7)] : [dia];
+  }
+  return [];
+}
+
+/** Un día con algo de día (no solo una hora). */
+const conDiaDicho = (d: DiaDelMensaje) =>
+  d.diaSemana != null || d.numero != null || d.relativo != null;
+
+/** Clave de un día para no contarlo dos veces («el jueves… el jueves»). */
+const claveDelDia = (d: DiaDelMensaje) =>
+  `${d.diaSemana ?? ''}-${d.numero ?? ''}-${d.relativo ?? ''}`;
+
+/**
+ * El día nuevo (o el pedido) que dice el mensaje y su hora: el que va con
+ * «al», «para», «to»… o, si no hay ninguno, el que va sin marca. Null si
+ * no dice ninguno o dice varios distintos. La hora: la de ese día o, si
+ * no lleva, la única hora suelta que no es de la cita.
+ */
+export function diaNuevoQueDice(texto: string | null | undefined): {
+  dia: DiaDelMensaje | null;
+  hora: string | null;
+} {
+  const dias = diasDelMensaje(texto);
+  const nuevos = dias.filter((d) => d.papel === 'nuevo' && conDiaDicho(d));
+  const lista = nuevos.length
+    ? nuevos
+    : dias.filter((d) => d.papel === 'neutro' && conDiaDicho(d));
+  const distintos = [
+    ...new Map(lista.map((d) => [claveDelDia(d), d])).values(),
+  ];
+  const dia = distintos.length === 1 ? distintos[0] : null;
+  const sueltas = dias.filter(
+    (d) => !conDiaDicho(d) && d.hora && d.papel !== 'cita',
+  );
+  const hora =
+    dia?.hora ??
+    (sueltas.length === 1 && !lista.some((d) => d.hora)
+      ? sueltas[0].hora
+      : null);
+  return { dia, hora };
+}
+
+/**
+ * El día y la hora de la cita que ya existe según el mensaje: «la del
+ * lunes», «del lunes 28 a las 16:00», «la de las 10», «el sábado no
+ * puede». Para cancelar, también lo que va sin marca («cancela la cita
+ * de Ana el lunes»). Null si no dice nada de la cita o dice varias.
+ */
+export function citaQueDice(
+  texto: string | null | undefined,
+  cancelar = false,
+): DiaDelMensaje | null {
+  const dias = diasDelMensaje(texto);
+  const deLaCita = dias.filter(
+    (d) => d.papel === 'cita' || (cancelar && d.papel === 'neutro'),
+  );
+  const conDia = deLaCita.filter(conDiaDicho);
+  const distintos = [
+    ...new Map(conDia.map((d) => [claveDelDia(d), d])).values(),
+  ];
+  if (distintos.length > 1) return null;
+  const horas = [
+    ...new Set(deLaCita.map((d) => d.hora).filter((h): h is string => !!h)),
+  ];
+  if (horas.length > 1 || (!distintos.length && !horas.length)) return null;
+  const base: DiaDelMensaje = distintos[0] ?? {
+    papel: 'cita',
+    diaSemana: null,
+    numero: null,
+    relativo: null,
+    hora: null,
+    texto: '',
+  };
+  return { ...base, hora: base.hora ?? horas[0] ?? null };
 }
 
 /* ── ¿Pide mover una cita? ────────────────────────────────── */
@@ -1481,6 +2705,42 @@ const SOLO_UNA_PARTE =
   /\b(?:solo|solamente|unicamente|only|just)\s+(?:esta|este|esa|ese|la|el|lo|las|los|this|that|the)\b/;
 
 /**
+ * Rechazos que valen para cualquier propuesta: «olvídalo» al empezar (o a
+ * secas), «no la toques», «esa no», «eso no.», «eso no es para Carlos»,
+ * «not that one», «don't touch it», «forget it». Un «eso no» que sigue
+ * con otra cosa («eso no hace falta») no: puede contestar a otra pregunta.
+ */
+const RECHAZA_CUALQUIERA: RegExp[] = [
+  /^(?:\W*(?:no|vale|bueno|pues|mejor|uf|ay)\b)*\W*olvidal[oa]s?\b/,
+  /(?:^|[.,;:!?¡¿…]\s*)olvidal[oa]s?(?:\s+(?:todo|entonces|mejor))?\s*(?:[.,;:!?…]|$)/,
+  /\bno\s+(?:la|lo|las|los|le|les)\s+toques\b/,
+  /(?:^|[.,;:!?¡¿…]\s*)(?:no\s*,?\s*)*(?:esa|ese|esta|este)\s+no\b(?!\s+(?:hace|importa|pasa|lo\s+se|se)\b)/,
+  /(?:^|[.,;:!?¡¿…]\s*)(?:no\s*,?\s*)*eso\s+no\s*(?:[.,;:!?…]|$)/,
+  /\b(?:eso|esa|esto|esta)\s+no\s+es\s+(?:para|de)\b/,
+  /\bnot\s+(?:that|this)\s+one\b/,
+  /\b(?:don'?t|do\s+not)\s+touch\s+(?:it|that|this|her|him|them)\b/,
+  /(?:^|[.,;:!?…]\s*)(?:no\s*,?\s*)*forget\s+(?:it|that|about\s+it)\b/,
+];
+
+/** «Olvida lo de Carlos», «olvida la de Marta»: el nombre que va detrás. */
+const OLVIDA_LO_DE =
+  /\b(?:olvida|olvidate|olvidemos|descarta|deja)\s+(?:lo|la|el|las|los)\s+de\s+(?:la\s+|el\s+)?(\p{L}+)(?:\s+(\p{L}+))?/u;
+
+/** ¿Las palabras de detrás de «olvida lo de» son del nombre del cliente de la propuesta? */
+function olvidaLoDe(
+  t: string,
+  clienteNombre: string | null | undefined,
+): boolean {
+  if (!clienteNombre) return false;
+  const m = OLVIDA_LO_DE.exec(t);
+  if (!m) return false;
+  const suyas = palabrasDeNombre(clienteNombre);
+  return [m[1], m[2]]
+    .filter((w): w is string => !!w && w.length >= 3)
+    .some((w) => suyas.some((s) => palabrasParecidas(w, s)));
+}
+
+/**
  * ¿Rechaza la propuesta pendiente de ese tipo? «No, no quiero una reserva
  * nueva», «no la muevas», «olvida la reserva», «cancela esa propuesta».
  * Un «no» suelto no: puede contestar a otra pregunta (¿añado una nota?).
@@ -1492,11 +2752,14 @@ const SOLO_UNA_PARTE =
 export function rechazaLaPropuesta(
   texto: string | null | undefined,
   tipo: TipoPropuestaNegocio,
+  clienteNombre?: string | null,
 ): boolean {
   if (!texto) return false;
-  const t = normalizarClave(texto);
+  const t = normalizarMensaje(texto);
   const rechaza =
     RECHAZA[tipo].some((p) => p.test(t)) ||
+    RECHAZA_CUALQUIERA.some((p) => p.test(t)) ||
+    olvidaLoDe(t, clienteNombre) ||
     /\b(?:olvida|descarta)(?:la|lo)?\b[^.?!;]{0,15}\b(?:propuesta|reserva|cambio|cancelacion|alta)\b/.test(
       t,
     ) ||

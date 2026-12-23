@@ -3,11 +3,14 @@ import { contextoVacio } from '../logica/memoria';
 import { SesionNegocio } from './asistente-negocio.tipos';
 import {
   apuntarCitaAMover,
+  apuntarDescartada,
   apuntarMoverPedido,
   candidatasAMover,
   CitaRecordada,
   citaAMoverDelTurno,
   citaAMoverVigente,
+  clienteQueNoCuadra,
+  ClienteRecordado,
   clienteReciente,
   clientesMencionados,
   clientesNombrados,
@@ -27,11 +30,17 @@ import {
   olvidarCitaAMover,
   olvidarMoverPedido,
   personasDelMensaje,
+  paraNadieEnConcreto,
+  pideLaMismaHora,
   pideMoverCita,
   pideMoverEnContexto,
   pideReservaNueva,
+  ponerPropuesta,
+  preguntaQuienEstaLibre,
+  propuestaDescartada,
   PropuestaNegocio,
   rechazaLaPropuesta,
+  recordarCitaHecha,
   recordarCliente,
   recordarProfesional,
   recordarServicio,
@@ -1257,5 +1266,305 @@ describe('memoria del chat del negocio · mover una cita: nunca se elige por las
         turno: 9,
       }),
     ).not.toContain('Te pidió mover una cita');
+  });
+});
+
+/* ── Ronda 5 ─────────────────────────────────────────────── */
+
+describe('clienteQueNoCuadra: la persona del mensaje y el cliente de la herramienta (E1)', () => {
+  const k = (
+    ref: string,
+    id: number,
+    nombre: string,
+    turno = 1,
+  ): ClienteRecordado => ({
+    ref,
+    id,
+    nombre,
+    contacto: null,
+    deFuera: false,
+    creadoAqui: false,
+    turno,
+  });
+  const con = (foco: number | null, ...clientes: ClienteRecordado[]) => ({
+    ...memoriaNegocioVacia(),
+    clientes,
+    clienteFoco: foco,
+  });
+  const SERGIO = k('k1', 30, 'Sergio Blanco');
+  const ANA = k('k2', 40, 'Ana López');
+  const LASA = k('k3', 41, 'Begoña Lasa');
+  const UGARTE = k('k4', 42, 'Begoña Ugarte');
+  const TOMAS = k('k5', 123, 'Tomás Ferreira');
+
+  it('otra persona (que el chat conoce o no) no es el cliente (FD-02, FL-01)', () => {
+    const ctx = con(30, SERGIO, LASA);
+    expect(
+      clienteQueNoCuadra(
+        ctx,
+        'Mueve la cita de Wenceslao Ibarra al martes 29 a las 12:00',
+        SERGIO,
+      ),
+    ).toEqual(expect.objectContaining({ tipo: 'otra', conocido: null }));
+    expect(
+      clienteQueNoCuadra(
+        ctx,
+        'Mueve la cita de Begoña Lasa al martes 29 a las 12:00',
+        SERGIO,
+      ),
+    ).toEqual(
+      expect.objectContaining({
+        tipo: 'otra',
+        conocido: { id: 41, nombre: 'Begoña Lasa' },
+      }),
+    );
+    for (const t of [
+      'lo de carlos vidal del lunes cancelalo',
+      'la manicura de sofia herrero del lunes… pasala al martes',
+      "Move Wenceslao Ibarra's appointment to Tuesday",
+    ]) {
+      expect([t, clienteQueNoCuadra(ctx, t, SERGIO)?.tipo]).toEqual([
+        t,
+        'otra',
+      ]);
+    }
+  });
+
+  it('el mismo cliente con su nombre, su apellido, una errata, su profesional o su sede sí cuadra', () => {
+    const ctx = con(40, ANA);
+    for (const t of [
+      'la cita de Ana',
+      'la de López',
+      'la cita de Ana Lopes',
+      'Mueve la cita de Ana con Lucía al jueves',
+      'Resérvale a Ana el jueves en Centro',
+    ]) {
+      expect([
+        t,
+        clienteQueNoCuadra(ctx, t, ANA, {
+          profesionales: ['Lucía Fernández'],
+          noSonPersonas: ['Centro'],
+        }),
+      ]).toEqual([t, null]);
+    }
+    /* sin mensaje (un botón), nada que comparar */
+    expect(clienteQueNoCuadra(ctx, null, ANA)).toBeNull();
+  });
+
+  it('dos clientes que se llaman igual: hay que preguntar cuál; la elegida ahora mismo, no (FD-12)', () => {
+    expect(
+      clienteQueNoCuadra(
+        con(41, LASA, UGARTE),
+        'Mueve la cita de Begoña al lunes',
+        LASA,
+      ),
+    ).toEqual(
+      expect.objectContaining({
+        tipo: 'tocayos',
+        clientes: [
+          { id: 41, nombre: 'Begoña Lasa' },
+          { id: 42, nombre: 'Begoña Ugarte' },
+        ],
+      }),
+    );
+    const reciente = { ...LASA, turno: 5 };
+    expect(
+      clienteQueNoCuadra(
+        con(41, reciente, UGARTE),
+        'Mueve la cita de Begoña al lunes',
+        reciente,
+      ),
+    ).toBeNull();
+  });
+
+  it('la cita de un pariente o «es para su hermana»: un tercero (FS-02, FS-08); un pariente que llama, no', () => {
+    const ctx = con(123, TOMAS);
+    expect(
+      clienteQueNoCuadra(
+        ctx,
+        'Tomás Ferreira ha llamado: mueve la cita de su hija al lunes 28 a las 17:00',
+        TOMAS,
+      ),
+    ).toEqual(expect.objectContaining({ tipo: 'tercero' }));
+    expect(
+      clienteQueNoCuadra(ctx, 'Sí, pero es para su hermana', TOMAS),
+    ).toEqual({ tipo: 'tercero', quien: null });
+    expect(
+      clienteQueNoCuadra(
+        ctx,
+        'Su madre me ha llamado: busca hueco el jueves',
+        TOMAS,
+      ),
+    ).toBeNull();
+  });
+
+  it('llama otra persona y no nombra al cliente en foco: ¿para quién es?', () => {
+    expect(
+      clienteQueNoCuadra(
+        con(40, ANA),
+        'Ha llamado Hugo Serrano, ¿le buscas hueco el jueves?',
+        ANA,
+      ),
+    ).toEqual(expect.objectContaining({ tipo: 'llama' }));
+  });
+});
+
+describe('rechazaLaPropuesta: más formas de decir que no (FL-11)', () => {
+  it.each([
+    'olvidalo',
+    'Olvídalo',
+    'no no, eso no es para carlos… olvidalo',
+    'NO, esa es de marta, no la toques!',
+    'esa no',
+    'eso no',
+    'olvida lo de Ana',
+    'Forget it',
+    'not that one',
+  ])('«%s» la descarta', (t) => {
+    expect(rechazaLaPropuesta(t, 'RESERVA', 'Ana López')).toBe(true);
+  });
+
+  it.each([
+    'Sí, olvídalo, hazla',
+    'no pasa nada, confírmala',
+    'esa no me importa, confirma',
+  ])('«%s» no la descarta', (t) => {
+    expect(rechazaLaPropuesta(t, 'RESERVA', 'Ana López')).toBe(false);
+  });
+});
+
+describe('lo que pide el mensaje al buscar huecos (FL-08, FL-09, FL-04)', () => {
+  it('«x si llama alguien», «para un cliente nuevo»: huecos para nadie en concreto (FL-08)', () => {
+    for (const t of [
+      'mañana a las 5... quien esta libre? x si llama alguien',
+      'por si me llama alguien',
+      'para un cliente nuevo',
+      'in case someone calls',
+    ]) {
+      expect([t, paraNadieEnConcreto(t)]).toEqual([t, true]);
+    }
+    expect(paraNadieEnConcreto('busca huecos para Ana')).toBe(false);
+  });
+
+  it('«¿Quién está libre a las 5?»: todos los libres (FL-09)', () => {
+    for (const t of [
+      '¿Quién está libre mañana a las 5?',
+      'quien esta libre? x si llama alguien',
+      "who's free tomorrow at 5?",
+    ]) {
+      expect([t, preguntaQuienEstaLibre(t)]).toEqual([t, true]);
+    }
+    expect(preguntaQuienEstaLibre('¿Está libre Lucía a las 5?')).toBe(false);
+  });
+
+  it('«a la misma hora», pero no «a la misma hora que…» (FL-04)', () => {
+    expect(pideLaMismaHora('Pásaselo al lunes a la misma hora')).toBe(true);
+    expect(pideLaMismaHora('same time on monday')).toBe(true);
+    expect(pideLaMismaHora('a la misma hora que la de Ana')).toBe(false);
+  });
+});
+
+describe('la propuesta que se reemplaza, la descartada y la cita recién hecha (FD-10, E2)', () => {
+  const AHORA_MS = Date.parse('2026-12-22T09:00:00Z');
+  const reserva = (
+    ref: string,
+    clienteId: number,
+    clienteNombre: string,
+    turno = 3,
+  ): PropuestaNegocio => ({
+    ref,
+    tipo: 'RESERVA',
+    turno,
+    expiraEn: '2026-12-22T09:15:00.000Z',
+    clienteId,
+    clienteNombre,
+    cliente: null,
+  });
+
+  it('la que reemplaza a otra vigente de otro cliente lo lleva y la vieja queda apuntada', () => {
+    const ctx = memoriaNegocioVacia();
+    ponerPropuesta(ctx, reserva('p8', 40, 'Ana López'), AHORA_MS);
+    const nueva = reserva('p16', 38, 'Marta Reyes', 5);
+    ponerPropuesta(ctx, nueva, AHORA_MS);
+
+    expect(ctx.propuesta).toBe(nueva);
+    expect(nueva.reemplaza).toEqual({
+      ref: 'p8',
+      tipo: 'RESERVA',
+      clienteNombre: 'Ana López',
+    });
+    expect(propuestaDescartada(ctx, 'p8')).toEqual({
+      ref: 'p8',
+      tipo: 'RESERVA',
+      clienteNombre: 'Ana López',
+      turno: 5,
+      por: 'reemplazada',
+      clienteId: 40,
+      /* la que la sustituyó, para nombrarla si llega su Confirmar (E6) */
+      sustituta: {
+        tipo: 'RESERVA',
+        clienteId: 38,
+        clienteNombre: 'Marta Reyes',
+        servicio: null,
+      },
+    });
+    /* y vuelve igual al leer la memoria */
+    const leida = leerMemoriaNegocio(JSON.parse(JSON.stringify(ctx)));
+    expect(propuestaDescartada(leida, 'p8')).toEqual(
+      propuestaDescartada(ctx, 'p8'),
+    );
+  });
+
+  it('la del mismo cliente y tipo o una caducada no avisan', () => {
+    const ctx = memoriaNegocioVacia();
+    ponerPropuesta(ctx, reserva('p8', 40, 'Ana López'), AHORA_MS);
+    const otra = reserva('p9', 40, 'Ana López', 4);
+    ponerPropuesta(ctx, otra, AHORA_MS);
+    expect(otra.reemplaza).toBeUndefined();
+
+    const tarde = reserva('p10', 38, 'Marta Reyes', 6);
+    ponerPropuesta(ctx, tarde, Date.parse('2026-12-22T10:00:00Z'));
+    expect(tarde.reemplaza).toBeUndefined();
+    expect(propuestaDescartada(ctx, 'p9')).toBeNull();
+  });
+
+  it('se recuerdan las 5 últimas y vuelven al leer la memoria', () => {
+    const ctx = memoriaNegocioVacia();
+    for (let i = 1; i <= 7; i++) {
+      apuntarDescartada(ctx, reserva(`p${i}`, 40, 'Ana López'), 'rechazada', i);
+    }
+    expect(ctx.descartadas?.map((d) => d.ref)).toEqual([
+      'p3',
+      'p4',
+      'p5',
+      'p6',
+      'p7',
+    ]);
+    const leida = leerMemoriaNegocio(JSON.parse(JSON.stringify(ctx)));
+    expect(propuestaDescartada(leida, 'p7')?.por).toBe('rechazada');
+    /* sin ninguna, la memoria no lleva el campo */
+    expect(leerMemoriaNegocio(memoriaNegocioVacia())).not.toHaveProperty(
+      'descartadas',
+    );
+  });
+
+  it('la cita recién hecha va la primera, con la ref que se da, la que ya tenía o una nueva', () => {
+    const ctx = memoriaNegocioVacia();
+    ctx.contador = 4;
+    const base = {
+      sedeId: 3,
+      clienteId: 40,
+      clienteNombre: 'Ana López',
+      resumen:
+        'Corte de Ana López en Centro, 2026-12-23 a las 10:00 con Lucía (Pendiente)',
+    };
+    ctx.citas = [{ ref: 'c2', id: 77, ...base }];
+
+    expect(recordarCitaHecha(ctx, { id: 900, ...base }).ref).toBe('c5');
+    expect(recordarCitaHecha(ctx, { id: 77, ...base }).ref).toBe('c2');
+    expect(recordarCitaHecha(ctx, { id: 901, ref: 'c9', ...base }).ref).toBe(
+      'c9',
+    );
+    expect(ctx.citas.map((c) => c.id)).toEqual([901, 77, 900]);
   });
 });

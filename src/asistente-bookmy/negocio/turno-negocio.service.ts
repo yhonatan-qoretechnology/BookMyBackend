@@ -43,6 +43,7 @@ import {
   BusquedaDeHuecos,
   busquedaDeHuecosDe,
   detallesDePropuesta,
+  fallaPorHoraOcupada,
   notaDeRevisionNegocio,
   RespaldoNegocio,
   textoNegocioSinRespaldo,
@@ -70,20 +71,25 @@ import {
 } from './herramientas-negocio.service';
 import {
   apuntarCitaAMover,
+  apuntarDescartada,
   citaAMoverDelTurno,
   leerMemoriaNegocio,
   MemoriaNegocio,
   nombreEntreComillas,
   notaDeContextoNegocio,
   moverPedidoVigente,
+  MotivoDescarte,
   olvidarCitaAMover,
   olvidarMoverPedido,
+  PropuestaDescartada,
+  propuestaDescartada,
   PropuestaNegocio,
   propuestaVigente,
   rechazaLaPropuesta,
   zonaPrincipal,
 } from './memoria-negocio';
 import {
+  idiomaDelMensajeNegocio,
   instruccionesNegocio,
   textoDeCorteNegocio,
   textoDeRespaldoNegocio,
@@ -111,6 +117,8 @@ import {
   deTuNegocio,
   memoriaParaLaNota,
   nombresConRefNegocio,
+  nombresDelTurnoNegocio,
+  pulirTextoNegocio,
   refsConocidasNegocio,
   sesionParaLaNota,
   sinReferenciasNegocio,
@@ -119,8 +127,17 @@ import {
   ParaLosHuecos,
   sinLosHuecosDeLaPropuesta,
   soloInformaJuntoA,
+  textoDeOtraHoraNegocio,
   textoFijoNegocio,
+  textoNegocioPropuestaQueYaNoEsta,
 } from './textos-fijos-negocio';
+
+/** Las herramientas que intentan coger una hora: su fallo dice si estaba ocupada (FD-08). */
+const COGEN_UNA_HORA = new Set([
+  'confirmar',
+  'preparar_reserva',
+  'preparar_cambio',
+]);
 
 /** Lo que contestaba el turno antes de tener motor (ya no se usa). */
 export function textoNegocioNoListo(idioma: Idioma): string {
@@ -311,6 +328,121 @@ export function siClaroParaNegocio(p: {
   })
     ? propuesta.ref
     : null;
+}
+
+/** Cómo nombra el texto fijo cada motivo de descarte. */
+const MOTIVO_DEL_TEXTO: Record<MotivoDescarte, string> = {
+  reemplazada: 'sustituida',
+  rechazada: 'rechazada',
+  mover: 'mover',
+  caducada: 'caducada',
+};
+
+/**
+ * El texto fijo de un Confirmar (el botón o un «sí» escrito) sobre una
+ * propuesta que ya no está (E6): qué era, qué pasó con ella y que no se
+ * ha hecho nada. Sin saber cuál era (`d` null), el texto corto genérico.
+ */
+export function textoDeLaQueYaNoEsta(
+  d: PropuestaDescartada | null,
+  idioma: Idioma,
+): string {
+  return textoNegocioPropuestaQueYaNoEsta({
+    idioma,
+    propuesta: d,
+    motivo: d ? MOTIVO_DEL_TEXTO[d.por] : null,
+    por: d?.sustituta ?? null,
+  });
+}
+
+/** El tipo de propuesta de cada tarjeta de propuesta. */
+const TIPO_DE_TARJETA = new Map<unknown, TipoPropuestaNegocio>(
+  (Object.keys(TARJETA_DE_PROPUESTA) as TipoPropuestaNegocio[]).map((t) => [
+    TARJETA_DE_PROPUESTA[t],
+    t,
+  ]),
+);
+
+/**
+ * ¿Es un «sí» claro escrito justo después de la tarjeta de una propuesta
+ * que ya no está (caducó, otra la sustituyó, la rechazó)? Entonces el
+ * texto es el fijo de la que ya no está (E6), nunca el del modelo.
+ * Devuelve su referencia, lo que se sabe de ella (apuntada como
+ * descartada) y, si caducó sin apuntarse aún, la propuesta caducada. Null
+ * si es otra cosa: un toque, una respuesta sin una (y solo una) tarjeta
+ * de propuesta, una propuesta pendiente (la puerta de siempre), lo ya
+ * hecho, o un mensaje que no es un «sí» claro (esSoloUnSiNegocio).
+ */
+export function siAUnaQueYaNoEsta(p: {
+  texto: string;
+  toque: boolean;
+  ctx: MemoriaNegocio;
+  /** las tarjetas de la última respuesta del asistente */
+  tarjetasAnteriores: unknown;
+  ahora?: number;
+}): {
+  ref: string;
+  descartada: PropuestaDescartada | null;
+  caducada: PropuestaNegocio | null;
+} | null {
+  if (p.toque || propuestaVigente(p.ctx, p.ahora)) return null;
+  const suyas = tarjetasLeidas(p.tarjetasAnteriores).filter(
+    (t) => TIPO_DE_TARJETA.has(t.tipo) && typeof t.propuesta === 'string',
+  );
+  if (suyas.length !== 1) return null;
+  const ref = suyas[0].propuesta as string;
+  const tipo = TIPO_DE_TARJETA.get(suyas[0].tipo) as TipoPropuestaNegocio;
+  if (p.ctx.ultimaEjecutada?.ref === ref) return null;
+  const caducada = p.ctx.propuesta?.ref === ref ? p.ctx.propuesta : null;
+  const descartada = caducada ? null : propuestaDescartada(p.ctx, ref);
+  const clienteNombre =
+    caducada?.clienteNombre ?? descartada?.clienteNombre ?? null;
+  return esSoloUnSiNegocio(p.texto, { tipo, clienteNombre })
+    ? { ref, descartada, caducada }
+    : null;
+}
+
+/**
+ * Con una reserva o un cambio pendientes, «Sí, pero a las 11» (o «mejor
+ * el jueves»): es esa misma propuesta con otra hora u otro día, nunca
+ * mover otra cita ni confirmar la de antes (FD-01, FS-09). La nota para
+ * el modelo; null si el mensaje no es eso.
+ */
+export function notaDeSiPeroNegocio(
+  mensaje: string | null,
+  pendiente: PropuestaNegocio | null,
+  ctx: MemoriaNegocio,
+  idioma: Idioma,
+): string | null {
+  if (!mensaje || !pendiente) return null;
+  if (pendiente.tipo !== 'RESERVA' && pendiente.tipo !== 'CAMBIO') return null;
+  const plano = mensaje
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .trim();
+  const empiezaAsi =
+    /^[^\p{L}\p{N}]*(?:(?:si|vale|ok|okay|dale|venga|claro|yes|yeah|yep|sure)\b[^\p{L}\p{N}]*(?:pero|but|mejor|better|rather)\b|(?:pero|mejor|better|rather|but)\b)/u.test(
+      plano,
+    );
+  if (!empiezaAsi) return null;
+  const hora =
+    pendiente.tipo === 'CAMBIO'
+      ? (pendiente.cambio?.nuevo.hora ?? null)
+      : (pendiente.reserva?.hora ?? null);
+  if (
+    !textoDeOtraHoraNegocio({ tipo: pendiente.tipo, mensaje, idioma, hora })
+  ) {
+    return null;
+  }
+  const de = pendiente.clienteNombre
+    ? ` de ${nombreEntreComillas(pendiente.clienteNombre)}`
+    : '';
+  if (pendiente.tipo === 'CAMBIO') {
+    const cita = ctx.citas.find((c) => c.id === pendiente.citaId);
+    return `(Nota del servidor: hay un cambio pendiente${de} (${pendiente.ref}). Este mensaje pide ese mismo cambio con otra hora u otro día: busca huecos con buscar_huecos, la cita_ref ${cita?.ref ?? 'de su cita'} y esa hora en hora_preferida, y prepara el cambio con el hueco. No confirmes el de antes ni vuelvas a preguntar la hora que ya dio.)`;
+  }
+  return `(Nota del servidor: hay una reserva pendiente${de} (${pendiente.ref}). Este mensaje pide esa misma reserva con otra hora u otro día: búscala otra vez con buscar_huecos, reserva_nueva: true, su servicio y esa hora en hora_preferida, y prepárala con el hueco. No muevas ni canceles ninguna otra cita, no confirmes la de antes y no vuelvas a preguntar la hora que ya dio.)`;
 }
 
 /**
@@ -581,6 +713,26 @@ export function prepararBoton(
           herramienta: null,
         };
       }
+      /* Un hueco de reserva nueva del cliente de un cambio pendiente
+         («¿y si fuera con Marco a la misma hora?» buscado sin su cita):
+         nunca otra cita sin decirlo, salvo que la búsqueda pidiera
+         reservar. Se le pregunta (FS-03). */
+      const pendiente = propuestaVigente(ctx);
+      if (
+        pendiente?.tipo === 'CAMBIO' &&
+        !hueco.otraCita &&
+        hueco.clienteId != null &&
+        pendiente.clienteId === hueco.clienteId
+      ) {
+        const suya = ctx.citas.find((c) => c.id === pendiente.citaId);
+        const deQuien = pendiente.clienteNombre
+          ? ` de ${nombreEntreComillas(pendiente.clienteNombre)}`
+          : '';
+        return {
+          pista: `(En pantalla: eligió el hueco ${ref}, que es de una búsqueda para una reserva nueva, pero hay un cambio pendiente (${pendiente.ref}) de la cita${suya ? ` ${suya.ref}` : ''}${deQuien}. No prepares nada aún: pregúntale de tú, por ejemplo: «¿Quieres mover su cita a esa hora o hacer una reserva nueva?». Para moverla, busca con buscar_huecos y cita_ref ${suya?.ref ?? 'de su cita'}; para una reserva nueva, prepárala con preparar_reserva y hueco_ref ${ref})`,
+          herramienta: null,
+        };
+      }
       /* Una reserva: para el cliente para el que se buscó el hueco (nunca
          un foco de otro momento); si no hay, se le pregunta. */
       const para =
@@ -790,7 +942,7 @@ export class TurnoNegocioService {
     /* Los textos fijos van en el idioma en que escribe, si se ve claro;
        si no, en el último en que escribió claro; si no, en el de su cuenta. */
     const idiomaEscrito =
-      accion || enOtroIdioma(texto) ? null : idiomaClaro(texto);
+      accion || enOtroIdioma(texto) ? null : idiomaDelMensajeNegocio(texto);
     if (idiomaEscrito) ctx.idiomaEscrito = idiomaEscrito;
     let idioma: Idioma = idiomaEscrito ?? ctx.idiomaEscrito ?? sesion.idioma;
 
@@ -909,10 +1061,18 @@ export class TurnoNegocioService {
     const rechazada =
       mensaje &&
       ctx.propuesta &&
-      rechazaLaPropuesta(mensaje, ctx.propuesta.tipo)
+      rechazaLaPropuesta(
+        mensaje,
+        ctx.propuesta.tipo,
+        ctx.propuesta.clienteNombre,
+      )
         ? ctx.propuesta
         : null;
-    if (rechazada) ctx.propuesta = null;
+    if (rechazada) {
+      ctx.propuesta = null;
+      /* si luego llega su Confirmar, se dice que la rechazó (FL-11) */
+      apuntarDescartada(ctx, rechazada, 'rechazada', turno);
+    }
 
     const mensajes: AssistantMessageDto[] = [
       { role: 'system', content: instruccionesNegocio(config.nombre) },
@@ -938,6 +1098,15 @@ export class TurnoNegocioService {
         content: boton?.pista ? `${texto}\n\n${boton.pista}` : texto,
       },
     ];
+    /* «Sí, pero a las 11» con una reserva o un cambio pendientes: la misma
+       propuesta con otra hora, nunca mover otra cita (FD-01, FS-09). */
+    const notaSiPero = notaDeSiPeroNegocio(
+      mensaje,
+      propuestaVigente(ctx),
+      ctx,
+      idioma,
+    );
+    if (notaSiPero) mensajes.push({ role: 'system', content: notaSiPero });
 
     /* Las tarjetas y los nombres de los servicios, en el idioma del turno:
        en una conversación en inglés, «pedicure» encuentra «Spa pedicure» y
@@ -953,6 +1122,8 @@ export class TurnoNegocioService {
       enRevision: false,
       guardarContexto: () => this.guardarContexto(convId, turno, ctx),
       mensaje,
+      /* el botón que tocó (sin mensaje): elegir_cliente no hereda filtros */
+      boton: accion?.tipo ?? null,
       agendaSinFiltro: [],
     };
 
@@ -968,7 +1139,7 @@ export class TurnoNegocioService {
     const llamadas: string[] = [];
     /* y cómo terminó cada llamada: la que devolvió un error (fallo,
        argumentos malos, propuesta bloqueada o caducada) no respalda nada */
-    const resultados: Array<{ herramienta: string; ok: boolean }> = [];
+    const resultados: NonNullable<RespaldoNegocio['resultados']> = [];
     /* lo que miró de verdad cada búsqueda de huecos y cada agenda que
        salió bien (de sus datos): qué respalda «no hay hueco», «la cita
        está ahora a las…» o «Elena no tiene citas» */
@@ -978,6 +1149,11 @@ export class TurnoNegocioService {
     let ejecutada: EjecutadaEnElTurno | null = null;
     /* un confirmar gastó su propuesta sin hacer nada */
     let confirmarFallido: TipoPropuestaNegocio | null = null;
+    /* un confirmar con la referencia de una propuesta descartada antes */
+    let descartadaAntes: PropuestaDescartada | null = null;
+    /* la propuesta pendiente que se perdió en este turno al preparar otra
+       (la primera): su texto fijo lo dice (E6) */
+    let descartadaEnElTurno: PropuestaNegocio | null = null;
     /* el modelo llamó a confirmar, no salió y la propuesta sigue pendiente */
     let confirmarBloqueado = false;
     /* La tarjeta de algo hecho en un mensaje anterior (confirmar con la
@@ -1039,8 +1215,21 @@ export class TurnoNegocioService {
       usadas.push({ herramienta: etiqueta, resumen: res.resumen });
       llamadas.push(nombre);
       /* Con su nombre, no con la etiqueta «(botón)». Un confirmar de algo
-         ya hecho (ya_hecha) o de un cliente que ya existía no es un error. */
-      resultados.push({ herramienta: nombre, ok: !('error' in res.datos) });
+         ya hecho (ya_hecha) o de un cliente que ya existía no es un error.
+         Lo que intenta coger una hora y falla dice si fue por estar ocupada:
+         «No conozco ese hueco_ref» no respalda «ya no está libre» (FD-08). */
+      const fallo = 'error' in res.datos;
+      resultados.push({
+        herramienta: nombre,
+        ok: !fallo,
+        ...(fallo && COGEN_UNA_HORA.has(nombre)
+          ? {
+              ocupada: fallaPorHoraOcupada(
+                typeof res.datos.error === 'string' ? res.datos.error : '',
+              ),
+            }
+          : {}),
+      });
       const buscada =
         nombre === 'buscar_huecos' ? busquedaDeHuecosDe(res.datos) : null;
       if (buscada) busquedas.push(buscada);
@@ -1048,12 +1237,34 @@ export class TurnoNegocioService {
       if (mirada) agendas.push(mirada);
       citasCreadas += res.citasCreadas ?? 0;
       if (res.ejecutada) ejecutada = res.ejecutada;
+      if (nombre === 'confirmar' && res.descartadaAntes) {
+        descartadaAntes = res.descartadaAntes;
+      }
+    };
+
+    /* La propuesta que estaba pendiente antes de una herramienta y ya no lo
+       está (otra la sustituyó, o se puso a mover una cita): la primera del
+       turno se pasa al texto fijo (E6). Un confirmar no descarta nada. */
+    const vigilarDescarte = (
+      nombre: string,
+      antes: PropuestaNegocio | null,
+      res: ResultadoNegocio,
+    ) => {
+      if (
+        antes &&
+        nombre !== 'confirmar' &&
+        !res.ejecutada &&
+        ctx.propuesta?.ref !== antes.ref
+      ) {
+        descartadaEnElTurno ??= antes;
+      }
     };
 
     /* El botón: su herramienta, por el mismo ejecutor que las del modelo. */
     if (boton?.herramienta) {
       const { nombre, args } = boton.herramienta;
       const propuestaAntes = ctx.propuesta;
+      const vigenteAntes = propuestaVigente(ctx);
       if (nombre === 'confirmar' && propuestaAntes?.ref === args.ref) {
         turnoHerramientas.confirmadaConBoton = propuestaAntes.ref;
       }
@@ -1064,6 +1275,28 @@ export class TurnoNegocioService {
         turnoHerramientas,
       );
       apuntar(nombre, res, `${nombre} (botón)`);
+      vigilarDescarte(nombre, vigenteAntes, res);
+      /* Confirmar sobre una propuesta que ya no está (caducó, otra la
+         sustituyó, la rechazó, o ni se recuerda): un texto fijo corto, sin
+         el modelo y sin tarjetas; no se ha hecho nada (E6). */
+      if (
+        nombre === 'confirmar' &&
+        !res.ejecutada &&
+        !res.yaExistia &&
+        !('ya_hecha' in res.datos) &&
+        vigenteAntes?.ref !== args.ref
+      ) {
+        return this.cerrarTurno({
+          convId,
+          turno,
+          ctx,
+          texto: textoDeLaQueYaNoEsta(res.descartadaAntes ?? null, idioma),
+          tarjetas: [],
+          restantesHoy: topes.restantesHoy,
+          error: false,
+          herramientas: usadas,
+        });
+      }
       if (
         nombre === 'confirmar' &&
         !res.ejecutada &&
@@ -1107,12 +1340,46 @@ export class TurnoNegocioService {
     turnoHerramientas.siClaroPara = siClaro;
     let obligada: string | null = siClaro ? 'confirmar' : null;
 
+    /* Un «sí» claro justo después de la tarjeta de una propuesta que ya no
+       está (caducó, otra la sustituyó, la rechazó): el texto fijo de la que
+       ya no está, sin el modelo y sin hacer nada (E6). */
+    const aUnaQueYaNoEsta = siClaro
+      ? null
+      : siAUnaQueYaNoEsta({
+          texto,
+          toque: !!accion,
+          ctx,
+          tarjetasAnteriores: ultimaRespuesta?.tarjetas ?? null,
+        });
+    if (aUnaQueYaNoEsta) {
+      if (aUnaQueYaNoEsta.caducada) {
+        ctx.propuesta = null;
+        apuntarDescartada(ctx, aUnaQueYaNoEsta.caducada, 'caducada', turno);
+      }
+      const suya = propuestaDescartada(ctx, aUnaQueYaNoEsta.ref);
+      usadas.push({
+        herramienta: 'confirmar',
+        resumen: `${aUnaQueYaNoEsta.ref}: «sí» a una propuesta que ya no está (${suya?.por ?? 'no se recuerda'}), no se hace`,
+      });
+      return this.cerrarTurno({
+        convId,
+        turno,
+        ctx,
+        texto: textoDeLaQueYaNoEsta(suya, idioma),
+        tarjetas: [],
+        restantesHoy: topes.restantesHoy,
+        error: false,
+        herramientas: usadas,
+      });
+    }
+
     const zona = zonaPrincipal(sesion);
     const respaldo = (propio: string): RespaldoNegocio => {
       const pendiente = propuestaVigente(ctx);
       return {
         idioma: idiomaDelTexto(propio) ?? idioma,
         hoy: diaEnZona(new Date(), zona),
+        mensaje,
         tarjetas: [...tarjetas],
         herramientas: [...llamadas],
         resultados: [...resultados],
@@ -1150,6 +1417,12 @@ export class TurnoNegocioService {
         hoy: diaEnZona(new Date(), zonaFija),
         zona: zonaFija,
         paraLosHuecos: (refs) => paraLosHuecosDe(ctx, refs),
+        /* la que se perdió en este turno al preparar esta (E6, FD-01) */
+        descartada:
+          descartadaEnElTurno && pendiente?.ref !== descartadaEnElTurno.ref
+            ? descartadaEnElTurno
+            : null,
+        mensaje,
       });
     };
 
@@ -1252,6 +1525,7 @@ export class TurnoNegocioService {
             /* argumentos rotos: la herramienta contestará qué falta */
           }
           const propuestaAntes = ctx.propuesta;
+          const vigenteAntes = propuestaVigente(ctx);
           argumentos.push(args);
           const res = await this.herramientas.ejecutar(
             llamada.function.name,
@@ -1259,12 +1533,14 @@ export class TurnoNegocioService {
             turnoHerramientas,
           );
           apuntar(llamada.function.name, res);
+          vigilarDescarte(llamada.function.name, vigenteAntes, res);
           /* Gastó la propuesta sin hacer nada (no salió o caducó): un fallo
              de verdad. Si sigue ahí (bloqueado), sigue pendiente. */
           if (
             llamada.function.name === 'confirmar' &&
             !res.ejecutada &&
             !res.yaExistia &&
+            !res.descartadaAntes &&
             propuestaAntes &&
             !ctx.propuesta
           ) {
@@ -1302,6 +1578,20 @@ export class TurnoNegocioService {
     let textoLimpio = cortado
       ? textoDeCorteNegocio(tarjetas, idioma, confirmarFallido, yaHechas)
       : await sinContactos(sinRefs(textoFinal ?? ''));
+    /* El del modelo, pulido antes del filtro: sin listas numeradas, sin
+       comillas en los nombres y con los nombres como en las tarjetas
+       (FS-06). Nunca un texto fijo. */
+    if (!cortado && textoLimpio) {
+      textoLimpio = pulirTextoNegocio(textoLimpio, {
+        idioma: idiomaDelTexto(textoLimpio) ?? idioma,
+        nombres: nombresDelTurnoNegocio(
+          ctx,
+          tarjetas,
+          yaHechas,
+          sesion.alcance.sedes,
+        ),
+      });
+    }
     const sinTarjetas = tarjetas.length === 0 && yaHechas.length === 0;
     if (cortado && sinTarjetas) fallo = true;
 
@@ -1327,10 +1617,20 @@ export class TurnoNegocioService {
       if (sinTarjetas) fallo = true;
     }
 
+    /* El modelo llamó a confirmar con la referencia de una propuesta que
+       ya no está (E6): lo dice el texto fijo, nunca el del modelo («esa
+       hora ya no está libre»); con el texto fijo de una tarjeta, delante. */
+    const noEsta: PropuestaDescartada | null =
+      descartadaAntes && !ejecutada && !cortado ? descartadaAntes : null;
+    if (noEsta) {
+      const aviso = textoDeLaQueYaNoEsta(noEsta, idioma);
+      textoLimpio = fijo ? `${aviso} ${textoLimpio}` : aviso;
+    }
+
     /* Nunca se dice que algo está hecho o preparado sin respaldo: si aun
        así lo dice, va el texto fijo del filtro. */
     let sustituido = false;
-    if (!cortado && !fijo) {
+    if (!cortado && !fijo && !noEsta) {
       const r1 = respaldo(textoLimpio);
       const sinRespaldo = afirmacionNegocioSinRespaldo(textoLimpio, r1);
       if (sinRespaldo) {
@@ -1362,6 +1662,7 @@ export class TurnoNegocioService {
     if (
       !cortado &&
       !fijo &&
+      !noEsta &&
       !sustituido &&
       (idiomaDelTexto(textoLimpio) ?? idioma) === 'es'
     ) {
@@ -1394,6 +1695,7 @@ export class TurnoNegocioService {
       !fallo &&
       !sustituido &&
       !fijo &&
+      !noEsta &&
       vuelveAPedirElSiNegocio({
         texto: textoLimpio,
         mensaje: accion ? null : texto,
@@ -1419,7 +1721,8 @@ export class TurnoNegocioService {
           herramienta: 'revisión',
           resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
         });
-        mostradas = [suya];
+        /* con lo que solo informa al lado, si lo había (FD-09) */
+        mostradas = [suya, ...mostradas];
         /* Lo dice igual que la tarjeta que vuelve (sus fechas, ya de hoy),
            en el idioma del turno, como ella. */
         textoLimpio = textoNegocioRepregunta(
