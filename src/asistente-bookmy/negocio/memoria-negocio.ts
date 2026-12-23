@@ -24,6 +24,7 @@ import {
   fechaRelativa,
   Idioma,
 } from '../logica/formato';
+import { normalizarClave } from '../logica/horario';
 import { TipoPropuestaNegocio } from '../logica/negocio/consentimiento-negocio';
 import { diaEnZona, minutosEnZona, sumarDias } from '../logica/tiempo';
 import { SesionNegocio, TarjetaNegocio } from './asistente-negocio.tipos';
@@ -61,6 +62,12 @@ export interface ClienteRecordado {
   deFuera: boolean;
   /** se dio de alta en esta conversación */
   creadoAqui: boolean;
+  /**
+   * El último turno en que salió en una búsqueda, se eligió, se le preparó
+   * una reserva o se dio de alta: dice si es de ahora o de hace un rato.
+   * Los guardados antes de existir el campo no lo traen (de hace un rato).
+   */
+  turno?: number;
 }
 
 /** Un hueco enseñado (una reserva = un servicio: un solo tramo). */
@@ -82,6 +89,13 @@ export interface HuecoNegocio {
    * guardados antes de existir el campo no lo traen: como null.
    */
   clienteId?: number | null;
+  /**
+   * Hueco de reserva nueva de una búsqueda que se pidió con palabras de
+   * mover una cita («mueve la cita de Elena…») sin saber cuál: al elegirlo
+   * nunca se prepara una reserva sin más. clienteId: el cliente del que
+   * hablaba el mensaje (o el de la última agenda de un cliente), si se sabe.
+   */
+  pidioMover?: { clienteId: number | null } | null;
 }
 
 /** Un servicio ya visto en el chat, con su id: así no hay que inventarlo. */
@@ -111,6 +125,18 @@ export interface CitaRecordada {
   clienteNombre: string;
   /** una línea para la nota de contexto */
   resumen: string;
+  /*
+   * Lo que se vio al enseñarla (las guardadas antes de existir estos
+   * campos no los traen: no cuentan para mover una cita por palabras).
+   */
+  /** el turno en que la enseñó la agenda por última vez */
+  turno?: number;
+  /** si entonces aún se podía cancelar o mover */
+  modificable?: boolean;
+  /** services.id */
+  servicioId?: number;
+  /** cuándo empieza (ISO): ordena las citas de varias agendas del turno */
+  inicio?: string;
 }
 
 /** Lo que se enseña de una cita en las tarjetas de cancelar y mover. */
@@ -194,6 +220,11 @@ export interface MemoriaNegocio {
   citaAMover: string | null;
   /** hasta cuándo vale citaAMover: la ref a la que se le puso la hora y la hora (ISO) */
   citaAMoverVence: { ref: string; hasta: string } | null;
+  /**
+   * La última agenda de un cliente (agenda con cliente_ref): de quién y en
+   * qué turno. «Muévela» justo después habla de una de sus citas.
+   */
+  agendaDeCliente?: { turno: number; clienteId: number } | null;
   /** servicios ya vistos (buscar_servicio, buscar_huecos), con su id */
   servicios: ServicioVisto[];
   /** profesionales ya vistos (ver_negocio, buscar_servicio, buscar_huecos), con su id */
@@ -216,6 +247,7 @@ export function memoriaNegocioVacia(): MemoriaNegocio {
     clienteFoco: null,
     citaAMover: null,
     citaAMoverVence: null,
+    agendaDeCliente: null,
     servicios: [],
     profesionales: [],
     ultimaEjecutada: null,
@@ -286,6 +318,16 @@ function leerVence(valor: unknown): MemoriaNegocio['citaAMoverVence'] {
     : null;
 }
 
+function leerAgendaDeCliente(
+  valor: unknown,
+): MemoriaNegocio['agendaDeCliente'] {
+  if (!esObjeto(valor)) return null;
+  const { turno, clienteId } = valor;
+  return typeof turno === 'number' && typeof clienteId === 'number'
+    ? { turno, clienteId }
+    : null;
+}
+
 const conIdYNombre = (v: unknown): boolean =>
   esObjeto(v) && typeof v.id === 'number' && typeof v.nombre === 'string';
 
@@ -340,6 +382,7 @@ export function leerMemoriaNegocio(
     clienteFoco: typeof v.clienteFoco === 'number' ? v.clienteFoco : null,
     citaAMover: typeof v.citaAMover === 'string' ? v.citaAMover : null,
     citaAMoverVence: leerVence(v.citaAMoverVence),
+    agendaDeCliente: leerAgendaDeCliente(v.agendaDeCliente),
     servicios: leerServicios(v.servicios),
     profesionales: leerProfesionales(v.profesionales),
     ultimaEjecutada: leerEjecutada(v.ultimaEjecutada),
@@ -399,6 +442,433 @@ export function citaAMoverVigente(
   return ref;
 }
 
+/* ── Lo que dice el mensaje: a quién nombra, si pide mover ─── */
+
+/** Las palabras de un texto, sin tildes ni mayúsculas. */
+function palabrasDe(texto: string): string[] {
+  return normalizarClave(texto)
+    .split(/[^\p{L}\p{N}']+/u)
+    .map((p) => p.replace(/'s$/, '').replace(/^'+|'+$/g, ''))
+    .filter(Boolean);
+}
+
+/** Lo que no sirve para reconocer a alguien por su nombre. */
+const NO_ES_NOMBRE = new Set([
+  'del',
+  'las',
+  'los',
+  'san',
+  'santa',
+  'van',
+  'von',
+  'dos',
+  'das',
+  'sin',
+  'nombre',
+  'name',
+]);
+
+/** Lo que va detrás de «la cita de…» o «para…» y no es una persona. */
+const NO_ES_PERSONA = new Set([
+  ...'su sus mi mis tu tus este esta estos estas ese esa esos esas aquel aquella ella ellas el ellos la las los lo le les un una unos unas otro otra otros otras hoy manana pasado ayer anteayer semana mes ano proxima proximo siguiente cliente clienta clientes nuestra nuestro vuestra vuestro primera primero segunda segundo ultima ultimo nueva nuevo misma mismo tarde noche manana mediodia dia dias hora horas cual quien alguien nadie todas todos cada que mover cambiar reservar ver buscar hacer confirmar cancelar pasar poner dar anular reprogramar mirar saber esto eso ahi aqui alli antes despues luego pronto tiempo vez momento siempre nunca cita citas reserva reservas turno hueco huecos corte'.split(
+    ' ',
+  ),
+  ...'lunes martes miercoles jueves viernes sabado domingo enero febrero marzo abril mayo junio julio agosto septiembre setiembre octubre noviembre diciembre'.split(
+    ' ',
+  ),
+  ...'her his their my your our the this that these those it them him today tomorrow yesterday next new same client customer someone which who what monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december morning afternoon evening noon week day time a an one another'.split(
+    ' ',
+  ),
+]);
+
+/**
+ * Las palabras de los profesionales y de los servicios ya vistos: «con
+ * Lucía» habla de la profesional, no de una clienta que también se llame
+ * Lucía.
+ */
+function palabrasQueNoSonDeClientes(ctx: MemoriaNegocio): Set<string> {
+  const salvo = new Set<string>();
+  for (const x of [...ctx.profesionales, ...ctx.servicios]) {
+    for (const p of palabrasDe(x.nombre)) salvo.add(p);
+  }
+  return salvo;
+}
+
+/**
+ * Las palabras del texto que pueden nombrar a un cliente: sin las que van
+ * justo detrás de «con» o «with» (ahí suele ir el profesional).
+ */
+function palabrasQueNombran(texto: string): Set<string> {
+  const todas = palabrasDe(texto);
+  const quedan = new Set<string>();
+  todas.forEach((p, i) => {
+    const antes = todas[i - 1];
+    const antesDeAntes = todas[i - 2];
+    const trasCon =
+      antes === 'con' ||
+      antes === 'with' ||
+      ((antesDeAntes === 'con' || antesDeAntes === 'with') &&
+        !NO_ES_PERSONA.has(antes ?? ''));
+    if (!trasCon) quedan.add(p);
+  });
+  return quedan;
+}
+
+/** Cuántas palabras de su nombre (de 3 letras o más) salen en el texto. */
+function palabrasDelNombre(
+  delTexto: Set<string>,
+  nombre: string,
+  salvo: Set<string>,
+): number {
+  const suyas = palabrasDe(nombre).filter(
+    (p) => p.length >= 3 && !NO_ES_NOMBRE.has(p) && !salvo.has(p),
+  );
+  return new Set(suyas.filter((p) => delTexto.has(p))).size;
+}
+
+/**
+ * ¿Nombra el texto a esta persona (su nombre de pila o un apellido, sin
+ * tildes ni mayúsculas)? Un cliente sin nombre («Sin nombre») no sale nunca.
+ */
+export function nombraA(
+  texto: string | null | undefined,
+  nombre: string | null | undefined,
+): boolean {
+  return (
+    typeof texto === 'string' &&
+    typeof nombre === 'string' &&
+    palabrasDelNombre(new Set(palabrasDe(texto)), nombre, new Set()) > 0
+  );
+}
+
+/**
+ * Los clientes que nombra el texto (users.id), de los que conoce el chat
+ * (los enseñados y los de las citas). Si a uno lo nombra más entero que a
+ * otro («Ana López» frente a «Ana Martín»), solo ese. No cuentan las
+ * palabras de un profesional o un servicio ya vistos ni lo que va detrás
+ * de «con».
+ */
+export function clientesNombrados(
+  ctx: MemoriaNegocio,
+  texto: string | null | undefined,
+): number[] {
+  if (!texto) return [];
+  const conocidos = new Map<number, string>();
+  for (const c of ctx.clientes) conocidos.set(c.id, c.nombre);
+  for (const c of ctx.citas) {
+    if (!conocidos.has(c.clienteId))
+      conocidos.set(c.clienteId, c.clienteNombre);
+  }
+  const delTexto = palabrasQueNombran(texto);
+  const salvo = palabrasQueNoSonDeClientes(ctx);
+  const puntos = [...conocidos]
+    .map(([id, nombre]) => ({
+      id,
+      n: palabrasDelNombre(delTexto, nombre, salvo),
+    }))
+    .filter((p) => p.n > 0);
+  const mejor = Math.max(0, ...puntos.map((p) => p.n));
+  return puntos.filter((p) => p.n === mejor).map((p) => p.id);
+}
+
+/** Dónde suele ir de quién es la cita: «la cita de X», «para X», «mueve a X»… */
+const DE_QUIEN: RegExp[] = [
+  /\b(?:cita|citas|reserva|reservas|turno|hueco|huecos)\s+(?:de|del|para)\s+(?:(?:la|el|don|dona|senor|senora|sr|sra|srta)\.?\s+)?(\p{L}+)/gu,
+  /\bpara\s+(?:(?:la|el|don|dona|senor|senora|sr|sra|srta)\.?\s+)?(\p{L}+)/gu,
+  /\b(?:muev\w*|mover\w*|pasa\w*|cambi\w*|reprogram\w*|traslad\w*|adelant\w*|atras\w*|retras\w*)\s+a\s+(?:(?:la|el|don|dona|senor|senora)\s+)?(\p{L}+)/gu,
+  /\b(?:appointment|appointments|booking|bookings|slot|slots)\s+(?:of|for)\s+(?:(?:mr|mrs|ms|miss)\.?\s+)?(\p{L}+)/gu,
+  /\bfor\s+(?:(?:mr|mrs|ms|miss)\.?\s+)?(\p{L}+)/gu,
+  /\b(\p{L}+)'s\s+(?:appointment|booking)/gu,
+];
+
+/**
+ * ¿Habla de la cita de alguien que el chat no conoce («mueve la cita de
+ * Bea», «huecos para Bea»)? No cuenta lo que es de un cliente conocido,
+ * de un profesional o un servicio ya vistos, ni los días o las horas.
+ */
+export function nombraAOtraPersona(
+  ctx: MemoriaNegocio,
+  texto: string | null | undefined,
+): boolean {
+  if (!texto) return false;
+  const t = normalizarClave(texto);
+  const conocidas = palabrasQueNoSonDeClientes(ctx);
+  for (const c of ctx.clientes) {
+    for (const p of palabrasDe(c.nombre)) conocidas.add(p);
+  }
+  for (const c of ctx.citas) {
+    for (const p of palabrasDe(c.clienteNombre)) conocidas.add(p);
+  }
+  return DE_QUIEN.some((patron) =>
+    [...t.matchAll(patron)].some((m) => {
+      const p = m[1] ?? '';
+      return p.length >= 3 && !NO_ES_PERSONA.has(p) && !conocidas.has(p);
+    }),
+  );
+}
+
+/** Hacia dónde: «al martes», «a las 12», «para el lunes», «a mañana». */
+const DESTINO = String.raw`(?:\ba\s+las?\b|\bal\b|\bpara\s+(?:el|la|las|manana|pasado)\b|\ba\s+(?:manana|pasado|otro|otra)\b|\bto\b)`;
+
+/**
+ * Formas de pedir que se mueva una cita (sin tildes), en español y en
+ * inglés. «Adelante» (dar paso) no es adelantar ni «retraso» (el nombre)
+ * es retrasar.
+ */
+const PIDE_MOVER: RegExp[] = [
+  /\bmuev\w*/,
+  /\bmover\w*/,
+  /\bmov(?:amos|emos)\b/,
+  /\breprogram\w*/,
+  /\btraslad\w*/,
+  /\badelant(?:a|as|an|ar|es|en|emos|amos|ad|ala|alo|alas|alos|arla|arlo|arlas|arlos|asela|aselo)\b/,
+  /\b(?:re|a)tras(?:a|as|an|ar|e|es|en|emos|amos|ad|ala|alo|alas|alos|arla|arlo|arlas|arlos|asela|aselo)\b/,
+  /\bpospon\w*/,
+  /\bapla[zc]\w*/,
+  /\bcambi\w*\b[^.?!;]{0,40}\b(?:cita|hora|dia|fecha|reserva|turno)\b/,
+  new RegExp(String.raw`\bcambi\w*\b[^.?!;]{0,30}${DESTINO}`),
+  new RegExp(
+    String.raw`\bpas(?:a|ar|ad)(?:se)?l[ao]s?\b[^.?!;]{0,40}${DESTINO}`,
+  ),
+  /\bpas(?:a|ar|amos|emos)\b[^.?!;]{0,30}\b(?:cita|reserva)\b/,
+  /\bmov(?:e|es|ed|ing)\b/,
+  /\breschedul\w*/,
+  /\bpostpon\w*/,
+  /\bpush\b[^.?!;]{0,20}\bback\b/,
+  /\bbring\b[^.?!;]{0,20}\bforward\b/,
+  /\bchang\w*\b[^.?!;]{0,30}\b(?:time|date|day|hour|appointment|booking)\b/,
+];
+
+/** Lo que niega lo que viene detrás en la misma frase. */
+const NIEGA = /\b(?:no|nunca|ni|don'?t|do not|not|never)\b/;
+
+/**
+ * ¿Pide el mensaje mover (cambiar de hora o de día) una cita? «Mueve la
+ * cita de Elena al martes», «pásala al jueves», «reprograma…»,
+ * «adelántala», «move it to Friday», «reschedule…». No cuenta lo negado
+ * en su frase («no la muevas»); «No, no quiero una reserva nueva. Quiero
+ * moverla» sí pide moverla.
+ */
+export function pideMoverCita(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  const frases = normalizarClave(texto).split(
+    /[.,;:!?¿¡\n]+|\b(?:pero|sino|but)\b/,
+  );
+  return frases.some((frase) =>
+    PIDE_MOVER.some((p) => {
+      const m = p.exec(frase);
+      return !!m && !NIEGA.test(frase.slice(0, m.index));
+    }),
+  );
+}
+
+/** Cómo rechaza cada tipo de propuesta (sin tildes). */
+const RECHAZA: Record<TipoPropuestaNegocio, RegExp[]> = {
+  RESERVA: [
+    /\bno\b[^.?!;]{0,12}\b(?:quiero|queria|necesito|hace falta|es|era|hagas|hagamos)\b[^.?!;]{0,20}\b(?:reserv\w*|cita nueva)/,
+    /\bno\s+(?:la\s+|lo\s+|le\s+|les\s+)?reserves\b/,
+    /\b(?:don'?t|do not)\s+(?:want|need)\b[^.?!;]{0,20}\b(?:booking|appointment)\b/,
+    /\b(?:don'?t|do not)\s+book\b/,
+    /\bnot\s+a\s+new\s+(?:booking|appointment)\b/,
+  ],
+  CAMBIO: [
+    /\bno\b[^.?!;]{0,12}\b(?:quiero|queria|necesito|hace falta|hagas)\b[^.?!;]{0,12}\b(?:mover\w*|cambiar\w*)/,
+    /\bno\s+(?:la|lo)\s+(?:muevas|cambies)\b/,
+    /\b(?:don'?t|do not)\s+(?:want\s+to\s+)?(?:move|reschedule)\b/,
+  ],
+  CANCELACION: [
+    /\bno\b[^.?!;]{0,12}\b(?:quiero|queria|necesito|hace falta)\b[^.?!;]{0,12}\b(?:cancelar\w*|anular\w*)/,
+    /\bno\s+(?:la|lo)\s+(?:canceles|anules)\b/,
+    /\b(?:don'?t|do not)\s+(?:want\s+to\s+)?cancel\b/,
+  ],
+  ALTA_CLIENTE: [
+    /\bno\b[^.?!;]{0,12}\b(?:quiero|queria|necesito|hace falta)\b[^.?!;]{0,12}\bdar\w* de alta\b/,
+    /\bno\s+(?:la|lo|le)\s+des\s+de\s+alta\b/,
+    /\b(?:don'?t|do not)\s+(?:want\s+to\s+)?(?:register|sign\s+up)\b/,
+  ],
+};
+
+/**
+ * ¿Rechaza la propuesta pendiente de ese tipo? «No, no quiero una reserva
+ * nueva», «no la muevas», «olvida la reserva». Un «no» suelto no: puede
+ * contestar a otra pregunta (¿añado una nota?).
+ */
+export function rechazaLaPropuesta(
+  texto: string | null | undefined,
+  tipo: TipoPropuestaNegocio,
+): boolean {
+  if (!texto) return false;
+  const t = normalizarClave(texto);
+  return (
+    RECHAZA[tipo].some((p) => p.test(t)) ||
+    /\b(?:olvida|descarta)(?:la|lo)?\b[^.?!;]{0,15}\b(?:propuesta|reserva|cambio|cancelacion|alta)\b/.test(
+      t,
+    )
+  );
+}
+
+/**
+ * Las citas de las que habla un mensaje que pide moverlas: de las que
+ * enseñó la agenda en este turno o en el anterior y entonces se podían
+ * mover, las del cliente que nombra. Si nombra a alguien que el chat no
+ * conoce, ninguna. Si no nombra a nadie, las de la última agenda de un
+ * cliente (si es de entonces); si tampoco, todas. clienteId: de quién
+ * habla, si se sabe.
+ */
+export function citasQuePideMover(
+  ctx: MemoriaNegocio,
+  mensaje: string,
+  turno: number,
+): {
+  citas: CitaRecordada[];
+  clienteId: number | null;
+  nombrados: number[];
+  otraPersona: boolean;
+} {
+  const recientes = ctx.citas.filter(
+    (c) =>
+      c.modificable === true &&
+      typeof c.turno === 'number' &&
+      c.turno >= turno - 1,
+  );
+  const unico = (citas: CitaRecordada[]) => {
+    const de = [...new Set(citas.map((c) => c.clienteId))];
+    return de.length === 1 ? de[0] : null;
+  };
+  const nombrados = clientesNombrados(ctx, mensaje);
+  if (nombrados.length) {
+    const citas = recientes.filter((c) => nombrados.includes(c.clienteId));
+    return {
+      citas,
+      clienteId: nombrados.length === 1 ? nombrados[0] : unico(citas),
+      nombrados,
+      otraPersona: false,
+    };
+  }
+  if (nombraAOtraPersona(ctx, mensaje)) {
+    return { citas: [], clienteId: null, nombrados, otraPersona: true };
+  }
+  const agenda = ctx.agendaDeCliente;
+  const suya = agenda && agenda.turno >= turno - 1 ? agenda.clienteId : null;
+  const citas =
+    suya != null ? recientes.filter((c) => c.clienteId === suya) : recientes;
+  return {
+    citas,
+    clienteId: suya ?? unico(citas),
+    nombrados,
+    otraPersona: false,
+  };
+}
+
+/**
+ * Si el mensaje nombra a otro cliente que el de la cita que quería mover
+ * (o a alguien que el chat no conoce), esa intención se olvida. Devuelve
+ * la que sigue viva, o null.
+ */
+function moverSiSigueSiendoSuya(
+  ctx: MemoriaNegocio,
+  mensaje: string | null | undefined,
+  ahora: number,
+): string | null {
+  const vigente = citaAMoverVigente(ctx, ahora);
+  if (!vigente || !mensaje) return vigente;
+  const nombrados = clientesNombrados(ctx, mensaje);
+  if (!nombrados.length && !nombraAOtraPersona(ctx, mensaje)) return vigente;
+  const suya = ctx.citas.find((c) => c.ref === vigente)?.clienteId;
+  if (suya != null && nombrados.includes(suya)) return vigente;
+  olvidarCitaAMover(ctx);
+  return null;
+}
+
+/**
+ * Pide con palabras mover una cita y la agenda de este turno o del
+ * anterior dejó una sola que encaja: queda apuntada como con el botón
+ * Mover (la misma caducidad). Si ya quería mover otra, solo cambia si el
+ * mensaje nombra a su cliente; si nombra a otros, la de antes se olvida.
+ * Devuelve la ref apuntada, o null.
+ */
+export function apuntarMoverPorPalabras(
+  ctx: MemoriaNegocio,
+  mensaje: string | null | undefined,
+  turno: number,
+  ahora = Date.now(),
+): string | null {
+  if (!mensaje || !pideMoverCita(mensaje)) return null;
+  const vigente = moverSiSigueSiendoSuya(ctx, mensaje, ahora);
+  const { citas, nombrados } = citasQuePideMover(ctx, mensaje, turno);
+  if (citas.length !== 1) return null;
+  const ref = citas[0].ref;
+  if (vigente && vigente !== ref && nombrados.length === 0) return null;
+  apuntarCitaAMover(ctx, ref, ahora);
+  return ref;
+}
+
+/** Para qué es una búsqueda de huecos sin cita_ref ni reserva_nueva. */
+export type HuecosSinCitaRef =
+  /** para mover esta cita (porElMensaje: la eligió el mensaje, no el botón) */
+  | { mover: string; porElMensaje: boolean }
+  /** pide mover una cita, pero puede ser más de una: hay que preguntar cuál */
+  | { cual: CitaRecordada[] }
+  /** reserva nueva (pidioMover: el mensaje pedía mover una cita sin saber cuál) */
+  | { pidioMover: { clienteId: number | null } | null };
+
+/**
+ * buscar_huecos sin cita_ref ni reserva_nueva: ¿mueve una cita o es una
+ * reserva nueva? Como el botón Mover, pero leyendo el mensaje. La cita
+ * que apuntó este mismo mensaje (provisional) se decide otra vez con lo
+ * que se ha visto después en el turno.
+ */
+export function huecosSinCitaRef(
+  ctx: MemoriaNegocio,
+  p: {
+    mensaje: string | null | undefined;
+    turno: number;
+    provisional?: string | null;
+    ahora?: number;
+  },
+): HuecosSinCitaRef {
+  const ahora = p.ahora ?? Date.now();
+  const vigente = moverSiSigueSiendoSuya(ctx, p.mensaje, ahora);
+  if (!p.mensaje || !pideMoverCita(p.mensaje)) {
+    return vigente
+      ? { mover: vigente, porElMensaje: false }
+      : { pidioMover: null };
+  }
+  const { citas, clienteId, nombrados } = citasQuePideMover(
+    ctx,
+    p.mensaje,
+    p.turno,
+  );
+  const firme = vigente && vigente !== p.provisional ? vigente : null;
+  if (citas.length === 1) {
+    const una = citas[0];
+    /* Ya quería mover otra (el botón Mover) y no nombra a nadie: ¿cuál? */
+    const otra =
+      firme && firme !== una.ref && nombrados.length === 0
+        ? ctx.citas.find((c) => c.ref === firme)
+        : undefined;
+    if (otra) return { cual: [otra, una] };
+    apuntarCitaAMover(ctx, una.ref, ahora);
+    return { mover: una.ref, porElMensaje: una.ref !== firme };
+  }
+  if (citas.length > 1) {
+    if (firme && citas.some((c) => c.ref === firme)) {
+      return { mover: firme, porElMensaje: false };
+    }
+    return { cual: citas };
+  }
+  if (vigente) return { mover: vigente, porElMensaje: vigente !== firme };
+  return { pidioMover: { clienteId } };
+}
+
+/** ¿Salió en una búsqueda, se eligió o se dio de alta en este turno o en el anterior? */
+export function clienteReciente(
+  c: Pick<ClienteRecordado, 'turno'>,
+  turno: number,
+): boolean {
+  return typeof c.turno === 'number' && c.turno >= turno - 1;
+}
+
 /* ── Servicios y profesionales ya vistos ──────────────────── */
 
 /**
@@ -455,6 +925,7 @@ export function recordarCliente(
     ya.contacto = c.contacto;
     ya.deFuera = ya.deFuera || c.deFuera;
     ya.creadoAqui = ya.creadoAqui || c.creadoAqui;
+    if (typeof c.turno === 'number') ya.turno = c.turno;
     /* Al final: es el más reciente. */
     ctx.clientes = [...ctx.clientes.filter((x) => x !== ya), ya];
     return ya;
@@ -612,11 +1083,12 @@ function lineasDeVistos(
 /**
  * Nota de sistema de cada turno: el negocio y sus sedes, quién escribe,
  * la hora y lo que el chat ya tiene sobre la mesa. Solo contactos
- * enmascarados.
+ * enmascarados. Con el turno, el cliente elegido hace varios mensajes
+ * sale como lo que es: el último elegido, no el de ahora.
  */
 export function notaDeContextoNegocio(
   ctx: MemoriaNegocio,
-  d: { ahora: Date; sesion: SesionNegocio },
+  d: { ahora: Date; sesion: SesionNegocio; turno?: number },
 ): string {
   const { sesion, ahora } = d;
   const a = sesion.alcance;
@@ -650,8 +1122,11 @@ export function notaDeContextoNegocio(
   const memoria: string[] = [];
   const foco = clienteEnFoco(ctx);
   if (foco) {
+    const quien = `${foco.nombre} (${foco.ref}${foco.contacto ? `, ${foco.contacto}` : ''})`;
     memoria.push(
-      `- Cliente en foco: ${foco.nombre} (${foco.ref}${foco.contacto ? `, ${foco.contacto}` : ''}).`,
+      d.turno == null || clienteReciente(foco, d.turno)
+        ? `- Cliente de esta conversación: ${quien}.`
+        : `- Último cliente elegido (de hace varios mensajes): ${quien}. Si ahora te habla de otro cliente, no es este: búscalo.`,
     );
   }
   const otrosClientes = ctx.clientes.filter((c) => c.id !== foco?.id).slice(-8);
@@ -676,13 +1151,16 @@ export function notaDeContextoNegocio(
             h.citaId == null && h.clienteId != null
               ? ctx.clientes.find((c) => c.id === h.clienteId)
               : null;
+          const pidio = h.pidioMover
+            ? ', de una búsqueda sin cita_ref cuando pedía mover una cita: para moverla, busca con cita_ref'
+            : '';
           const uso = cita
             ? `; para mover la cita ${cita.ref}`
             : h.citaId != null
               ? ''
               : para
-                ? `; reserva nueva para ${nombreEntreComillas(para.nombre)} (${para.ref})`
-                : '; reserva nueva, sin cliente elegido';
+                ? `; reserva nueva para ${nombreEntreComillas(para.nombre)} (${para.ref})${pidio}`
+                : `; reserva nueva, sin cliente elegido${pidio}`;
           return `${h.ref} = ${fechaRelativa(h.dia, hoy)} a las ${h.hora} con ${h.profesional} (${h.dia}; ${h.tramo.servicio} en ${h.sede}${uso})`;
         })
         .join('; ')}.`,

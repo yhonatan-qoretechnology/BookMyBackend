@@ -237,21 +237,25 @@ function turnoDe(
   } as TurnoHerramientasNegocio & { guardarContexto: jest.Mock };
 }
 
-/** Memoria con Ana (k1) en foco y el hueco h2 de las 10:00 con Lucía. */
+/** Memoria con Ana (k1) en foco (elegida en este turno) y el hueco h2 de las 10:00 con Lucía. */
 function memoriaConAnaYHueco(): MemoriaNegocio {
   const ctx = memoriaNegocioVacia();
   ctx.contador = 2;
-  ctx.clientes = [{ ref: 'k1', ...ANA, deFuera: false, creadoAqui: false }];
+  ctx.clientes = [
+    { ref: 'k1', ...ANA, deFuera: false, creadoAqui: false, turno: 4 },
+  ];
   ctx.clienteFoco = 40;
   ctx.huecos = [hueco('h2', '10:00')];
   return ctx;
 }
 
-/** Memoria con Ana (k1) en foco y su cita 77 (c5) pendiente de mover. */
+/** Memoria con Ana (k1) en foco (elegida en este turno) y su cita 77 (c5) pendiente de mover. */
 function memoriaConCitaAMover(): MemoriaNegocio {
   const ctx = memoriaNegocioVacia();
   ctx.contador = 5;
-  ctx.clientes = [{ ref: 'k1', ...ANA, deFuera: false, creadoAqui: false }];
+  ctx.clientes = [
+    { ref: 'k1', ...ANA, deFuera: false, creadoAqui: false, turno: 4 },
+  ];
   ctx.clienteFoco = 40;
   ctx.citas = [
     {
@@ -888,7 +892,7 @@ describe('HerramientasNegocioService · buscar_huecos y la cita que quiere mover
     expect(conFoco.huecos.every((h) => h.clienteId === 40)).toBe(true);
     expect(r2.datos.para_cliente).toBe('k1');
     expect(r2.datos.nota).toContain(
-      'Son para «Ana López» (k1), el cliente en foco.',
+      'Son para «Ana López» (k1), el cliente de esta conversación.',
     );
   });
 
@@ -1043,6 +1047,8 @@ describe('HerramientasNegocioService · buscar_cliente', () => {
         contacto: '…222 · P***@Correo.es',
         deFuera: true,
         creadoAqui: false,
+        /* se buscó en este turno */
+        turno: 4,
       },
     ]);
     /* uno solo: queda en foco */
@@ -1145,7 +1151,7 @@ describe('HerramientasNegocioService · buscar_cliente', () => {
 
     expect(r.datos.encontrado_por).toBe('telefono');
     expect(r.datos.nota).toBe(
-      'Un cliente: queda en foco. Nómbralo y sigue. Salió por su teléfono completo: ya tiene cuenta en Bookmy, pero aún no tiene citas en tu sede. Se puede reservar para él tal cual: NO hace falta darlo de alta (no lo ofrezcas) y no digas que no es cliente. Solo ves tu sede «Centro»: de las otras sedes del negocio no sabes nada. No digas que no hay nada en ellas ni cuántas sedes tiene el negocio; si te preguntan por otra, di que desde aquí solo ves la tuya.',
+      'Un cliente: ya es el cliente de esta conversación. Nómbralo y sigue. Salió por su teléfono completo: ya tiene cuenta en Bookmy, pero aún no tiene citas en tu sede. Se puede reservar para él tal cual: NO hace falta darlo de alta (no lo ofrezcas) y no digas que no es cliente. Solo ves tu sede «Centro»: de las otras sedes del negocio no sabes nada. No digas que no hay nada en ellas ni cuántas sedes tiene el negocio; si te preguntan por otra, di que desde aquí solo ves la tuya.',
     );
   });
 
@@ -1227,7 +1233,7 @@ describe('HerramientasNegocioService · preparar_alta_cliente', () => {
     expect(r.datos.ya_existe).toBe(true);
     expect(r.datos.coincide).toBe('email');
     expect(r.datos.nota).toBe(
-      'Ya existe: hay un cliente en Bookmy con ese email (coincide el email). El teléfono que te dio no es el suyo: no se guarda. No hace falta darlo de alta: díselo así, con el dato que coincidió, y sigue con él (queda en foco).',
+      'Ya existe: hay un cliente en Bookmy con ese email (coincide el email). El teléfono que te dio no es el suyo: no se guarda. No hace falta darlo de alta: díselo así, con el dato que coincidió, y sigue con él (ya es el cliente de esta conversación).',
     );
     expect(ctx.propuesta).toBeNull();
     expect(ctx.clienteFoco).toBe(40);
@@ -1290,7 +1296,7 @@ describe('HerramientasNegocioService · preparar_alta_cliente', () => {
     expect(ctx.propuesta).toBeNull();
     expect(ctx.clienteFoco).toBe(107);
     expect(r.datos.nota).toBe(
-      'Ya existe: hay un cliente en Bookmy con ese teléfono (coincide el teléfono). El email que te dio no es el suyo: no se guarda. Aún no tiene citas en tu sede, pero se puede reservar para él. No hace falta darlo de alta: díselo así, con el dato que coincidió, y sigue con él (queda en foco).',
+      'Ya existe: hay un cliente en Bookmy con ese teléfono (coincide el teléfono). El email que te dio no es el suyo: no se guarda. Aún no tiene citas en tu sede, pero se puede reservar para él. No hace falta darlo de alta: díselo así, con el dato que coincidió, y sigue con él (ya es el cliente de esta conversación).',
     );
   });
 
@@ -2189,7 +2195,7 @@ describe('HerramientasNegocioService · confirmar (la puerta)', () => {
     expect(ctx.clienteFoco).toBe(40);
     expect(r.datos.coincide).toBe('ambos');
     expect(r.datos.nota).toBe(
-      'No se ha creado nada. Ya existe: hay un cliente en Bookmy con ese email y ese teléfono (coincide el email y el teléfono). No hace falta darlo de alta: díselo así, con el dato que coincidió, y sigue con él (queda en foco).',
+      'No se ha creado nada. Ya existe: hay un cliente en Bookmy con ese email y ese teléfono (coincide el email y el teléfono). No hace falta darlo de alta: díselo así, con el dato que coincidió, y sigue con él (ya es el cliente de esta conversación).',
     );
   });
 });
@@ -2588,10 +2594,10 @@ describe('HerramientasNegocioService · buscar_cliente del admin de sede', () =>
     );
 
     expect(deSede.datos.nota).toBe(
-      'Un cliente: queda en foco. Nómbralo y sigue. Solo ves tu sede «Centro»: de las otras sedes del negocio no sabes nada. No digas que no hay nada en ellas ni cuántas sedes tiene el negocio; si te preguntan por otra, di que desde aquí solo ves la tuya.',
+      'Un cliente: ya es el cliente de esta conversación. Nómbralo y sigue. Solo ves tu sede «Centro»: de las otras sedes del negocio no sabes nada. No digas que no hay nada en ellas ni cuántas sedes tiene el negocio; si te preguntan por otra, di que desde aquí solo ves la tuya.',
     );
     expect(delDueno.datos.nota).toBe(
-      'Un cliente: queda en foco. Nómbralo y sigue.',
+      'Un cliente: ya es el cliente de esta conversación. Nómbralo y sigue.',
     );
   });
 });
@@ -2606,5 +2612,826 @@ describe('encajaServicio', () => {
     expect(encajaServicio('manicura', 'Corte caballero')).toBe(false);
     expect(encajaServicio('corte señora', 'Corte caballero')).toBe(false);
     expect(encajaServicio('corte señora', 'Corte caballero', true)).toBe(true);
+  });
+});
+
+/* ── Segunda ronda: mover con palabras, el cliente de ahora, la agenda ── */
+
+/** Luis (k1, elegido hace rato y en foco) y Ana (k2, conocida). */
+function memoriaConLuisDeAntes(): MemoriaNegocio {
+  const ctx = memoriaNegocioVacia();
+  ctx.contador = 4;
+  ctx.clientes = [
+    {
+      ref: 'k1',
+      id: 30,
+      nombre: 'Luis Gil',
+      contacto: '…111',
+      deFuera: false,
+      creadoAqui: false,
+      turno: 1,
+    },
+    { ref: 'k2', ...ANA, deFuera: false, creadoAqui: false, turno: 1 },
+  ];
+  ctx.clienteFoco = 30;
+  return ctx;
+}
+
+/** La cita 77 de Ana (c5) tal como la dejó una agenda de este turno (4). */
+const citaDeAna = (
+  ref = 'c5',
+  id = 77,
+  extra: Partial<MemoriaNegocio['citas'][number]> = {},
+): MemoriaNegocio['citas'][number] => ({
+  ref,
+  id,
+  sedeId: 3,
+  clienteId: 40,
+  clienteNombre: 'Ana López',
+  resumen: `Corte de Ana López en Centro, 2026-12-23 a las 10:00 con Lucía (Confirmada) [${id}]`,
+  turno: 4,
+  modificable: true,
+  servicioId: 11,
+  inicio: '2026-12-23T09:00:00.000Z',
+  ...extra,
+});
+
+/** Una fila de appointment.findMany de la agenda. */
+const filaDeAgenda = (
+  id: number,
+  userId: number,
+  nombre: string,
+  horaInicio: string,
+  extra: Record<string, unknown> = {},
+) => ({
+  id,
+  sedeId: 3,
+  serviceId: 11,
+  estado: AppointmentStatus.CONFIRMED,
+  horaInicio: new Date(horaInicio),
+  userId,
+  profesional: { nombre: 'Lucía' },
+  service: { translations: [{ language: 'es', name: 'Corte' }] },
+  user: {
+    email: 'x@correo.es',
+    UserData: { name: nombre, phone: '+34600000111' },
+  },
+  ...extra,
+});
+
+describe('HerramientasNegocioService · mover una cita pedida con palabras (sin cita_ref)', () => {
+  it('nombra a Ana y la agenda de este turno dejó una sola suya: los huecos son para moverla', async () => {
+    const { servicio, agenda } = montar();
+    const ctx = memoriaConLuisDeAntes();
+    ctx.citas = [citaDeAna()];
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      {
+        sede_id: 3,
+        servicio_id: 11,
+        fecha: '2026-12-29',
+        hora_preferida: '12:00',
+      },
+      turnoDe(ctx, {
+        mensaje: 'Mueve la cita de Ana López al martes a las 12',
+      }),
+    );
+
+    expect(r.datos.para_mover).toBe('c5');
+    expect(r.datos.cita_ref_aplicada).toBe('c5');
+    expect(r.datos.nota).toContain(
+      'Te pidió mover la cita c5 (de «Ana López»): esta búsqueda es para moverla',
+    );
+    expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ignorarCitaId: 77,
+        profesionalPreferidoId: 21,
+      }),
+    );
+    expect(
+      ctx.huecos.every((h) => h.citaId === 77 && h.clienteId === null),
+    ).toBe(true);
+    expect(ctx.citaAMover).toBe('c5');
+    expect(r.resumen).toContain('(cita_ref aplicada sola, por el mensaje)');
+  });
+
+  it('dos suyas que se pueden mover: no busca y pide preguntar cuál', async () => {
+    const { servicio, agenda } = montar();
+    const ctx = memoriaConLuisDeAntes();
+    ctx.citas = [citaDeAna('c5', 77), citaDeAna('c6', 78)];
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, fecha: '2026-12-29' },
+      turnoDe(ctx, { mensaje: 'Mueve la cita de Ana al martes' }),
+    );
+
+    expect(r.datos.error).toBe(
+      'Te pidió mover una cita de «Ana López», pero puede ser más de una: c5 = «Corte de Ana López en Centro, 2026-12-23 a las 10:00 con Lucía (Confirmada) [77]»; c6 = «Corte de Ana López en Centro, 2026-12-23 a las 10:00 con Lucía (Confirmada) [78]». Pregúntale cuál (no la elijas tú) y luego busca con buscar_huecos y su cita_ref. Si en realidad es una reserva nueva, busca con reserva_nueva: true.',
+    );
+    sinLlamadas(agenda.buscarHuecos);
+    expect(ctx.huecos).toEqual([]);
+    expect(ctx.citaAMover).toBeNull();
+  });
+
+  it('ninguna conocida: huecos de reserva nueva sin cliente, marcados, y la nota no deja decir que son para moverla', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConLuisDeAntes();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, fecha: '2026-12-29' },
+      turnoDe(ctx, { mensaje: 'Mueve la cita de Ana al martes a las 12' }),
+    );
+
+    expect(r.datos.para_mover).toBeUndefined();
+    expect(r.datos.pidio_mover_una_cita).toBe(true);
+    expect(r.datos.para_cliente).toBeNull();
+    expect(
+      ctx.huecos.every(
+        (h) =>
+          h.citaId === null &&
+          h.clienteId === null &&
+          h.pidioMover?.clienteId === 40,
+      ),
+    ).toBe(true);
+    expect(r.datos.nota).toContain(
+      'Ojo: te pidió mover una cita de «Ana López», pero esta búsqueda no lleva cita_ref: estos huecos son para una reserva nueva. No digas que son para moverla.',
+    );
+    expect(r.datos.nota).toContain(
+      'pregunta si quiere mover su cita o hacer una reserva nueva',
+    );
+  });
+
+  it('con reserva_nueva no se mira el mensaje: reserva sin marca', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConLuisDeAntes();
+    ctx.citas = [citaDeAna()];
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, reserva_nueva: true },
+      turnoDe(ctx, {
+        mensaje: 'No la muevas: mueve mejor a Ana a una reserva nueva',
+      }),
+    );
+
+    expect(r.datos.para_mover).toBeUndefined();
+    expect(ctx.huecos.every((h) => h.citaId === null && !h.pidioMover)).toBe(
+      true,
+    );
+  });
+
+  it('una reserva nueva pendiente de Ana se descarta al empezar a mover su cita; la de otro cliente, no', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConCitaAMover();
+    ctx.propuesta = propuestaDeReserva();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { cita_ref: 'c5' },
+      turnoDe(ctx),
+    );
+
+    expect(ctx.propuesta).toBeNull();
+    expect(r.datos.reserva_descartada).toBe('p3');
+    expect(r.datos.nota).toContain(
+      'La reserva nueva p3 que estaba pendiente (de «Ana López») queda descartada: ahora se mueve su cita. No la nombres como pendiente ni la confirmes.',
+    );
+    expect(r.resumen).toContain('reserva p3 descartada');
+
+    const otra = memoriaConCitaAMover();
+    otra.propuesta = {
+      ...propuestaDeReserva(),
+      clienteId: 41,
+      clienteNombre: 'Luis Gil',
+    };
+    await servicio.ejecutar('buscar_huecos', { cita_ref: 'c5' }, turnoDe(otra));
+    expect(otra.propuesta?.ref).toBe('p3');
+  });
+});
+
+describe('HerramientasNegocioService · buscar_huecos: la cita como está ahora y una opción por hora', () => {
+  it('al mover, cita_actual y la nota dicen su día, su hora y su profesional de ahora', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConCitaAMover();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { cita_ref: 'c5', hora_preferida: '16:00' },
+      turnoDe(ctx),
+    );
+
+    expect(r.datos.cita_actual).toEqual({
+      dia: '2026-12-23',
+      dia_texto: 'mañana',
+      hora: '10:00',
+      profesional: 'Lucía',
+    });
+    expect(r.datos.nota).toContain(
+      'Ahora la cita es mañana (2026-12-23) a las 10:00 con Lucía: esa es su hora de ahora; las horas que enseñes son las nuevas posibles.',
+    );
+  });
+
+  it('sin huecos para moverla, también dice cómo está ahora', async () => {
+    const { servicio, agenda } = montar();
+    agenda.buscarHuecos.mockResolvedValue(agendaCon([]));
+    const ctx = memoriaConCitaAMover();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { cita_ref: 'c5' },
+      turnoDe(ctx),
+    );
+
+    expect(r.datos.huecos).toEqual([]);
+    expect(r.datos.cita_actual).toEqual(
+      expect.objectContaining({ hora: '10:00', profesional: 'Lucía' }),
+    );
+    expect(r.datos.nota).toContain(
+      'Ahora la cita es mañana (2026-12-23) a las 10:00 con Lucía',
+    );
+  });
+
+  it('al mover sin profesional pedido: a cada hora, el de la cita si está libre; la nota no deja decir «solo con X»', async () => {
+    const { servicio, agenda, prisma } = montar();
+    prisma.serviceSedeProfesional.findMany.mockResolvedValue([
+      relacion(21),
+      relacion(22),
+    ]);
+    /* A las 12:00 están libres Pro 22 (sale antes) y Lucía; a las 12:15, solo Pro 22. */
+    agenda.buscarHuecos.mockResolvedValue(
+      agendaCon([
+        [720, 22],
+        [720, 21],
+        [735, 22],
+      ]),
+    );
+    const ctx = memoriaConCitaAMover();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { cita_ref: 'c5', hora_preferida: '12:00' },
+      turnoDe(ctx),
+    );
+
+    const huecos = r.datos.huecos as Array<{
+      hora: string;
+      profesional: string;
+    }>;
+    expect(huecos.find((h) => h.hora === '12:00')?.profesional).toBe('Lucía');
+    expect(huecos.find((h) => h.hora === '12:15')?.profesional).toBe('Pro 22');
+    expect(r.datos.nota).toContain(
+      'Sin profesional pedido: a cada hora sale Lucía (el de la cita) si está libre y, si no, otro. Es una opción por hora: a esa hora puede haber otros profesionales libres. No digas que solo hay hueco con uno; si pide otro profesional, busca con su profesional_id.',
+    );
+  });
+
+  it('reserva nueva sin profesional pedido: una opción por hora, y lo dice; con profesional, no', async () => {
+    const { servicio } = montar();
+    const sinPro = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11 },
+      turnoDe(memoriaNegocioVacia()),
+    );
+    expect(sinPro.datos.nota).toContain(
+      'Sin profesional pedido: es una opción por hora (un profesional libre a esa hora); a esa hora puede haber otros libres. No digas que solo hay hueco con uno',
+    );
+
+    const conPro = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, profesional_id: 21 },
+      turnoDe(memoriaNegocioVacia()),
+    );
+    expect(conPro.datos.nota).not.toContain('Sin profesional pedido');
+  });
+
+  it('sin hora_preferida y con más huecos ese día: la nota dice que van repartidos y que no sirven para negar una hora', async () => {
+    const { servicio, agenda } = montar();
+    agenda.buscarHuecos.mockResolvedValue({
+      ...agendaCon([
+        [600, 21],
+        [660, 21],
+      ]),
+      libresEseDia: 6,
+    });
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11 },
+      turnoDe(memoriaNegocioVacia()),
+    );
+
+    expect(r.datos.mas_huecos_ese_dia).toBe(4);
+    expect(r.datos.nota).toContain(
+      'Sin hora_preferida: estos huecos van repartidos por el día y quedan 4 más ese día. No se miró ninguna hora en concreto, así que no sirve para decir que una hora no está libre: para negar una hora, busca con esa fecha y su hora_preferida.',
+    );
+
+    const porLaTarde = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, franja: 'tarde' },
+      turnoDe(memoriaNegocioVacia()),
+    );
+    expect(porLaTarde.datos.nota).toContain(
+      'estos huecos van repartidos por la tarde y quedan 4 más ese día',
+    );
+  });
+
+  it('con hora_preferida, o si salieron todos los del día, no hay nota de repartidos', async () => {
+    const { servicio, agenda } = montar();
+    agenda.buscarHuecos.mockResolvedValue({
+      ...agendaCon([
+        [600, 21],
+        [660, 21],
+      ]),
+      libresEseDia: 6,
+    });
+    const conHora = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, hora_preferida: '10:00' },
+      turnoDe(memoriaNegocioVacia()),
+    );
+    expect(conHora.datos.nota).not.toContain('Sin hora_preferida');
+
+    agenda.buscarHuecos.mockResolvedValue(
+      agendaCon([
+        [600, 21],
+        [660, 21],
+      ]),
+    );
+    const todos = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11 },
+      turnoDe(memoriaNegocioVacia()),
+    );
+    expect(todos.datos.mas_huecos_ese_dia).toBe(0);
+    expect(todos.datos.nota).not.toContain('Sin hora_preferida');
+  });
+});
+
+describe('HerramientasNegocioService · para quién son los huecos de una reserva nueva', () => {
+  it('el elegido hace varios mensajes no se da por hecho: huecos sin cliente y la nota lo dice', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConAnaYHueco();
+    ctx.clientes[0].turno = 1;
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11 },
+      turnoDe(ctx, { mensaje: '¿Qué huecos hay mañana para un corte?' }),
+    );
+
+    expect(ctx.huecos.every((h) => h.clienteId === null)).toBe(true);
+    expect(r.datos.para_cliente).toBeNull();
+    expect(r.datos.nota).toContain(
+      'Aún no hay cliente elegido para estos huecos: pregunta para quién es. El último elegido fue «Ana López» (k1): no lo des por hecho.',
+    );
+  });
+
+  it('si el mensaje lo nombra, sí es para él aunque sea de hace rato', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConAnaYHueco();
+    ctx.clientes[0].turno = 1;
+
+    await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11 },
+      turnoDe(ctx, { mensaje: 'Busca huecos mañana para Ana' }),
+    );
+
+    expect(ctx.huecos.every((h) => h.clienteId === 40)).toBe(true);
+  });
+
+  it('si el mensaje nombra a otra persona (conocida o no), no es para el de ahora', async () => {
+    const { servicio } = montar();
+    for (const mensaje of [
+      'Huecos para Luis mañana',
+      'Huecos para Bea mañana',
+    ]) {
+      const ctx = memoriaConAnaYHueco();
+      ctx.clientes.push({
+        ref: 'k3',
+        id: 30,
+        nombre: 'Luis Gil',
+        contacto: null,
+        deFuera: false,
+        creadoAqui: false,
+      });
+
+      const r = await servicio.ejecutar(
+        'buscar_huecos',
+        { sede_id: 3, servicio_id: 11 },
+        turnoDe(ctx, { mensaje }),
+      );
+
+      expect([mensaje, ctx.huecos.every((h) => h.clienteId === null)]).toEqual([
+        mensaje,
+        true,
+      ]);
+      expect(r.datos.para_cliente).toBeNull();
+    }
+  });
+
+  it('admin de sede: un cliente de fuera de su sede que el mensaje no nombra no se pone en los huecos', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConAnaYHueco();
+    ctx.clientes[0].deFuera = true;
+
+    await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11 },
+      turnoDe(ctx, { sesion: SESION_SEDE, mensaje: '¿Qué huecos hay mañana?' }),
+    );
+    expect(ctx.huecos.every((h) => h.clienteId === null)).toBe(true);
+
+    await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11 },
+      turnoDe(ctx, {
+        sesion: SESION_SEDE,
+        mensaje: '¿Qué huecos hay mañana para Ana?',
+      }),
+    );
+    expect(ctx.huecos.every((h) => h.clienteId === 40)).toBe(true);
+  });
+});
+
+describe('HerramientasNegocioService · preparar_reserva con huecos que no son de reserva', () => {
+  it('un hueco para mover una cita: dice de quién es y cómo seguir (preparar_cambio o reserva_nueva)', async () => {
+    const { servicio, agenda } = montar();
+    const ctx = memoriaConCitaAMover();
+    ctx.huecos = [hueco('h6', '10:00', 21, 77)];
+
+    const r = await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h6', cliente_ref: 'k1' },
+      turnoDe(ctx),
+    );
+
+    expect(r.datos.error).toBe(
+      'Ese hueco es para mover la cita de «Ana López» (c5): para moverla usa preparar_cambio; para una reserva nueva busca con reserva_nueva: true.',
+    );
+    expect(r.datos.error).not.toContain('sin cita_ref');
+    sinLlamadas(agenda.buscarHuecos);
+  });
+
+  it('un hueco de una búsqueda que pedía mover una cita: sin que lo aclare por escrito, no hay reserva', async () => {
+    const { servicio } = montar();
+    for (const mensaje of [null, 'Pues muévela a esa hora']) {
+      const ctx = memoriaConAnaYHueco();
+      ctx.huecos = [
+        {
+          ...hueco('h2', '10:00'),
+          clienteId: 40,
+          pidioMover: { clienteId: 40 },
+        },
+      ];
+
+      const r = await servicio.ejecutar(
+        'preparar_reserva',
+        { hueco_ref: 'h2', cliente_ref: 'k1' },
+        turnoDe(ctx, { mensaje }),
+      );
+
+      expect(r.datos.error).toEqual(
+        expect.stringContaining('No prepares una reserva'),
+      );
+      expect(ctx.propuesta).toBeNull();
+    }
+
+    const aclarado = memoriaConAnaYHueco();
+    aclarado.huecos = [
+      { ...hueco('h2', '10:00'), clienteId: 40, pidioMover: { clienteId: 40 } },
+    ];
+    await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h2', cliente_ref: 'k1' },
+      turnoDe(aclarado, { mensaje: 'Es una reserva nueva, sí' }),
+    );
+    expect(aclarado.propuesta?.tipo).toBe('RESERVA');
+    expect(aclarado.clientes[0].turno).toBe(4);
+  });
+});
+
+describe('HerramientasNegocioService · textos que nombran a quien tiene que decir que sí', () => {
+  it('confirmar bloqueado: quien escribe (el dueño o el encargado) no ha dicho que sí; el cliente no confirma nada', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConAnaYHueco();
+    ctx.propuesta = propuestaDeReserva();
+
+    const r = await servicio.ejecutar('confirmar', { ref: 'p3' }, turnoDe(ctx));
+
+    expect(r.datos.error).toBe(
+      'No lo confirmes todavía: quien te escribe (el dueño del negocio) no ha dicho un sí claro a esta propuesta. El cliente no confirma nada aquí: no le pidas que se lo pregunte al cliente. Pregúntale a quien te escribe si la confirma, o que pulse Confirmar. Si su tarjeta no salió en tu última respuesta, vuelve a prepararla para que la vea.',
+    );
+    expect(r.resumen).toBe('confirmar p3: bloqueado (sin un «sí» claro)');
+
+    const deSede = memoriaConAnaYHueco();
+    deSede.propuesta = propuestaDeReserva();
+    const r2 = await servicio.ejecutar(
+      'confirmar',
+      { ref: 'p3' },
+      turnoDe(deSede, { sesion: SESION_SEDE }),
+    );
+    expect(r2.datos.error).toContain(
+      'quien te escribe (el encargado de la sede)',
+    );
+  });
+
+  it('alta hecha: la nota habla claro (sin «en foco») y el cliente cuenta como de ahora', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaNegocioVacia();
+    ctx.propuesta = {
+      ref: 'p8',
+      tipo: 'ALTA_CLIENTE',
+      turno: 3,
+      expiraEn: '2026-12-22T09:15:00.000Z',
+      clienteId: null,
+      clienteNombre: 'Luis Gil',
+      cliente: null,
+      alta: {
+        nombre: 'Luis Gil',
+        telefono: '+34600999111',
+        email: 'luis.gil@correo.es',
+      },
+    };
+
+    const r = await servicio.ejecutar(
+      'confirmar',
+      { ref: 'p8' },
+      turnoDe(ctx, { confirmadaConBoton: 'p8' }),
+    );
+
+    expect(r.datos.nota).toBe(
+      'Cliente dado de alta: ya es el cliente de esta conversación. Díselo en una frase y pregunta qué le reservas. No hables de contraseñas: entrará con «¿Olvidaste tu contraseña?».',
+    );
+    expect(JSON.stringify(r.datos)).not.toContain('en foco');
+    expect(ctx.clientes[0].turno).toBe(4);
+  });
+});
+
+describe('HerramientasNegocioService · agenda: solo los filtros que pide este mensaje', () => {
+  /** Ana (k1) elegida hace rato y en foco; Luis (k2) conocido. */
+  const conAnaDeAntes = () => {
+    const ctx = memoriaNegocioVacia();
+    ctx.contador = 2;
+    ctx.clientes = [
+      { ref: 'k1', ...ANA, deFuera: false, creadoAqui: false, turno: 1 },
+      {
+        ref: 'k2',
+        id: 30,
+        nombre: 'Luis Gil',
+        contacto: null,
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      },
+    ];
+    ctx.clienteFoco = 40;
+    return ctx;
+  };
+  const filtro = (prisma: ReturnType<typeof montar>['prisma']) =>
+    (
+      (prisma.appointment.findMany.mock.calls[0] as unknown[])[0] as {
+        where: Record<string, unknown>;
+      }
+    ).where;
+
+  it('«¿Qué citas hay mañana?» con el cliente de antes y una sede: mira la agenda de todos en sus sedes y lo dice', async () => {
+    const { servicio, prisma } = montar();
+    const ctx = conAnaDeAntes();
+
+    const r = await servicio.ejecutar(
+      'agenda',
+      { fecha: 'mañana', cliente_ref: 'k1', sede_id: 3 },
+      turnoDe(ctx, { mensaje: '¿Qué citas hay mañana?' }),
+    );
+
+    const where = filtro(prisma);
+    expect(where.userId).toBeUndefined();
+    expect(where.sedeId).toEqual({ in: [3, 4] });
+    const mirado = r.datos.mirado as Record<string, unknown>;
+    expect(mirado.cliente).toBeUndefined();
+    expect(mirado.sin_filtrar_por).toEqual({
+      cliente: 'Ana López',
+      sede: 'Centro',
+    });
+    expect(r.datos.nota).toContain(
+      'No se filtró por el cliente «Ana López» ni por la sede «Centro»: este mensaje no lo pide.',
+    );
+    expect(r.resumen).toContain(
+      'sin el filtro de cliente que el mensaje no pide',
+    );
+  });
+
+  it('los filtros se quedan si los nombra, si pregunta por sus citas o si sigue a su agenda', async () => {
+    const casos: Array<[string, Partial<MemoriaNegocio>]> = [
+      ['¿Qué citas tiene Ana en Centro mañana?', {}],
+      ['¿Qué citas tiene mañana en el Centro?', {}],
+      ['¿Y sus citas de mañana en Centro?', {}],
+      [
+        '¿Y el jueves en Centro?',
+        { agendaDeCliente: { turno: 3, clienteId: 40 } },
+      ],
+    ];
+    for (const [mensaje, extra] of casos) {
+      const { servicio, prisma } = montar();
+      const ctx = { ...conAnaDeAntes(), ...extra };
+
+      await servicio.ejecutar(
+        'agenda',
+        { fecha: 'mañana', cliente_ref: 'k1', sede_id: 3 },
+        turnoDe(ctx, { mensaje }),
+      );
+
+      const where = filtro(prisma);
+      expect([mensaje, where.userId, where.sedeId]).toEqual([
+        mensaje,
+        40,
+        { in: [3] },
+      ]);
+    }
+  });
+
+  it('buscado en este turno, con un botón o sin mensaje: los filtros se usan tal cual', async () => {
+    for (const [mensaje, turnoDeAna] of [
+      ['¿Qué citas hay mañana?', 4],
+      [null, 1],
+      [undefined, 1],
+    ] as Array<[string | null | undefined, number]>) {
+      const { servicio, prisma } = montar();
+      const ctx = conAnaDeAntes();
+      ctx.clientes[0].turno = turnoDeAna;
+
+      await servicio.ejecutar(
+        'agenda',
+        { fecha: 'mañana', cliente_ref: 'k1' },
+        turnoDe(ctx, mensaje === undefined ? {} : { mensaje }),
+      );
+
+      expect(filtro(prisma).userId).toBe(40);
+    }
+  });
+
+  it('pregunta por otro cliente conocido con el cliente_ref de Ana: no mira y da el bueno', async () => {
+    const { servicio, prisma } = montar();
+
+    const r = await servicio.ejecutar(
+      'agenda',
+      { cliente_ref: 'k1' },
+      turnoDe(conAnaDeAntes(), { mensaje: '¿Qué citas tiene Luis Gil?' }),
+    );
+
+    expect(r.datos.error).toBe(
+      'Ese cliente_ref es de «Ana López» (k1), pero te pregunta por «Luis Gil» (k2): usa su cliente_ref.',
+    );
+    sinLlamadas(prisma.appointment.findMany);
+  });
+
+  it('el admin de sede tiene una sola sede: su sede_id no se quita', async () => {
+    const { servicio, prisma } = montar();
+
+    await servicio.ejecutar(
+      'agenda',
+      { fecha: 'mañana', sede_id: 3 },
+      turnoDe(memoriaNegocioVacia(), {
+        sesion: SESION_SEDE,
+        mensaje: '¿Qué citas hay mañana?',
+      }),
+    );
+
+    expect(filtro(prisma).sedeId).toEqual({ in: [3] });
+  });
+
+  it('«¿Qué citas tiene Ana López?» con un profesional que no nombra: mira sus citas con todos y lo dice', async () => {
+    const { servicio, prisma } = montar();
+    prisma.profesional.findFirst.mockResolvedValue({ id: 21, nombre: 'Lucía' });
+
+    const r = await servicio.ejecutar(
+      'agenda',
+      { cliente_ref: 'k1', profesional_id: 21 },
+      turnoDe(conAnaDeAntes(), { mensaje: '¿Qué citas tiene Ana López?' }),
+    );
+
+    const where = filtro(prisma);
+    expect(where.userId).toBe(40);
+    expect(where.profesionalId).toBeUndefined();
+    const mirado = r.datos.mirado as Record<string, unknown>;
+    expect(mirado.profesional).toBe('todos');
+    expect(mirado.sin_filtrar_por).toEqual({ profesional: 'Lucía' });
+    expect(r.datos.nota).toContain(
+      'No se filtró por el profesional «Lucía»: este mensaje no lo pide.',
+    );
+    expect(r.resumen).toContain(
+      'sin el filtro de profesional que el mensaje no pide',
+    );
+  });
+
+  it('«¿Qué citas hay mañana?» con un profesional que no nombra: la agenda de todos', async () => {
+    const { servicio, prisma } = montar();
+    prisma.profesional.findFirst.mockResolvedValue({ id: 21, nombre: 'Lucía' });
+
+    await servicio.ejecutar(
+      'agenda',
+      { fecha: 'mañana', profesional_id: 21 },
+      turnoDe(memoriaNegocioVacia(), { mensaje: '¿Qué citas hay mañana?' }),
+    );
+
+    expect(filtro(prisma).profesionalId).toBeUndefined();
+  });
+
+  it('el profesional se queda si lo nombra, si sigue hablando de él o con un botón', async () => {
+    for (const mensaje of [
+      '¿Qué citas tiene Lucía mañana?',
+      '¿Qué citas hay mañana con Lucía?',
+      '¿Y el jueves?',
+      null,
+    ]) {
+      const { servicio, prisma } = montar();
+      prisma.profesional.findFirst.mockResolvedValue({
+        id: 21,
+        nombre: 'Lucía',
+      });
+
+      await servicio.ejecutar(
+        'agenda',
+        { fecha: 'mañana', profesional_id: 21 },
+        turnoDe(memoriaNegocioVacia(), { mensaje }),
+      );
+
+      expect([mensaje, filtro(prisma).profesionalId]).toEqual([mensaje, 21]);
+    }
+  });
+});
+
+describe('HerramientasNegocioService · agenda: lo que recuerda de cada cita', () => {
+  it('cada cita lleva el turno, si se puede mover, su servicio y su hora; las de otra agenda del turno se quedan', async () => {
+    const { servicio, prisma } = montar();
+    prisma.appointment.findMany
+      .mockResolvedValueOnce([
+        filaDeAgenda(77, 40, 'Ana López', '2026-12-23T09:00:00.000Z'),
+      ])
+      .mockResolvedValueOnce([
+        filaDeAgenda(78, 30, 'Luis Gil', '2026-12-23T08:00:00.000Z', {
+          sedeId: 4,
+        }),
+      ]);
+    const ctx = memoriaNegocioVacia();
+    const t = turnoDe(ctx);
+
+    await servicio.ejecutar('agenda', { fecha: 'mañana', sede_id: 3 }, t);
+    await servicio.ejecutar('agenda', { fecha: 'mañana', sede_id: 4 }, t);
+
+    expect(ctx.citas.map((c) => c.id).sort()).toEqual([77, 78]);
+    expect(ctx.citas.find((c) => c.id === 77)).toEqual(
+      expect.objectContaining({
+        turno: 4,
+        modificable: true,
+        servicioId: 11,
+        inicio: '2026-12-23T09:00:00.000Z',
+      }),
+    );
+    expect(ctx.agendaDeCliente).toBeNull();
+  });
+
+  it('la agenda de Ana cuando pide moverla: su única cita queda apuntada y la nota dice cuál usar', async () => {
+    const { servicio, prisma } = montar();
+    prisma.appointment.findMany.mockResolvedValue([
+      filaDeAgenda(77, 40, 'Ana López', '2026-12-23T09:00:00.000Z'),
+    ]);
+    const ctx = memoriaConLuisDeAntes();
+    const t = turnoDe(ctx, {
+      mensaje: 'Mueve la cita de Ana al martes a las 12',
+    });
+
+    const r = await servicio.ejecutar('agenda', { cliente_ref: 'k2' }, t);
+
+    const ref = ctx.citas[0].ref;
+    expect(ctx.agendaDeCliente).toEqual({ turno: 4, clienteId: 40 });
+    expect(ctx.citaAMover).toBe(ref);
+    expect(t.citaAMoverDelMensaje).toBe(ref);
+    expect(r.datos.nota).toContain(
+      `Te pidió mover una cita: es la ${ref}. Busca los huecos con buscar_huecos y cita_ref ${ref}.`,
+    );
+  });
+
+  it('dos de Ana cuando pide moverla: ninguna apuntada y la nota pide preguntar cuál', async () => {
+    const { servicio, prisma } = montar();
+    prisma.appointment.findMany.mockResolvedValue([
+      filaDeAgenda(77, 40, 'Ana López', '2026-12-23T09:00:00.000Z'),
+      filaDeAgenda(79, 40, 'Ana López', '2026-12-28T09:00:00.000Z'),
+    ]);
+    const ctx = memoriaConLuisDeAntes();
+
+    const r = await servicio.ejecutar(
+      'agenda',
+      { cliente_ref: 'k2' },
+      turnoDe(ctx, { mensaje: 'Mueve la cita de Ana al martes' }),
+    );
+
+    expect(ctx.citaAMover).toBeNull();
+    expect(r.datos.nota).toContain(
+      'Te pidió mover una cita y hay 2 que se pueden mover',
+    );
   });
 });

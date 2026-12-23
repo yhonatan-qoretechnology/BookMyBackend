@@ -84,7 +84,7 @@ export const HERRAMIENTAS_NEGOCIO: AssistantToolDefinition[] = [
   {
     name: 'buscar_huecos',
     description:
-      'Horas libres reales de la agenda para un servicio en una sede, desde ahora mismo. Devuelve huecos con su referencia (h1…) y lo que se buscó de verdad (días, profesional y hora). Para MOVER una cita, pasa su cita_ref (c1…): entonces solo sobran sede_id y servicio_id (salen de la cita, con su duración); la fecha, la hora_preferida y el profesional_id que pida se pasan igual que en cualquier búsqueda. Mientras haya una cita pendiente de mover, una búsqueda sin cita_ref se hace para moverla; para una reserva nueva, pasa reserva_nueva: true. Usa los servicio_id y profesional_id que ya salieron (buscar_servicio, ver_negocio o la nota de contexto): nunca los inventes.',
+      'Horas libres reales de la agenda para un servicio en una sede, desde ahora mismo. Devuelve huecos con su referencia (h1…) y lo que se buscó de verdad (días, profesional y hora). Para MOVER una cita, pasa su cita_ref (c1…): entonces solo sobran sede_id y servicio_id (salen de la cita, con su duración); la fecha, la hora_preferida y el profesional_id que pida se pasan igual que en cualquier búsqueda. Mientras haya una cita pendiente de mover, una búsqueda sin cita_ref se hace para moverla; para una reserva nueva, pasa reserva_nueva: true. Si te pide mover una cita, búscala antes en la agenda y pasa su cita_ref: unos huecos sin cita_ref son de una reserva nueva y nunca se presentan como para moverla. Usa los servicio_id y profesional_id que ya salieron (buscar_servicio, ver_negocio o la nota de contexto): nunca los inventes.',
     parameters: {
       type: 'object',
       properties: {
@@ -137,7 +137,7 @@ export const HERRAMIENTAS_NEGOCIO: AssistantToolDefinition[] = [
   {
     name: 'agenda',
     description:
-      'Las citas del negocio: por defecto las de hoy, en la hora de la sede; con cliente_ref y sin fecha, las de los próximos 14 días. Hasta 14 días y 40 citas. Sin las canceladas salvo que se pidan. Devuelve cada cita con su referencia (c1…), hora, servicio, profesional, cliente, estado y si aún se puede cambiar, y qué se miró (sedes, fechas y profesional). Sin sede_id mira todas sus sedes: no filtres por sede si no la nombra. Úsala para ver la agenda y SIEMPRE antes de cancelar o mover una cita.',
+      'Las citas del negocio: por defecto las de hoy, en la hora de la sede; con cliente_ref y sin fecha, las de los próximos 14 días. Hasta 14 días y 40 citas. Sin las canceladas salvo que se pidan. Devuelve cada cita con su referencia (c1…), hora, servicio, profesional, cliente, estado y si aún se puede cambiar, y qué se miró (sedes, fechas y profesional). Sin sede_id mira todas sus sedes. Pasa cliente_ref y sede_id solo si ESTE mensaje nombra a ese cliente o a esa sede: «¿qué citas hay mañana?» es la agenda de todos, aunque antes se hablara de un cliente. Si el resultado miró a otro cliente que el que nombra, vuelve a llamarla con el cliente_ref bueno. Úsala para ver la agenda y SIEMPRE antes de cancelar o mover una cita.',
     parameters: {
       type: 'object',
       properties: {
@@ -150,14 +150,19 @@ export const HERRAMIENTAS_NEGOCIO: AssistantToolDefinition[] = [
           type: 'string',
           description: 'Último día (opcional; 14 días como mucho).',
         },
-        sede_id: { type: 'number', description: 'Solo esa sede (opcional).' },
+        sede_id: {
+          type: 'number',
+          description:
+            'Solo esa sede (opcional): solo si este mensaje la nombra.',
+        },
         profesional_id: {
           type: 'number',
           description: 'Solo ese profesional (opcional).',
         },
         cliente_ref: {
           type: 'string',
-          description: 'Solo las de ese cliente (k1…), de buscar_cliente.',
+          description:
+            'Solo las de ese cliente (k1…), de buscar_cliente: solo si este mensaje lo nombra o pregunta por sus citas.',
         },
         incluir_canceladas: {
           type: 'boolean',

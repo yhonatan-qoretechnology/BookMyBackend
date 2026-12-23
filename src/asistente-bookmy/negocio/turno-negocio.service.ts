@@ -38,6 +38,10 @@ import {
 import { recortarHistorial } from '../logica/memoria';
 import {
   afirmacionNegocioSinRespaldo,
+  AgendaMirada,
+  agendaMiradaDe,
+  BusquedaDeHuecos,
+  busquedaDeHuecosDe,
   notaDeRevisionNegocio,
   RespaldoNegocio,
   textoNegocioSinRespaldo,
@@ -65,13 +69,16 @@ import {
 } from './herramientas-negocio.service';
 import {
   apuntarCitaAMover,
+  apuntarMoverPorPalabras,
   citaAMoverVigente,
   leerMemoriaNegocio,
   MemoriaNegocio,
+  nombreEntreComillas,
   notaDeContextoNegocio,
   olvidarCitaAMover,
   PropuestaNegocio,
   propuestaVigente,
+  rechazaLaPropuesta,
   zonaPrincipal,
 } from './memoria-negocio';
 import {
@@ -93,8 +100,14 @@ import {
   vuelveAPedirElSiNegocio,
 } from './repregunta-negocio';
 import {
+  contactosConocidosNegocio,
+  sinContactosCompletos,
+} from './privacidad-negocio';
+import {
   conAvisoDeDatos,
   memoriaParaLaNota,
+  nombresConRefNegocio,
+  refsConocidasNegocio,
   sesionParaLaNota,
   sinReferenciasNegocio,
 } from './saneado-negocio';
@@ -167,16 +180,51 @@ const ORDEN_TARJETAS: string[] = [
   'aviso',
 ];
 
+type TarjetaDeCitas = Extract<TarjetaNegocio, { tipo: 'citas' }>;
+
 /**
- * Una tarjeta por tipo (la última) y en orden fijo. De las propuestas
- * solo se enseña la que sigue pendiente al acabar el turno: una ya
- * ejecutada o sustituida no lleva un Confirmar que ya no vale.
+ * Las tarjetas de citas del turno (una por cada agenda) en una sola: sus
+ * filas juntas, sin repetir ninguna (por ref; queda la última vista) y
+ * por día y hora (las que no se sabe cuándo empiezan, al final).
+ */
+function juntarCitas(
+  tarjetas: TarjetaDeCitas[],
+  inicioDeCita: (ref: string) => string | null,
+): TarjetaDeCitas {
+  if (tarjetas.length === 1) return tarjetas[0];
+  const porRef = new Map<string, TarjetaDeCitas['citas'][number]>();
+  for (const t of tarjetas) {
+    for (const c of t.citas) {
+      porRef.delete(c.ref);
+      porRef.set(c.ref, c);
+    }
+  }
+  const cuando = (ref: string) => {
+    const inicio = inicioDeCita(ref);
+    const ms = inicio ? Date.parse(inicio) : NaN;
+    return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms;
+  };
+  const filas = [...porRef.values()]
+    .map((c, i) => ({ c, i, ms: cuando(c.ref) }))
+    /* Infinity - Infinity es NaN: entre dos sin hora, el orden de llegada */
+    .sort((a, b) => a.ms - b.ms || a.i - b.i)
+    .map((x) => x.c);
+  return { ...tarjetas[tarjetas.length - 1], citas: filas };
+}
+
+/**
+ * Una tarjeta por tipo (la última) y en orden fijo; las de citas de
+ * varias agendas del turno se juntan en una. De las propuestas solo se
+ * enseña la que sigue pendiente al acabar el turno: una ya ejecutada o
+ * sustituida no lleva un Confirmar que ya no vale.
  */
 export function ordenarTarjetasNegocio(
   tarjetas: TarjetaNegocio[],
   pendiente: string | null,
+  inicioDeCita: (ref: string) => string | null = () => null,
 ): TarjetaNegocio[] {
   const ultimas = new Map<string, TarjetaNegocio>();
+  const deCitas: TarjetaDeCitas[] = [];
   for (const t of tarjetas) {
     if (
       TIPOS_DE_PROPUESTA.has(t.tipo) &&
@@ -184,8 +232,10 @@ export function ordenarTarjetasNegocio(
     ) {
       continue;
     }
+    if (t.tipo === 'citas') deCitas.push(t);
     ultimas.set(t.tipo, t);
   }
+  if (deCitas.length) ultimas.set('citas', juntarCitas(deCitas, inicioDeCita));
   const posicion = (tipo: string) => {
     const i = ORDEN_TARJETAS.indexOf(tipo);
     return i < 0 ? ORDEN_TARJETAS.length : i;
@@ -363,11 +413,13 @@ export interface Boton {
  * Lo que tocó en una tarjeta. Cambia ya la memoria que verá el modelo
  * (el cliente en foco, la cita que quiere mover) y dice qué herramienta
  * ejecuta el servidor por él (siempre por el ejecutor del negocio) y qué
- * pista lleva su mensaje.
+ * pista lleva su mensaje. Con el turno, el cliente elegido cuenta como
+ * de ahora.
  */
 export function prepararBoton(
   accion: NonNullable<ChatNegocioDto['accion']>,
   ctx: MemoriaNegocio,
+  turno?: number,
 ): Boton {
   const ref = accion.ref;
   switch (accion.tipo) {
@@ -409,6 +461,7 @@ export function prepararBoton(
         };
       }
       ctx.clienteFoco = cliente.id;
+      if (turno != null) cliente.turno = turno;
       /* Otro cliente que el de la cita que quería mover: ya es otra cosa. */
       const aMover = ctx.citaAMover
         ? ctx.citas.find((c) => c.ref === ctx.citaAMover)
@@ -454,6 +507,50 @@ export function prepararBoton(
       if (aMover) {
         return {
           pista: `(En pantalla: eligió el hueco ${ref}, que es de una búsqueda para una reserva nueva, pero quería mover la cita ${aMover}. No prepares nada aún: pregúntale si quiere mover esa cita (entonces busca con buscar_huecos y cita_ref ${aMover}) o hacer una reserva nueva)`,
+          herramienta: null,
+        };
+      }
+      /* Un hueco de reserva nueva de una búsqueda que pedía mover una cita
+         (sin saber cuál): nunca una reserva sin más. Si se sabe de quién y
+         tiene una sola cita conocida que se puede mover con ese servicio
+         en esa sede, el cambio (su tarjeta enseña el antes y el después);
+         si no, se le pregunta. */
+      if (hueco.pidioMover) {
+        const de = hueco.pidioMover.clienteId ?? hueco.clienteId ?? null;
+        const suyas =
+          de == null
+            ? []
+            : ctx.citas.filter(
+                (c) =>
+                  c.clienteId === de &&
+                  c.modificable === true &&
+                  c.servicioId === hueco.tramo.servicioId &&
+                  c.sedeId === hueco.sedeId,
+              );
+        if (suyas.length === 1) {
+          const cita = suyas[0];
+          hueco.citaId = cita.id;
+          hueco.clienteId = null;
+          hueco.pidioMover = null;
+          return {
+            pista: `(En pantalla: eligió el hueco ${ref}. Había pedido mover la cita ${cita.ref}: es para moverla)`,
+            herramienta: {
+              nombre: 'preparar_cambio',
+              args: { cita_ref: cita.ref, hueco_ref: ref },
+            },
+          };
+        }
+        const nombre =
+          de == null
+            ? null
+            : (ctx.clientes.find((c) => c.id === de)?.nombre ??
+              ctx.citas.find((c) => c.clienteId === de)?.clienteNombre ??
+              null);
+        const pregunta = nombre
+          ? `si mueve la cita de ${nombreEntreComillas(nombre)} o hace una reserva nueva`
+          : 'si quiere mover una cita (y de quién) o hacer una reserva nueva';
+        return {
+          pista: `(En pantalla: eligió el hueco ${ref}, de una búsqueda para una reserva nueva, pero había pedido mover una cita. No prepares nada aún: pregúntale ${pregunta}. Para moverla, mira su agenda y busca con buscar_huecos y su cita_ref; para una reserva nueva, busca con reserva_nueva: true)`,
           herramienta: null,
         };
       }
@@ -744,9 +841,32 @@ export class TurnoNegocioService {
       .reverse()
       .find((m) => m.rol === 'assistant');
 
+    /* Lo que el chat ya conoce al empezar, antes de que las herramientas
+       cambien la memoria: las referencias (una suelta en el texto solo se
+       quita si existe), los nombres que llevan algo con forma de
+       referencia («Pack p2») y el alta pendiente (sus datos completos no
+       se repiten en el texto). */
+    const refsAlEmpezar = refsConocidasNegocio(ctx);
+    const nombresAlEmpezar = nombresConRefNegocio(ctx);
+    const altaAlEmpezar = ctx.propuesta?.alta ?? null;
+
     /* Lo que tocó en una tarjeta lo hace el servidor (sin el modelo) y el
        modelo solo redacta. Antes de la nota: cambia la memoria que ve. */
-    const boton = accion ? prepararBoton(accion, ctx) : null;
+    const boton = accion ? prepararBoton(accion, ctx, turno) : null;
+
+    /* Lo que escribió, antes de la nota: si rechaza la propuesta pendiente
+       («no, no quiero una reserva nueva»), se descarta; si pide mover una
+       cita y la agenda de este turno o del anterior dejó una sola que
+       encaja, queda apuntada como con el botón Mover. */
+    const mensaje = accion ? null : texto;
+    const rechazada =
+      mensaje &&
+      ctx.propuesta &&
+      rechazaLaPropuesta(mensaje, ctx.propuesta.tipo)
+        ? ctx.propuesta
+        : null;
+    if (rechazada) ctx.propuesta = null;
+    const aMoverPorElMensaje = apuntarMoverPorPalabras(ctx, mensaje, turno);
 
     const mensajes: AssistantMessageDto[] = [
       { role: 'system', content: instruccionesNegocio(config.nombre) },
@@ -759,6 +879,7 @@ export class TurnoNegocioService {
           notaDeContextoNegocio(memoriaParaLaNota(ctx), {
             ahora: new Date(),
             sesion: sesionParaLaNota(sesion),
+            turno,
           }),
         ),
       },
@@ -785,15 +906,28 @@ export class TurnoNegocioService {
       siClaroPara: null,
       enRevision: false,
       guardarContexto: () => this.guardarContexto(convId, turno, ctx),
+      mensaje,
+      citaAMoverDelMensaje: aMoverPorElMensaje,
     };
 
     const tarjetas: TarjetaNegocio[] = [];
     const usadas: Usada[] = [];
+    if (rechazada) {
+      usadas.push({
+        herramienta: 'propuesta',
+        resumen: `${rechazada.ref}: descartada (la rechazó por escrito)`,
+      });
+    }
     /* las herramientas llamadas en el turno (para el filtro) */
     const llamadas: string[] = [];
     /* y cómo terminó cada llamada: la que devolvió un error (fallo,
        argumentos malos, propuesta bloqueada o caducada) no respalda nada */
     const resultados: Array<{ herramienta: string; ok: boolean }> = [];
+    /* lo que miró de verdad cada búsqueda de huecos y cada agenda que
+       salió bien (de sus datos): qué respalda «no hay hueco», «la cita
+       está ahora a las…» o «Elena no tiene citas» */
+    const busquedas: BusquedaDeHuecos[] = [];
+    const agendas: AgendaMirada[] = [];
     let citasCreadas = 0;
     let ejecutada: EjecutadaEnElTurno | null = null;
     /* un confirmar gastó su propuesta sin hacer nada */
@@ -805,6 +939,40 @@ export class TurnoNegocioService {
        este turno. Ni el filtro ni los textos fijos la cuentan como hecha
        ahora: para ellos solo vale lo ejecutado en este turno. */
     const yaHechas: TarjetaNegocio[] = [];
+    /* los argumentos de cada herramienta del turno (botón incluido): un
+       teléfono o un email que el modelo pasó a buscar_cliente o al alta */
+    const argumentos: Array<Record<string, unknown>> = [];
+
+    /* El texto del modelo en plano y sin las referencias internas que se
+       le escapan: las escapadas («(k2)», «ref. k2», «k2 = …») siempre; las
+       sueltas en la frase, solo si existen en el chat (al empezar el turno
+       o ahora, con sus tarjetas). Nunca los nombres que llevan algo así. */
+    const sinRefs = (crudo: string): string =>
+      sinReferenciasNegocio(
+        textoPlano(crudo),
+        new Set([
+          ...refsAlEmpezar,
+          ...refsConocidasNegocio(ctx, tarjetas, yaHechas),
+        ]),
+        [...nombresAlEmpezar, ...nombresConRefNegocio(ctx, tarjetas, yaHechas)],
+      );
+    /* Y sin los teléfonos ni los emails completos de los clientes que
+       salieron en la conversación (los suyos, en sus mensajes; los de un
+       alta; los que el modelo pasó a las herramientas): enmascarados como
+       en las tarjetas. Sus datos se revisan en la tarjeta del alta. */
+    const sinContactos = (t: string): string =>
+      sinContactosCompletos(
+        t,
+        contactosConocidosNegocio({
+          mensajes: [
+            texto,
+            ...anteriores.filter((m) => m.rol === 'user').map((m) => m.texto),
+          ],
+          altas: [altaAlEmpezar, ctx.propuesta?.alta],
+          argumentos,
+        }),
+        null,
+      );
 
     const apuntar = (
       nombre: string,
@@ -820,6 +988,11 @@ export class TurnoNegocioService {
       /* Con su nombre, no con la etiqueta «(botón)». Un confirmar de algo
          ya hecho (ya_hecha) o de un cliente que ya existía no es un error. */
       resultados.push({ herramienta: nombre, ok: !('error' in res.datos) });
+      const buscada =
+        nombre === 'buscar_huecos' ? busquedaDeHuecosDe(res.datos) : null;
+      if (buscada) busquedas.push(buscada);
+      const mirada = nombre === 'agenda' ? agendaMiradaDe(res.datos) : null;
+      if (mirada) agendas.push(mirada);
       citasCreadas += res.citasCreadas ?? 0;
       if (res.ejecutada) ejecutada = res.ejecutada;
     };
@@ -831,6 +1004,7 @@ export class TurnoNegocioService {
       if (nombre === 'confirmar' && propuestaAntes?.ref === args.ref) {
         turnoHerramientas.confirmadaConBoton = propuestaAntes.ref;
       }
+      argumentos.push(args);
       const res = await this.herramientas.ejecutar(
         nombre,
         args,
@@ -893,6 +1067,8 @@ export class TurnoNegocioService {
           ? { tipo: pendiente.tipo, clienteNombre: pendiente.clienteNombre }
           : null,
         ejecutada,
+        busquedas: [...busquedas],
+        agendas: [...agendas],
       };
     };
 
@@ -936,7 +1112,7 @@ export class TurnoNegocioService {
         if (pedidas.length === 0) {
           /* ¿Da por hecho algo que nada respalda? Una sola llamada más
              para que lo arregle, si queda tiempo. */
-          const propio = sinReferenciasNegocio(textoPlano(r.content ?? ''));
+          const propio = sinRefs(r.content ?? '');
           const r0 = respaldo(propio);
           const sinRespaldo = propio
             ? afirmacionNegocioSinRespaldo(propio, r0)
@@ -992,6 +1168,7 @@ export class TurnoNegocioService {
             /* argumentos rotos: la herramienta contestará qué falta */
           }
           const propuestaAntes = ctx.propuesta;
+          argumentos.push(args);
           const res = await this.herramientas.ejecutar(
             llamada.function.name,
             args,
@@ -1036,10 +1213,11 @@ export class TurnoNegocioService {
 
     /* Cortado (por tiempo o por vueltas): un texto fijo que encaje con lo
        que pasó y todas las tarjetas que ya hay (lo hecho nunca se pierde).
-       Las referencias internas que se le escapen al modelo no salen. */
+       Las referencias internas que se le escapen al modelo no salen, ni
+       los contactos completos de los clientes. */
     let textoLimpio = cortado
       ? textoDeCorteNegocio(tarjetas, idioma, confirmarFallido, yaHechas)
-      : sinReferenciasNegocio(textoPlano(textoFinal ?? ''));
+      : sinContactos(sinRefs(textoFinal ?? ''));
     const sinTarjetas = tarjetas.length === 0 && yaHechas.length === 0;
     if (cortado && sinTarjetas) fallo = true;
     if (!textoLimpio) {
@@ -1082,6 +1260,7 @@ export class TurnoNegocioService {
     let mostradas = ordenarTarjetasNegocio(
       [...yaHechas, ...tarjetas],
       pendiente?.ref ?? null,
+      (ref) => ctx.citas.find((c) => c.ref === ref)?.inicio ?? null,
     );
 
     /* Volvía a pedir el «sí» de la propuesta sin su tarjeta: el siguiente

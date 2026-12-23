@@ -478,6 +478,58 @@ describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)',
     expect(r.mensaje.tarjetas).toEqual([RESUMEN]);
     expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
   });
+
+  it.each(['Ana confirmó', 'Sí, para el señor López'])(
+    '«%s»: confirmar se bloquea, el modelo le pide el «sí» a quien escribe, vuelve la tarjeta y su «sí» de después reserva',
+    async (dijo) => {
+      const m = montar();
+      m.openai.chat
+        .mockResolvedValueOnce(pideConfirmar())
+        .mockResolvedValueOnce(
+          texto(
+            'Para reservarla, ¿la confirmas tú? Dime «sí» y la dejo hecha.',
+          ),
+        );
+
+      const r1 = await escribe(m, dijo);
+
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+      expect(auditoria(m)).toContainEqual({
+        herramienta: 'confirmar',
+        resumen: 'confirmar p3: bloqueado (sin un «sí» claro)',
+      });
+      /* Lo que le contestó el servidor al modelo: el «sí» es de quien
+       escribe; el cliente no confirma nada aquí. */
+      const alModelo = JSON.stringify(m.openai.chat.mock.calls[1][0]);
+      expect(alModelo).toContain(
+        'quien te escribe (el dueño del negocio) no ha dicho un sí claro a esta propuesta. El cliente no confirma nada aquí',
+      );
+      expect(r1.mensaje.tarjetas).toEqual([RESUMEN]);
+      expect(r1.mensaje.texto).toBe(
+        'Aquí tienes otra vez la reserva para Ana López, mañana a las 10:00. ¿La confirmo?',
+      );
+      expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
+
+      const m2 = montar();
+      m2.prisma.asistenteMensaje.findMany.mockResolvedValue(
+        despuesDe(r1.mensaje, dijo),
+      );
+      m2.openai.chat
+        .mockResolvedValueOnce(pideConfirmar())
+        .mockResolvedValueOnce(texto(hecho));
+
+      const r2 = await escribe(m2, 'sí', {
+        turnos: 3,
+        contexto: JSON.parse(
+          JSON.stringify(memoriaFinal(m)),
+        ) as Prisma.JsonValue,
+      });
+
+      expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
+      expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
+      expect(r2.mensaje.texto).toBe(hecho);
+    },
+  );
 });
 
 describe('lo ya hecho en un mensaje anterior no respalda lo de ahora (filtro de verdad)', () => {
