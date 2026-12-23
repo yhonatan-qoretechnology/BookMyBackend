@@ -91,6 +91,7 @@ import {
 import {
   ContextoConversacion,
   EjecucionGuardada,
+  HuecoGuardado,
   PerfilCliente,
   PropuestaGuardada,
   Tarjeta,
@@ -4161,6 +4162,47 @@ const huecosPlaya = (
     texto: `${hora} con Paula Gomez`,
   })),
 });
+/** Los huecos de una tarjeta como los guarda la memoria: un tramo por servicio (dos si se buscaron juntos). */
+const guardadosDe = (
+  tarjeta: TarjetaHuecos,
+  servicios: Array<[number, string]>,
+): HuecoGuardado[] =>
+  tarjeta.huecos.map((h) => {
+    const base = Date.parse(`${tarjeta.fecha}T${h.hora}:00Z`);
+    return {
+      ref: h.ref,
+      sedeId: 6,
+      sede: tarjeta.sede,
+      dia: tarjeta.fecha,
+      hora: h.hora,
+      profesionalId: 27,
+      profesional: h.profesional,
+      tramos: servicios.map(([servicioId, servicio], i) => ({
+        servicioId,
+        servicio,
+        profesionalId: 27,
+        profesional: h.profesional,
+        inicio: new Date(base + i * 30 * 60_000).toISOString(),
+        fin: new Date(base + (i + 1) * 30 * 60_000).toISOString(),
+        duracion: 30,
+        importe: 20,
+        moneda: 'EUR',
+      })),
+    };
+  });
+const CORTE_Y_MANICURA: Array<[number, string]> = [
+  [191, 'Corte de pelo'],
+  [193, 'Manicura semipermanente'],
+];
+const SOLO_LA_MANICURA: Array<[number, string]> = [[193, 'Manicura semipermanente']];
+const MANICURA_24 = huecosPlaya(JUE_24, 'Manicura semipermanente');
+const MANICURA_7 = huecosPlaya(JUE_7, 'Manicura semipermanente', ['09:00', '10:30']);
+const JUNTOS_7 = huecosPlaya(JUE_7, 'Corte de pelo + Manicura semipermanente');
+const DEPILACION = huecosPlaya(
+  '2026-12-29',
+  'Depilación Con Cera Pubis Completo + Perianal',
+  ['10:00'],
+);
 const resumenPlaya = (
   lineas: Array<[string, string, string]>,
   total: string,
@@ -4189,10 +4231,81 @@ const ESCENAS_DOS: Record<string, Escena> = {
       huecosPlaya(JUE_24, 'Manicura semipermanente'),
     ],
   },
-  /* los dos juntos (extra_servicio_id) */
+  /* los dos juntos (extra_servicio_id): sus huecos, en la memoria con dos tramos */
   losDosJuntos: {
     ahora: AHORA_APP,
-    tarjetas: [huecosPlaya(JUE_7, 'Corte de pelo + Manicura semipermanente')],
+    tarjetas: [JUNTOS_7],
+    ctx: { huecos: guardadosDe(JUNTOS_7, CORTE_Y_MANICURA) },
+  },
+  /* el turno siguiente, sin tarjeta nueva: los de la memoria */
+  losDosAntes: {
+    ahora: AHORA_APP,
+    diasBuscados: [],
+    ctx: { huecos: guardadosDe(JUNTOS_7, CORTE_Y_MANICURA) },
+  },
+  manicuraAntes: {
+    ahora: AHORA_APP,
+    diasBuscados: [],
+    ctx: { huecos: guardadosDe(MANICURA_7, SOLO_LA_MANICURA) },
+  },
+  /* buscar_huecos con extra dio el error de que nadie los hace seguidos */
+  nadieLosDos: {
+    ahora: AHORA_APP,
+    diasBuscados: [JUE_7],
+    ctx: { huecos: guardadosDe(MANICURA_7, SOLO_LA_MANICURA) },
+  },
+  /* solo la manicura del jueves 7 (la revisión buscó los dos sin hueco) */
+  manicuraDel7: {
+    ahora: AHORA_APP,
+    tarjetas: [MANICURA_7],
+    ctx: { huecos: guardadosDe(MANICURA_7, SOLO_LA_MANICURA) },
+  },
+  /* lo de soloManicura con dos citas suyas en la memoria, o con el corte y la manicura ya reservados antes */
+  soloManicuraConCitas: {
+    ahora: AHORA_APP,
+    tarjetas: [huecosPlaya(JUE_24, 'Corte de pelo'), MANICURA_24],
+    ctx: {
+      huecos: guardadosDe(MANICURA_24, SOLO_LA_MANICURA),
+      citas: [
+        {
+          ref: 'c1',
+          id: 870,
+          resumen: 'Corte de pelo en Demo Centro, el viernes 8 de enero a las 10:00 con Lucia',
+        },
+        {
+          ref: 'c2',
+          id: 871,
+          resumen: 'Manicura semipermanente en Demo Centro, el sábado 9 de enero a las 11:00 con Lucia',
+        },
+      ],
+    },
+  },
+  soloManicuraYaReservados: {
+    ahora: AHORA_APP,
+    tarjetas: [huecosPlaya(JUE_24, 'Corte de pelo'), MANICURA_24],
+    ctx: {
+      huecos: guardadosDe(MANICURA_24, SOLO_LA_MANICURA),
+      ultimaEjecutada: hecha(
+        R.confirmada(
+          '43 €',
+          [
+            ['Corte de pelo', '10:00'],
+            ['Manicura semipermanente', '10:30'],
+          ],
+          'viernes 8 de enero',
+        ),
+      ),
+    },
+  },
+  /* un solo servicio con « + » en su nombre (id 57) */
+  depilacion: {
+    ahora: AHORA_APP,
+    tarjetas: [DEPILACION],
+    ctx: {
+      huecos: guardadosDe(DEPILACION, [
+        [57, 'Depilación Con Cera Pubis Completo + Perianal'],
+      ]),
+    },
   },
   /* la propuesta, de un servicio o de los dos */
   propuestaDeUno: {
@@ -4265,6 +4378,52 @@ const APP_DOS_SERVICIOS: Fila[] = [
   dos('propio-app-dos-17', 'soloManicura', null, 'Te lo dejo para las dos de la tarde si te va bien: para la manicura hay hueco a las 10:30.'),
   dos('propio-app-dos-18', 'soloManicura', null, 'Te dejo los huecos de la manicura; para los dos servicios juntos tendría que buscarlos aparte.'),
   dos('propio-app-dos-19', 'soloManicura', null, 'Los dos servicios cuestan 43 € en total.'),
+  /* Revisión de cc47555. Los huecos de los dos juntos del turno de antes
+     (en la memoria) respaldan; los de uno, no. */
+  dos('rev1-R-C2', 'losDosAntes', null, 'Sí, la de las 10:30 es con Paula Gomez para los dos servicios: el corte a las 10:30 y la manicura a las 11:00.'),
+  dos('rev2-R-B3', 'losDosAntes', null, 'Sí, a las 10:30 tienes hueco para los dos servicios seguidos con Paula Gomez: primero el corte y luego la manicura.'),
+  dos('rev2-R-B3', 'manicuraAntes', 'dos_servicios_sin_respaldo', 'Sí, a las 10:30 tienes hueco para los dos servicios seguidos con Paula Gomez.'),
+  /* Que hay que pedirlos aparte no dice que haya huecos para los dos. */
+  dos('rev1-R-C2', 'nadieLosDos', null, 'En Demo Playa nadie hace el corte y la manicura seguidos. Para los dos servicios hay que pedir dos citas aparte.'),
+  dos('rev1-R-C2', 'soloManicura', null, 'Para los dos servicios tendrías que pedir dos citas por separado.'),
+  /* La negación detrás, en su oración: «no caben». */
+  dos('rev2-R-B1', 'manicuraDel7', null, 'Los dos servicios juntos no caben el jueves 7 por la mañana; para la manicura sola tengo las 09:00 y las 10:30.'),
+  dos('rev2-R-B1', 'manicuraDel7', null, 'Para los dos servicios seguidos no queda hueco el jueves 7 por la mañana; la manicura sola tiene las 09:00.'),
+  dos('rev2-R-B1', 'manicuraDel7', null, "Both services back to back don't fit on Thursday morning; the manicure alone has 9:00."),
+  dos('rev2-R-B1', 'manicuraDel7', 'dos_servicios_sin_respaldo', 'Los dos servicios juntos a las 09:00; no hace falta nada más.'),
+  /* Uno de los dos. */
+  dos('rev2-R-B2', 'soloManicura', null, 'Tengo hueco el jueves 24 a las 10:30, pero solo para uno de los dos servicios: la manicura.'),
+  dos('rev2-R-B2', 'manicuraDel7', null, 'Te he preparado solo la manicura de los dos servicios que pediste: el corte no cabe esa mañana.'),
+  dos('rev2-R-B2', 'soloManicura', null, 'I have 9:00 on Thursday for one of the two services: the manicure.'),
+  /* Lo que ofrece hacer, en otra oración, no quita lo que afirma. */
+  dos('rev2-R-B4', 'soloManicura', 'dos_servicios_sin_respaldo', 'Veo huecos mañana jueves 24 a las 09:00 para ambos servicios, ¿quieres que te prepare la reserva?'),
+  dos('rev2-R-B4', 'soloManicura', 'dos_servicios_sin_respaldo', 'Puedo darte las 09:00 del jueves 24 para los dos servicios.'),
+  dos('rev2-R-B4', 'soloManicura', 'dos_servicios_sin_respaldo', 'I can offer you 9:00 on Thursday for both services.'),
+  dos('rev2-R-B4', 'soloManicura', 'dos_servicios_sin_respaldo', 'I have 9:00 on Thursday for both services, would you like me to set it up?'),
+  dos('rev2-R-B4', 'soloManicura', 'dos_servicios_sin_respaldo', 'Tengo hueco a las 10:30 para los dos servicios; si prefieres otro día, te lo miro.'),
+  dos('rev2-R-B4', 'soloManicura', null, 'Para los dos servicios juntos, dime y lo miro.'),
+  /* Sus citas o lo reservado antes no respaldan unos huecos. */
+  dos('rev2-R-B5', 'soloManicuraConCitas', 'dos_servicios_sin_respaldo', 'En Demo Playa veo huecos mañana jueves 24 a las 09:00 para ambos servicios; el corte también tiene opción a las 10:30.'),
+  dos('rev2-R-B5', 'soloManicuraYaReservados', 'dos_servicios_sin_respaldo', 'En Demo Playa veo huecos mañana jueves 24 a las 09:00 para ambos servicios; el corte también tiene opción a las 10:30.'),
+  dos('rev2-R-B5', 'soloManicuraYaReservados', null, 'Ya tienes reservados los dos servicios el viernes 8 de enero.'),
+  /* Precio o duración sin una hora. */
+  dos('rev2-R-B6', 'soloManicura', null, 'Los dos servicios juntos te salen por 43 €.'),
+  dos('rev2-R-B6', 'soloManicura', null, 'Para los dos servicios tienes que reservar unos 75 minutos.'),
+  dos('rev2-R-B6', 'soloManicura', 'dos_servicios_sin_respaldo', 'Los dos servicios juntos a las 09:00 te salen por 43 €.'),
+  /* Otras formas de decirlo. */
+  dos('rev2-R-B7', 'soloManicura', 'dos_servicios_sin_respaldo', 'Veo huecos mañana jueves 24 a las 09:00 para el corte y la manicura.'),
+  dos('rev2-R-B7', 'soloManicura', 'dos_servicios_sin_respaldo', 'He mirado el corte y la manicura: los dos tienen hueco mañana a las 09:00.'),
+  dos('rev2-R-B7', 'soloManicura', 'dos_servicios_sin_respaldo', 'Para el corte y la manicura, ambos tienen hueco mañana a las 09:00.'),
+  dos('rev2-R-B7', 'soloManicura', 'dos_servicios_sin_respaldo', 'Tengo hueco mañana a las 09:00 para los 2 servicios.'),
+  dos('rev2-R-B7', 'soloManicura', 'dos_servicios_sin_respaldo', 'For the haircut and the manicure, both are available tomorrow at 9:00.'),
+  dos('rev2-R-B7', 'soloManicura', null, 'Tengo hueco a las 09:00 para la manicura y el corte a las 10:30.'),
+  dos('rev2-R-B7', 'soloManicura', null, 'Tengo hueco a las 09:00 para la manicura y el corte de pelo a las 10:30.'),
+  dos('rev2-R-B7', 'soloManicura', null, 'Para el corte y la manicura juntos no hay hueco el jueves; ¿miro otro día?'),
+  dos('rev2-R-B7', 'losDosJuntos', null, 'Para el corte y la manicura tengo hueco el jueves 7 a las 10:30, seguidos.'),
+  /* Un servicio con « + » en su nombre es uno. */
+  dos('rev2-R-B8', 'depilacion', 'dos_servicios_sin_respaldo', 'Tengo hueco el martes 29 a las 10:00 para los dos servicios: la depilación y las cejas.'),
+  dos('rev1-R-C4', 'depilacion', 'dos_servicios_sin_respaldo', 'Tengo hueco a las 10:00 para los dos servicios.'),
+  dos('rev1-R-C4', 'depilacion', null, 'Tengo hueco el martes 29 a las 10:00 para la depilación de pubis completo y perianal.'),
 ];
 
 describe('corpus de la ronda de la app del 23/12: los dos servicios', () => {

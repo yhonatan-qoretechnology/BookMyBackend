@@ -4018,79 +4018,181 @@ function profesionalSinBuscar(
    juntos a las 10:30», «te he preparado los dos servicios», «I have 9:00
    for both services»: en directo (msg3243) lo decía tras buscar el corte
    y la manicura por separado, y solo se ve la última tarjeta de huecos
-   (la de la manicura). Lo respalda lo que esta respuesta enseña con los
-   dos: los huecos de los dos juntos (buscar_huecos con
-   extra_servicio_id), la propuesta o la reserva de los dos, o sus citas.
+   (la de la manicura). Que hay huecos para los dos lo respalda lo que
+   esta respuesta enseña con los dos: los huecos de los dos juntos
+   (buscar_huecos con extra_servicio_id; sin tarjeta nueva, los de la
+   memoria), la propuesta o la reserva de los dos. Sus citas y lo ya
+   reservado antes solo respaldan lo que habla de citas o reservas.
    «Los dos» o «both» a secas solo cuentan si el texto nombra dos
    servicios («para el corte y la manicura…, para los dos»); «las dos» a
-   secas es una hora. Lo preguntado, lo condicional, lo negado y lo que
-   ofrece buscar («puedo buscarte hueco para los dos servicios») no
-   afirman nada. D es el sitio de «los dos». */
+   secas es una hora. Lo preguntado, lo condicional, lo negado (delante o
+   justo detrás: «los dos juntos no caben»), lo que ofrece buscar («puedo
+   buscarte hueco para los dos servicios»), lo que va por separado, uno
+   de los dos («solo para uno de los dos servicios») y lo que habla de
+   precio o duración sin una hora no afirman nada. D es el sitio de «los
+   dos». */
 
-/** «Los dos servicios», «ambos tratamientos», «las dos cosas», «both services». */
-const LOS_DOS_SERVICIOS = String.raw`(?:(?:los dos|ambos)\s+(?:servicios|tratamientos)|(?:las dos|ambas)\s+cosas|both\s+(?:services|treatments))`;
+/** «Los dos servicios», «ambos tratamientos», «las dos cosas», «los 2 servicios», «both services». */
+const LOS_DOS_SERVICIOS = String.raw`(?:(?:los dos|los 2|ambos)\s+(?:servicios|tratamientos)|(?:las dos|las 2|ambas)\s+cosas|(?:both|the two|the 2)\s+(?:services|treatments))`;
+/**
+ * «El corte y la manicura», «the haircut and the manicure»: dos servicios
+ * por su nombre (lo mira serviciosEn). Con una hora detrás del segundo
+ * («la manicura y el corte (de pelo) a las 10:30») son dos horas, no una.
+ */
+const DOS_NOMBRADOS = String.raw`(?:(?:el|la|los|las|un|una|tu|tus|the|a|an|your)\s+)?[a-z]+\b(?:\s+(?:de|del)\s+[a-z]+\b)?\s+(?:y|e|and)\s+(?:(?:el|la|los|las|un|una|tu|tus|the|a|an|your)\s+)?[a-z]+\b(?:\s+(?:de|del)\s+[a-z]+\b)?(?!\s+(?:de|del)\b|\s+(?:a las|sobre las|at)\s+\d|\s+\d{1,2}:\d{2})`;
 /** «Los dos», «ambos», «both» a secas (no «los dos días», «both stylists»). */
 const LOS_DOS_A_SECAS = String.raw`(?:los dos|ambos|both)\b(?!\s+(?:dias|horas|huecos|profesionales|estilistas|personas|days|times|slots|stylists|professionals|people|of (?:us|you)))`;
-/** Unos huecos para los dos. */
-const HUECOS_PARA_LOS_DOS = [
-  String.raw`\b(?:huecos?|horas?|disponibilidad|sitio|opcion|opciones|citas?|libres?|slots?|times?|availability|openings?|space)\b[^.;!?]{0,60}?\b(?:para|de|for)\s+(?:the\s+)?D`,
-  String.raw`(?:\b\d{1,2}:\d{2}\b|\ba las \d{1,2}\b|\bat \d{1,2}\b)[^.;!?]{0,40}?\b(?:para|for)\s+(?:the\s+)?D`,
-  String.raw`\b(?:para|for)\s+(?:the\s+)?D[^.;!?]{0,40}?(?:\b(?:hay|tengo|tienes|tenemos|queda|quedan|veo|libres?|disponibles?|there is|there are|theres|i have|i see|available|free)\b|\b\d{1,2}:\d{2}\b|\ba las \d|\bat \d)`,
-  String.raw`\bD\s+(?:juntos|seguidos|a la vez|uno detras de otro|uno tras otro|together|back to back|one after the other|a las \d|at \d)`,
+/**
+ * Unos huecos para los dos. «Suelto» es «los dos servicios juntos» sin
+ * hora ni verbo: lo que ofrece buscar se mira en toda su frase («para los
+ * dos servicios juntos, dime y lo miro»).
+ */
+const HUECOS_PARA_LOS_DOS: Array<{ fuente: string; suelto?: boolean }> = [
+  { fuente: String.raw`\b(?:huecos?|horas?|disponibilidad|sitio|opcion|opciones|citas?|libres?|slots?|times?|availability|openings?|space)\b[^.;!?]{0,60}?\b(?:para|de|for)\s+(?:the\s+)?D` },
+  { fuente: String.raw`(?:\b\d{1,2}:\d{2}\b|\ba las \d{1,2}\b|\bat \d{1,2}\b)[^.;!?]{0,40}?\b(?:para|for)\s+(?:the\s+)?D` },
+  { fuente: String.raw`\b(?:para|for)\s+(?:the\s+)?D[^.;!?]{0,40}?(?:\b(?:hay(?!\s+que)|tengo|tienes(?!\s+que)|tenemos|queda|quedan|veo|libres?|disponibles?|there is|there are|theres|i have|i see|available|free)\b|\b\d{1,2}:\d{2}\b|\ba las \d|\bat \d)` },
+  { fuente: String.raw`\bD\s+(?:juntos|seguidos|a la vez|uno detras de otro|uno tras otro|together|back to back|one after the other)\b`, suelto: true },
+  { fuente: String.raw`\bD\s+(?:a las \d|at \d)` },
+  /* «los dos tienen hueco», «both are available» */
+  { fuente: String.raw`\bD\s+(?:tienen(?!\s+que)|tendrian(?!\s+que)|caben|cabrian|quedan|estan\s+(?:libres|disponibles)|have(?!\s+to)|are\s+(?:available|free|possible)|fit|would\s+fit)\b` },
 ];
 /** Una propuesta o una reserva de los dos (solo con «servicios»). */
 const RESERVA_DE_LOS_DOS = [
   String.raw`\b(?:preparad[oa]s?|reservad[oa]s?|apuntad[oa]s?|incluye|incluyen|prepared|booked|reserved|set up|includes|covers)\b[^.;!?]{0,40}?\bD`,
   String.raw`\bD\b[^.;!?]{0,30}?\b(?:preparad[oa]s|reservad[oa]s|apuntad[oa]s|incluid[oa]s|are (?:prepared|booked|reserved|set up|included|ready))\b`,
 ];
-/** Lo que ofrece buscar o mirar (o dice que habría que hacerlo): no dice que haya nada. */
+/**
+ * Lo que ofrece buscar o mirar (o dice que habría que hacerlo), en su
+ * oración: no dice que haya nada. «Puedo darte las 09:00» o «¿quieres
+ * que te prepare la reserva?» detrás sí lo dicen.
+ */
 const OFRECE_BUSCAR =
-  /\b(puedo|podemos|podria|podriamos|quieres|quiere|busco|buscar\w*|miro|mirar\w*|compruebo|comprobar\w*|tendria que|habria que|let me|i can|i could|we can|shall i|should i|would you like|do you want|want me to|look for|check|would have to|need to search)\b/;
+  /\b(busco|buscamos|busque|busquemos|buscar\w*|miro|miramos|mire|miremos|mirar\w*|compruebo|comprobamos|compruebe|comprobar\w*|consulto|consultar\w*|reviso|revisar\w*|tendria que|tendriamos que|habria que|let me|look for|look up|check|search|would have to|need to search)\b/;
+/** Una negación justo detrás, en su oración: «los dos servicios juntos no caben», «both services back to back dont fit». */
+const NEGACION_DETRAS =
+  /^\s*(?:[a-z0-9:]+\s+){0,3}?(?:no|not|nunca|never|tampoco|isnt|arent|wont|dont|doesnt|cant|cannot|couldnt)\b/;
+/** «Nadie hace el corte y la manicura seguidos»: lo niega. */
+const NADIE = /\b(nadie|ninguna|ninguno|nobody|no one|none)\b/;
+/** Lo que va por separado: no dice que haya nada para los dos juntos. */
+const POR_SEPARADO =
+  /\b(aparte|por separado|por su lado|separad[oa]s|dos citas|separately|separate|two appointments)\b/;
+/** «Uno de los dos servicios», «la manicura de los dos servicios», «one of both»: uno solo. */
+const UNO_DE_LOS_DOS =
+  /\b(?:uno|una|ninguno|ninguna|cualquiera|alguno|alguna|one|either|neither|none|each|any)\s+(?:de|of)\s+(?:the\s+)?$/;
+/** Lo que cuesta o dura: sin una hora no habla de huecos. */
+const PRECIO_O_DURACION =
+  /(?:\d\s*(?:€|eur\b|euros?\b|\$|usd\b|min\b|mins?\b|minutos?\b|minutes?\b)|\b(?:cuesta|cuestan|costaria|costarian|sale por|salen por|vale|valen|precio|duran?|duracion|tardan?|costs?|price|lasts?|takes?)\b)/;
+/** Una hora del reloj. */
+const HORA_DEL_RELOJ = /\b\d{1,2}:\d{2}\b|\ba las \d|\bat \d/;
+/** Habla de sus citas o de lo reservado. */
+const DE_CITAS =
+  /\b(citas?|reservas?|reservad[oa]s?|appointments?|bookings?|booked)\b/;
+
+/** Lo que sigue a `desde` en la frase hasta el final de su oración («,», «;», «:», «pero…»). */
+function despuesEnLaOracion(frase: string, desde: number): string {
+  const resto = frase.slice(desde);
+  const corte = resto.search(
+    /[,;—]|:(?!\d)|\b(?:porque|pero|aunque|ya que|asi que|because|but|although|though)\b/,
+  );
+  return corte === -1 ? resto : resto.slice(0, corte);
+}
 
 /**
- * ¿Lo que enseña o sabe esta respuesta lleva dos servicios? Los huecos de
- * los dos juntos, la propuesta o la reserva de los dos, sus citas o dos
- * citas que ya tiene.
+ * ¿Lo que enseña esta respuesta lleva dos servicios? Los huecos de los dos
+ * juntos (los de la memoria, si no hay tarjeta nueva) o la propuesta o la
+ * reserva de los dos. Lo que habla de citas o reservas lo respaldan
+ * también sus citas, dos citas que ya tiene o lo reservado antes.
  */
-function conDosServicios(r: Respaldo): boolean {
+function conDosServicios(r: Respaldo, deCitas: boolean): boolean {
   const dos = (d: DatosDeReserva | null | undefined) =>
     (d?.citas.length ?? 0) >= 2;
-  return (
+  if (
     (r.serviciosDeLosHuecos?.length ?? 0) >= 2 ||
     dos(r.propuesta) ||
-    dos(r.confirmada) ||
-    dos(r.anterior) ||
-    dos(r.susCitas) ||
-    (r.conocidas?.length ?? 0) >= 2 ||
-    (r.reservasHechas?.length ?? 0) >= 2
+    dos(r.confirmada)
+  ) {
+    return true;
+  }
+  return (
+    deCitas &&
+    (dos(r.anterior) ||
+      dos(r.susCitas) ||
+      (r.conocidas?.length ?? 0) >= 2 ||
+      (r.reservasHechas?.length ?? 0) >= 2)
   );
 }
 
 /** ¿Dice que unos huecos, una propuesta o una reserva son de los dos servicios sin que nada lo enseñe? */
 function dosServiciosSinRespaldo(t: string, r: Respaldo): boolean {
-  if (r.serviciosDeLosHuecos === undefined || conDosServicios(r)) return false;
+  if (r.serviciosDeLosHuecos === undefined || conDosServicios(r, false)) {
+    return false;
+  }
   const aSecas = serviciosEn(t).length >= 2;
   const con = (fuente: string, dos: string) =>
-    new RegExp(fuente.replace('D', () => dos), 'g');
+    new RegExp(fuente.replace('D', () => `(?<d>${dos})`), 'gd');
+  const deLosDos = new RegExp(String.raw`^${LOS_DOS_SERVICIOS}$`);
   const patrones = [
-    ...HUECOS_PARA_LOS_DOS.map((f) => con(f, LOS_DOS_SERVICIOS)),
-    ...RESERVA_DE_LOS_DOS.map((f) => con(f, LOS_DOS_SERVICIOS)),
-    ...(aSecas ? HUECOS_PARA_LOS_DOS.map((f) => con(f, LOS_DOS_A_SECAS)) : []),
+    ...HUECOS_PARA_LOS_DOS.map((f) => ({
+      patron: con(f.fuente, `${LOS_DOS_SERVICIOS}|${DOS_NOMBRADOS}`),
+      reserva: false,
+      suelto: !!f.suelto,
+    })),
+    ...RESERVA_DE_LOS_DOS.map((f) => ({
+      patron: con(f, LOS_DOS_SERVICIOS),
+      reserva: true,
+      suelto: false,
+    })),
+    ...(aSecas
+      ? HUECOS_PARA_LOS_DOS.map((f) => ({
+          patron: con(f.fuente, LOS_DOS_A_SECAS),
+          reserva: false,
+          suelto: !!f.suelto,
+        }))
+      : []),
   ];
   for (const frase of frasesDe(t)) {
-    /* «…; para los dos juntos te los busco»: la frase ofrece buscarlo */
-    if (OFRECE_BUSCAR.test(frase.texto)) continue;
-    for (const patron of patrones) {
+    for (const { patron, reserva, suelto } of patrones) {
       for (const m of frase.texto.matchAll(patron)) {
         const indice = frase.inicio + (m.index ?? 0);
         const antes = antesEnLaFrase(t, indice);
+        const d = m.groups?.d ?? '';
+        const [dDesde] = m.indices?.groups?.d ?? [m.index ?? 0];
+        const detras = despuesEnLaOracion(
+          frase.texto,
+          (m.index ?? 0) + m[0].length,
+        );
+        const oracion = `${antes}${m[0]}${detras}`;
         if (
           enPregunta(t, frase, indice) ||
           SI_O_CUANDO.test(antes) ||
-          NEGACION.test(`${antes} ${m[0]}`)
+          NEGACION.test(`${antes} ${m[0]}`) ||
+          NADIE.test(antes) ||
+          NEGACION_DETRAS.test(detras) ||
+          OFRECE_BUSCAR.test(
+            suelto && !HORA_DEL_RELOJ.test(oracion) ? frase.texto : oracion,
+          ) ||
+          POR_SEPARADO.test(oracion) ||
+          /* dos servicios por su nombre, de verdad dos */
+          (!deLosDos.test(d) &&
+            /\s(?:y|e|and)\s/.test(d) &&
+            serviciosEn(d).length < 2)
         ) {
           continue;
         }
+        /* «uno de los dos servicios», «la manicura de los dos servicios» */
+        const delante = frase.texto.slice(Math.max(0, dDesde - 40), dDesde);
+        const partitivo = /\b([a-z]+)\s+(?:de|of)\s+(?:the\s+)?$/.exec(delante);
+        if (
+          UNO_DE_LOS_DOS.test(delante) ||
+          (partitivo && serviciosEn(partitivo[1]).length > 0)
+        ) {
+          continue;
+        }
+        /* «los dos servicios juntos te salen por 43 €» */
+        if (!reserva && PRECIO_O_DURACION.test(oracion) && !HORA_DEL_RELOJ.test(oracion)) {
+          continue;
+        }
+        if (conDosServicios(r, reserva || DE_CITAS.test(oracion))) continue;
         return true;
       }
     }

@@ -2390,21 +2390,77 @@ describe('respaldoDelTurno', () => {
     expect(respaldoDelTurno([], conPropuesta()).pendiente).toBe('RESERVA');
   });
 
-  /* APP-3 (msg3243): solo se ve la última tarjeta de huecos. */
+  /* APP-3 (msg3243): solo se ve la última tarjeta de huecos. Revisión de
+     cc47555: sus servicios salen de los tramos (no del nombre partido por
+     « + »), y sin tarjeta nueva, de los huecos de la memoria. */
   it('los servicios de los huecos son los de la última tarjeta, los dos si se buscaron juntos', () => {
+    const tramoDe = (servicioId: number, servicio: string) => ({
+      servicioId,
+      servicio,
+      profesionalId: 2,
+      profesional: 'Andrea',
+      inicio: '2099-11-27T15:30:00.000Z',
+      fin: '2099-11-27T16:15:00.000Z',
+      duracion: 45,
+      importe: 25,
+      moneda: 'EUR',
+    });
+    const huecoCon = (...tramos: ReturnType<typeof tramoDe>[]) => ({
+      ref: 'h1',
+      sedeId: 3,
+      sede: 'Estudio Aura',
+      dia: '2099-11-27',
+      hora: '16:30',
+      profesionalId: 2,
+      profesional: 'Andrea',
+      tramos,
+    });
     const juntos: Tarjeta = {
       ...tarjetaHuecos,
       servicio: 'Corte de pelo + Manicura semipermanente',
     } as Tarjeta;
-    const ctx = contextoVacio();
-    expect(respaldoDelTurno([juntos, tarjetaHuecos], ctx).serviciosDeLosHuecos).toEqual([
-      'Manicura semipermanente',
-    ]);
-    expect(respaldoDelTurno([tarjetaHuecos, juntos], ctx).serviciosDeLosHuecos).toEqual([
+    const losDos = contextoVacio();
+    losDos.huecos = [
+      huecoCon(tramoDe(1, 'Corte de pelo'), tramoDe(2, 'Manicura semipermanente')),
+    ];
+    const uno = contextoVacio();
+    uno.huecos = [huecoCon(tramoDe(1, 'Manicura semipermanente'))];
+    const vacia = contextoVacio();
+
+    /* La última tarjeta, con sus huecos en la memoria: por los tramos. */
+    expect(respaldoDelTurno([tarjetaHuecos, juntos], losDos).serviciosDeLosHuecos).toEqual([
       'Corte de pelo',
       'Manicura semipermanente',
     ]);
-    expect(respaldoDelTurno([], ctx).serviciosDeLosHuecos).toEqual([]);
+    expect(respaldoDelTurno([juntos, tarjetaHuecos], uno).serviciosDeLosHuecos).toEqual([
+      'Manicura semipermanente',
+    ]);
+    /* Un servicio que lleva « + » en su nombre es uno. */
+    const conMas: Tarjeta = {
+      ...tarjetaHuecos,
+      servicio: 'Depilación Con Cera Pubis Completo + Perianal',
+    } as Tarjeta;
+    const depilacion = contextoVacio();
+    depilacion.huecos = [huecoCon(tramoDe(57, 'Depilación Con Cera Pubis Completo + Perianal'))];
+    expect(respaldoDelTurno([conMas], depilacion).serviciosDeLosHuecos).toEqual([
+      'Depilación Con Cera Pubis Completo + Perianal',
+    ]);
+    /* Sin sus huecos en la memoria, su nombre entero. */
+    expect(respaldoDelTurno([juntos], vacia).serviciosDeLosHuecos).toEqual([
+      'Corte de pelo + Manicura semipermanente',
+    ]);
+    /* Lo que apuntó el turno al enseñarla manda (la memoria pudo vaciarse después). */
+    expect(
+      respaldoDelTurno([juntos], vacia, {
+        serviciosDeLosHuecos: ['Corte de pelo', 'Manicura semipermanente'],
+      }).serviciosDeLosHuecos,
+    ).toEqual(['Corte de pelo', 'Manicura semipermanente']);
+    /* Sin tarjeta en esta respuesta: los huecos de la memoria. */
+    expect(respaldoDelTurno([], losDos).serviciosDeLosHuecos).toEqual([
+      'Corte de pelo',
+      'Manicura semipermanente',
+    ]);
+    expect(respaldoDelTurno([], vacia).serviciosDeLosHuecos).toEqual([]);
   });
 
   it('si tocó otro hueco u otra opción, o se enseñan huecos nuevos, la propuesta vieja no respalda nada', () => {
@@ -7610,5 +7666,96 @@ describe('AsistenteBookmyService · el profesional que nombra', () => {
     });
     /* sin lo de las herramientas de esta respuesta, nada */
     expect(respaldoDelTurno([], ctx, { sedeDelHabitual: 'Glow Fuengirola' }).profesionales).toBeNull();
+  });
+});
+
+/* Revisión de cc47555: los servicios de la tarjeta de huecos se cuentan
+   por sus tramos al enseñarla, no partiendo su nombre por « + ». */
+describe('AsistenteBookmyService · los servicios de la tarjeta de huecos', () => {
+  const busca = (id: string, args: string): LlmChatResult => ({
+    content: null,
+    toolCalls: [{ id, type: 'function', function: { name: 'buscar_huecos', arguments: args } }],
+    finishReason: 'tool_calls',
+    model: 'claude',
+  });
+  const dice = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+  const tramoDe = (servicioId: number, servicio: string): TramoGuardado => ({
+    servicioId,
+    servicio,
+    profesionalId: 2,
+    profesional: 'Andrea',
+    inicio: '2099-11-27T15:30:00.000Z',
+    fin: '2099-11-27T16:00:00.000Z',
+    duracion: 30,
+    importe: 20,
+    moneda: 'EUR',
+  });
+  const huecoCon = (...tramos: TramoGuardado[]): HuecoGuardado => ({
+    ref: 'h1',
+    sedeId: 3,
+    sede: 'Estudio Aura',
+    dia: '2099-11-27',
+    hora: '16:30',
+    profesionalId: 2,
+    profesional: 'Andrea',
+    tramos,
+  });
+  /* buscar_huecos enseña la tarjeta y guarda sus huecos, como la de verdad */
+  const conTarjeta = (servicio: string, tramos: TramoGuardado[]) =>
+    (_nombre: string, _args: unknown, t: { ctx: ContextoConversacion }) => {
+      t.ctx.huecos = [huecoCon(...tramos)];
+      return Promise.resolve({
+        datos: { dia: '2099-11-27', huecos: [{ ref: 'h1', hora: '16:30' }] },
+        tarjetas: [{ ...tarjetaHuecos, servicio } as Tarjeta],
+        resumen: 'huecos',
+      });
+    };
+  const TEXTO = 'A las 16:30 tienes hueco para los dos servicios, seguidos.';
+  const FIJO =
+    'Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que busque hueco para los dos servicios seguidos?';
+
+  it('los dos juntos valen aunque otra búsqueda sin hueco vacíe después la memoria', async () => {
+    const m = montar();
+    m.herramientas.ejecutar
+      .mockImplementationOnce(
+        conTarjeta('Corte de pelo + Manicura semipermanente', [
+          tramoDe(1, 'Corte de pelo'),
+          tramoDe(2, 'Manicura semipermanente'),
+        ]),
+      )
+      .mockImplementationOnce(
+        (_nombre: string, _args: unknown, t: { ctx: ContextoConversacion }) => {
+          t.ctx.huecos = [];
+          return Promise.resolve({ datos: { huecos: [] }, tarjetas: [], resumen: 'huecos: ninguno' });
+        },
+      );
+    m.anthropic.chat
+      .mockResolvedValueOnce(busca('t1', '{"sede_id":3,"servicio_id":1,"extra_servicio_id":2}'))
+      .mockResolvedValueOnce(
+        busca('t2', '{"sede_id":3,"servicio_id":1,"extra_servicio_id":2,"fecha":"2099-11-27","solo_ese_dia":true}'),
+      )
+      .mockResolvedValue(dice(TEXTO));
+    const r = await m.servicio.chat(CLIENTE, { texto: 'Corte y manicura seguidos' });
+    expect(m.anthropic.chat).toHaveBeenCalledTimes(3);
+    expect(r.mensaje.texto).toBe(TEXTO);
+  });
+
+  it('un servicio con « + » en su nombre es uno: «para los dos servicios» va a revisión', async () => {
+    const m = montar();
+    m.herramientas.ejecutar.mockImplementation(
+      conTarjeta('Depilación Con Cera Pubis Completo + Perianal', [
+        tramoDe(57, 'Depilación Con Cera Pubis Completo + Perianal'),
+      ]),
+    );
+    m.anthropic.chat
+      .mockResolvedValueOnce(busca('t1', '{"sede_id":3,"servicio_id":57}'))
+      .mockResolvedValue(dice(TEXTO));
+    const r = await m.servicio.chat(CLIENTE, { texto: 'Pubis completo y axilas' });
+    expect(m.anthropic.chat).toHaveBeenCalledTimes(3);
+    expect(r.mensaje.texto).toBe(FIJO);
   });
 });

@@ -32,6 +32,7 @@ import {
 import {
   ContextoConversacion,
   EstadoAsistente,
+  HuecoGuardado,
   MensajeVisible,
   PerfilCliente,
   PropuestaGuardada,
@@ -307,6 +308,12 @@ export function respaldoDelTurno(
     profesionalesAntes?: ProfesionalesDeAntes | null;
     /** el nombre de la sede de su profesional habitual, si se sabe */
     sedeDelHabitual?: string | null;
+    /**
+     * los servicios de la última tarjeta de huecos de esta respuesta,
+     * contados por sus tramos (ver serviciosDeLosTramos). Sin esto, los de
+     * sus huecos en la memoria o su nombre entero.
+     */
+    serviciosDeLosHuecos?: string[] | null;
   } = {},
   ahora = Date.now(),
 ): Respaldo {
@@ -440,14 +447,16 @@ export function respaldoDelTurno(
       turno.profesionalesAntes,
       turno.sedeDelHabitual,
     ),
-    /* Solo se ve la última tarjeta de huecos: sus servicios («A + B» si
-       se buscaron juntos), para lo que diga de «los dos servicios». */
+    /* Solo se ve la última tarjeta de huecos (sin ninguna en esta
+       respuesta, la de antes, que guarda la memoria): sus servicios, para
+       lo que diga de «los dos servicios». Se cuentan por los tramos (dos
+       si se buscaron juntos), no partiendo el nombre por « + »: hay
+       servicios que lo llevan («Depilación Con Cera Pubis Completo +
+       Perianal»). */
     serviciosDeLosHuecos: huecos.length
-      ? huecos[huecos.length - 1].servicio
-          .split(' + ')
-          .map((x) => x.trim())
-          .filter(Boolean)
-      : [],
+      ? (turno.serviciosDeLosHuecos ??
+        serviciosDeLaTarjeta(huecos[huecos.length - 1], ctx))
+      : serviciosDeLosTramos(ctx.huecos),
     /* La propuesta viva y nada más en pantalla: con su tarjeta, un «Sí» a
        una pregunta que solo pide confirmarla la confirma. */
     soloLaPropuesta:
@@ -459,6 +468,43 @@ export function respaldoDelTurno(
           (t.tipo === suTarjeta(p.tipo) && t.propuesta === p.ref),
       ),
   };
+}
+
+/** Los servicios distintos de unos huecos guardados, por sus tramos. */
+function serviciosDeLosTramos(huecos: unknown): string[] {
+  const porId = new Map<number, string>();
+  for (const h of Array.isArray(huecos) ? (huecos as HuecoGuardado[]) : []) {
+    for (const tr of Array.isArray(h?.tramos) ? h.tramos : []) {
+      if (
+        typeof tr?.servicioId === 'number' &&
+        typeof tr.servicio === 'string' &&
+        !porId.has(tr.servicioId)
+      ) {
+        porId.set(tr.servicioId, tr.servicio);
+      }
+    }
+  }
+  return [...porId.values()];
+}
+
+/**
+ * Los servicios de una tarjeta de huecos: los de sus huecos en la memoria
+ * si son los mismos; si no, su nombre entero.
+ */
+function serviciosDeLaTarjeta(
+  tarjeta: TarjetaHuecos,
+  ctx: ContextoConversacion,
+): string[] {
+  const memoria = Array.isArray(ctx.huecos) ? ctx.huecos : [];
+  const suyos = tarjeta.huecos.map((h) =>
+    memoria.find(
+      (g) =>
+        g?.ref === h.ref && g.hora === h.hora && g.profesional === h.profesional,
+    ),
+  );
+  const servicios =
+    suyos.length > 0 && suyos.every(Boolean) ? serviciosDeLosTramos(suyos) : [];
+  return servicios.length > 0 ? servicios : [tarjeta.servicio];
 }
 
 /**
@@ -1919,6 +1965,8 @@ export class AsistenteBookmyService {
       /* lo mismo de los turnos anteriores, y la sede de su habitual */
       profesionalesAntes: ctx.profesionalesVistos ?? null,
       sedeDelHabitual,
+      /* los servicios de la última tarjeta de huecos, por sus tramos */
+      serviciosDeLosHuecos: null as string[] | null,
     };
 
     try {
@@ -2055,6 +2103,12 @@ export class AsistenteBookmyService {
             );
           }
           tarjetas.push(...res.tarjetas);
+          /* Sus huecos acaban de pasar a la memoria: de ahí sus servicios
+             (otra búsqueda sin hueco la vacía, y la tarjeta sigue). */
+          if (res.tarjetas.some((x) => x.tipo === 'huecos')) {
+            const servicios = serviciosDeLosTramos(ctx.huecos);
+            enEsteTurno.serviciosDeLosHuecos = servicios.length ? servicios : null;
+          }
           usadas.push({ herramienta: llamada.function.name, resumen: res.resumen });
           citasCreadas += res.citasCreadas ?? 0;
           mensajes.push({
