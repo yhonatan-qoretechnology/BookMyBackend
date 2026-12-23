@@ -337,7 +337,24 @@ describe('AsistenteConfigService.proveedor', () => {
     expect(
       crearCon({ LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'k' }).proveedor()
         .modelo,
-    ).toBe('gpt-4o-mini');
+    ).toBe('gpt-6-luna');
+  });
+
+  it('con OpenAI el asistente usa gpt-6-luna aunque OPENAI_MODEL (la voz) diga otro', () => {
+    const voz = { OPENAI_API_KEY: 'k', OPENAI_MODEL: 'gpt-4o-mini' };
+    expect(crearCon(voz).proveedor().modelo).toBe('gpt-6-luna');
+    expect(crearCon(voz).modeloElegido({ modelo: null } as never)).toBe(
+      'gpt-6-luna',
+    );
+    /* La variable propia y el panel siguen mandando. */
+    expect(
+      crearCon({ ...voz, ASISTENTE_BOOKMY_MODEL: 'gpt-5.4-mini' }).modeloElegido(
+        { modelo: '' } as never,
+      ),
+    ).toBe('gpt-5.4-mini');
+    expect(
+      crearCon(voz).modeloElegido({ modelo: ' gpt-5.4-nano ' } as never),
+    ).toBe('gpt-5.4-nano');
   });
 
   it('el del panel manda; si está vacío, el mismo que nombra proveedor()', () => {

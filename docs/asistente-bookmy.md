@@ -2343,8 +2343,11 @@ precio de su modelo (`PRECIOS_USD_POR_MILLON`, en
 
 | Modelo | Entrada | Salida |
 |---|---|---|
-| `gpt-4o-mini` | 0,15 | 0,60 |
-| `gpt-4.1-mini` | 0,40 | 1,60 |
+| `gpt-6-luna` (el de por defecto desde el 23/12/2026) | 0,10 | 0,50 |
+| `gpt-5.4-mini` | 0,75 | 4,50 |
+| `gpt-5.4-nano` | 0,20 | 1,25 |
+| `gpt-4o-mini` (se apaga el 14/01/2027) | 0,15 | 0,60 |
+| `gpt-4.1-mini` (se apaga el 14/01/2027) | 0,40 | 1,60 |
 
 En USD por millón de tokens. Vale también el nombre con la fecha que guarda
 OpenAI («gpt-4o-mini-2024-07-18»), pero no otro modelo que empiece igual
@@ -2524,15 +2527,37 @@ aceptan un número o un texto con un número («300»), pero no `true` ni
 | `diasRetencion` | De 7 a 3650. El borrado de cada noche nunca usa menos de 7, aunque la fila tenga otro valor. |
 | `modelo` | `null` o vacío = el modelo por defecto. Si no, el id del modelo, recortado: empieza por letra o número y sigue con letras, números o `. _ : / -` (sin espacios, 80 caracteres como mucho). |
 
-El modelo que se usa: el del panel; si no hay, `ASISTENTE_BOOKMY_MODEL`; si
-tampoco, el del proveedor (`ANTHROPIC_MODEL` / `OPENAI_MODEL`, o su valor por
-defecto).
+El modelo que se usa es, por orden:
+1. el del panel;
+2. si no hay, `ASISTENTE_BOOKMY_MODEL`;
+3. si tampoco hay, con OpenAI, **`gpt-6-luna`** (`MODELO_OPENAI_POR_DEFECTO`,
+   en `servicios/config.service.ts`), y con Anthropic, `ANTHROPIC_MODEL` o
+   `claude-sonnet-5`.
+
+El asistente **no** sigue a `OPENAI_MODEL`, que es la variable del asistente
+de voz.
+
+`gpt-6-luna` es el modelo elegido el 23/12/2026. OpenAI apaga `gpt-4o-mini` y
+`gpt-4.1-mini` el 14/01/2027, y en las pruebas en vivo con los mismos casos
+`gpt-6-luna` acertó más y costó menos:
+
+| | Panel: bien a la primera (de 15) | App: bien a la primera (de 12) |
+|---|---|---|
+| `gpt-6-luna` | 8 | 7 |
+| `gpt-4o-mini` | 4 | 4 |
+| `gpt-5.4-mini` | 5 | no se probó |
+
+Las cifras son de antes de los arreglos de ese día. Con ellos, `gpt-6-luna`
+llegó a 13 de 15 y a 11 de 12.
+
+El proveedor le manda `reasoning_effort: "none"`, porque en Chat Completions
+`gpt-6-luna` solo acepta herramientas así. El turno del panel admite 8 vueltas;
+el de la app, 6.
 
 `GET /asistente-bookmy/admin/config` trae `proveedor: { nombre, modelo,
 claveConfigurada }`. `proveedor.modelo` es el modelo que de verdad se usa
 cuando el campo del panel está vacío: `ASISTENTE_BOOKMY_MODEL` si está; si no,
-el del proveedor (`ANTHROPIC_MODEL`, o `claude-sonnet-5`; `OPENAI_MODEL`, o
-`gpt-4o-mini`).
+`gpt-6-luna` con OpenAI, o con Anthropic `ANTHROPIC_MODEL` o `claude-sonnet-5`.
 
 ## Puesta en marcha
 

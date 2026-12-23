@@ -88,6 +88,15 @@ export const ACTIVO_NEGOCIOS_POR_DEFECTO = true;
 /** Mensajes por negocio y día en el panel (el @default de schema.prisma y de la migración). */
 export const TOPE_NEGOCIO_DIA_POR_DEFECTO = 300;
 
+/**
+ * Modelo de OpenAI del asistente (app y panel) cuando nadie elige otro: ni
+ * el campo Modelo del panel ni ASISTENTE_BOOKMY_MODEL. Decisión del
+ * 23/12/2026: gpt-6-luna. OpenAI apaga gpt-4o-mini y gpt-4.1-mini el
+ * 14/01/2027, y en las pruebas en vivo gpt-6-luna acertó más y costó menos.
+ * No sigue a OPENAI_MODEL: esa variable es del asistente de voz.
+ */
+export const MODELO_OPENAI_POR_DEFECTO = 'gpt-6-luna';
+
 export interface ProveedorConfigurado {
   nombre: 'anthropic' | 'openai' | null;
   /**
@@ -186,7 +195,7 @@ export class AsistenteConfigService {
       nombre === 'anthropic'
         ? this.configService.get<string>('ANTHROPIC_MODEL') ?? 'claude-sonnet-5'
         : nombre === 'openai'
-          ? this.configService.get<string>('OPENAI_MODEL') ?? 'gpt-4o-mini'
+          ? MODELO_OPENAI_POR_DEFECTO
           : null;
     const modelo = nombre ? (this.modeloPropio() ?? delProveedor) : null;
     return { nombre, modelo, claveConfigurada };
@@ -200,9 +209,18 @@ export class AsistenteConfigService {
     );
   }
 
-  /** Modelo de esta funcionalidad: el del panel, la variable propia o el del proveedor. */
+  /**
+   * Modelo de esta funcionalidad: el del panel, la variable propia y, con
+   * OpenAI, gpt-6-luna. Con Anthropic, el de su proveedor (undefined).
+   */
   modeloElegido(config: AsistenteBookmyConfig): string | undefined {
-    return config.modelo?.trim() || this.modeloPropio();
+    return (
+      config.modelo?.trim() ||
+      this.modeloPropio() ||
+      (this.proveedor().nombre === 'openai'
+        ? MODELO_OPENAI_POR_DEFECTO
+        : undefined)
+    );
   }
 
   async preferencia(userId: number): Promise<boolean> {
