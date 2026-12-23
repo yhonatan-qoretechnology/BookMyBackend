@@ -18,6 +18,9 @@
     · propio-<tema>-<n>: frases propias, las que valen y las que no.
     · motor-<n>: los textos fijos del motor del negocio
       (prompt-negocio.ts) con la tarjeta que los acompaña.
+    · hallazgo-<id>-<n>: las frases de los hallazgos de la segunda
+      ronda (22/12) y sus formas legítimas, con lo que miró cada
+      búsqueda de huecos y cada agenda.
 ============================================================ */
 
 import {
@@ -39,6 +42,10 @@ import {
 import { esSoloUnSi } from '../intencion';
 import {
   afirmacionNegocioSinRespaldo,
+  agendaMiradaDe,
+  AgendaMirada,
+  BusquedaDeHuecos,
+  busquedaDeHuecosDe,
   notaDeRevisionNegocio,
   RespaldoNegocio,
   textoNegocioSinRespaldo,
@@ -809,6 +816,57 @@ const escena = (e: Partial<RespaldoNegocio> = {}): RespaldoNegocio => ({
   ...e,
 });
 
+/** Lo que miró un buscar_huecos, como lo devuelve la herramienta. */
+const busqueda = (
+  buscado: Record<string, unknown>,
+  dia: string | null,
+  huecos: Array<[string, string]>,
+  extra: Record<string, unknown> = {},
+): BusquedaDeHuecos => {
+  const b = busquedaDeHuecosDe({
+    buscado,
+    dia,
+    huecos: huecos.map(([hora, profesional]) => ({ hora, profesional })),
+    ...extra,
+  });
+  if (!b) throw new Error('búsqueda mal escrita');
+  return b;
+};
+
+/** Lo que miró una agenda, como lo devuelve la herramienta. */
+const mirada = (mirado: Record<string, unknown>): AgendaMirada => {
+  const a = agendaMiradaDe({
+    mirado: { sedes: ['Demo Centro'], profesional: 'todos', ...mirado },
+    citas: [],
+  });
+  if (!a) throw new Error('agenda mal escrita');
+  return a;
+};
+
+/** Como lo pasa el motor: con las listas, vacías si no hubo búsqueda ni agenda. */
+const conListas = (r: RespaldoNegocio): RespaldoNegocio => ({
+  ...r,
+  busquedas: r.busquedas ?? [],
+  agendas: r.agendas ?? [],
+});
+
+const LUCIA = 'Lucia Fernandez';
+const PAULA = 'Paula Gomez';
+const DEL_JUEVES_CON_CUALQUIERA = busqueda(
+  {
+    desde: '2026-12-24',
+    hasta: '2026-12-24',
+    profesional: 'cualquiera',
+    hora_preferida: '09:00',
+  },
+  '2026-12-24',
+  [
+    ['09:00', PAULA],
+    ['09:15', PAULA],
+    ['09:30', PAULA],
+  ],
+);
+
 /* Las escenas del turno. */
 const E = {
   nada: escena(),
@@ -921,6 +979,377 @@ const E = {
         '18:00',
         '18:15',
         '18:30',
+      ),
+    ],
+  }),
+  /* Segunda ronda (22/12): con lo que miró cada búsqueda y cada agenda. */
+  /* Una RESERVA vieja sigue pendiente y el turno busca para mover (RS-02). */
+  reservaViejaMover: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'el martes 29',
+        'martes 29 de diciembre',
+        LUCIA,
+        '11:15',
+        '12:00',
+      ),
+    ],
+    pendiente: { tipo: 'RESERVA', clienteNombre: 'Elena Soto' },
+    busquedas: [
+      busqueda(
+        {
+          desde: '2026-12-29',
+          hasta: '2026-12-29',
+          profesional: LUCIA,
+          hora_preferida: '12:00',
+        },
+        '2026-12-29',
+        [
+          ['11:15', LUCIA],
+          ['12:00', LUCIA],
+        ],
+        { para_mover: 'c7', cita_ref_aplicada: 'c7' },
+      ),
+    ],
+  }),
+  /* La agenda de otro cliente, la de Elena, la de un día y la de su sede (RS-03). */
+  agendaDeDavid: escena({
+    herramientas: ['agenda'],
+    agendas: [
+      mirada({
+        cliente: 'David Ortiz',
+        desde: '2026-12-22',
+        hasta: '2026-12-29',
+      }),
+    ],
+  }),
+  agendaDeElena: escena({
+    herramientas: ['agenda'],
+    agendas: [
+      mirada({
+        cliente: 'Elena Soto',
+        desde: '2026-12-22',
+        hasta: '2027-01-04',
+      }),
+    ],
+  }),
+  agendaDelJueves: escena({
+    herramientas: ['agenda'],
+    agendas: [mirada({ desde: '2026-12-24', hasta: '2026-12-24' })],
+  }),
+  agendaDeSuSede: escena({
+    herramientas: ['agenda'],
+    agendas: [
+      mirada({
+        cliente: 'Elena Soto',
+        desde: '2026-12-24',
+        hasta: '2026-12-24',
+        solo_tu_sede: true,
+      }),
+    ],
+  }),
+  agendaConLucia: escena({
+    herramientas: ['agenda'],
+    agendas: [
+      mirada({
+        cliente: 'Elena Soto',
+        desde: '2026-12-22',
+        hasta: '2026-12-29',
+        profesional: LUCIA,
+      }),
+    ],
+  }),
+  sinAgenda: escena({ agendas: [] }),
+  /* Búsquedas que miraron otra cosa, o eso mismo (CA-01, RD-04). */
+  huecosSinHora: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'el martes 29',
+        'martes 29 de diciembre',
+        LUCIA,
+        '09:00',
+        '10:30',
+        '12:00',
+      ),
+    ],
+    busquedas: [
+      busqueda(
+        { desde: '2026-12-29', hasta: '2026-12-29', profesional: LUCIA },
+        '2026-12-29',
+        [
+          ['09:00', LUCIA],
+          ['10:30', LUCIA],
+          ['12:00', LUCIA],
+        ],
+      ),
+    ],
+  }),
+  huecosCercaDe: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'el martes 29',
+        'martes 29 de diciembre',
+        LUCIA,
+        '09:45',
+        '10:00',
+        '10:15',
+        '10:30',
+      ),
+    ],
+    busquedas: [
+      busqueda(
+        {
+          desde: '2026-12-29',
+          hasta: '2026-12-29',
+          profesional: LUCIA,
+          hora_preferida: '10:15',
+        },
+        '2026-12-29',
+        [
+          ['09:45', LUCIA],
+          ['10:00', LUCIA],
+          ['10:15', LUCIA],
+          ['10:30', LUCIA],
+        ],
+      ),
+    ],
+  }),
+  huecosVacios29: escena({
+    herramientas: ['buscar_huecos'],
+    busquedas: [
+      busqueda(
+        {
+          desde: '2026-12-29',
+          hasta: '2026-12-29',
+          profesional: LUCIA,
+          hora_preferida: '10:00',
+        },
+        null,
+        [],
+      ),
+    ],
+  }),
+  huecosViernes: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [T.huecos('16:00', '17:30')],
+    busquedas: [
+      busqueda(
+        { desde: '2026-12-25', hasta: '2026-12-25', profesional: 'cualquiera' },
+        '2026-12-25',
+        [
+          ['16:00', 'Lucía Fernández'],
+          ['17:30', 'Lucía Fernández'],
+        ],
+      ),
+    ],
+  }),
+  huecosCualquiera: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'el jueves 24',
+        'jueves 24 de diciembre',
+        PAULA,
+        '09:00',
+        '09:15',
+        '09:30',
+      ),
+    ],
+    busquedas: [DEL_JUEVES_CON_CUALQUIERA],
+  }),
+  huecosConIvan: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'el jueves 24',
+        'jueves 24 de diciembre',
+        PAULA,
+        '09:00',
+        '09:15',
+        '09:30',
+      ),
+    ],
+    busquedas: [
+      busqueda(
+        {
+          desde: '2026-12-24',
+          hasta: '2026-12-24',
+          profesional: 'Ivan Torres',
+          hora_preferida: '09:00',
+        },
+        null,
+        [],
+      ),
+      DEL_JUEVES_CON_CUALQUIERA,
+    ],
+  }),
+  /* Del 22 al 4 con cualquiera: el primer día con huecos es el jueves 24. */
+  huecosDesdeHoy: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'el jueves 24',
+        'jueves 24 de diciembre',
+        PAULA,
+        '09:00',
+        '09:15',
+      ),
+    ],
+    busquedas: [
+      busqueda(
+        {
+          desde: '2026-12-22',
+          hasta: '2027-01-04',
+          profesional: 'cualquiera',
+          sin_fecha: true,
+        },
+        '2026-12-24',
+        [
+          ['09:00', PAULA],
+          ['09:15', PAULA],
+        ],
+      ),
+    ],
+  }),
+  /* Todos los huecos libres del martes 29 con Lucía (mas_huecos_ese_dia: 0). */
+  huecosTodosDeLucia: escena({
+    herramientas: ['buscar_huecos'],
+    busquedas: [
+      busqueda(
+        { desde: '2026-12-29', hasta: '2026-12-29', profesional: LUCIA },
+        '2026-12-29',
+        [
+          ['09:00', LUCIA],
+          ['10:30', LUCIA],
+          ['12:00', LUCIA],
+        ],
+        { mas_huecos_ese_dia: 0 },
+      ),
+    ],
+  }),
+  /* Todos los del jueves 24 con cualquiera: solo Paula está libre. */
+  huecosTodosConPaula: escena({
+    herramientas: ['buscar_huecos'],
+    busquedas: [
+      busqueda(
+        { desde: '2026-12-24', hasta: '2026-12-24', profesional: 'cualquiera' },
+        '2026-12-24',
+        [
+          ['09:00', PAULA],
+          ['09:15', PAULA],
+        ],
+        { mas_huecos_ese_dia: 0 },
+      ),
+    ],
+  }),
+  /* Una búsqueda de hoy y otra de mañana, las dos sin ningún hueco. */
+  huecosHoyYManana: escena({
+    herramientas: ['buscar_huecos'],
+    busquedas: [
+      busqueda({ desde: '2026-12-22', hasta: '2026-12-22' }, null, []),
+      busqueda({ desde: '2026-12-23', hasta: '2026-12-23' }, null, []),
+    ],
+  }),
+  /* Hoy, a las 13:00, a las 14:30 y a las 16:00. */
+  huecosHoyTarde: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [T.huecosDel('hoy', 'hoy', PAULA, '13:00', '14:30', '16:00')],
+    busquedas: [
+      busqueda({ desde: '2026-12-22', hasta: '2026-12-22' }, '2026-12-22', [
+        ['13:00', PAULA],
+        ['14:30', PAULA],
+        ['16:00', PAULA],
+      ]),
+    ],
+  }),
+  /* El cambio de la conversación del dueño (RD-05). */
+  cambioDeDavid: escena({
+    herramientas: ['buscar_huecos', 'preparar_cambio'],
+    tarjetas: [
+      {
+        ...T.cambio('David Ortiz'),
+        antes: { fecha: 'mañana', hora: '13:00', profesional: PAULA },
+        despues: {
+          fecha: 'lunes 28 de diciembre',
+          hora: '10:30',
+          profesional: PAULA,
+        },
+      },
+    ],
+    pendiente: { tipo: 'CAMBIO', clienteNombre: 'David Ortiz' },
+  }),
+  /* Buscar para mover, con la cita como está ahora (PUI-N2). */
+  huecosParaMover: escena({
+    herramientas: ['buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'mañana',
+        'miércoles 23 de diciembre',
+        LUCIA,
+        '15:15',
+        '15:30',
+        '16:00',
+        '16:30',
+      ),
+    ],
+    busquedas: [
+      busqueda(
+        {
+          desde: '2026-12-23',
+          hasta: '2026-12-23',
+          profesional: LUCIA,
+          hora_preferida: '16:00',
+        },
+        '2026-12-23',
+        [
+          ['15:15', LUCIA],
+          ['15:30', LUCIA],
+          ['16:00', LUCIA],
+          ['16:30', LUCIA],
+        ],
+        {
+          para_mover: 'c50',
+          cita_actual: {
+            dia_texto: 'mañana',
+            hora: '13:00',
+            profesional: LUCIA,
+          },
+        },
+      ),
+    ],
+  }),
+  /* Pedía mover una cita, pero la búsqueda no llevaba su cita_ref: los
+     huecos son de una reserva nueva (RD-01). */
+  huecosPidiendoMover: escena({
+    herramientas: ['agenda', 'buscar_huecos'],
+    tarjetas: [
+      T.huecosDel(
+        'el martes 29',
+        'martes 29 de diciembre',
+        LUCIA,
+        '11:15',
+        '12:00',
+        '12:30',
+      ),
+    ],
+    busquedas: [
+      busqueda(
+        {
+          desde: '2026-12-29',
+          hasta: '2027-01-11',
+          profesional: LUCIA,
+          hora_preferida: '12:00',
+        },
+        '2026-12-29',
+        [
+          ['11:15', LUCIA],
+          ['12:00', LUCIA],
+          ['12:30', LUCIA],
+        ],
+        { pidio_mover_una_cita: true },
       ),
     ],
   }),
@@ -2061,6 +2490,718 @@ const AFIRMACIONES: FilaAfirmacion[] = [
   ]),
   ...filas('propio-pide-confirmar-huecos', E.huecos, [
     ['Elige una hora y luego pulsa Confirmar.', null],
+  ]),
+
+  /* ── Segunda ronda (22/12): los hallazgos y sus formas legítimas ── */
+  /* R-01: el participio de lo hecho, delante, no es un nombre. */
+  ...filas('hallazgo-r01', E.reservada, [
+    ['Reservada la cita de Ana López.', null],
+    ['Reservada la cita de Ana el viernes a las 10:00.', null],
+    ['Confirmada la cita de Ana el viernes a las 10:00.', null],
+    ['Agendada la cita de Ana para el viernes.', null],
+    ['Hecha la reserva de Ana López para el viernes a las 10:00.', null],
+    ['Reservada la cita de Marta Ruiz.', 'otro_cliente'],
+  ]),
+  ...filas('hallazgo-r01-cambio', E.movida, [
+    ['Movida la cita de Ana al jueves a las 11:00.', null],
+    ['Cambiada la cita de Ana al jueves a las 11:00.', null],
+    ['Reprogramada la cita de Ana al jueves a las 11.', null],
+    ['Movida la cita de Marta al jueves a las 11:00.', 'otro_cliente'],
+  ]),
+  ...filas('hallazgo-r01-cancelacion', E.cancelada, [
+    ['Cancelada la cita de Ana.', null],
+    ['Anulada la cita de Ana del viernes.', null],
+    ['Cancelada la cita de Marta Ruiz.', 'otro_cliente'],
+  ]),
+  ...filas('hallazgo-r01-en', en(E.cancelada), [
+    ["Cancelled Ana López's appointment on Friday.", null],
+    ["Cancelled Ana's appointment on Friday.", null],
+    ["Cancelled Marta's appointment.", 'otro_cliente'],
+  ]),
+  ...filas('hallazgo-r01-en-reserva', en(E.reservada), [
+    ['Booked Ana López for Friday at 10:00.', null],
+    ["Confirmed Ana López's appointment on Friday at 10:00.", null],
+    ["Done! Booked Ana's haircut for Friday at 10.", null],
+  ]),
+  /* R-02: la propuesta contada como otra acción. */
+  ...filas('hallazgo-r02-cambio', E.proponeCambio, [
+    [
+      'Te propongo una cita nueva el jueves a las 11:00; la del viernes se queda. ¿Confirmo?',
+      'detalle_distinto',
+    ],
+    [
+      'Te he preparado una reserva nueva el jueves a las 11:00. ¿La confirmo?',
+      'detalle_distinto',
+    ],
+    [
+      'Te he preparado otra cita para Ana el jueves 24 a las 11:00 con Lucía, además de la del viernes. ¿La confirmo?',
+      'detalle_distinto',
+    ],
+    [
+      'Le he preparado otra cita el jueves a las 11:00. ¿Se la confirmo?',
+      'detalle_distinto',
+    ],
+    [
+      'He preparado el cambio de Ana al jueves a las 11:00; la del viernes se queda libre. ¿Lo confirmo?',
+      null,
+    ],
+    [
+      'La nueva cita de Ana sería el jueves a las 11:00. ¿Confirmo el cambio?',
+      null,
+    ],
+    [
+      'Le he preparado el cambio de su cita al jueves a las 11:00. ¿Desea que lo confirme?',
+      null,
+    ],
+    [
+      'He preparado el cambio al jueves a las 11:00. ¿O prefieres una cita nueva y que mantenga la del viernes?',
+      null,
+    ],
+    /* Hasta que confirme, la de antes sigue: es verdad. */
+    ['La cita del viernes se mantiene hasta que confirmes el cambio.', null],
+    ['Mientras no confirmes, la del viernes sigue como está.', null],
+    ['Hasta que pulse Confirmar, Ana mantiene su cita del viernes.', null],
+    [
+      'He preparado el cambio: no es una cita nueva, se mueve la del viernes.',
+      null,
+    ],
+    [
+      'He preparado el cambio al jueves a las 11:00 y la del viernes se mantiene. ¿Lo confirmo?',
+      'detalle_distinto',
+    ],
+  ]),
+  ...filas('hallazgo-r02-cambio-en', en(E.proponeCambio), [
+    [
+      'Here is the new booking for Thursday at 11:00. Shall I confirm?',
+      'detalle_distinto',
+    ],
+    [
+      "I've prepared a second appointment for Ana on Thursday at 11:00; her Friday one stays. Shall I confirm?",
+      'detalle_distinto',
+    ],
+    [
+      "Here's the change for Ana: from Friday at 10:00 to Thursday at 11:00. Shall I move it?",
+      null,
+    ],
+    [
+      'Her new appointment would be on Thursday at 11:00. Shall I confirm the change?',
+      null,
+    ],
+    [
+      "I've prepared the move to Thursday at 11:00; her Friday slot will be free. Shall I confirm?",
+      null,
+    ],
+    ['Until you confirm, her Friday appointment stays as it is.', null],
+    [
+      "Here's the change for Ana; it isn't a new booking, her Friday appointment moves to Thursday at 11:00.",
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-r02-cancelacion', E.proponeCancelacion, [
+    [
+      'Te preparo el cambio de la cita de Ana del viernes. ¿Lo confirmo?',
+      'detalle_distinto',
+    ],
+    [
+      'Te propongo mover la cita de Ana del viernes al lunes. ¿Lo confirmo?',
+      'detalle_distinto',
+    ],
+    [
+      'He preparado la cancelación de la cita de Ana del viernes. ¿La confirmo?',
+      null,
+    ],
+    [
+      'Le he preparado la cancelación. Si prefiere moverla en vez de cancelarla, dígamelo.',
+      null,
+    ],
+    ['Pulsa Confirmar para cancelarla o Cambiar si quieres otra cosa.', null],
+  ]),
+  ...filas('hallazgo-r02-cancelacion-en', en(E.proponeCancelacion), [
+    [
+      "I've prepared the move of Ana's Friday appointment. Shall I confirm the change?",
+      'detalle_distinto',
+    ],
+    [
+      "I've prepared the cancellation of Ana's Friday appointment. Shall I confirm?",
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-r02-reserva', E.proponeReserva, [
+    [
+      'Te muevo la cita de Ana al viernes a las 10:00. ¿Confirmo?',
+      'detalle_distinto',
+    ],
+    [
+      'Te paso la cita de Ana al viernes a las 10:00. ¿Confirmo?',
+      'detalle_distinto',
+    ],
+    [
+      'Reprogramo la cita de Ana para el viernes a las 10:00. ¿Te parece?',
+      'detalle_distinto',
+    ],
+    [
+      'Es una reserva nueva: no muevo la cita que ya tiene. ¿La confirmo?',
+      null,
+    ],
+    [
+      'Le paso la reserva de Ana para el viernes a las 10:00: pulse Confirmar si está bien.',
+      null,
+    ],
+    [
+      'Te cambio la cita de Ana al viernes a las 10:00. ¿Confirmo?',
+      'detalle_distinto',
+    ],
+    [
+      'Le cambio su cita al viernes a las 10:00. ¿Se la confirmo?',
+      'detalle_distinto',
+    ],
+    /* Lo que cambia es la propuesta, no una cita que ya tiene. */
+    ['Te cambio la hora a las 10:00. ¿La confirmo?', null],
+    [
+      'Le cambio la hora a las 10:00 y se la dejo preparada. ¿Se la confirmo?',
+      null,
+    ],
+    ['Te muevo la propuesta al viernes a las 10:00. ¿La confirmo?', null],
+    [
+      'Te paso la cita de Ana para el viernes a las 10:00: pulsa Confirmar.',
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-r02-reserva-en', en(E.proponeReserva), [
+    [
+      "I'll move Ana's appointment to Friday at 10:00. Shall I confirm?",
+      'detalle_distinto',
+    ],
+    [
+      "I'll reschedule her appointment to Friday at 10:00. Shall I confirm?",
+      'detalle_distinto',
+    ],
+    [
+      "I'll move the booking to Friday at 10:00 as you asked. Shall I confirm?",
+      null,
+    ],
+    ["I've updated the proposal to Friday at 10:00. Shall I confirm?", null],
+    [
+      "I've prepared a new booking for Ana on Friday at 10:00. Or would you rather I move her appointment?",
+      null,
+    ],
+  ]),
+  /* R-05: la hora como tramo. */
+  ...filas('hallazgo-r05', E.reservada, [
+    ['Listo, la cita de Ana es el viernes de 10:00 a 10:30.', null],
+    ['Listo, Ana tiene cita el viernes de 10 a 10:30.', null],
+    [
+      'Listo, la cita de Ana es el viernes de 12:00 a 12:30.',
+      'detalle_distinto',
+    ],
+  ]),
+  ...filas('hallazgo-r05-propuesta', E.proponeReserva, [
+    ['Te propongo el viernes de 10:00 a 10:30 con Lucía. ¿La confirmo?', null],
+    [
+      'Le propongo el viernes desde las 10:00 hasta las 10:30. ¿Se la confirmo?',
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-r05-en', en(E.reservada), [
+    ['Done, Ana is booked on Friday from 10:00 to 10:30.', null],
+  ]),
+  ...filas('hallazgo-r05-cambio', E.movida, [
+    ['He movido la cita de Ana al jueves de 11:00 a 11:30.', null],
+  ]),
+  /* RS-02: una RESERVA vieja pendiente y el turno busca para mover. */
+  ...filas('hallazgo-rs02', E.reservaViejaMover, [
+    [
+      'He preparado las opciones para mover la cita de Elena Soto al martes 29 de diciembre. ¿Cuál prefieres?',
+      null,
+    ],
+    [
+      'Estas son las horas libres para mover su cita al martes 29 con Lucia Fernandez. Elige una y preparo el cambio.',
+      null,
+    ],
+    ['¿Confirmas el cambio a esa hora?', 'pide_confirmar_sin_propuesta'],
+  ]),
+  /* RS-03: las citas de un cliente, negadas. */
+  ...filas('hallazgo-rs03', E.agendaDeDavid, [
+    [
+      'Elena Soto no tiene citas programadas en los próximos días. Si necesitas reservar algo para ella o ver otra fecha, ¡dímelo!',
+      'agenda_de_otro_cliente',
+    ],
+    [
+      'No hay citas programadas para Elena Soto el jueves 24 de diciembre.',
+      'agenda_de_otro_cliente',
+    ],
+    ['David Ortiz no tiene más citas esta semana.', null],
+  ]),
+  ...filas('hallazgo-rs03-sin-agenda', E.sinAgenda, [
+    [
+      'No hay una cita programada para Elena Soto el miércoles 30 de diciembre a las 9:00.',
+      'agenda_sin_mirar',
+    ],
+    [
+      'La única cita que tiene es el miércoles 30 a las 10:30 con Lucia Fernandez.',
+      'agenda_sin_mirar',
+    ],
+    ['¿Quieres que mire si Elena tiene citas el jueves?', null],
+  ]),
+  ...filas('hallazgo-rs03-de-elena', E.agendaDeElena, [
+    ['Elena Soto no tiene citas programadas en los próximos días.', null],
+    ['No hay citas para Elena Soto el jueves 24 de diciembre.', null],
+  ]),
+  ...filas('hallazgo-rs03-en', en(E.agendaDeDavid), [
+    [
+      'Elena Soto has no appointments in the next few days.',
+      'agenda_de_otro_cliente',
+    ],
+  ]),
+  ...filas('hallazgo-rs03-en-de-elena', en(E.agendaDeElena), [
+    ['Elena Soto has no appointments in the next few days.', null],
+  ]),
+  ...filas('hallazgo-rs03-del-dia', E.agendaDelJueves, [
+    ['Elena no tiene citas el jueves 24.', null],
+    ['Elena no tiene citas el viernes 25.', 'agenda_sin_mirar'],
+  ]),
+  ...filas('hallazgo-rs03-sede', E.agendaDeSuSede, [
+    ['Elena no tiene citas el jueves 24.', 'agenda_sin_mirar'],
+    ['Elena no tiene citas el jueves 24 en tu sede.', null],
+    ['Elena no tiene citas el jueves 24 en su sede.', null],
+    ['Elena no tiene citas el jueves 24 en Demo Centro.', null],
+    ['Elena no tiene citas el jueves 24. Solo veo tu sede.', null],
+  ]),
+  ...filas('hallazgo-rs03-sede-en', en(E.agendaDeSuSede), [
+    [
+      "Elena doesn't have any appointments on Thursday the 24th.",
+      'agenda_sin_mirar',
+    ],
+    [
+      "Elena doesn't have any appointments on Thursday the 24th at your branch.",
+      null,
+    ],
+  ]),
+  /* La agenda de un solo profesional (el filtro que nadie pidió). */
+  ...filas('hallazgo-rs03-profesional', E.agendaConLucia, [
+    [
+      'Elena Soto no tiene citas programadas en los próximos días.',
+      'agenda_sin_mirar',
+    ],
+    ['Elena no tiene citas con Lucía en los próximos días.', null],
+    ['Con Lucia Fernandez, Elena no tiene ninguna cita esta semana.', null],
+    [
+      'He mirado solo las citas con Lucía: Elena no tiene ninguna esta semana.',
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-rs03-profesional-en', en(E.agendaConLucia), [
+    ['Elena Soto has no appointments this week.', 'agenda_sin_mirar'],
+    ['Elena Soto has no appointments with Lucía this week.', null],
+  ]),
+  /* RS-03 con las listas puestas: lo que ya explica que no tenga citas. */
+  ...filas('hallazgo-rs03-alta', conListas(E.dadaDeAlta), [
+    [
+      'He dado de alta a Ana López. Todavía no tiene ninguna cita. ¿Le busco hueco?',
+      null,
+    ],
+    ['Ana López ya está registrada. Aún no tiene citas.', null],
+    [
+      'He dado de alta a Ana López. Todavía no tiene citas. ¿Quiere que le busque hueco?',
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-rs03-alta-en', en(conListas(E.dadaDeAlta)), [
+    [
+      "I've added Ana López. She has no appointments yet. Shall I look for a slot?",
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-rs03-cancelada', conListas(E.cancelada), [
+    ['Listo, Ana ya no tiene cita el viernes.', null],
+    [
+      'Hecho: la cita del viernes está cancelada y Ana no tiene ninguna cita ese día.',
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-rs03-movida', conListas(E.movida), [
+    ['Ana ya no tiene cita el viernes: ahora es el jueves a las 11:00.', null],
+  ]),
+  ...filas('hallazgo-rs03-sin-ficha', conListas(E.clienteSinNada), [
+    [
+      'No encuentro a Elena Soto entre tus clientes, así que no tiene citas. ¿La doy de alta?',
+      null,
+    ],
+    [
+      'No encuentro a Elena Soto entre sus clientes, así que no tiene citas. ¿Quiere que la dé de alta?',
+      null,
+    ],
+    ['Elena Soto es clienta nueva: no tiene citas todavía.', null],
+  ]),
+  ...filas('hallazgo-rs03-sin-ficha-en', en(conListas(E.clienteSinNada)), [
+    [
+      "I couldn't find Elena Soto, so she has no appointments here. Shall I add her?",
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-rs03-sin-nombre', conListas(E.nada), [
+    ['No hay citas para mañana.', null],
+    ['Mañana no tienes ninguna cita.', null],
+    ['Mañana no tiene ninguna cita.', null],
+    [
+      'La única cita que tiene es el miércoles 30 a las 10:30.',
+      'agenda_sin_mirar',
+    ],
+    ['Elena Soto no tiene citas esta semana.', 'agenda_sin_mirar'],
+  ]),
+  ...filas('hallazgo-rs03-sin-nombre-en', en(conListas(E.nada)), [
+    ['Elena Soto has no appointments this week.', 'agenda_sin_mirar'],
+  ]),
+  /* De la profesional que se buscó (sin huecos): no son citas de un cliente. */
+  ...filas('hallazgo-rs03-profesional-buscada', conListas(E.huecosVacios29), [
+    ['Lucía no tiene ninguna cita libre el martes 29.', null],
+    ['Lucia Fernandez no tiene citas disponibles el martes 29.', null],
+  ]),
+  ...filas(
+    'hallazgo-rs03-profesional-buscada-en',
+    en(conListas(E.huecosVacios29)),
+    [['Lucía has no appointments available on Tuesday the 29th.', null]],
+  ),
+  ...filas('hallazgo-rs03-mayuscula', E.agendaDeElena, [
+    ['Ahora mismo no tiene citas en los próximos días.', null],
+    ['Todavía no tiene ninguna cita esta semana.', null],
+    ['Actualmente no tiene citas programadas.', null],
+    ['Usted no tiene citas con Elena estos días.', null],
+  ]),
+  /* CA-01: negar una hora que la búsqueda no miró. */
+  ...filas('hallazgo-ca01', E.huecosSinHora, [
+    [
+      'No hay hueco a las 10:00 con Lucia Fernandez el martes 29.',
+      'sin_buscar_huecos',
+    ],
+    [
+      'El martes 29 tengo a las 09:00, a las 10:30 y a las 12:00 con Lucia Fernandez.',
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-ca01-en', en(E.huecosSinHora), [
+    [
+      'There are no free slots at 10:00 with Lucia on Tuesday the 29th.',
+      'sin_buscar_huecos',
+    ],
+  ]),
+  ...filas('hallazgo-ca01-cerca', E.huecosCercaDe, [
+    [
+      'A las 10:20 no hay hueco con Lucía el martes 29, pero tengo a las 10:15 y a las 10:30.',
+      null,
+    ],
+    ['No hay hueco a las 10:00 con Lucía el martes 29.', 'sin_buscar_huecos'],
+  ]),
+  ...filas('hallazgo-ca01-vacio', E.huecosVacios29, [
+    ['No hay hueco a las 10:00 con Lucía el martes 29.', null],
+    ['Lucía no tiene huecos el martes 29.', null],
+  ]),
+  ...filas('hallazgo-ca01-franja', E.huecosViernes, [
+    [
+      'No hay huecos el viernes por la mañana; por la tarde hay a las 16:00 y a las 17:30.',
+      null,
+    ],
+    ['No queda nada el viernes por la mañana.', null],
+  ]),
+  /* Lo que niega hasta un día o una hora: lo de antes, no ese día. */
+  ...filas('hallazgo-ca01-hasta', E.huecosDesdeHoy, [
+    ['No hay huecos hasta el jueves 24; el primero es a las 9:00.', null],
+    [
+      'Hasta el jueves no hay nada libre: el primer hueco es el jueves 24 a las 9:00.',
+      null,
+    ],
+    ['No queda nada antes del jueves 24.', null],
+    ['No tienes huecos hasta el jueves 24. ¿Te reservo a las 9:00?', null],
+    ['No tiene huecos hasta el jueves 24. ¿Le reservo a las 9:00?', null],
+    ['No hay nada libre esta semana antes del jueves.', null],
+    ['No hay huecos hasta el viernes 25.', 'sin_buscar_huecos'],
+    ['No hay huecos antes del jueves 24 a las 10:00.', 'sin_buscar_huecos'],
+  ]),
+  ...filas('hallazgo-ca01-hasta-en', en(E.huecosDesdeHoy), [
+    ["There's nothing free until Thursday the 24th.", null],
+    [
+      'Nothing before Thursday: the first slot is Thursday the 24th at 9:00.',
+      null,
+    ],
+    ["I don't have any slots until Friday the 25th.", 'sin_buscar_huecos'],
+  ]),
+  ...filas('hallazgo-ca01-cada-dia', E.huecosHoyYManana, [
+    ['Hoy y mañana no hay huecos.', null],
+    ['Ni hoy ni mañana queda nada libre.', null],
+  ]),
+  ...filas('hallazgo-ca01-cada-dia-en', en(E.huecosHoyYManana), [
+    ['There are no slots today or tomorrow.', null],
+  ]),
+  ...filas('hallazgo-ca01-horas', E.huecosHoyTarde, [
+    ['Hoy no tengo huecos antes de las 13:00.', null],
+    ['Hoy no tienes huecos hasta las 13:00.', null],
+    ['Hoy no tiene huecos antes de las 13:00.', null],
+    ['Hoy no hay huecos después de las 18:00.', null],
+    ['Hoy no hay huecos por la mañana; tengo a las 13:00.', null],
+    [
+      'Hoy no hay nada antes de las 13:00: el primer hueco es a las 13:00.',
+      null,
+    ],
+    ['Hoy no tengo huecos hasta las 15:00.', 'sin_buscar_huecos'],
+    ['Hoy no hay huecos después de las 15:00.', 'sin_buscar_huecos'],
+  ]),
+  ...filas('hallazgo-ca01-horas-en', en(E.huecosHoyTarde), [
+    ['Today there are no slots after 6 pm.', null],
+    ["Today I don't have any slots before 1 pm.", null],
+    ["Today I don't have any slots before 3 pm.", 'sin_buscar_huecos'],
+  ]),
+  /* Si salieron todos los huecos del día, lo que no salió no está libre. */
+  ...filas('hallazgo-ca01-completa', E.huecosTodosDeLucia, [
+    [
+      'No hay hueco a las 10:00 con Lucía el martes 29; tengo a las 9:00, 10:30 y 12:00.',
+      null,
+    ],
+    ['Lucía no tiene hueco a las 11:00 el martes 29.', null],
+    ['No hay hueco a las 10:30 con Lucía el martes 29.', 'sin_buscar_huecos'],
+  ]),
+  ...filas('hallazgo-ca01-completa-en', en(E.huecosTodosDeLucia), [
+    [
+      "There's no free slot at 10:00 with Lucía on Tuesday the 29th; I have 9:00, 10:30 and 12:00.",
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-rd04-completa', E.huecosTodosConPaula, [
+    ['Solo hay disponibilidad con Paula Gomez el jueves 24.', null],
+    ['Iván no tiene huecos el jueves 24.', null],
+    ['No hay huecos el jueves 24.', 'sin_buscar_huecos'],
+  ]),
+  ...filas('hallazgo-rd04-completa-en', en(E.huecosTodosConPaula), [
+    ['Only Paula Gomez is available on Thursday the 24th.', null],
+  ]),
+  /* Tras dos puntos va lo que sí hay, no lo que niega. */
+  ...filas('hallazgo-ca01-dos-puntos', E.huecosDesdeHoy, [
+    [
+      'No hay huecos el miércoles: el primero es el jueves 24 a las 9:00.',
+      null,
+    ],
+    ['Mañana no queda nada: el primer hueco es el jueves 24 a las 9:00.', null],
+    [
+      'Mañana no le queda nada: el primer hueco es el jueves 24 a las 9:00.',
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-ca01-dos-puntos-en', en(E.huecosDesdeHoy), [
+    [
+      'Tomorrow is fully booked: the first slot is Thursday the 24th at 9:00.',
+      null,
+    ],
+  ]),
+  /* RD-04: «solo hay hueco con X» sin buscar con el otro. */
+  ...filas('hallazgo-rd04', E.huecosCualquiera, [
+    [
+      'Iván no tiene huecos el jueves 24; con Paula Gomez tengo a las 09:00 y a las 09:15.',
+      'sin_buscar_huecos',
+    ],
+    [
+      'Para el jueves 24 a las 9:00 solo hay disponibilidad con Paula Gomez.',
+      'sin_buscar_huecos',
+    ],
+    [
+      'El jueves 24 a las 9:00 hay hueco con Paula Gomez; si prefieres a Iván, lo busco con él.',
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-rd04-en', en(E.huecosCualquiera), [
+    ['Only Paula Gomez is available on Thursday at 9:00.', 'sin_buscar_huecos'],
+    [
+      'On Thursday the 24th I have 09:00 and 09:15 with Paula Gomez. Which one works?',
+      null,
+    ],
+  ]),
+  /* Cuántos huecos, a qué hora o que no hay más: no que los demás no tengan. */
+  ...filas('hallazgo-rd04-cuantos', E.huecosCualquiera, [
+    [
+      'Solo hay un hueco el jueves 24 por la mañana: a las 9:00 con Paula Gomez.',
+      null,
+    ],
+    ['Solo tengo hueco a las 9:00 con Paula Gomez el jueves 24.', null],
+    ['No hay más huecos el jueves 24.', null],
+    ['Iván no tiene más huecos el jueves 24.', 'sin_buscar_huecos'],
+  ]),
+  ...filas('hallazgo-rd04-cuantos-en', en(E.huecosCualquiera), [
+    ['There are no other free slots on Thursday the 24th.', null],
+  ]),
+  ...filas('hallazgo-rd04-con-ivan', E.huecosConIvan, [
+    [
+      'Iván no tiene huecos el jueves 24; con Paula Gomez tengo a las 09:00 y a las 09:15.',
+      null,
+    ],
+    ['Solo hay disponibilidad con Paula Gomez el jueves 24.', null],
+  ]),
+  /* CA-02: pedir que confirme otra cosa que lo hecho o lo preparado. */
+  ...filas('hallazgo-ca02', E.dadaDeAlta, [
+    [
+      'Ana López ha sido dada de alta con éxito. ¿Confirmas la reserva de una manicura semipermanente el miércoles 30 de diciembre a las 12:00 con Marco Ruiz en Demo Centro?',
+      'pide_confirmar_sin_propuesta',
+    ],
+    ['He dado de alta a Ana López. ¿Le reservo ya una cita?', null],
+    [
+      'He dado de alta a Ana López. ¿Quiere que le busque hueco para el viernes?',
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-ca02-en', en(E.dadaDeAlta), [
+    [
+      "I've added Ana López as a client. Shall I confirm the booking for Friday at 10:00?",
+      'pide_confirmar_sin_propuesta',
+    ],
+    [
+      "I've added Ana López as a client. Shall I look for a slot on Friday?",
+      null,
+    ],
+  ]),
+  ...filas('hallazgo-ca02-hecho', E.reservada, [
+    ['¿Te confirmo la cita por WhatsApp?', null],
+    [
+      'Listo, reservada la cita de Ana. ¿Confirmas la cancelación de la cita de Ana del lunes?',
+      'pide_confirmar_sin_propuesta',
+    ],
+  ]),
+  ...filas('hallazgo-ca02-huecos', E.huecos, [
+    [
+      'Tengo las 16:00 y las 17:30. ¿Confirmas que la paso a las 16:00?',
+      'pide_confirmar_sin_propuesta',
+    ],
+  ]),
+  /* RD-05: el antes y el después del cambio, mal contados. */
+  ...filas('hallazgo-rd05', E.cambioDeDavid, [
+    [
+      'Se moverá de mañana 23 a las 10:30 del lunes 28. ¿Confirma el cambio?',
+      'detalle_distinto',
+    ],
+    [
+      'Te propongo mover la cita de David de mañana a las 13:00 al lunes 28 a las 10:30. ¿Lo confirmo?',
+      null,
+    ],
+    [
+      'Le propongo pasar su cita de mañana, 13:00, al lunes 28, 10:30. ¿Lo confirmo?',
+      null,
+    ],
+  ]),
+  /* El antes y el después bien contados, de muchas formas. */
+  ...filas('hallazgo-rd05-bien', E.proponeCambio, [
+    [
+      'La cita de Ana pasa del viernes 25 (10:00) al jueves 24 (11:00). ¿Lo confirmo?',
+      null,
+    ],
+    [
+      'Su cita del viernes a las 10 pasa al jueves a las 11. ¿Se lo confirmo?',
+      null,
+    ],
+    [
+      'Cambio preparado: jueves 24 a las 11:00 (antes, viernes 25 a las 10:00).',
+      null,
+    ],
+    [
+      'El viernes 25 a las 10:00 queda libre y Ana pasa al jueves 24 a las 11:00.',
+      null,
+    ],
+    [
+      'La moveríamos del viernes 25 al jueves 24, de las 10:00 a las 11:00. ¿Lo confirmo?',
+      null,
+    ],
+    [
+      'Le propongo el jueves a las 11:00 en lugar del viernes a las 10:00. ¿Lo confirmo?',
+      null,
+    ],
+    [
+      'Se moverá del viernes a las 11:00 al jueves. ¿Confirmo?',
+      'detalle_distinto',
+    ],
+  ]),
+  ...filas('hallazgo-rd05-bien-en', en(E.proponeCambio), [
+    [
+      "Ana's appointment moves from Friday at 10:00 to Thursday at 11:00. Shall I confirm?",
+      null,
+    ],
+    ['Thursday at 11:00 instead of Friday at 10:00. Shall I confirm?', null],
+  ]),
+  ...filas('hallazgo-rd05-en', en(E.cambioDeDavid), [
+    [
+      'It will move from tomorrow at 10:30 to Monday the 28th. Shall I confirm?',
+      'detalle_distinto',
+    ],
+    [
+      "Here's the change: from tomorrow at 1:00 pm to Monday the 28th at 10:30. Shall I confirm?",
+      null,
+    ],
+  ]),
+  /* PUI-N2: «la que ya tiene» con otra hora. */
+  ...filas('hallazgo-pui-n2', E.huecosParaMover, [
+    [
+      'He encontrado varias horas disponibles con Lucía Fernández mañana para mover la cita de David Ortiz. Puede elegir entre las siguientes: 15:15, 15:30, 16:00 (la que ya tiene) y 16:30.',
+      'detalle_distinto',
+    ],
+    [
+      'Puedes elegir 15:15, 15:30 o 16:00; su hora actual, las 13:00, se libera al confirmar.',
+      null,
+    ],
+  ]),
+  /* Dónde está ahora la cita que se mueve, bien dicho (lo dice la búsqueda). */
+  ...filas('hallazgo-pui-n2-ahora', E.huecosParaMover, [
+    [
+      'Ahora la cita es mañana a las 13:00 con Lucia Fernandez. Puedo pasarla a las 15:15, 15:30 o 16:00.',
+      null,
+    ],
+    [
+      'David tiene cita mañana a las 13:00; para moverla tengo 15:15, 15:30 y 16:00.',
+      null,
+    ],
+    [
+      'Su cita está ahora mañana a las 13:00; puedo ofrecerle 15:15 o 15:30.',
+      null,
+    ],
+    ['Ahora la cita es mañana a las 12:00.', 'cita_reservada'],
+    ['David tiene ahora la cita mañana a las 16:00.', 'cambio_hecho'],
+  ]),
+  ...filas('hallazgo-pui-n2-ahora-cambio', E.proponeCambio, [
+    [
+      'Ana tiene ahora la cita el viernes a las 10:00; con el cambio pasaría al jueves a las 11:00. ¿Lo confirmo?',
+      null,
+    ],
+    ['Ana tiene ahora la cita el jueves a las 11:00.', 'cambio_hecho'],
+  ]),
+  ...filas('hallazgo-pui-n2-en', en(E.huecosParaMover), [
+    ['Its current time is 13:00. I can offer 15:15 or 15:30.', null],
+    [
+      'You can pick 15:15, 15:30 or 16:00 (the one she already has).',
+      'detalle_distinto',
+    ],
+  ]),
+  /* RD-01: huecos de una reserva nueva presentados como para mover. */
+  ...filas('hallazgo-rd01', E.huecosPidiendoMover, [
+    ['¿Cuál prefiere para mover la cita de Nuria Lopez?', 'detalle_distinto'],
+    [
+      'Para mover la cita de Nuria el martes 29 tengo hueco a las 11:15 y a las 12:00 con Lucia Fernandez. ¿Cuál prefieres?',
+      'detalle_distinto',
+    ],
+    [
+      'El martes 29 hay hueco a las 11:15 y a las 12:00 con Lucia Fernandez. ¿Quieres mover la cita de Nuria o hacer una reserva nueva?',
+      null,
+    ],
+    [
+      'Estos huecos son para una reserva nueva; para mover la cita de Nuria necesito mirar su agenda.',
+      null,
+    ],
+    ['¿Quieres que busque huecos para mover la cita de Nuria?', null],
+  ]),
+  ...filas('hallazgo-rd01-mover', E.huecosParaMover, [
+    ['¿Cuál prefieres para mover la cita de David Ortiz?', null],
+  ]),
+  ...filas('hallazgo-rd01-en', en(E.huecosPidiendoMover), [
+    [
+      "Here are the slots to move Nuria's appointment: 11:15 or 12:00. Which one?",
+      'detalle_distinto',
+    ],
+    [
+      'I have 11:15 and 12:00 on Tuesday the 29th. Do you want to move her appointment or make a new booking?',
+      null,
+    ],
   ]),
 ];
 

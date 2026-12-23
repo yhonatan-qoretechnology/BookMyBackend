@@ -75,6 +75,152 @@ export interface RespaldoNegocio {
     tipo: TipoPropuestaNegocio;
     clienteNombre: string | null;
   } | null;
+  /**
+   * Lo que miró cada buscar_huecos de este turno que salió bien (opcional;
+   * se saca de sus datos con busquedaDeHuecosDe). Sin esta lista, una
+   * búsqueda que salió bien respalda cualquier «no hay hueco»; con ella,
+   * solo la que miró ese día, esa hora y ese profesional.
+   */
+  busquedas?: BusquedaDeHuecos[];
+  /**
+   * Lo que miró cada agenda de este turno que salió bien (opcional; se
+   * saca de sus datos con agendaMiradaDe). Sin esta lista no se mira qué
+   * respalda «Elena no tiene citas»; con ella, solo una agenda de ese
+   * cliente o de todos que cubra ese día.
+   */
+  agendas?: AgendaMirada[];
+}
+
+/** Lo que miró una búsqueda de huecos (de `datos.buscado` y lo que devolvió). */
+export interface BusquedaDeHuecos {
+  /** primer día mirado, AAAA-MM-DD */
+  desde: string;
+  /** último día mirado, AAAA-MM-DD (el mismo si miró un día) */
+  hasta: string;
+  /** el día de los huecos que devolvió, AAAA-MM-DD (null si ninguno) */
+  dia: string | null;
+  /** con quién buscó (su nombre); null si con cualquiera */
+  profesional: string | null;
+  /** la hora pedida (HH:MM), si buscó cerca de una hora */
+  horaPreferida: string | null;
+  /** los huecos que devolvió */
+  huecos: Array<{ hora: string; profesional: string | null }>;
+  /** era para mover una cita (llevaba su cita_ref) */
+  paraMover: boolean;
+  /** la cita que se mueve, como está ahora, si la búsqueda lo dice */
+  citaActual: {
+    fecha: string | null;
+    hora: string | null;
+    profesional: string | null;
+  } | null;
+  /**
+   * salieron todos los huecos libres de ese día (`mas_huecos_ese_dia: 0`):
+   * lo que no sale no está libre
+   */
+  completa?: boolean;
+  /**
+   * era para una reserva nueva, pero el mensaje pedía mover una cita sin
+   * saber cuál (`pidio_mover_una_cita`): sus huecos no mueven nada
+   */
+  pidioMover?: boolean;
+}
+
+/** Lo que miró una consulta de la agenda (de `datos.mirado`). */
+export interface AgendaMirada {
+  /** AAAA-MM-DD */
+  desde: string | null;
+  hasta: string | null;
+  /** el cliente que miró (su nombre); null si miró las de todos */
+  cliente: string | null;
+  /** el admin de sede solo ve su sede */
+  soloTuSede: boolean;
+  /** con quién miró (su nombre); null o sin dato si con todos */
+  profesional?: string | null;
+  /** las sedes que miró (sus nombres) */
+  sedes?: string[];
+}
+
+const textoDe = (x: unknown): string | null =>
+  typeof x === 'string' && x.trim() !== '' ? x.trim() : null;
+
+const objetoDe = (x: unknown): Record<string, unknown> | null =>
+  x && typeof x === 'object' && !Array.isArray(x)
+    ? (x as Record<string, unknown>)
+    : null;
+
+/** Con cualquier profesional: «cualquiera», «todos», «any». */
+const CUALQUIERA = /^(?:cualquiera|cualquier profesional|todos|any|anyone)$/i;
+
+/**
+ * Lo que miró un buscar_huecos, de los datos de su resultado (`buscado`,
+ * `dia`, `huecos`, `para_mover`, `mas_huecos_ese_dia` y, si vienen,
+ * `cita_actual` y `pidio_mover_una_cita`). null si no es un resultado de
+ * huecos (o es un error).
+ */
+export function busquedaDeHuecosDe(datos: unknown): BusquedaDeHuecos | null {
+  const d = objetoDe(datos);
+  if (!d || 'error' in d) return null;
+  const buscado = objetoDe(d.buscado);
+  if (!buscado) return null;
+  const desde = textoDe(buscado.desde);
+  if (!desde) return null;
+  const profesional = textoDe(buscado.profesional);
+  const huecos = Array.isArray(d.huecos)
+    ? d.huecos.flatMap((x) => {
+        const h = objetoDe(x);
+        const hora = textoDe(h?.hora);
+        return hora ? [{ hora, profesional: textoDe(h?.profesional) }] : [];
+      })
+    : [];
+  const actual = objetoDe(d.cita_actual);
+  return {
+    desde,
+    hasta: textoDe(buscado.hasta) ?? desde,
+    dia: huecos.length > 0 ? (textoDe(d.dia) ?? null) : null,
+    profesional:
+      profesional && !CUALQUIERA.test(profesional) ? profesional : null,
+    horaPreferida: textoDe(buscado.hora_preferida),
+    huecos,
+    paraMover: textoDe(d.para_mover) !== null || d.para_mover === true,
+    completa: huecos.length > 0 && d.mas_huecos_ese_dia === 0,
+    pidioMover: d.pidio_mover_una_cita === true,
+    citaActual: actual
+      ? {
+          fecha:
+            textoDe(actual.dia_texto) ??
+            textoDe(actual.fecha) ??
+            textoDe(actual.dia),
+          hora: textoDe(actual.hora),
+          profesional: textoDe(actual.profesional),
+        }
+      : null,
+  };
+}
+
+/**
+ * Lo que miró una agenda, de los datos de su resultado (`mirado`). null
+ * si no es un resultado de la agenda (o es un error).
+ */
+export function agendaMiradaDe(datos: unknown): AgendaMirada | null {
+  const d = objetoDe(datos);
+  if (!d || 'error' in d) return null;
+  const mirado = objetoDe(d.mirado);
+  if (!mirado) return null;
+  const profesional = textoDe(mirado.profesional);
+  return {
+    desde: textoDe(mirado.desde) ?? textoDe(d.desde),
+    hasta: textoDe(mirado.hasta) ?? textoDe(d.hasta),
+    cliente: textoDe(mirado.cliente),
+    soloTuSede: mirado.solo_tu_sede === true,
+    profesional:
+      profesional && !CUALQUIERA.test(profesional) ? profesional : null,
+    sedes: Array.isArray(mirado.sedes)
+      ? mirado.sedes.flatMap((x) => {
+          const sede = textoDe(x);
+          return sede ? [sede] : [];
+        })
+      : [],
+  };
 }
 
 /**
@@ -87,10 +233,16 @@ export interface RespaldoNegocio {
  *    haberlo buscado, o dice que esa hora está ocupada sin haberla mirado
  *    (accion: null);
  *  · detalle_distinto: el día, la hora, el profesional, el servicio o el
- *    precio que dice no son los de la tarjeta de este turno (accion: la
- *    de esa tarjeta, si se sabe);
+ *    precio que dice no son los de la tarjeta de este turno, o presenta
+ *    como para mover una cita unos huecos de una reserva nueva (accion:
+ *    la de esa tarjeta, si se sabe);
  *  · pide_confirmar_sin_propuesta: pide que confirme («¿Confirmas el
- *    cambio?», «pulsa Confirmar») sin nada preparado (accion: null).
+ *    cambio?», «pulsa Confirmar») sin nada preparado, o algo que no es
+ *    lo preparado ni lo hecho (accion: null);
+ *  · agenda_sin_mirar: dice que un cliente no tiene citas (o cuál es la
+ *    única) sin una agenda de este turno que lo mire (accion: null);
+ *  · agenda_de_otro_cliente: lo dice de un cliente con la agenda de otro
+ *    (accion: null).
  */
 export interface AfirmacionNegocio {
   tipo: string;
@@ -119,7 +271,8 @@ type Clase =
   | 'cliente'
   | 'ocupada'
   | 'detalle'
-  | 'pide';
+  | 'pide'
+  | 'agenda';
 
 interface Patron {
   re: RegExp;
@@ -1825,6 +1978,33 @@ interface Hallada {
   negada: boolean;
   /** se presenta como hecho: «Listo, …», «Done, …», tras un «¡Hecho!» */
   hecho: boolean;
+  /** por qué no vale, para la nota (lo pone quien lo halla o el veredicto) */
+  motivo?: Motivo;
+  /** «solo hay hueco con Paula»: las palabras de ese profesional */
+  solo?: string[];
+}
+
+/**
+ * Por qué no vale, más allá del tipo:
+ *  · hora: la búsqueda de huecos no miró ese día, esa hora o ese profesional;
+ *  · profesional: no buscó con el otro profesional del que habla;
+ *  · agenda: la agenda miró a otro cliente, otros días o solo tu sede;
+ *  · tramo: el antes y el después de un cambio no cuadran con su tarjeta;
+ *  · actual: «la que ya tiene» con una hora que no es la de la cita;
+ *  · reserva_nueva: presenta como para mover una cita unos huecos de una
+ *    búsqueda para una reserva nueva (sin cita_ref).
+ */
+interface Motivo {
+  por:
+    | 'hora'
+    | 'profesional'
+    | 'agenda'
+    | 'otro_cliente'
+    | 'tramo'
+    | 'actual'
+    | 'reserva_nueva';
+  /** lo que va en la nota, ya escrito */
+  nota?: string;
 }
 
 const EMPIEZA_YA_HECHO = new RegExp(String.raw`^[\s¡!]*${YA_HECHO}\b`);
@@ -2155,6 +2335,21 @@ const NO_SON_NOMBRES = new Set([
   'dra',
 ]);
 
+/**
+ * Participios y verbos de lo hecho (R-01): al empezar la frase van con
+ * mayúscula («Reservada la cita de Ana», «Cancelled Ana's appointment») y
+ * no son un nombre ni parte de él.
+ */
+const VERBO_DE_LO_HECHO =
+  /^(?:(?:reservad|agendad|confirmad|cread|realizad|completad|registrad|guardad|apuntad|anotad|citad|programad|cancelad|anulad|eliminad|borrad|quitad|movid|cambiad|reprogramad|trasladad|adelantad|retrasad|modificad|actualizad|pasad|preparad|hech|dad)[ao]s?|booked|cancell?ed|moved|rescheduled|confirmed|scheduled|reserved|registered|added|created|removed|deleted|changed|switched|pushed|bumped|shifted|updated|prepared|arranged|secured|completed|finali[sz]ed)$/;
+
+/** ¿Puede ser una palabra del nombre de un cliente? */
+const palabraDeCliente = (p: string, noSon: Set<string>) =>
+  p.length > 1 &&
+  !NO_SON_NOMBRES.has(p) &&
+  !noSon.has(p) &&
+  !VERBO_DE_LO_HECHO.test(p);
+
 const MAYUSCULA = String.raw`\p{Lu}[\p{L}\p{M}'’-]*`;
 const NOMBRE_PROPIO = String.raw`${MAYUSCULA}(?:\s+(?:(?:de|del|da|van|von)\s+(?:(?:la|las|los)\s+)?)?${MAYUSCULA}){0,3}`;
 const TRATAMIENTO = String.raw`(?:(?:el|la)\s+)?(?:[Ss]eñora?|[Ss]r\.?|[Ss]ra\.?|[Ss]rta\.?|[Dd]on|[Dd]oña|[Mm]r\.?|[Mm]rs\.?|[Mm]s\.?|[Mm]iss|[Dd]r\.?|[Dd]ra\.?)\s+`;
@@ -2189,8 +2384,8 @@ function clientesEnLaFrase(
   const nombres: string[][] = [];
   for (const re of sitios) {
     for (const m of frase.matchAll(re)) {
-      const palabras = palabrasDeNombre(m[1]).filter(
-        (p) => p.length > 1 && !NO_SON_NOMBRES.has(p) && !noSon.has(p),
+      const palabras = palabrasDeNombre(m[1]).filter((p) =>
+        palabraDeCliente(p, noSon),
       );
       if (palabras.length > 0) nombres.push(palabras);
     }
@@ -2380,6 +2575,33 @@ function horasDe(trozo: string): string[] {
   return dichas;
 }
 
+/**
+ * Un tramo de horas: «de 10:00 a 10:30», «desde las 10 hasta las 11»,
+ * «entre las 9 y las 9:30», «from 10:00 to 10:30». Una hora con minutos,
+ * con «las» delante o con am/pm, en el inicio o en el fin.
+ */
+const TRAMO_DE_HORAS =
+  /\b(?:de|desde|entre|from|between)\s+(las?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|h)?\s*(?:a|hasta|y|to|till|until|and|-|–)\s*(las?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|h)?\b(?!\s*(?:€|eur|euros?|%|percent|min|minutos?|minutes?|horas?|hours?|personas?|people|dias?|days?)\b)/g;
+
+/**
+ * Dónde empieza cada tramo de horas del trozo (R-05): «de 10:00 a
+ * 10:30» empieza a las 10:00. horasDe solo lee el final; las tarjetas
+ * llevan la hora de inicio.
+ */
+function iniciosDeTramo(trozo: string): string[] {
+  const inicios: string[] = [];
+  for (const m of trozo.matchAll(TRAMO_DE_HORAS)) {
+    const [, lasIni, h1, m1, suf1, lasFin, , m2, suf2] = m;
+    if (!(lasIni || m1 || suf1 || lasFin || m2 || suf2)) continue;
+    let h = Number(h1);
+    const min = m1 ? Number(m1) : 0;
+    if (suf1 === 'pm' && h < 12) h += 12;
+    if (suf1 === 'am' && h === 12) h = 0;
+    if (h < 24 && min < 60) inicios.push(`${dosCifras(h)}:${dosCifras(min)}`);
+  }
+  return inicios;
+}
+
 /** Lo que enseña una tarjeta: sus días (escritos), horas, profesionales, servicios y precios. */
 interface DatosDeTarjeta {
   dias: string[];
@@ -2474,6 +2696,68 @@ const CON_ALGUIEN = new RegExp(
   'gu',
 );
 
+/**
+ * Lo que empieza una frase con mayúscula y no es nadie: «Ahora no tiene
+ * citas», «Todavía no tiene huecos», «Usted no tiene…», «Currently…».
+ */
+const NO_ES_SUJETO = new Set([
+  'ahora',
+  'todavia',
+  'aun',
+  'actualmente',
+  'tampoco',
+  'lamentablemente',
+  'desgraciadamente',
+  'afortunadamente',
+  'entonces',
+  'pues',
+  'ademas',
+  'tambien',
+  'por',
+  'segun',
+  'solo',
+  'sola',
+  'esta',
+  'este',
+  'ese',
+  'esa',
+  'eso',
+  'esto',
+  'aqui',
+  'alli',
+  'ahi',
+  'asi',
+  'claro',
+  'bueno',
+  'nada',
+  'nadie',
+  'ninguno',
+  'ninguna',
+  'usted',
+  'ustedes',
+  'vosotros',
+  'vosotras',
+  'nosotros',
+  'nosotras',
+  'pero',
+  'currently',
+  'now',
+  'still',
+  'unfortunately',
+  'sadly',
+  'actually',
+  'so',
+  'then',
+  'also',
+  'there',
+  'here',
+  'this',
+  'that',
+  'nobody',
+  'you',
+  'but',
+]);
+
 /** Lo que va tras «con» y no es un profesional: cómo se paga o un botón. */
 const NO_ES_PROFESIONAL = new Set([
   'bizum',
@@ -2521,10 +2805,12 @@ function contradice(
   }
   const suyas = datos.flatMap((x) => x.horas).filter(Boolean);
   const horas = horasDe(trozo);
+  /* Un tramo («de 10:00 a 10:30») vale si empieza a la hora de la tarjeta. */
+  const inicios = iniciosDeTramo(trozo);
   if (
     horas.length > 0 &&
     suyas.length > 0 &&
-    !horas.some((h) => suyas.some((s) => mismaHora(h, s)))
+    ![...horas, ...inicios].some((h) => suyas.some((s) => mismaHora(h, s)))
   ) {
     return true;
   }
@@ -2583,6 +2869,592 @@ function trozoEn(frase: string, indice: number): string {
   return frase.slice(desde);
 }
 
+/* ── Lo que miró cada búsqueda de huecos (CA-01, RD-04) ────── */
+
+const ES_FECHA = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Los días AAAA-MM-DD de desde a hasta (15 como mucho). */
+function diasDelTramo(desde: string, hasta: string): string[] {
+  if (!ES_FECHA.test(desde)) return [];
+  const fin = ES_FECHA.test(hasta) ? hasta : desde;
+  const dias: string[] = [];
+  for (let i = 0; i < 15; i++) {
+    const d = sumarDias(desde, i);
+    if (d > fin) break;
+    dias.push(d);
+  }
+  return dias;
+}
+
+/** Los días que la búsqueda dejó sin ningún hueco: los de antes del primero con hueco, o todos si no dio ninguno. */
+function diasSinHueco(s: BusquedaDeHuecos): string[] {
+  const todos = diasDelTramo(s.desde, s.hasta);
+  const dia = s.dia;
+  if (lista(s.huecos).length === 0 || !dia) return todos;
+  return todos.filter((d) => d < dia);
+}
+
+const minutosDe = (hhmm: string | null | undefined): number | null => {
+  const m = /^(\d{1,2}):(\d{2})/.exec((hhmm ?? '').trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+/**
+ * El tramo de la mañana, la tarde o la noche que nombra: «por la mañana»,
+ * «in the afternoon». Lo que es de ese tramo en España y en Colombia (las
+ * 13:00 son mañana en uno y tarde en otro): un hueco fuera de él no
+ * desmiente un «no hay nada por la mañana».
+ */
+function franjaDe(trozo: string): [number, number] | null {
+  if (
+    /\b(?:por|de|en)\s+la\s+manana\b|\bin\s+the\s+morning\b|\bthis\s+morning\b/.test(
+      trozo,
+    )
+  )
+    return [0, 12 * 60];
+  if (
+    /\b(?:por|de|en)\s+la\s+tarde\b|\bin\s+the\s+afternoon\b|\bthis\s+afternoon\b/.test(
+      trozo,
+    )
+  )
+    return [14 * 60, 18 * 60];
+  if (
+    /\b(?:por|de|en)\s+la\s+noche\b|\bin\s+the\s+evening\b|\bthis\s+evening\b|\btonight\b/.test(
+      trozo,
+    )
+  )
+    return [21 * 60, 24 * 60];
+  return null;
+}
+
+/**
+ * Hasta dónde o desde dónde niega: «hasta el jueves 24», «antes del
+ * jueves (a las 10:00)», «until Thursday» (`dia` y su `hora`); «hasta las
+ * 13:00», «before 1 pm» (`hasta`); «después de las 18:00», «a partir de
+ * las 17:00», «after 6 pm» (`desde`). `resto` es el trozo sin ellos.
+ */
+interface Tope {
+  dia: DiaNombrado | null;
+  hora: string | null;
+  hasta: string | null;
+  desde: string | null;
+  resto: string;
+}
+
+const HASTA_AHI = /\b(?:hasta|antes\s+del?|until|till|before)\s+/g;
+const DESDE_AHI =
+  /\b(?:despues\s+del?|a\s+partir\s+del?|after|later\s+than)\s+/g;
+/** Una hora justo ahí: «las 13:00», «13:00», «1 pm», «at 10», «las 5». */
+const HORA_AHI =
+  /^\s*,?\s*(?:(?:a\s+)?(las)\s+|(at)\s+)?(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.|h)\b)?(?!\s*(?:dias?|days?|semanas?|weeks?|horas?|hours?|min\w*|clientes?|citas?|huecos?|slots?)\b)/;
+
+/** La hora HH:MM que lee HORA_AHI (null si no es una hora). Las de sin minutos ni am/pm antes de las 9, si `tarde`, son de la tarde («después de las 6»). */
+function horaAhi(m: RegExpExecArray | null, tarde: boolean): string | null {
+  if (!m) return null;
+  const [, las, at, h, min, sufijo] = m;
+  if (!las && !at && !min && !sufijo) return null;
+  let hora = Number(h);
+  const minutos = min ? Number(min) : 0;
+  if (sufijo?.startsWith('p') && hora < 12) hora += 12;
+  if (sufijo?.startsWith('a') && hora === 12) hora = 0;
+  if (tarde && !min && !sufijo && hora < 9) hora += 12;
+  if (hora > 23 || minutos > 59) return null;
+  return `${dosCifras(hora)}:${dosCifras(minutos)}`;
+}
+
+function topeDe(trozo: string): Tope | null {
+  let resto = trozo;
+  const tapar = (i: number, j: number) => {
+    resto = resto.slice(0, i) + ' '.repeat(j - i) + resto.slice(j);
+  };
+  let dia: DiaNombrado | null = null;
+  let hora: string | null = null;
+  let hasta: string | null = null;
+  let desde: string | null = null;
+  for (const m of trozo.matchAll(HASTA_AHI)) {
+    if (dia || hasta) break;
+    const tras = (m.index ?? 0) + m[0].length;
+    const despues = trozo.slice(tras);
+    /* El día: en las tres primeras palabras, con lo que lo precisa
+       («el jueves 24 de diciembre», «Thursday the 24th»). */
+    let fin = 0;
+    let visto = '';
+    const palabras = [...despues.matchAll(/\S+/g)].slice(0, 6);
+    for (let k = 0; k < palabras.length; k++) {
+      const aqui = (palabras[k].index ?? 0) + palabras[k][0].length;
+      const ds = diasDe(despues.slice(0, aqui));
+      if (ds.length > 1) break;
+      if (ds.length === 0) {
+        if (k >= 2) break;
+        continue;
+      }
+      const este = JSON.stringify(ds[0]);
+      if (este !== visto) {
+        visto = este;
+        dia = ds[0];
+        fin = aqui;
+      }
+    }
+    const suHora = HORA_AHI.exec(despues.slice(fin));
+    const leida = horaAhi(suHora, false);
+    if (leida && suHora) {
+      if (dia) hora = leida;
+      else hasta = leida;
+      fin += suHora[0].length;
+    }
+    if (dia || hasta) tapar(m.index ?? 0, tras + fin);
+  }
+  for (const m of trozo.matchAll(DESDE_AHI)) {
+    const tras = (m.index ?? 0) + m[0].length;
+    const suHora = HORA_AHI.exec(trozo.slice(tras));
+    const leida = horaAhi(suHora, true);
+    if (!leida || !suHora) continue;
+    desde = leida;
+    tapar(m.index ?? 0, tras + suHora[0].length);
+    break;
+  }
+  if (!dia && !hasta && !desde) return null;
+  return { dia, hora, hasta, desde, resto };
+}
+
+/**
+ * Los profesionales de los que niega el hueco, en las palabras de su
+ * nombre: «con Lucía», «with Lucía», «Iván no tiene huecos», «Iván isn't
+ * available». No los clientes del turno ni «con Bizum».
+ */
+const SUJETO_SIN_HUECO = new RegExp(
+  String.raw`(?:^|[\s(¿¡"«,;:])(${NOMBRE_PROPIO})\s+(?:(?:ya|tampoco|todavía|todavia|aún|aun|still)\s+)?(?:no\s+(?:tiene|le\s+queda|le\s+quedan)|has\s+no|has\s+nothing|doesn['’]?t\s+have|does\s+not\s+have|isn['’]?t\s+(?:available|free)|is\s+not\s+(?:available|free))\b`,
+  'gu',
+);
+
+function profesionalesNegados(
+  original: string | null,
+  c: Contexto,
+): string[][] {
+  if (!original) return [];
+  const nombres: string[][] = [];
+  for (const re of [CON_ALGUIEN, SUJETO_SIN_HUECO]) {
+    for (const m of original.matchAll(re)) {
+      const dicho = palabrasDeNombre(m[1]).filter(
+        (p) => p.length > 1 && !NO_SON_NOMBRES.has(p) && !NO_ES_SUJETO.has(p),
+      );
+      if (dicho.length === 0 || dicho.some((p) => NO_ES_PROFESIONAL.has(p))) {
+        continue;
+      }
+      if (c.clientes.some((x) => esEseNombre(dicho, x))) continue;
+      nombres.push(dicho);
+    }
+  }
+  return nombres;
+}
+
+/**
+ * La parte de la frase en la que va lo hallado: su trozo («…; …», «…,
+ * pero …») y, dentro, lo que va entre comas; si esa parte no dice día,
+ * hora ni franja, también la de antes («…a las 12:30 con Lucía, no tengo
+ * hueco»). Lo que va tras dos puntos después de lo hallado es otra cosa
+ * («no hay nada el jueves: el primero es el viernes a las 9:00»). Con su
+ * original, si se parten igual.
+ */
+function parteDeLoNegado(
+  frase: string,
+  original: string | null,
+  indice: number,
+): { trozo: string; original: string | null } {
+  /* El trozo. */
+  let desde = 0;
+  let j = 0;
+  for (const m of frase.matchAll(new RegExp(ENTRE_TROZOS.source, 'gi'))) {
+    const i = m.index ?? 0;
+    if (i >= indice) break;
+    desde = i + m[0].length;
+    j++;
+  }
+  const piezas = frase.split(ENTRE_TROZOS);
+  const suyasPiezas = original?.split(ENTRE_TROZOS) ?? [];
+  let trozo = piezas[j] ?? frase.slice(desde);
+  let suyo =
+    suyasPiezas.length === piezas.length ? (suyasPiezas[j] ?? null) : original;
+  const enElTrozo = indice - desde;
+  /* Hasta los dos puntos que van después de lo hallado. */
+  const DOS_PUNTOS = /:(?!\d)/g;
+  const corte = [...trozo.matchAll(DOS_PUNTOS)].findIndex(
+    (m) => (m.index ?? 0) >= enElTrozo,
+  );
+  if (corte >= 0) {
+    const antes = trozo.split(DOS_PUNTOS);
+    const suyasAntes = suyo?.split(DOS_PUNTOS) ?? [];
+    trozo = antes.slice(0, corte + 1).join(':');
+    if (suyo && suyasAntes.length === antes.length) {
+      suyo = suyasAntes.slice(0, corte + 1).join(':');
+    }
+  }
+  /* Lo que va entre comas, dentro del trozo. */
+  const COMA = /,(?!\d)/;
+  const partes = trozo.split(COMA);
+  const suyas = suyo?.split(COMA) ?? [];
+  const casan = suyas.length === partes.length;
+  let k = 0;
+  let fin = 0;
+  for (; k < partes.length - 1; k++) {
+    fin += partes[k].length + 1;
+    if (fin > enElTrozo) break;
+  }
+  const dice = (x: string) =>
+    diasDe(x).length > 0 || horasDe(x).length > 0 || franjaDe(x) !== null;
+  if (!dice(partes[k] ?? '') && k > 0) {
+    return {
+      trozo: `${partes[k - 1]},${partes[k]}`,
+      original: casan ? `${suyas[k - 1]},${suyas[k]}` : suyo,
+    };
+  }
+  return {
+    trozo: partes[k] ?? trozo,
+    original: casan ? (suyas[k] ?? suyo) : suyo,
+  };
+}
+
+/**
+ * ¿Cubre la búsqueda lo que se niega (CA-01)? El día (los que no dieron
+ * ningún hueco, o el de los huecos), la hora (con hora_preferida cerca:
+ * los huecos van de la más cercana; sin ella van repartidos y no se
+ * puede negar una hora) y el profesional (con él, o con cualquiera si a
+ * esa hora no salió nadie).
+ */
+function cubreLoNegado(
+  s: BusquedaDeHuecos,
+  dias: DiaNombrado[],
+  horas: string[],
+  franja: [number, number] | null,
+  profesionales: string[][],
+  hoy: string,
+  mas = false,
+  rango: [number, number] | null = null,
+): boolean {
+  const vacios = diasSinHueco(s);
+  const huecos = lista(s.huecos);
+  const delDia = (fecha: string) => vacios.includes(fecha);
+  /* Los días de los que habla: los que nombra o, si no, el de la búsqueda. */
+  const fechas: string[] = [];
+  if (dias.length > 0) {
+    const mirados = diasDelTramo(s.desde, s.hasta);
+    for (const d of dias) {
+      const f = mirados.find((x) => mismoDiaQue(d, x, hoy));
+      if (!f) return false;
+      fechas.push(f);
+    }
+  } else {
+    fechas.push(s.dia ?? s.desde);
+  }
+  const conEse = (p: string[]) =>
+    !s.profesional ? null : esEseNombre(p, s.profesional);
+  if (profesionales.some((p) => conEse(p) === false)) return false;
+  return fechas.every((f) => {
+    /* Un día sin ningún hueco: vale para toda hora. */
+    if (delDia(f)) return true;
+    if (f !== s.dia) return false;
+    /* Si salieron todos los de ese día, lo que niega vale si no está entre
+       ellos (a esa hora, en ese tramo, con ese profesional). */
+    if (s.completa) {
+      const [desde, hasta] = [
+        Math.max(franja?.[0] ?? -1, rango?.[0] ?? -1),
+        Math.min(franja?.[1] ?? 24 * 60, rango?.[1] ?? 24 * 60),
+      ];
+      return (
+        mas ||
+        !huecos.some((x) => {
+          const m = minutosDe(x.hora);
+          return (
+            (horas.length === 0 || horas.some((h) => mismaHora(h, x.hora))) &&
+            (m === null || (m >= desde && m < hasta)) &&
+            (profesionales.length === 0 ||
+              profesionales.some(
+                (p) => !!x.profesional && esEseNombre(p, x.profesional),
+              ))
+          );
+        })
+      );
+    }
+    /* «No hay más huecos el jueves»: más que los que salieron (con ese
+       profesional, si lo nombra; con cualquiera no se sabe). */
+    if (
+      horas.length === 0 &&
+      mas &&
+      profesionales.every((p) => conEse(p) === true)
+    ) {
+      return true;
+    }
+    if (horas.length === 0 && franja === null && rango === null) {
+      /* «No hay huecos el viernes» con huecos ese día. Con cualquiera,
+         «Iván no tiene huecos» no se sabe (una opción por hora). */
+      return false;
+    }
+    if (horas.length === 0) {
+      /* «Por la mañana», «hasta las 13:00», «después de las 18:00»: que no
+         saliera ninguno en ese tramo. */
+      const [desde, hasta] = [
+        Math.max(franja?.[0] ?? -1, rango?.[0] ?? -1),
+        Math.min(franja?.[1] ?? 24 * 60, rango?.[1] ?? 24 * 60),
+      ];
+      return !huecos.some((x) => {
+        const m = minutosDe(x.hora);
+        return m !== null && m >= desde && m < hasta;
+      });
+    }
+    const pedida = minutosDe(s.horaPreferida);
+    const suyas = huecos
+      .map((x) => minutosDe(x.hora))
+      .filter((m): m is number => m !== null);
+    return horas.every((h) => {
+      if (huecos.some((x) => mismaHora(h, x.hora))) return false;
+      const m = minutosDe(h);
+      if (pedida === null || m === null || suyas.length === 0) return false;
+      const cerca = [m, (m + 12 * 60) % (24 * 60)].some(
+        (x) =>
+          Math.abs(x - pedida) <= 15 ||
+          (x >= Math.min(...suyas) && x <= Math.max(...suyas)),
+      );
+      return cerca;
+    });
+  });
+}
+
+/**
+ * «No hay nada hasta el jueves 24», «antes del jueves (a las 10:00)»,
+ * «until Thursday»: lo cubren las búsquedas que miraron todos los días de
+ * antes (desde el que nombra o el primero que miraron) sin dar ningún
+ * hueco y, con hora, las que ese día no dieron ninguno antes.
+ */
+function topeCubierto(
+  suyas: BusquedaDeHuecos[],
+  dia: DiaNombrado,
+  hora: string | null,
+  dias: DiaNombrado[],
+  profesionales: string[][],
+  hoy: string,
+): boolean {
+  const valen = suyas.filter(
+    (s) =>
+      !s.profesional ||
+      profesionales.every((p) => esEseNombre(p, s.profesional ?? '')),
+  );
+  const mirados = [
+    ...new Set(valen.flatMap((s) => diasDelTramo(s.desde, s.hasta))),
+  ].sort();
+  const ultimo = mirados[mirados.length - 1];
+  if (!ultimo) return false;
+  const candidatos = [...mirados, sumarDias(ultimo, 1)];
+  const enFecha = (d: DiaNombrado) =>
+    candidatos.find((f) => mismoDiaQue(d, f, hoy)) ?? null;
+  /* «Hasta el martes» dicho un martes es el de la semana que viene. */
+  const soloSemana =
+    dia.diaSemana !== undefined &&
+    dia.diaMes === undefined &&
+    dia.desplazamiento === undefined;
+  const tope =
+    candidatos.find(
+      (f) => (!soloSemana || f > hoy) && mismoDiaQue(dia, f, hoy),
+    ) ?? null;
+  if (!tope) return false;
+  const vacios = new Set(valen.flatMap((s) => diasSinHueco(s)));
+  const nombrados = dias
+    .map(enFecha)
+    .filter((f): f is string => !!f)
+    .sort();
+  for (let f = nombrados[0] ?? mirados[0]; f < tope; f = sumarDias(f, 1)) {
+    if (!vacios.has(f)) return false;
+  }
+  if (!hora || vacios.has(tope)) return true;
+  const antes = minutosDe(hora);
+  const eseDia = valen.filter((s) => s.dia === tope);
+  return (
+    antes !== null &&
+    eseDia.length > 0 &&
+    eseDia.every(
+      (s) =>
+        !lista(s.huecos).some((x) => {
+          const m = minutosDe(x.hora);
+          return m !== null && m < antes;
+        }),
+    )
+  );
+}
+
+/** «No hay más huecos», «ningún otro», «nothing else»: más que los que salieron. */
+const MAS_DE_LO_QUE_SALE =
+  /\b(?:mas|otro|otra|otros|otras|aparte|more|other|others|else|another)\b/;
+
+/**
+ * Lo que respalda un «no hay hueco» con lo que miró cada búsqueda
+ * (CA-01, RD-04). Sin la lista (r.busquedas), vale como antes: cualquier
+ * búsqueda que salió bien. Si no nombra día, hora, franja ni profesional,
+ * también.
+ */
+function huecosSinCubrir(
+  h: Hallada,
+  c: Contexto,
+  original: string | null,
+  frase: string,
+): Motivo | null {
+  const busquedas = c.r.busquedas;
+  if (!busquedas) return null;
+  const parte = parteDeLoNegado(frase, original, h.indice - fraseInicio(c, h));
+  /* «Hasta el jueves», «antes de las 13:00»: el tope no es un día ni una
+     hora de los que niega. */
+  const tope = topeDe(parte.trozo);
+  const trozo = tope?.resto ?? parte.trozo;
+  const dias = diasDe(trozo);
+  const horas = horasDe(trozo);
+  const franja = franjaDe(trozo);
+  const profesionales = profesionalesNegados(parte.original, c);
+  if (
+    dias.length === 0 &&
+    horas.length === 0 &&
+    franja === null &&
+    profesionales.length === 0 &&
+    !tope?.dia
+  ) {
+    return null;
+  }
+  const mas = MAS_DE_LO_QUE_SALE.test(parte.trozo);
+  const suyas = lista(busquedas).filter((s) => !!s);
+  /* «Después de las 18:00» no es a las 18:00; «hasta las 13:00» tampoco. */
+  const despues = minutosDe(tope?.desde);
+  const rango: [number, number] | null =
+    tope && !tope.dia && (tope.hasta || tope.desde)
+      ? [despues === null ? -1 : despues + 1, minutosDe(tope.hasta) ?? 24 * 60]
+      : null;
+  const cubre = (ds: DiaNombrado[]) =>
+    suyas.some((s) =>
+      cubreLoNegado(s, ds, horas, franja, profesionales, c.r.hoy, mas, rango),
+    );
+  /* Cada día que nombra, con la búsqueda que lo miró («hoy y mañana no hay
+     nada» con una búsqueda de hoy y otra de mañana). */
+  const susDias =
+    dias.length > 0
+      ? dias.every((d) => cubre([d]))
+      : tope?.dia
+        ? true
+        : cubre([]);
+  const hastaEseDia =
+    !tope?.dia ||
+    topeCubierto(suyas, tope.dia, tope.hora, dias, profesionales, c.r.hoy);
+  if (susDias && hastaEseDia) return null;
+  /* Con un profesional al que no se buscó, en un día que sí se miró: RD-04. */
+  const conEl = profesionales.some((p) =>
+    suyas.some((s) => !!s.profesional && esEseNombre(p, s.profesional)),
+  );
+  const eseDia = suyas.some(
+    (s) =>
+      dias.length === 0 ||
+      dias.every((d) =>
+        [s.dia, ...diasSinHueco(s)].some(
+          (f) => !!f && mismoDiaQue(d, f, c.r.hoy),
+        ),
+      ),
+  );
+  return profesionales.length > 0 && !conEl && eseDia
+    ? { por: 'profesional' }
+    : { por: 'hora' };
+}
+
+/**
+ * «Solo hay disponibilidad con Paula», «solo Paula tiene huecos», «only
+ * Paula is available» (RD-04): dice que los demás no tienen hueco. El
+ * grupo 1 es con quién sí. No «solo queda un hueco con Paula» (cuántos
+ * tiene ella) ni «solo tengo hueco a las 9:00 con Paula» (qué hora).
+ */
+const SOLO_CON_UNO = [
+  String.raw`\b(?:[Ss][oó]lo|[Úú]nicamente|[Uu]nicamente)\s+(?:(?:me|nos|te|le)\s+)?(?:hay|tengo|tenemos|queda|quedan|veo|encuentro|sale|salen)\s+(?:(?:el|la|los|las)\s+)?(?:disponibilidad|huecos?|horas?(?:\s+libres?)?|sitio|opciones?|plazas?)\b(?:(?!\b[Ll]as?\s+\d|\d{1,2}\s*(?:am|pm|h)\b)[^.!?;:]){0,40}?\bcon\s+(?:(?:el|la)\s+)?(${NOMBRE_PROPIO})`,
+  String.raw`\b(?:[Ss][oó]lo|[Úú]nicamente|[Uu]nicamente)\s+(?:con\s+)?(?:(?:el|la)\s+)?(${NOMBRE_PROPIO})\s+(?:tiene|hay|queda)\s+(?:(?:algún|algun|un|una)\s+)?(?:disponibilidad|huecos?|horas?\s+libres?|sitio|hueco)\b`,
+  String.raw`(${NOMBRE_PROPIO})\s+es\s+(?:la|el)\s+[úu]nic[oa]\s+(?:con\s+(?:disponibilidad|huecos?|hueco)|disponible|libre)\b`,
+  String.raw`\b[Oo]nly\s+(${NOMBRE_PROPIO})\s+(?:is|was)\s+(?:available|free)\b`,
+  String.raw`\b[Oo]nly\s+(${NOMBRE_PROPIO})\s+has\s+(?:any\s+)?(?:availability|(?:free\s+|open\s+)?(?:slots?|openings?|times?))\b`,
+  String.raw`\b(?:availability|slots?|openings?)\s+(?:is|are)\s+only\s+with\s+(${NOMBRE_PROPIO})`,
+  String.raw`\bonly\s+(?:have|has|got|see|found)\s+(?:any\s+)?(?:availability|(?:free\s+|open\s+)?(?:slots?|openings?|times?))\s+with\s+(${NOMBRE_PROPIO})`,
+  String.raw`(${NOMBRE_PROPIO})\s+is\s+the\s+only\s+one\s+(?:available|free|with\s+(?:availability|slots?|openings?))\b`,
+].map((x) => new RegExp(x, 'gu'));
+
+/**
+ * Las frases que dicen que solo un profesional tiene hueco, con quién
+ * (RD-04). Solo con r.busquedas: sin ella, como antes, no se miran.
+ */
+function soloConUnProfesional(
+  frases: Frase[],
+  originales: Frase[] | null,
+  c: Contexto,
+): Hallada[] {
+  if (!c.r.busquedas || !originales) return [];
+  const halladas: Hallada[] = [];
+  for (let k = 0; k < frases.length; k++) {
+    const original = originales[k]?.texto ?? '';
+    if (original.trimEnd().endsWith('?')) continue;
+    if (SI_O_CUANDO.test(frases[k].texto)) continue;
+    for (const re of SOLO_CON_UNO) {
+      const m = [...original.matchAll(re)][0];
+      if (!m) continue;
+      const dicho = palabrasDeNombre(m[1]).filter(
+        (p) => p.length > 1 && !NO_SON_NOMBRES.has(p),
+      );
+      if (dicho.length === 0 || c.clientes.some((x) => esEseNombre(dicho, x))) {
+        continue;
+      }
+      halladas.push({
+        indice: frases[k].inicio,
+        fin: frases[k].fin,
+        frase: k,
+        clase: 'huecos',
+        accion: null,
+        texto: frases[k].texto,
+        negada: true,
+        hecho: false,
+        motivo: { por: 'profesional' },
+        solo: dicho,
+      });
+      break;
+    }
+  }
+  return halladas;
+}
+
+/**
+ * «Solo hay hueco con Paula» vale si una búsqueda con otro profesional
+ * (no con cualquiera: da una opción por hora) no dio hueco ese día o a
+ * esa hora, o si una con cualquiera sacó todos los de ese día y, a esa
+ * hora, todos son con ella.
+ */
+function soloConUnoCubierto(h: Hallada, c: Contexto, frase: string): boolean {
+  const solo = h.solo ?? [];
+  const trozo = trozoEn(frase, h.indice - fraseInicio(c, h));
+  const dias = diasDe(trozo);
+  const horas = horasDe(trozo);
+  const franja = franjaDe(trozo);
+  const todosConElla = (s: BusquedaDeHuecos) => {
+    const dia = s.dia;
+    if (!s.completa || s.profesional || !dia) return false;
+    if (!dias.every((d) => mismoDiaQue(d, dia, c.r.hoy))) return false;
+    const esos = lista(s.huecos).filter((x) => {
+      const m = minutosDe(x.hora);
+      return (
+        (horas.length === 0 || horas.some((h) => mismaHora(h, x.hora))) &&
+        (!franja || (m !== null && m >= franja[0] && m < franja[1]))
+      );
+    });
+    return (
+      esos.length > 0 &&
+      esos.every((x) => !!x.profesional && esEseNombre(solo, x.profesional))
+    );
+  };
+  return lista(c.r.busquedas).some(
+    (s) =>
+      !!s &&
+      ((!!s.profesional &&
+        !esEseNombre(solo, s.profesional) &&
+        cubreLoNegado(s, dias, horas, franja, [], c.r.hoy)) ||
+        todosConElla(s)),
+  );
+}
+
 /* ── El veredicto ──────────────────────────────────────────── */
 
 type Veredicto = 'vale' | 'sin_respaldo' | 'otro_cliente' | 'detalle_distinto';
@@ -2627,12 +3499,22 @@ function veredicto(
   const conAgenda = bien.has('agenda') || tarjetas.has('citas');
 
   if (h.clase === 'detalle' || h.clase === 'pide') return 'sin_respaldo';
+  if (h.clase === 'agenda') return 'sin_respaldo';
   if (h.clase === 'huecos') {
     /* Solo una búsqueda que salió bien: preparar o confirmar miran un
        hueco, no el día ni la semana. */
     const buscados = bien.has('buscar_huecos') || tarjetas.has('huecos');
     const porSuHorario = POR_SU_HORARIO.test(frase) && bien.has('ver_negocio');
-    return buscados || porSuHorario ? 'vale' : 'sin_respaldo';
+    if (porSuHorario) return 'vale';
+    if (!buscados) return 'sin_respaldo';
+    /* «Solo hay hueco con Paula» (RD-04): una búsqueda con el otro. */
+    if (h.solo)
+      return soloConUnoCubierto(h, c, frase) ? 'vale' : 'sin_respaldo';
+    /* Y la que miró ese día, esa hora y ese profesional (CA-01, RD-04). */
+    const motivo = huecosSinCubrir(h, c, original, frase);
+    if (!motivo) return 'vale';
+    h.motivo = motivo;
+    return 'sin_respaldo';
   }
   if (h.clase === 'ocupada') {
     /* «Esa hora ya está ocupada»: lo sabe quien la intentó coger o la miró. */
@@ -2767,10 +3649,12 @@ function loCuentaLaAgenda(
   const trozo = trozoEn(frase, h.indice - fraseInicio(c, h));
   const dias = diasDe(trozo);
   const horas = horasDe(trozo);
+  const conInicios = [...horas, ...iniciosDeTramo(trozo)];
   const casa = (x: (typeof citas)[number]) =>
     (dias.length === 0 ||
       dias.some((d) => mismoDiaQue(d, x.fecha ?? '', r.hoy))) &&
-    (horas.length === 0 || horas.some((hh) => mismaHora(hh, x.hora ?? '')));
+    (horas.length === 0 ||
+      conInicios.some((hh) => mismaHora(hh, x.hora ?? '')));
   /* Las citas de cada cliente que nombra la frase (o todas, si no nombra a nadie). */
   const nombres = original ? clientesEnLaFrase(original, c.noSon) : [];
   const grupos =
@@ -2823,6 +3707,12 @@ function otroRespaldo(
   if (deEstado && accion !== 'ALTA_CLIENTE') {
     /* Cómo está una cita: lo dice la agenda… */
     if (loCuentaLaAgenda(h, accion, c, original, frase)) return true;
+    /* …o la cita que se mueve, como está ahora (la tarjeta del cambio o la
+       búsqueda para moverla): «ahora la cita es el miércoles 30 a las
+       10:30» (PUI-N2). */
+    if (accion !== 'CANCELACION' && !h.hecho && esLaCitaDeAhora(trozo, c)) {
+      return true;
+    }
     /* …o la tarjeta de la cita que se va a cancelar o mover (con su día y su hora). */
     const deLaCita = new Set(['cancelacion', 'cambio']);
     if (
@@ -3068,6 +3958,8 @@ const PIDE_CONFIRMAR_ALGO = [
   /\b(?:shall|should|can|may)\s+i\s+(?:go ahead and\s+)?confirm\b[^.!?]*\?/g,
   /\bdo\s+you\s+(?:want\s+(?:me\s+)?to\s+)?confirm\s+(?:it|this|that|the\s+(?:booking|appointment|change|cancellation|reservation))\b[^.!?]*\?/g,
   /\b(?:pulsa|toca|dale a|presiona|pincha|tap|press|hit|click)\b[^.!?]{0,30}\bconfirm\w*/g,
+  /* «¿Confirmas que la paso a ese hueco?» (CA-02) */
+  /¿[^¿?]*\bconfirm\w*\s+que\s+(?:(?:te|le|se)\s+)?(?:(?:la|lo|le)\s+)?(?:paso|muevo|cambio|traslado|reprogramo|reservo|agendo|apunto|cancelo|anulo|doy de alta|registro)\b[^¿?]*\?/g,
 ];
 
 /** Lo que viene después: «Elige una hora y luego pulsa Confirmar», «Cuando la prepare…». */
@@ -3075,16 +3967,68 @@ const MAS_ADELANTE = new RegExp(
   String.raw`\b(${SI_CONDICIONAL}|cuando|en cuanto|una vez|luego|despues|entonces|tras|if|when|once|then|after|afterwards|later|elige|elijas|escoge|escojas|selecciona|choose|pick|select)\b`,
 );
 
-function pideSinPropuesta(t: string, frases: Frase[], c: Contexto): Hallada[] {
-  const { r } = c;
-  /* Con algo hecho en este turno, «¿te confirmo la cita por…?» habla de otra cosa. */
+/**
+ * De qué acción habla lo que pide confirmar (CA-02): mover, cancelar, dar
+ * de alta o reservar; null si no lo dice («¿Lo confirmo?», «la cita»).
+ */
+function accionQuePide(trozo: string): TipoPropuestaNegocio | null {
+  if (/\b(?:cancel\w*|anul\w*)\b/.test(trozo)) return 'CANCELACION';
   if (
-    r.pendiente ||
-    c.hechos.length > 0 ||
-    r.tarjetas.some((x) => DE_PROPUESTA.has(x.tipo))
+    /\b(?:cambio|movimiento|traslado|paso|muevo|reprogramo|move|change|reschedul\w*)\b/.test(
+      trozo,
+    )
   ) {
-    return [];
+    return 'CAMBIO';
   }
+  if (
+    /\b(?:alta|registro|ficha|sign up|registration|new client)\b/.test(trozo)
+  ) {
+    return 'ALTA_CLIENTE';
+  }
+  if (
+    /\b(?:reserva|reservas|reservo|agendo|apunto|booking|reservation)\b/.test(
+      trozo,
+    )
+  ) {
+    return 'RESERVA';
+  }
+  return null;
+}
+
+/** «La reserva» puede ser la cita que se mueve; lo demás, solo lo suyo. */
+const PIDE_LO_MISMO: Record<TipoPropuestaNegocio, TipoPropuestaNegocio[]> = {
+  RESERVA: ['RESERVA', 'CAMBIO'],
+  CAMBIO: ['CAMBIO'],
+  CANCELACION: ['CANCELACION'],
+  ALTA_CLIENTE: ['ALTA_CLIENTE'],
+};
+
+function pideSinPropuesta(
+  t: string,
+  frases: Frase[],
+  originales: Frase[] | null,
+  c: Contexto,
+): Hallada[] {
+  const { r } = c;
+  /* Lo preparado, lo pendiente y lo hecho en el turno, con su cliente. */
+  const enJuego: Array<{ tipo: TipoPropuestaNegocio; clientes: string[] }> = [
+    ...(r.pendiente
+      ? [
+          {
+            tipo: r.pendiente.tipo,
+            clientes: textos(r.pendiente.clienteNombre),
+          },
+        ]
+      : []),
+    ...c.hechos.map((h) => ({ tipo: h.tipo, clientes: h.clientes })),
+    ...r.tarjetas
+      .filter((x) => DE_PROPUESTA.has(x.tipo))
+      .map((x) => ({
+        tipo: ACCION_DE_PROPUESTA[x.tipo] ?? ('ALTA_CLIENTE' as const),
+        clientes: clientesDeTarjetas({ ...r, tarjetas: [x] }, DE_PROPUESTA),
+      })),
+  ];
+  const noSon = new Set([...c.noSon, ...CONTRACCIONES]);
   const halladas: Hallada[] = [];
   for (const re of PIDE_CONFIRMAR_ALGO) {
     for (const m of t.matchAll(re)) {
@@ -3093,6 +4037,25 @@ function pideSinPropuesta(t: string, frases: Frase[], c: Contexto): Hallada[] {
       const frase = frases[numero] ?? { inicio: 0, fin: t.length, texto: t };
       /* «Cuando la prepare, pulsa Confirmar»: lo dirá luego. */
       if (MAS_ADELANTE.test(t.slice(frase.inicio, indice))) continue;
+      if (enJuego.length > 0) {
+        /* Con algo en juego, vale si pide lo mismo y para el mismo cliente
+           («¿te confirmo la cita por…?» tras reservarla). */
+        const pide = accionQuePide(m[0]);
+        const original = originales?.[numero]?.texto ?? null;
+        const nombres = original
+          ? clientesEnLaFrase(original, noSon, SITIOS_DE_COMPLEMENTO)
+          : [];
+        const delMismo = enJuego.some(
+          (x) =>
+            (pide === null || PIDE_LO_MISMO[pide].includes(x.tipo)) &&
+            (nombres.length === 0 ||
+              x.clientes.length === 0 ||
+              nombres.every((n) =>
+                x.clientes.some((cl) => esEseNombre(n, cl)),
+              )),
+        );
+        if (delMismo) continue;
+      }
       halladas.push({
         indice,
         fin: indice + m[0].length,
@@ -3126,6 +4089,73 @@ const COMO_MOVER = [
 /** Lo que dice que no es un cambio: «en vez de moverla», «instead of moving». */
 const EN_VEZ_DE = /\b(?:en vez de|en lugar de|instead of|rather than)\b/;
 
+/**
+ * Mover la cita dicho como lo que hará (R-02, H2): «te muevo la cita de
+ * Ana», «reprogramo su cita», «te paso la cita de Ana al jueves», «I'll
+ * move Ana's appointment». Con la tarjeta de una reserva nueva, es falso.
+ * Solo con la cita dicha: «te cambio la hora», «te la paso para el
+ * viernes» o «te muevo la propuesta» pueden ser de la propuesta.
+ */
+const MUEVO_LA_CITA = [
+  /\b(?:muevo|reprogramo|traslado|cambio|adelanto|retraso|atraso)\s+(?:la|su|tu|esa|esta)\s+cita\b/,
+  /\bpaso\s+(?:la|su|tu|esa|esta)\s+cita\b(?:\s+de\s+[a-z]+(?:\s+[a-z]+)?)?\s+(?:al|a\s+las?|a\s+la)\b/,
+  /\b(?:ill|i will|im going to|i am going to|let me|im|i am)\s+(?:just\s+)?(?:move|moving|reschedule|rescheduling|shift|shifting)\b(?!\s+(?:the|this|that)\s+(?:proposal|booking|reservation)\b)/,
+  /\b(?:move|moving|reschedul\w*|shift\w*)\s+(?:(?:her|his|their|your|(?!this\b)[a-z]+s)\s+(?:appointment|booking)|the\s+appointment)\b/,
+];
+
+/**
+ * Un cambio presentado como una cita NUEVA (R-02): «una reserva nueva»,
+ * «te he preparado otra cita», «a new booking», «a second appointment».
+ * Si confirma creyéndolo, la cita se mueve y pierde la de antes.
+ */
+const COMO_NUEVA = [
+  /\bun[ao]?\s+(?:nuev[ao]\s+(?:cita|reserva)|(?:cita|reserva)\s+nuev[ao])\b/,
+  /\b(?:la|esta|esa)\s+(?:nueva\s+reserva|reserva\s+nueva)\b/,
+  /\b(?:prepar\w*|propongo|dejo|reserv\w*|agend\w*|cre[oa]r?|hago|hacer|anad\w*)\s+(?:(?:a|para)\s+[a-z]+\s+)?(?:otra\s+(?:cita|reserva)|una\s+(?:cita|reserva)\s+mas|una\s+segunda\s+(?:cita|reserva))\b/,
+  /\b(?:a|an)\s+(?:new|second|additional|extra|separate)\s+(?:booking|appointment|reservation)\b(?!\s+(?:time|hour|date|day|slot|details?))/,
+  /\banother\s+(?:booking|appointment|reservation)\b(?!\s+(?:time|hour|date|day|slot|details?))/,
+  /\bthe\s+new\s+(?:booking|reservation)\b(?!\s+(?:time|hour|date|day|slot|details?))/,
+];
+
+/** Enseña la propuesta: «aquí tienes…», «esta es…», «here's…». */
+const PRESENTA =
+  /\b(?:here is|heres|here are|this is|aqui tienes|aqui esta|aqui va|esta es|este es|te enseno|te muestro)\b/;
+
+/** Los días de la semana, para «la del viernes». */
+const DIA_O_FECHA = String.raw`(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|manana|hoy|pasado manana|dia\s+\d{1,2}|\d{1,2}(?:\s+de\s+[a-z]+)?)(?:\s+\d{1,2}(?:\s+de\s+[a-z]+)?)?`;
+const DAY_OR_DATE = String.raw`(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)`;
+
+/**
+ * Que la cita de antes se queda (R-02): «la del viernes se queda», «la de
+ * antes sigue en pie», «mantiene también la del viernes», «además de la
+ * del viernes», «her Friday one stays». En un cambio, es falso: se mueve.
+ * El grupo 1, si lo hay, es el día que nombra.
+ */
+const SE_QUEDA = [
+  new RegExp(
+    String.raw`\b(?:la|su)\s+(?:cita\s+|reserva\s+)?(?:del?\s+(${DIA_O_FECHA})|de\s+antes|actual|de\s+ahora|original|que\s+(?:ya\s+)?tiene)\s+(?:se\s+queda(?!\s+(?:libre|vacia|vacio|disponible|sin))|sigue\s+(?:en\s+pie|igual|como\s+esta|ahi|tambien|vigente|activa|reservada|en\s+su\s+sitio)|se\s+mantiene|no\s+se\s+(?:toca|cancela|anula|mueve|quita))\b`,
+  ),
+  new RegExp(
+    String.raw`\b(?:mantiene|conserva|guarda)\s+(?:tambien\s+)?(?:la|su)\s+(?:cita\s+|reserva\s+)?(?:del?\s+(${DIA_O_FECHA})|de\s+antes|actual|original)\b`,
+  ),
+  new RegExp(
+    String.raw`\b(?:ademas\s+de|aparte\s+de|sin\s+(?:quitar|cancelar|tocar|anular|mover))\s+(?:la|su)\s+(?:cita\s+|reserva\s+)?(?:del?\s+(${DIA_O_FECHA})|de\s+antes|actual|original|que\s+(?:ya\s+)?tiene)\b`,
+  ),
+  new RegExp(
+    String.raw`\b(?:her|his|their|the)\s+(?:(${DAY_OR_DATE})|current|existing|original|old|earlier)\s+(?:one|appointment|booking|reservation)\s+(?:stays|remains|is kept|will stay|will remain|still stands|stays as is|stays in place|is not cancelled|is not moved|isnt cancelled|isnt moved)\b(?!\s+(?:free|open|empty|available))`,
+  ),
+  new RegExp(
+    String.raw`\b(?:keeps|will keep|still has|keeps her|keeps his)\s+(?:her|his|their|the)?\s*(?:(${DAY_OR_DATE})|current|existing|original|old|earlier)\s+(?:one|appointment|booking|reservation)\b`,
+  ),
+  new RegExp(
+    String.raw`\b(?:in addition to|as well as|on top of|besides|without cancell?ing|without moving|without removing)\s+(?:her|his|their|the)\s+(?:(${DAY_OR_DATE})|current|existing|original|old|earlier)\s+(?:one|appointment|booking|reservation)\b`,
+  ),
+];
+
+/** Ofrece lo otro como alternativa: «¿o prefieres que la mueva?», «or would you rather…». */
+const ALTERNATIVA =
+  /\b(?:o prefieres|prefieres|preferirias|prefiere|preferiria|o quieres|o mejor|o si no|or would you|would you rather|would you prefer|or do you|or should i|or shall i|instead|rather|prefer)\b/;
+
 /** Un cliente sin nombre en la tarjeta: no se puede comparar. */
 const SIN_NOMBRE = /^(?:sin nombre|no name)$/i;
 
@@ -3140,30 +4170,39 @@ const TARJETAS_DE_PROPUESTA = new Set([
 /**
  * La propuesta de la que habla el turno: la de su tarjeta o, si no, la
  * pendiente. Con su cliente y si es una reserva NUEVA (sin un cambio en
- * juego: entonces no mueve ninguna cita).
+ * juego: entonces no mueve ninguna cita). Con tarjeta, solo cuenta esa
+ * propuesta (RS-02): la pendiente suma su cliente si es del mismo tipo.
+ * Sin tarjeta, una RESERVA pendiente de antes no cuenta si el turno
+ * buscó huecos para mover una cita: el texto habla de mover.
  */
 function propuestaDelTurno(r: RespaldoNegocio): {
   tipo: TipoPropuestaNegocio;
   clientes: string[];
   reservaNueva: boolean;
+  /** su tarjeta sale en este turno */
+  conTarjeta: boolean;
 } | null {
   const suyas = r.tarjetas.filter((x) => TARJETAS_DE_PROPUESTA.has(x.tipo));
   const tipo: TipoPropuestaNegocio | null = suyas.length
     ? (ACCION_DE_PROPUESTA[suyas[0].tipo] ?? 'ALTA_CLIENTE')
     : (r.pendiente?.tipo ?? null);
   if (!tipo) return null;
+  const paraMover = lista(r.busquedas).some((b) => b?.paraMover === true);
+  if (suyas.length === 0 && paraMover && tipo !== 'CAMBIO') return null;
   const cambioEnJuego =
     r.pendiente?.tipo === 'CAMBIO' ||
     r.ejecutada?.tipo === 'CAMBIO' ||
-    r.tarjetas.some((x) => x.tipo === 'cambio' || x.tipo === 'cambiada');
+    r.tarjetas.some((x) => x.tipo === 'cambio' || x.tipo === 'cambiada') ||
+    paraMover;
   const clientes = [
     ...clientesDeTarjetas(r, TARJETAS_DE_PROPUESTA),
-    ...textos(r.pendiente?.clienteNombre),
+    ...(r.pendiente?.tipo === tipo ? textos(r.pendiente?.clienteNombre) : []),
   ].filter((x) => !SIN_NOMBRE.test(x.trim()));
   return {
     tipo,
     clientes: [...new Set(clientes)],
     reservaNueva: tipo === 'RESERVA' && !cambioEnJuego,
+    conTarjeta: suyas.length > 0,
   };
 }
 
@@ -3189,14 +4228,20 @@ const CONTRACCIONES = [
 ];
 
 /**
- * La propuesta del turno contada como otra cosa (H2, SEDE-03):
+ * La propuesta del turno contada como otra cosa (H2, SEDE-03, R-02):
  *  · una reserva NUEVA presentada como mover una cita («He preparado el
- *    movimiento…», «¿Confirmas el cambio?»): si confirma creyéndolo, se
- *    crea otra cita y la de antes sigue;
+ *    movimiento…», «¿Confirmas el cambio?», «Te muevo la cita de Ana»):
+ *    si confirma creyéndolo, se crea otra cita y la de antes sigue;
+ *  · un CAMBIO presentado como una cita nueva o diciendo que la de antes
+ *    se queda («una reserva nueva», «la del viernes se queda»): si
+ *    confirma, la cita se mueve y pierde la de antes;
+ *  · una CANCELACION presentada como mover o cambiar la cita;
  *  · a nombre de otro cliente que el de su tarjeta («He preparado la
  *    reserva para la cita de Clara» con la de Pablo).
- * Solo lo que se dice de la propuesta. Lo negado, lo condicional y lo
- * que dice que no es un cambio («en vez de moverla») no cuenta.
+ * Solo lo que se dice de la propuesta (lo nuevo de R-02, solo con su
+ * tarjeta en este turno). Lo negado, lo condicional, lo que dice que no
+ * es un cambio («en vez de moverla») y lo que se ofrece como otra opción
+ * («¿o prefieres moverla?») no cuenta.
  */
 function propuestaDeOtraForma(
   frases: Frase[],
@@ -3205,9 +4250,13 @@ function propuestaDeOtraForma(
 ): Hallada[] {
   const propuesta = propuestaDelTurno(c.r);
   if (!propuesta) return [];
-  const { tipo, clientes, reservaNueva } = propuesta;
+  const { tipo, clientes, reservaNueva, conTarjeta } = propuesta;
   const conocidos = clientes.filter((n) => palabrasDeNombre(n).length > 0);
   const noSon = new Set([...c.noSon, ...CONTRACCIONES]);
+  /* El día de antes del cambio, para «la del viernes se queda». */
+  const antes = c.r.tarjetas.flatMap((x) =>
+    x.tipo === 'cambio' ? textos(x.antes?.fecha) : [],
+  );
 
   const halladas: Hallada[] = [];
   for (let k = 0; k < frases.length; k++) {
@@ -3215,20 +4264,67 @@ function propuestaDeOtraForma(
     for (const todo of trozosConOriginal(frases[k].texto, original)) {
       if (SI_O_CUANDO.test(todo.trozo) || CONDICION.test(todo.trozo)) continue;
       const x = sinLoNegado(todo.trozo, todo.original);
-      if (!DE_LA_PROPUESTA.test(x.trozo)) continue;
+      const otraOpcion = EN_VEZ_DE.test(x.trozo) || ALTERNATIVA.test(x.trozo);
+      /* R-02: lo que dice que hará con la cita, sin «te propongo». */
+      const comoMoverSinMas =
+        conTarjeta &&
+        reservaNueva &&
+        !otraOpcion &&
+        MUEVO_LA_CITA.some((re) => re.test(x.trozo));
+      const seQueda =
+        conTarjeta &&
+        tipo === 'CAMBIO' &&
+        !otraOpcion &&
+        SE_QUEDA.some((re) => {
+          /* Con su «no»: «la del viernes no se toca» (no «no mantiene…»). */
+          const m = re.exec(todo.trozo);
+          if (!m) return false;
+          const previo = todo.trozo.slice(Math.max(0, m.index - 12), m.index);
+          if (/\b(?:no|not|nunca|never|ni)\s*$/.test(previo)) return false;
+          /* «la del viernes»: tiene que ser el día de antes del cambio. */
+          const dichos = m[1] ? diasDe(m[1]) : [];
+          return (
+            dichos.length === 0 ||
+            (antes.length > 0 &&
+              dichos.some((d) => antes.some((f) => mismoDiaQue(d, f, c.r.hoy))))
+          );
+        });
+      const deLaPropuesta = DE_LA_PROPUESTA.test(x.trozo);
+      const presenta = deLaPropuesta || PRESENTA.test(x.trozo);
+      if (!presenta && !comoMoverSinMas && !seQueda) continue;
       const comoMover =
         reservaNueva &&
         !EN_VEZ_DE.test(x.trozo) &&
         COMO_MOVER.some((re) => re.test(x.trozo));
+      const nuevaEnUnCambio =
+        conTarjeta &&
+        presenta &&
+        tipo === 'CAMBIO' &&
+        !otraOpcion &&
+        COMO_NUEVA.some((re) => re.test(x.trozo));
+      const moverEnUnaCancelacion =
+        conTarjeta &&
+        deLaPropuesta &&
+        tipo === 'CANCELACION' &&
+        !otraOpcion &&
+        [...COMO_MOVER, ...MUEVO_LA_CITA].some((re) => re.test(x.trozo));
       /* Solo los nombres que van de complemento («de Clara», «para
          Clara»): el verbo con mayúscula del principio no es un nombre. */
-      const nombres = x.original
-        ? clientesEnLaFrase(x.original, noSon, SITIOS_DE_COMPLEMENTO)
-        : [];
+      const nombres =
+        deLaPropuesta && x.original
+          ? clientesEnLaFrase(x.original, noSon, SITIOS_DE_COMPLEMENTO)
+          : [];
       const deOtro =
         conocidos.length > 0 &&
         nombres.some((n) => !conocidos.some((cl) => esEseNombre(n, cl)));
-      if (comoMover || deOtro) {
+      if (
+        comoMover ||
+        comoMoverSinMas ||
+        seQueda ||
+        nuevaEnUnCambio ||
+        moverEnUnaCancelacion ||
+        deOtro
+      ) {
         halladas.push({
           indice: frases[k].inicio,
           fin: frases[k].fin,
@@ -3246,10 +4342,525 @@ function propuestaDeOtraForma(
   return halladas;
 }
 
+/* ── Las citas de un cliente, negadas (RS-03) ─────────────── */
+
+/**
+ * Niega citas de un cliente o dice cuál es la única: «Elena no tiene
+ * citas», «no hay citas para Elena», «la única cita que tiene», «Elena
+ * has no appointments», «her only appointment». Normalizado.
+ */
+const CITAS_NEGADAS = [
+  /\bno\s+(?:tiene|tienen)\s+(?:ninguna\s+|mas\s+|otra\s+|otras\s+)?(?:cita|citas|reserva|reservas)\b(?!\s+(?:libres?|disponibles?))/,
+  /\b(?:has|have)\s+no\s+(?:upcoming\s+|other\s+|more\s+|future\s+)?(?:appointments?|bookings?)\b(?!\s+(?:available|free|open|left))/,
+  /\b(?:doesnt|does not|dont|do not)\s+have\s+any\s+(?:upcoming\s+|other\s+|more\s+|future\s+)?(?:appointments?|bookings?)\b(?!\s+(?:available|free|open|left))/,
+];
+
+/** «No hay citas para…»: de un cliente solo si lo nombra (si no, es de la agenda). */
+const NO_HAY_CITAS_PARA = [
+  /\bno\s+(?:hay|veo|encuentro|he encontrado|aparece|aparecen|figura|figuran|consta|constan)\s+(?:ninguna\s+|una\s+|mas\s+)?(?:cita|citas|reserva|reservas)\b(?:\s+(?:programadas?|pendientes?|reservadas?|agendadas?|proximas?|futuras?|confirmadas?))?\s+(?:para|de|a nombre de)\s+/,
+  /\b(?:there are|there is|theres|i see|i found|i dont see|i cant see)\s+no\s+(?:upcoming\s+)?(?:appointments?|bookings?)\s+(?:for|under)\s+/,
+];
+
+/** «La única cita que tiene es…»: dice que conoce todas sus citas. */
+const UNICA_CITA = [
+  /\b(?:la|su)\s+unica\s+(?:cita|reserva)\b/,
+  /\bsolo\s+tiene\s+(?:una|la|esa|esta)\s+(?:cita|reserva)\b/,
+  /\b(?:her|his|their|[a-z]+s)\s+only\s+(?:appointment|booking)\b/,
+  /\bthe\s+only\s+(?:appointment|booking)\s+(?:she|he|they)\s+(?:has|have)\b/,
+  /\b(?:only has|has only)\s+(?:one|that|this)\s+(?:appointment|booking)\b/,
+];
+
+/**
+ * Lo que ya explica que no tenga citas: es nuevo, no tiene ficha o no se
+ * le encuentra («no está registrada», «es clienta nueva», «no la
+ * encuentro», «new client»). Normalizado.
+ */
+const CLIENTE_NUEVO_O_SIN_FICHA =
+  /\bno\s+(?:esta|estaba)\s+(?:registrad|dad[ao]\s+de\s+alta)|\b(?:es|era)\s+(?:un\s+|una\s+)?(?:cliente|clienta)\s+nuev|\brecien\s+(?:registrad|dad[ao]\s+de\s+alta|cread)|\b(?:acabo|acabamos)\s+de\s+(?:darl[ao]\s+de\s+alta|registrarl[ao]|crearl[ao])|\bno\s+(?:(?:la|lo|le)\s+(?:he\s+)?(?:encontrad\w*|encuentro)|(?:he\s+)?(?:encontrad\w*|encuentro)\s+(?:a\s|ningun\s+(?:cliente|clienta)|ninguna\s+clienta))|\bnew\s+(?:client|customer)\b|\b(?:not|isnt|wasnt)\s+(?:yet\s+)?registered\b|\bnot\s+in\s+the\s+system\b|\b(?:couldnt|could not|cant|cannot|didnt|did not)\s+find\s+(?!(?:any\s+)?(?:appointments?|bookings?)\b)/;
+
+/** Lo hecho en este turno que ya explica que no tenga (esa) cita. */
+const SIN_CITAS_POR_LO_HECHO = new Set<string>([
+  'CANCELACION',
+  'CAMBIO',
+  'ALTA_CLIENTE',
+]);
+const SIN_CITAS_POR_LA_TARJETA = new Set<string>([
+  'alta_cliente',
+  'cliente_creado',
+  'cancelada',
+  'cambiada',
+]);
+
+/** El cliente de sujeto de la negación: «Elena Soto no tiene citas», «Elena has no appointments». */
+const SUJETO_SIN_CITAS = new RegExp(
+  String.raw`(${NOMBRE_PROPIO})\s+(?:(?:ya|todavía|todavia|aún|aun|tampoco|still|currently)\s+)?(?:no\s+tiene|solo\s+tiene|sólo\s+tiene|has\s+no|doesn['’]?t\s+have|does\s+not\s+have|only\s+has|has\s+only)\b|(${NOMBRE_PROPIO})['’]s\s+only\b`,
+  'gu',
+);
+
+/** Lo dice solo de su sede: «en tu sede», «en su sede», «solo veo tu sede», «at your branch». */
+const EN_TU_SEDE =
+  /\b(?:tu|su|esta|vuestra|nuestra)\s+sede\b|\ben\s+(?:tu|su|este|vuestro|nuestro)\s+(?:centro|local|salon)\b|\b(?:your|this|our)\s+(?:branch|location|salon|centre|center|site)\b/;
+
+/** ¿Nombra el texto (normalizado) alguna de las sedes que miró la agenda? */
+const nombraUnaSede = (texto: string, a: AgendaMirada): boolean => {
+  const dichas = ` ${texto
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .join(' ')} `;
+  return lista(a.sedes).some((x) => {
+    const sede = palabrasDeNombre(x).join(' ');
+    return sede.length > 2 && dichas.includes(` ${sede} `);
+  });
+};
+
+/** Con quién: «con ella», «con ese profesional», «with her». */
+const CON_ESE_PROFESIONAL =
+  /\bcon\s+(?:ella|el)\b(?!\s+[a-z])|\bcon\s+(?:esa|ese)\s+(?:profesional|estilista|persona)\b|\bwith\s+(?:her|him|them)\b|\bwith\s+that\s+(?:professional|stylist|person)\b/;
+
+/** ¿Dice el texto (normalizado) que es con el profesional que miró la agenda? */
+function nombraAlProfesional(texto: string, profesional: string): boolean {
+  if (CON_ESE_PROFESIONAL.test(texto)) return true;
+  const suyas = palabrasDeNombre(profesional).filter((p) => p.length > 2);
+  const dichas = texto.split(/[^a-z0-9]+/).filter(Boolean);
+  return suyas.some((p) => dichas.some((x) => mismaPalabra(p, x)));
+}
+
+/** Las fechas que nombra el trozo, todas dentro de lo que miró la agenda. */
+function agendaCubreLosDias(
+  a: AgendaMirada,
+  dias: DiaNombrado[],
+  hoy: string,
+): boolean {
+  if (dias.length === 0) return true;
+  if (!a.desde || !ES_FECHA.test(a.desde)) return true;
+  const miradas = diasDelTramo(a.desde, a.hasta ?? a.desde);
+  return dias.every((d) => miradas.some((f) => mismoDiaQue(d, f, hoy)));
+}
+
+/**
+ * Lo que dice de las citas de un cliente sin una agenda de este turno que
+ * lo mire (RS-03): de ese cliente, o de todos, y de ese día. Para el admin
+ * de sede, que lo diga de su sede; con la agenda de un solo profesional,
+ * que diga con quién (en cualquier parte de la respuesta). Solo con
+ * r.agendas: sin ella, como antes, no se mira.
+ */
+function citasNegadas(
+  frases: Frase[],
+  originales: Frase[] | null,
+  c: Contexto,
+): Hallada[] {
+  const agendas = c.r.agendas;
+  if (!agendas) return [];
+  /* «Ya no tiene cita el jueves» tras cancelarla o moverla, «todavía no
+     tiene citas» tras darla de alta: lo explica lo hecho, no una agenda. */
+  if (
+    (c.r.ejecutada && SIN_CITAS_POR_LO_HECHO.has(c.r.ejecutada.tipo)) ||
+    c.r.pendiente?.tipo === 'ALTA_CLIENTE' ||
+    c.r.tarjetas.some((x) => SIN_CITAS_POR_LA_TARJETA.has(x.tipo))
+  ) {
+    return [];
+  }
+  const suyas = lista(agendas).filter((a) => !!a);
+  /* Los profesionales que miró el turno no son clientes: «Lucía no tiene
+     ninguna cita libre el jueves» habla de ella. */
+  const noSon = new Set([
+    ...c.noSon,
+    ...[
+      ...suyas.map((a) => a.profesional),
+      ...lista(c.r.busquedas).flatMap((b) => [
+        b?.profesional,
+        b?.citaActual?.profesional,
+        ...lista(b?.huecos).map((x) => x?.profesional),
+      ]),
+    ].flatMap((x) =>
+      x ? palabrasDeNombre(x).filter((p) => p.length > 2) : [],
+    ),
+  ]);
+  /* Lo que acota la respuesta puede ir en otra frase: «Solo veo tu sede». */
+  const todoElTexto = frases.map((f) => f.texto).join(' ');
+  if (CLIENTE_NUEVO_O_SIN_FICHA.test(todoElTexto)) return [];
+  const deSuSede = (a: AgendaMirada) =>
+    !a.soloTuSede ||
+    EN_TU_SEDE.test(todoElTexto) ||
+    nombraUnaSede(todoElTexto, a);
+  const conQuien = (a: AgendaMirada) =>
+    !a.profesional || nombraAlProfesional(todoElTexto, a.profesional);
+  const halladas: Hallada[] = [];
+  for (let k = 0; k < frases.length; k++) {
+    /* De una pregunta cuenta lo de antes del «¿»; sin «¿», nada. */
+    let texto = frases[k].texto;
+    if (texto.trimEnd().endsWith('?')) {
+      const i = texto.indexOf('¿');
+      if (i < 0) continue;
+      texto = texto.slice(0, i);
+    }
+    const original = originales?.[k]?.texto ?? null;
+    for (const todo of trozosConOriginal(texto, original)) {
+      if (SI_O_CUANDO.test(todo.trozo) || CONDICION.test(todo.trozo)) continue;
+      const unica = UNICA_CITA.some((re) => re.test(todo.trozo));
+      const deAlguien =
+        unica || CITAS_NEGADAS.some((re) => re.test(todo.trozo));
+      const noHayPara = NO_HAY_CITAS_PARA.some((re) => re.test(todo.trozo));
+      if (!deAlguien && !noHayPara) continue;
+      /* El cliente: de sujeto o tras «para», «de», «for». */
+      const nombres: string[][] = [];
+      if (todo.original) {
+        for (const m of todo.original.matchAll(SUJETO_SIN_CITAS)) {
+          const palabras = palabrasDeNombre(m[1] ?? m[2] ?? '').filter(
+            (p) => palabraDeCliente(p, noSon) && !NO_ES_SUJETO.has(p),
+          );
+          if (palabras.length > 0) nombres.push(palabras);
+        }
+        nombres.push(
+          ...clientesEnLaFrase(todo.original, noSon, SITIOS_DE_COMPLEMENTO),
+        );
+      }
+      const dias = diasDe(todo.trozo);
+      const respaldan = (a: AgendaMirada, nombre: string[] | null) =>
+        (!a.cliente || (!!nombre && esEseNombre(nombre, a.cliente))) &&
+        agendaCubreLosDias(a, dias, c.r.hoy) &&
+        deSuSede(a) &&
+        conQuien(a);
+      /* «No hay citas para mañana» no es de un cliente; sin nombre, sin
+         agenda en el turno, solo «la única cita que tiene». */
+      if (
+        nombres.length === 0 &&
+        (!deAlguien || (suyas.length === 0 && !unica))
+      ) {
+        continue;
+      }
+      let motivo: Motivo | null = null;
+      if (suyas.length === 0) {
+        motivo = { por: 'agenda' };
+      } else if (nombres.length === 0) {
+        /* Sin nombre («no tiene citas ese día»): basta una agenda del día. */
+        if (!suyas.some((a) => agendaCubreLosDias(a, dias, c.r.hoy))) {
+          motivo = {
+            por: 'agenda',
+            nota: 'la agenda que miraste no cubre ese día',
+          };
+        } else if (suyas.every((a) => !deSuSede(a))) {
+          motivo = {
+            por: 'agenda',
+            nota: 'solo ves tu sede: dilo («en tu sede»)',
+          };
+        }
+      } else {
+        for (const n of nombres) {
+          if (suyas.some((a) => respaldan(a, n))) continue;
+          const otro = suyas.find(
+            (a) => !!a.cliente && !esEseNombre(n, a.cliente),
+          );
+          const dicho = nombreDeLaFrase(todo.original, n);
+          const delDia = suyas.filter(
+            (a) =>
+              (!a.cliente || esEseNombre(n, a.cliente)) &&
+              agendaCubreLosDias(a, dias, c.r.hoy),
+          );
+          const soloCon = delDia.find((a) => !conQuien(a))?.profesional;
+          if (otro?.cliente && !suyas.some((a) => !a.cliente)) {
+            motivo = {
+              por: 'otro_cliente',
+              nota: `la agenda miró a ${nombreParaLaNota(otro.cliente)}, no a ${nombreParaLaNota(dicho)}`,
+            };
+          } else if (delDia.length === 0) {
+            motivo = {
+              por: 'agenda',
+              nota: 'la agenda que miraste no cubre ese día',
+            };
+          } else if (soloCon) {
+            motivo = {
+              por: 'profesional',
+              nota: `la agenda solo miró sus citas con ${nombreParaLaNota(soloCon)}`,
+            };
+          } else {
+            motivo = {
+              por: 'agenda',
+              nota: 'solo ves tu sede: dilo («en tu sede»)',
+            };
+          }
+          break;
+        }
+      }
+      if (!motivo) continue;
+      halladas.push({
+        /* Al final de su frase: si otra regla ve algo en ella («Ana ya no
+           tiene cita» sin cancelar nada), su veredicto va antes. */
+        indice: frases[k].fin,
+        fin: frases[k].fin,
+        frase: k,
+        clase: 'agenda',
+        accion: null,
+        texto: frases[k].texto,
+        negada: true,
+        hecho: false,
+        motivo,
+      });
+      break;
+    }
+  }
+  return halladas;
+}
+
+/** El nombre tal como va en la frase original («Elena Soto»), para la nota. */
+function nombreDeLaFrase(original: string | null, palabras: string[]): string {
+  if (original) {
+    const re = new RegExp(String.raw`${NOMBRE_PROPIO}`, 'gu');
+    for (const m of original.matchAll(re)) {
+      const suyas = palabrasDeNombre(m[0]);
+      if (palabras.every((p) => suyas.some((x) => mismaPalabra(p, x)))) {
+        return m[0];
+      }
+    }
+  }
+  return palabras.join(' ');
+}
+
+/* ── El antes y el después de un cambio (RD-05, PUI-N2) ───── */
+
+/** Un día dicho, con dónde va: «el viernes 25», «mañana 23», «Thursday». */
+const DIA_CON_SITIO =
+  /\b(?:(?:pasado\s+)?(?<!(?:la|esta|cada|toda)\s)manana|hoy|lunes|martes|miercoles|jueves|viernes|sabado|domingo|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b(?:\s+(?:dia\s+)?\d{1,2}\b)?(?:\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b)?/g;
+
+/** Una hora dicha, con dónde va: «10:30», «las 10», «at 10», «4 pm». */
+const HORA_CON_SITIO =
+  /\b\d{1,2}:\d{2}\b(?:\s*(?:am|pm)\b)?|\b(?:a\s+)?las\s+\d{1,2}\b(?![:.,]\d)|\bat\s+\d{1,2}\b(?![:.,]\d)|\b\d{1,2}\s*(?:am|pm)\b/g;
+
+/** Lo que va entre el día y su hora: «el viernes a las 10», «Friday at 10», «viernes, 10:00». */
+const DIA_Y_SU_HORA =
+  /^\s*(?:,\s*)?(?:a\s+las?\s*|a\s+la\s*|at\s*|@\s*|-\s*|—\s*)?$/;
+
+/** Habla de mover la cita: «se moverá», «pasa al», «from … to». */
+const HABLA_DE_MOVER =
+  /\b(?:mov\w*|muev\w*|pas[aeo]\w*|cambi\w*|traslad\w*|reprogram\w*|adelant\w*|retras\w*|move\w*|moving|reschedul\w*|shift\w*|from)\b/;
+
+/** «La que ya tiene», «su hora actual», «the one she already has». */
+const LA_QUE_YA_TIENE =
+  /\b(?:la\s+(?:hora\s+)?que\s+(?:ya\s+)?tiene(?:\s+ahora)?|(?:su|la)\s+hora\s+(?:actual|de\s+ahora)|la\s+(?:actual|de\s+ahora)|la\s+misma\s+que\s+(?:ya\s+)?tiene|(?:the\s+(?:one|time|slot)\s+(?:she|he|they|it)\s+already\s+(?:has|have))|(?:her|his|their|its)\s+current\s+(?:time|slot|hour|one)|the\s+current\s+(?:time|slot|one))\b/g;
+
+/**
+ * ¿Dice el trozo la hora (y, si lo dice, el día) de la cita que se mueve,
+ * como está ahora? Con una hora, al menos.
+ */
+function esLaCitaDeAhora(trozo: string, c: Contexto): boolean {
+  const actual = citaQueSeMueve(c.r);
+  if (!actual?.hora) return false;
+  const horas = horasDe(trozo);
+  if (horas.length === 0) return false;
+  const dias = diasDe(trozo);
+  return (
+    horas.every((x) => mismaHora(x, actual.hora ?? '')) &&
+    dias.every((d) => !!actual.fecha && mismoDiaQue(d, actual.fecha, c.r.hoy))
+  );
+}
+
+/** La cita que se mueve, como está ahora: la tarjeta de cambio o la búsqueda para moverla. */
+function citaQueSeMueve(r: RespaldoNegocio): {
+  fecha: string | null;
+  hora: string | null;
+} | null {
+  for (const t of r.tarjetas) {
+    if (t.tipo === 'cambio' && t.antes) {
+      return { fecha: textoDe(t.antes.fecha), hora: textoDe(t.antes.hora) };
+    }
+  }
+  for (const b of lista(r.busquedas)) {
+    if (b?.paraMover && b.citaActual?.hora) {
+      return { fecha: b.citaActual.fecha, hora: b.citaActual.hora };
+    }
+  }
+  return null;
+}
+
+/**
+ * El antes y el después de un cambio contados mal (RD-05): una hora pegada
+ * al día de antes que no es la de antes («de mañana 23 a las 10:30» con la
+ * cita a las 13:00), o al día de después que no es la de después. Y «la
+ * que ya tiene» junto a una hora que no es la de la cita (PUI-N2).
+ */
+function cambioMalContado(
+  frases: Frase[],
+  originales: Frase[] | null,
+  c: Contexto,
+): Hallada[] {
+  const { r } = c;
+  const cambio = r.tarjetas.find((t) => t.tipo === 'cambio');
+  const antes =
+    cambio && cambio.tipo === 'cambio' && cambio.antes && cambio.despues
+      ? cambio
+      : null;
+  const actual = citaQueSeMueve(r);
+  if (!antes && !actual?.hora) return [];
+  const halladas: Hallada[] = [];
+  const nueva = (k: number, motivo: Motivo): Hallada => ({
+    indice: frases[k].inicio,
+    fin: frases[k].fin,
+    frase: k,
+    clase: 'detalle',
+    accion: 'CAMBIO',
+    texto: frases[k].texto,
+    negada: false,
+    hecho: false,
+    motivo,
+  });
+  for (let k = 0; k < frases.length; k++) {
+    const original = originales?.[k]?.texto ?? null;
+    let mal: Motivo | null = null;
+    for (const todo of trozosConOriginal(frases[k].texto, original)) {
+      if (SI_O_CUANDO.test(todo.trozo) || CONDICION.test(todo.trozo)) continue;
+      const x = sinLoNegado(todo.trozo, todo.original);
+      const trozo = x.trozo;
+      /* RD-05: cada hora con el día que lleva justo delante (solo en lo
+         que habla del cambio o de la propuesta). */
+      if (
+        antes &&
+        (DE_LA_PROPUESTA.test(trozo) || HABLA_DE_MOVER.test(trozo))
+      ) {
+        const dias = [...trozo.matchAll(DIA_CON_SITIO)].map((m) => ({
+          fin: (m.index ?? 0) + m[0].length,
+          inicio: m.index ?? 0,
+          d: diasDe(m[0])[0],
+        }));
+        for (const m of trozo.matchAll(HORA_CON_SITIO)) {
+          const i = m.index ?? 0;
+          const previo = dias.filter((d) => d.fin <= i).pop();
+          if (!previo?.d || !DIA_Y_SU_HORA.test(trozo.slice(previo.fin, i))) {
+            continue;
+          }
+          const hora = horasDe(m[0].startsWith('las') ? `a ${m[0]}` : m[0])[0];
+          if (!hora) continue;
+          const deAntes = mismoDiaQue(previo.d, antes.antes.fecha, r.hoy);
+          const deDespues = mismoDiaQue(previo.d, antes.despues.fecha, r.hoy);
+          if (deAntes && !deDespues && !mismaHora(hora, antes.antes.hora)) {
+            mal = { por: 'tramo' };
+          }
+          if (deDespues && !deAntes && !mismaHora(hora, antes.despues.hora)) {
+            mal = { por: 'tramo' };
+          }
+          if (mal) break;
+        }
+      }
+      /* PUI-N2: «16:00 (la que ya tiene)» con la cita a las 13:00. */
+      if (!mal && actual?.hora) {
+        for (const m of todo.trozo.matchAll(LA_QUE_YA_TIENE)) {
+          const i = m.index ?? 0;
+          const delante = todo.trozo.slice(Math.max(0, i - 14), i);
+          const detras = todo.trozo.slice(
+            i + m[0].length,
+            i + m[0].length + 22,
+          );
+          const antesDe = /(\d{1,2}:\d{2}|\blas\s+\d{1,2})\s*[(,—–-]?\s*$/.exec(
+            delante,
+          );
+          const despuesDe =
+            /^\s*[):,—–-]?\s*(?:(?:a|son|es)\s+)?(?:las\s+)?(\d{1,2}:\d{2}|\d{1,2}\b)/.exec(
+              detras,
+            );
+          const dicha = antesDe
+            ? horasDe(
+                antesDe[1].startsWith('las') ? `a ${antesDe[1]}` : antesDe[1],
+              )[0]
+            : despuesDe
+              ? horasDe(
+                  despuesDe[1].includes(':')
+                    ? despuesDe[1]
+                    : `a las ${despuesDe[1]}`,
+                )[0]
+              : undefined;
+          if (dicha && !mismaHora(dicha, actual.hora)) {
+            mal = {
+              por: 'actual',
+              nota: `la cita que se mueve está ahora a las ${actual.hora}${actual.fecha ? ` (${actual.fecha})` : ''}`,
+            };
+            break;
+          }
+        }
+      }
+      if (mal) break;
+    }
+    if (mal) halladas.push(nueva(k, mal));
+  }
+  return halladas;
+}
+
+/* ── Huecos de una reserva nueva contados como para mover (RD-01) ── */
+
+/** «para mover la cita de Nuria», «para moverla», «to move her appointment». */
+const PARA_MOVER = [
+  /\bpara\s+(?:mover|cambiar|pasar|trasladar|reprogramar|adelantar|retrasar|atrasar)(?:la|le|lo)\b/,
+  /\bpara\s+(?:mover|cambiar|pasar|trasladar|reprogramar|adelantar|retrasar|atrasar)\s+(?:(?:la|su|tu|esa|esta)\s+)?(?:(?:hora|dia|fecha)\s+de\s+(?:(?:la|su)\s+)?)?(?:cita|reserva)\b/,
+  /\bto\s+(?:move|reschedule|shift)\s+(?:it|her|him|them|(?:her|his|their|the|this|that|[a-z]+s)\s+(?:appointment|booking|reservation))\b/,
+];
+
+/** Lo enseña para que elija: «¿cuál prefieres…?», «which one…», una hora. */
+const PARA_ELEGIR =
+  /\b(?:cual|cuales|prefier\w*|prefer\w*|elige|elijas|escoge|escojas|which|choose|pick)\b|\b\d{1,2}:\d{2}\b/;
+
+/**
+ * Lo que no lo presenta como para mover: ofrece las dos cosas («¿mueves
+ * su cita o haces una reserva nueva?»), dice que son de una reserva nueva
+ * u ofrece buscar («¿quieres que busque huecos para moverla?»).
+ */
+const NO_LOS_PRESENTA =
+  /\b(?:reserva nueva|nueva reserva|cita nueva|nueva cita|new (?:booking|appointment|reservation)|another (?:booking|appointment)|o prefieres|o quieres|o mejor|o si no|or would you|or do you|or should i|or shall i|instead|en vez de|en lugar de|rather than|quieres que|quiere que|te parece|puedo|podria|busco|buscar|busque|miro|mirar|mire|want me to|shall i|should i|can i|could i|let me|look for|search)\b/;
+
+/** La búsqueda del turno era de reserva nueva aunque pedía mover, y nada mueve una cita. */
+function soloHuecosDeReservaPidiendoMover(r: RespaldoNegocio): boolean {
+  const busquedas = lista(r.busquedas);
+  return (
+    busquedas.some((b) => b?.pidioMover === true) &&
+    !busquedas.some((b) => b?.paraMover === true) &&
+    r.pendiente?.tipo !== 'CAMBIO' &&
+    r.ejecutada?.tipo !== 'CAMBIO' &&
+    !r.tarjetas.some((x) => x.tipo === 'cambio' || x.tipo === 'cambiada')
+  );
+}
+
+/**
+ * Presenta como para mover una cita unos huecos de una búsqueda para una
+ * reserva nueva (RD-01): «¿Cuál prefieres para mover la cita de Nuria?»
+ * con unos huecos sin cita_ref. Al elegir uno se prepararía una reserva,
+ * no el cambio. Lo negado, lo condicional, ofrecer las dos cosas u
+ * ofrecer buscar no cuentan.
+ */
+function huecosComoMover(
+  frases: Frase[],
+  originales: Frase[] | null,
+  c: Contexto,
+): Hallada[] {
+  if (!soloHuecosDeReservaPidiendoMover(c.r)) return [];
+  const halladas: Hallada[] = [];
+  for (let k = 0; k < frases.length; k++) {
+    const original = originales?.[k]?.texto ?? null;
+    for (const todo of trozosConOriginal(frases[k].texto, original)) {
+      if (SI_O_CUANDO.test(todo.trozo) || CONDICION.test(todo.trozo)) continue;
+      const { trozo } = sinLoNegado(todo.trozo, todo.original);
+      if (NO_LOS_PRESENTA.test(trozo)) continue;
+      if (!PARA_MOVER.some((re) => re.test(trozo))) continue;
+      if (!DE_HUECOS_LIBRES.test(trozo) && !PARA_ELEGIR.test(trozo)) continue;
+      halladas.push({
+        indice: frases[k].inicio,
+        fin: frases[k].fin,
+        frase: k,
+        clase: 'detalle',
+        accion: 'RESERVA',
+        texto: frases[k].texto,
+        negada: false,
+        hecho: false,
+        motivo: { por: 'reserva_nueva' },
+      });
+      break;
+    }
+  }
+  return halladas;
+}
+
 interface SinRespaldo {
   afirmacion: AfirmacionNegocio;
   /** la frase del texto original que lo dice */
   frase: string;
+  /** por qué no vale, si se sabe (para la nota) */
+  motivo?: Motivo;
 }
 
 function buscarSinRespaldo(
@@ -3285,8 +4896,13 @@ function buscarSinRespaldo(
   const todas = [
     ...halladas(t, frases, suyas, c.clientes, c.noSon),
     ...detallesDistintos(frases, suyas, c),
-    ...pideSinPropuesta(t, frases, c),
+    /* Antes que pideSinPropuesta: en la misma frase, su nota es más útil. */
     ...propuestaDeOtraForma(frases, suyas, c),
+    ...pideSinPropuesta(t, frases, suyas, c),
+    ...cambioMalContado(frases, suyas, c),
+    ...huecosComoMover(frases, suyas, c),
+    ...soloConUnProfesional(frases, suyas, c),
+    ...citasNegadas(frases, suyas, c),
   ].sort((a, b) => a.indice - b.indice);
   for (const h of todas) {
     const original = suyas?.[h.frase]?.texto ?? null;
@@ -3298,10 +4914,15 @@ function buscarSinRespaldo(
         tipo:
           v === 'otro_cliente' || v === 'detalle_distinto'
             ? v
-            : tipoDeAfirmacion(h.clase, h.accion),
+            : h.clase === 'agenda'
+              ? h.motivo?.por === 'otro_cliente'
+                ? 'agenda_de_otro_cliente'
+                : 'agenda_sin_mirar'
+              : tipoDeAfirmacion(h.clase, h.accion),
         accion: h.accion,
       },
       frase: (original ?? frase).trim(),
+      ...(h.motivo ? { motivo: h.motivo } : {}),
     };
   }
   return null;
@@ -3417,6 +5038,24 @@ function propuestaParaLaNota(r: RespaldoNegocio): string {
   return `${para}${nueva}`;
 }
 
+/** Lo que falla del antes y el después de un cambio, para la nota (RD-05, PUI-N2). */
+function motivoParaLaNota(
+  motivo: Motivo | undefined,
+  r: RespaldoNegocio,
+): string {
+  if (motivo?.por === 'tramo') {
+    const t = r.tarjetas.find((x) => x.tipo === 'cambio');
+    if (t && t.tipo === 'cambio' && t.antes && t.despues) {
+      return ` Di el antes y el después como en la tarjeta (antes: ${t.antes.fecha}, ${t.antes.hora}; después: ${t.despues.fecha}, ${t.despues.hora}); no juntes el día de antes con la hora nueva.`;
+    }
+    return ' Di el antes y el después como en la tarjeta.';
+  }
+  if (motivo?.por === 'actual' && motivo.nota) {
+    return ` Ojo: ${motivo.nota}; no llames «la que ya tiene» a otra hora.`;
+  }
+  return '';
+}
+
 /** «no has llamado a X» o, si la llamó y dio error, «X ha dado error». */
 function sinLlamar(r: RespaldoNegocio, herramienta: string): string {
   return r.herramientas.includes(herramienta) &&
@@ -3449,17 +5088,47 @@ export function notaDeRevisionNegocio(
       ? ` Lo único hecho en este turno es ${hechos.map(hechoParaLaNota).join(' y ')}.`
       : '';
 
+  const motivo =
+    hallada &&
+    hallada.afirmacion.tipo === a.tipo &&
+    hallada.afirmacion.accion === a.accion
+      ? hallada.motivo
+      : undefined;
+  if (a.tipo === 'sin_buscar_huecos' && motivo?.por === 'profesional') {
+    return `${inicio} decía que solo hay hueco con un profesional o que otro no tiene hueco, pero no has buscado con ese otro profesional. buscar_huecos sin profesional da una sola opción por hora (el primer profesional libre): a esa hora puede haber otros libres. Busca con ese profesional (buscar_huecos con su profesional_id, el día y la hora) antes de decirlo; si no, no digas que no tiene hueco.${soloEsto} ${SIN_CONFIRMAR}`;
+  }
+  if (a.tipo === 'sin_buscar_huecos' && motivo?.por === 'hora') {
+    return `${inicio} decía que no hay hueco ese día, a esa hora o con ese profesional, pero ninguna búsqueda de este turno miró eso. Sin hora_preferida, buscar_huecos reparte los huecos por el día y no sirve para negar una hora. Busca con fecha y hora_preferida (y el profesional, si lo nombras) antes de decir que no hay hueco; si no, no lo digas.${soloEsto} ${SIN_CONFIRMAR}`;
+  }
   if (a.tipo === 'sin_buscar_huecos') {
     return `${inicio} decía que no hay huecos, que está todo lleno o que esa hora ya está ocupada, pero ${sinLlamar(r, 'buscar_huecos')}. Llama a buscar_huecos (sede, servicio y día) y di solo lo que salga; si no lo buscas, no digas que no hay ni que está ocupada.${soloEsto} ${SIN_CONFIRMAR}`;
+  }
+  if (a.tipo === 'agenda_de_otro_cliente') {
+    return `${inicio} decía que un cliente no tiene citas (o cuál es su única cita), pero ${motivo?.nota ?? 'la agenda miró a otro cliente'}. Vuelve a llamar a agenda con el cliente_ref de ese cliente y di solo lo que salga.${soloEsto} ${SIN_CONFIRMAR}`;
+  }
+  if (a.tipo === 'agenda_sin_mirar' && motivo?.por === 'profesional') {
+    return `${inicio} decía que un cliente no tiene citas (o cuál es su única cita), pero ${motivo.nota ?? 'la agenda solo miró las de un profesional'}. Llama a agenda con su cliente_ref y sin profesional (y el día) y di solo lo que salga, o di que es solo con ese profesional.${soloEsto} ${SIN_CONFIRMAR}`;
+  }
+  if (a.tipo === 'agenda_sin_mirar') {
+    return `${inicio} decía que un cliente no tiene citas (o cuál es su única cita), pero ${motivo?.nota ?? 'en esta respuesta no has mirado su agenda'}. Llama a agenda con su cliente_ref (y el día) y di solo lo que salga; si solo ves tu sede, dilo («en tu sede»).${soloEsto} ${SIN_CONFIRMAR}`;
   }
   if (a.tipo === 'sin_buscar_cliente') {
     return `${inicio} decía que ese cliente no existe o que no lo encuentras, pero ${sinLlamar(r, 'buscar_cliente')}. Llama a buscar_cliente con su nombre, teléfono o email y di solo lo que salga; si no aparece, ofrece darlo de alta (preparar_alta_cliente).${soloEsto} ${SIN_CONFIRMAR}`;
   }
+  if (a.tipo === 'detalle_distinto' && motivo?.por === 'reserva_nueva') {
+    return `${inicio} presenta como para mover una cita unos huecos que son de una reserva NUEVA: la búsqueda no llevaba cita_ref y al elegir uno se prepararía una reserva, no el cambio. No digas que son para moverla. Para moverla, mira su agenda (agenda con su cliente_ref) y busca con buscar_huecos y el cita_ref de su cita; si no sabes qué quiere, pregúntale si mueve su cita o hace una reserva nueva.${soloEsto} ${SIN_CONFIRMAR}`;
+  }
   if (a.tipo === 'detalle_distinto') {
-    return `${inicio} no cuadra con la tarjeta de este turno: el cliente, el día, la hora, el profesional, el servicio o el precio que dices no son los de la tarjeta.${tarjetasParaLaNota(r)}${propuestaParaLaNota(r)} Corrígelo con los datos de la tarjeta y no inventes otros.${soloEsto} ${SIN_CONFIRMAR}`;
+    return `${inicio} no cuadra con la tarjeta de este turno: el cliente, el día, la hora, el profesional, el servicio o el precio que dices no son los de la tarjeta.${tarjetasParaLaNota(r)}${propuestaParaLaNota(r)}${motivoParaLaNota(motivo, r)} Corrígelo con los datos de la tarjeta y no inventes otros.${soloEsto} ${SIN_CONFIRMAR}`;
   }
   if (a.tipo === 'pide_confirmar_sin_propuesta') {
-    return `${inicio} pide confirmar algo, pero no hay ninguna propuesta preparada ni pendiente. Prepárala primero (preparar_reserva, preparar_cancelacion, preparar_cambio o preparar_alta_cliente) y preséntala como propuesta; no pidas confirmar nada que no esté preparado.${soloEsto} ${SIN_CONFIRMAR}`;
+    const enJuego =
+      !!r.pendiente ||
+      hechos.length > 0 ||
+      r.tarjetas.some((x) => DE_PROPUESTA.has(x.tipo));
+    return enJuego
+      ? `${inicio} pide confirmar algo que no es lo preparado ni lo hecho en este turno. Si quiere eso, prepáralo primero (preparar_reserva, preparar_cancelacion, preparar_cambio o preparar_alta_cliente) y preséntalo como propuesta; no pidas confirmar nada que no esté preparado.${soloEsto} ${SIN_CONFIRMAR}`
+      : `${inicio} pide confirmar algo, pero no hay ninguna propuesta preparada ni pendiente. Prepárala primero (preparar_reserva, preparar_cancelacion, preparar_cambio o preparar_alta_cliente) y preséntala como propuesta; no pidas confirmar nada que no esté preparado.${soloEsto} ${SIN_CONFIRMAR}`;
   }
   const accion = a.accion;
   if (a.tipo === 'otro_cliente' && accion) {
@@ -3559,12 +5228,28 @@ export function textoNegocioSinRespaldo(
   const en = r.idioma === 'en';
   const hechos = loHecho(r);
   const partes = hechos.map((h) => hechoParaElDueno(h, en));
-  if (a.tipo === 'sin_buscar_huecos') {
+  const buscados =
+    bienTerminadas(r).has('buscar_huecos') ||
+    r.tarjetas.some((t) => t.tipo === 'huecos');
+  if (a.tipo === 'sin_buscar_huecos' && buscados) {
+    /* Buscó, pero no eso (CA-01, RD-04). */
+    partes.push(
+      en
+        ? "I haven't checked that exact slot (that day, time or professional). Tell me the day, the time and with whom, and I'll look."
+        : 'No he mirado ese hueco en concreto (ese día, esa hora o ese profesional). Dime el día, la hora y con quién, y lo busco.',
+    );
+  } else if (a.tipo === 'sin_buscar_huecos') {
     partes.push(
       en
         ? "I haven't checked the free slots yet. Tell me the service and the day and I'll look."
         : 'Todavía no he mirado los huecos. Dime el servicio y el día y lo busco.',
     );
+  } else if (
+    a.tipo === 'agenda_sin_mirar' ||
+    a.tipo === 'agenda_de_otro_cliente'
+  ) {
+    /* Contaba las citas de un cliente sin mirarlas (RS-03). */
+    partes.push(COMPROBAR.cita_reservada[en ? 'en' : 'es']);
   } else if (a.tipo === 'sin_buscar_cliente') {
     partes.push(
       en
@@ -3577,11 +5262,28 @@ export function textoNegocioSinRespaldo(
         ? 'I may have mixed up a detail: the right ones are on the card. Please check it before going on.'
         : 'Puede que me haya equivocado en algún dato: los correctos son los de la tarjeta. Revísala antes de seguir.',
     );
+    /* Los huecos son de una reserva nueva aunque pedía mover (RD-01). */
+    if (soloHuecosDeReservaPidiendoMover(r)) {
+      partes.push(
+        en
+          ? "These slots are for a new booking, not to move an appointment: if you want to move one, tell me whose it is and I'll look it up."
+          : 'Estos huecos son para una reserva nueva, no para mover una cita: si quieres mover una, dime de quién es y la busco.',
+      );
+    }
   } else if (a.tipo === 'pide_confirmar_sin_propuesta') {
+    /* Con algo preparado, pendiente o hecho, pedía otra cosa (CA-02). */
+    const enJuego =
+      !!r.pendiente ||
+      hechos.length > 0 ||
+      r.tarjetas.some((t) => DE_PROPUESTA.has(t.tipo));
     partes.push(
-      en
-        ? "There's nothing ready to confirm yet. Tell me what you need and I'll set it up."
-        : 'Todavía no hay nada preparado para confirmar. Dime qué necesitas y lo preparo.',
+      enJuego
+        ? en
+          ? "I haven't set that up yet. Tell me what you need and I'll set it up."
+          : 'Para eso todavía no hay nada preparado. Dime qué necesitas y lo preparo.'
+        : en
+          ? "There's nothing ready to confirm yet. Tell me what you need and I'll set it up."
+          : 'Todavía no hay nada preparado para confirmar. Dime qué necesitas y lo preparo.',
     );
   } else if (hechos.length > 0) {
     partes.push(en ? "That's all I've done." : 'Es lo único que he hecho.');

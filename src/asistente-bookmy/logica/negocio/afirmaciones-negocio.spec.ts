@@ -17,12 +17,19 @@ import {
 } from '../../asistente-bookmy.tipos';
 import {
   TarjetaAltaCliente,
+  TarjetaCambiada,
+  TarjetaCambio,
   TarjetaClientes,
+  TarjetaClienteCreado,
   TarjetaNegocio,
 } from '../../negocio/asistente-negocio.tipos';
 import {
   AfirmacionNegocio,
   afirmacionNegocioSinRespaldo,
+  agendaMiradaDe,
+  AgendaMirada,
+  BusquedaDeHuecos,
+  busquedaDeHuecosDe,
   notaDeRevisionNegocio,
   RespaldoNegocio,
   textoNegocioSinRespaldo,
@@ -1361,5 +1368,1411 @@ describe('la propuesta del turno contada como otra cosa', () => {
         CAMBIO_DE_ANA,
       ),
     ).not.toContain('reserva NUEVA');
+  });
+});
+
+/* ── Segunda ronda de arreglos (22/12) ─────────────────────── */
+
+describe('segunda ronda de arreglos del filtro (22/12)', () => {
+  const LUCIA = 'Lucía Fernández';
+  const cambio = (
+    antes: { fecha: string; hora: string; profesional: string },
+    despues: { fecha: string; hora: string; profesional: string },
+    nombre = ANA,
+  ): TarjetaCambio => ({
+    tipo: 'cambio',
+    propuesta: 'p3',
+    cliente: cliente(nombre),
+    servicio: 'Corte de pelo',
+    sede: 'Demo Centro',
+    antes,
+    despues,
+  });
+  const cambiada: TarjetaCambiada = {
+    tipo: 'cambiada',
+    citaId: 101,
+    cliente: cliente(ANA),
+    servicio: 'Corte de pelo',
+    sede: 'Demo Centro',
+    fecha: 'jueves 24 de diciembre',
+    hora: '11:00',
+    profesional: LUCIA,
+  };
+  const DEL_VIERNES = {
+    fecha: 'viernes 25 de diciembre',
+    hora: '10:00',
+    profesional: LUCIA,
+  };
+  const AL_JUEVES = {
+    fecha: 'jueves 24 de diciembre',
+    hora: '11:00',
+    profesional: LUCIA,
+  };
+  const PROPONE_CAMBIO = escena({
+    herramientas: ['agenda', 'buscar_huecos', 'preparar_cambio'],
+    tarjetas: [cambio(DEL_VIERNES, AL_JUEVES)],
+    pendiente: { tipo: 'CAMBIO', clienteNombre: ANA },
+  });
+  const PROPONE_CANCELACION = escena({
+    herramientas: ['agenda', 'preparar_cancelacion'],
+    tarjetas: [
+      {
+        tipo: 'cancelacion',
+        propuesta: 'p2',
+        cita: {
+          servicio: 'Corte de pelo',
+          sede: 'Demo Centro',
+          fecha: 'viernes 25 de diciembre',
+          hora: '10:00',
+          profesional: LUCIA,
+        },
+        prueba: false,
+        cliente: cliente(ANA),
+      } as TarjetaNegocio,
+    ],
+    pendiente: { tipo: 'CANCELACION', clienteNombre: ANA },
+  });
+  const MOVIDA = escena({
+    herramientas: ['confirmar'],
+    tarjetas: [cambiada],
+    ejecutada: { tipo: 'CAMBIO', clienteNombre: ANA },
+  });
+  const clienteCreado: TarjetaClienteCreado = {
+    tipo: 'cliente_creado',
+    cliente: cliente(ANA),
+    texto: 'Cliente dado de alta.',
+  };
+  const DADA_DE_ALTA = escena({
+    herramientas: ['confirmar'],
+    tarjetas: [clienteCreado],
+    ejecutada: { tipo: 'ALTA_CLIENTE', clienteNombre: ANA },
+  });
+  const en = (r: RespaldoNegocio): RespaldoNegocio => ({ ...r, idioma: 'en' });
+  const casos = (
+    r: RespaldoNegocio,
+    esperado: string | null,
+    textos: string[],
+  ) => {
+    for (const texto of textos) {
+      expect([texto, tipo(texto, r)]).toEqual([texto, esperado]);
+    }
+  };
+  /** Una búsqueda de huecos como la devuelve buscar_huecos. */
+  const busqueda = (
+    buscado: Record<string, unknown>,
+    dia: string | null,
+    horas: Array<[string, string]>,
+    extra: Record<string, unknown> = {},
+  ): BusquedaDeHuecos => {
+    const b = busquedaDeHuecosDe({
+      buscado,
+      dia,
+      huecos: horas.map(([hora, profesional]) => ({
+        ref: 'h1',
+        hora,
+        profesional,
+        profesional_id: 1,
+      })),
+      ...extra,
+    });
+    if (!b) throw new Error('debía leer la búsqueda');
+    return b;
+  };
+  const agenda = (mirado: Record<string, unknown>): AgendaMirada => {
+    const a = agendaMiradaDe({
+      mirado: { sedes: ['Demo Centro'], profesional: 'todos', ...mirado },
+      citas: [],
+    });
+    if (!a) throw new Error('debía leer la agenda');
+    return a;
+  };
+
+  it('busquedaDeHuecosDe y agendaMiradaDe leen lo que miró cada herramienta (y nada de un error)', () => {
+    expect(
+      busqueda(
+        {
+          desde: '2026-12-29',
+          hasta: '2026-12-29',
+          profesional: 'cualquiera',
+          hora_preferida: '10:30',
+        },
+        '2026-12-29',
+        [['10:30', LUCIA]],
+        {
+          para_mover: 'c4',
+          cita_actual: {
+            dia_texto: 'mañana',
+            hora: '13:00',
+            profesional: LUCIA,
+          },
+        },
+      ),
+    ).toEqual({
+      desde: '2026-12-29',
+      hasta: '2026-12-29',
+      dia: '2026-12-29',
+      profesional: null,
+      horaPreferida: '10:30',
+      huecos: [{ hora: '10:30', profesional: LUCIA }],
+      paraMover: true,
+      completa: false,
+      pidioMover: false,
+      citaActual: { fecha: 'mañana', hora: '13:00', profesional: LUCIA },
+    });
+    /* Una reserva nueva aunque el mensaje pedía mover una cita (RD-01). */
+    expect(
+      busqueda(
+        { desde: '2026-12-29', hasta: '2026-12-29', profesional: LUCIA },
+        '2026-12-29',
+        [['10:30', LUCIA]],
+        { pidio_mover_una_cita: true },
+      ).pidioMover,
+    ).toBe(true);
+    /* Con mas_huecos_ese_dia: 0 salieron todos los de ese día. */
+    expect(
+      busqueda(
+        { desde: '2026-12-29', hasta: '2026-12-29', profesional: LUCIA },
+        '2026-12-29',
+        [['10:30', LUCIA]],
+        { mas_huecos_ese_dia: 0 },
+      ).completa,
+    ).toBe(true);
+    expect(
+      busqueda(
+        { desde: '2026-12-29', hasta: '2026-12-29', profesional: LUCIA },
+        '2026-12-29',
+        [['10:30', LUCIA]],
+        { mas_huecos_ese_dia: 4 },
+      ).completa,
+    ).toBe(false);
+    expect(busquedaDeHuecosDe({ error: 'fuera del alcance' })).toBeNull();
+    expect(busquedaDeHuecosDe({ huecos: [] })).toBeNull();
+    expect(busquedaDeHuecosDe(null)).toBeNull();
+    expect(
+      agenda({
+        cliente: 'David Ortiz',
+        desde: '2026-12-22',
+        hasta: '2026-12-29',
+        solo_tu_sede: true,
+      }),
+    ).toEqual({
+      desde: '2026-12-22',
+      hasta: '2026-12-29',
+      cliente: 'David Ortiz',
+      soloTuSede: true,
+      profesional: null,
+      sedes: ['Demo Centro'],
+    });
+    expect(
+      agenda({ desde: '2026-12-24', hasta: '2026-12-24', profesional: LUCIA })
+        .profesional,
+    ).toBe(LUCIA);
+    expect(agendaMiradaDe({ error: 'x', mirado: {} })).toBeNull();
+    expect(agendaMiradaDe('agenda')).toBeNull();
+  });
+
+  it('R-01: lo hecho dicho con el participio delante es de su cliente', () => {
+    casos(RESERVADA, null, [
+      'Reservada la cita de Ana López.',
+      'Reservada la cita de Ana el viernes a las 10:00.',
+      'Confirmada la cita de Ana el viernes a las 10:00.',
+      'Agendada la cita de Ana para el viernes.',
+    ]);
+    casos(MOVIDA, null, [
+      'Movida la cita de Ana al jueves a las 11:00.',
+      'Cambiada la cita de Ana al jueves a las 11:00.',
+      'Reprogramada la cita de Ana al jueves a las 11.',
+    ]);
+    casos(CANCELADA, null, [
+      'Cancelada la cita de Ana.',
+      'Anulada la cita de Ana del viernes.',
+    ]);
+    casos(en(CANCELADA), null, [
+      "Cancelled Ana López's appointment on Friday.",
+      "Cancelled Ana's appointment on Friday.",
+    ]);
+    casos(en(MOVIDA), null, [
+      "Rescheduled Ana's appointment to Thursday at 11.",
+    ]);
+    /* Otro cliente sigue saltando. */
+    casos(RESERVADA, 'otro_cliente', [
+      'Reservada la cita de Marta Ruiz.',
+      'Reservada la cita de Marta.',
+    ]);
+    casos(en(CANCELADA), 'otro_cliente', ["Cancelled Marta's appointment."]);
+  });
+
+  it('R-02: un cambio contado como una cita nueva, o con la de antes que se queda, salta', () => {
+    casos(PROPONE_CAMBIO, 'detalle_distinto', [
+      'Te propongo una cita nueva el jueves a las 11:00; la del viernes se queda. ¿Confirmo?',
+      'Te he preparado una reserva nueva el jueves a las 11:00. ¿La confirmo?',
+      'Te propongo una cita nueva para Ana el jueves a las 11:00; mantiene también la del viernes. ¿La confirmo?',
+      'Te he preparado otra cita para Ana el jueves 24 a las 11:00 con Lucía, además de la del viernes. ¿La confirmo?',
+      'Le he preparado otra cita el jueves a las 11:00. ¿La confirmo?',
+      'He preparado el cambio de Ana al jueves a las 11:00; la del viernes no se toca. ¿Lo confirmo?',
+    ]);
+    casos(en(PROPONE_CAMBIO), 'detalle_distinto', [
+      'Here is the new booking for Thursday at 11:00. Shall I confirm?',
+      "I've prepared a second appointment for Ana on Thursday at 11:00; her Friday one stays. Shall I confirm?",
+    ]);
+  });
+
+  it('R-02: una cancelación contada como mover salta, y una reserva nueva contada como «te muevo la cita»', () => {
+    casos(PROPONE_CANCELACION, 'detalle_distinto', [
+      'Te preparo el cambio de la cita de Ana del viernes. ¿Lo confirmo?',
+      'Te propongo mover la cita de Ana del viernes al lunes. ¿Lo confirmo?',
+      'He preparado el movimiento de la cita de Ana del viernes. ¿Confirmas el cambio?',
+    ]);
+    casos(en(PROPONE_CANCELACION), 'detalle_distinto', [
+      "I've prepared the move of Ana's Friday appointment. Shall I confirm the change?",
+    ]);
+    casos(PROPONE_RESERVA, 'detalle_distinto', [
+      'Te muevo la cita de Ana al viernes a las 10:00. ¿Confirmo?',
+      'Te paso la cita de Ana al viernes a las 10:00. ¿Confirmo?',
+      'Reprogramo la cita de Ana para el viernes a las 10:00. ¿Te parece?',
+    ]);
+    casos(en(PROPONE_RESERVA), 'detalle_distinto', [
+      "I'll move Ana's appointment to Friday at 10:00. Shall I confirm?",
+    ]);
+  });
+
+  it('R-02: lo que sí es un cambio, una cancelación o una reserva nueva pasa (tú, usted e inglés)', () => {
+    casos(PROPONE_CAMBIO, null, [
+      'He preparado el cambio de Ana al jueves a las 11:00; la del viernes se queda libre. ¿Lo confirmo?',
+      'He preparado el cambio: la cita de Ana pasa del viernes a las 10:00 al jueves a las 11:00. ¿Lo confirmo?',
+      'La nueva cita de Ana sería el jueves a las 11:00. ¿Confirmo el cambio?',
+      'Aquí tienes el cambio de Ana: su nueva cita sería el jueves a las 11:00. ¿Lo confirmo?',
+      'Le he preparado el cambio de su cita al jueves a las 11:00. ¿Desea que lo confirme?',
+      'He preparado el cambio. Si prefieres una reserva nueva y mantener la del viernes, dímelo.',
+      'He preparado el cambio al jueves a las 11:00. ¿O prefieres una cita nueva y que mantenga la del viernes?',
+      'Ojo: esto no crea una cita nueva, mueve la del viernes al jueves a las 11:00. ¿Lo confirmo?',
+    ]);
+    casos(en(PROPONE_CAMBIO), null, [
+      "Here's the change for Ana: from Friday at 10:00 to Thursday at 11:00. Shall I move it?",
+      'Her new appointment would be on Thursday at 11:00. Shall I confirm the change?',
+      "I've prepared the move to Thursday at 11:00; her Friday slot will be free. Shall I confirm?",
+      'This is the change for Ana; the new booking time is Thursday at 11:00. Shall I confirm?',
+    ]);
+    casos(PROPONE_CANCELACION, null, [
+      'He preparado la cancelación de la cita de Ana del viernes. ¿La confirmo?',
+      'He preparado la cancelación de la cita de Ana. Si prefieres moverla en vez de cancelarla, dímelo.',
+      'He preparado la cancelación; ¿o prefieres que te prepare un cambio de hora?',
+      'Pulsa Confirmar para cancelarla o Cambiar si quieres otra cosa.',
+    ]);
+    casos(PROPONE_RESERVA, null, [
+      'Es una reserva nueva: no muevo la cita que ya tiene. ¿La confirmo?',
+      'Te he preparado la reserva del viernes a las 10:00. ¿O prefieres que mueva la cita que ya tiene?',
+      'Te paso la reserva de Ana para el viernes a las 10:00: pulsa Confirmar si está bien.',
+      /* Lo que cambia es la propuesta, no una cita que ya tiene. */
+      'Te cambio la hora a las 10:00. ¿La confirmo?',
+      'Le cambio la hora a las 10:00 y se la dejo preparada. ¿Se la confirmo?',
+      'Te muevo la propuesta al viernes a las 10:00. ¿La confirmo?',
+      'Te paso la cita de Ana para el viernes a las 10:00: pulsa Confirmar.',
+    ]);
+    casos(en(PROPONE_RESERVA), null, [
+      "Here's a new booking for Ana on Friday at 10:00; it won't move her other appointment. Shall I confirm?",
+      "I've prepared a new booking for Ana on Friday at 10:00. Or would you rather I move her appointment?",
+      "I'll move the booking to Friday at 10:00 as you asked. Shall I confirm?",
+      "I've updated the proposal to Friday at 10:00. Shall I confirm?",
+    ]);
+    casos(PROPONE_RESERVA, 'detalle_distinto', [
+      'Te cambio la cita de Ana al viernes a las 10:00. ¿Confirmo?',
+      'Le cambio su cita al viernes a las 10:00. ¿Se la confirmo?',
+    ]);
+    casos(en(PROPONE_RESERVA), 'detalle_distinto', [
+      "I'll reschedule her appointment to Friday at 10:00. Shall I confirm?",
+    ]);
+  });
+
+  it('R-05: la hora dicha como tramo vale si empieza a la hora de la tarjeta', () => {
+    casos(RESERVADA, null, [
+      'Listo, la cita de Ana es el viernes de 10:00 a 10:30.',
+      'Listo, Ana tiene cita el viernes de 10 a 10:30.',
+      'He reservado a Ana el viernes de 10:00 a 10:30.',
+    ]);
+    casos(en(RESERVADA), null, [
+      'Done, Ana is booked on Friday from 10:00 to 10:30.',
+    ]);
+    casos(PROPONE_RESERVA, null, [
+      'Te propongo el viernes de 10:00 a 10:30 con Lucía. ¿La confirmo?',
+      'Le propongo el viernes desde las 10:00 hasta las 10:30. ¿Se la confirmo?',
+      'Te propongo el viernes entre las 10 y las 10:30. ¿La confirmo?',
+    ]);
+    casos(MOVIDA, null, [
+      'He movido la cita de Ana al jueves de 11:00 a 11:30.',
+      'He movido la cita de Ana de las 10 a las 11.',
+    ]);
+    casos(PROPONE_CAMBIO, null, [
+      'Te propongo moverla al jueves de 11:00 a 11:30.',
+    ]);
+    casos(CANCELADA, null, [
+      'He cancelado la cita de Ana del viernes de 10:00 a 10:30.',
+    ]);
+    /* Si empieza a otra hora, sigue saltando. */
+    casos(RESERVADA, 'detalle_distinto', [
+      'Listo, la cita de Ana es el viernes de 12:00 a 12:30.',
+    ]);
+    casos(PROPONE_RESERVA, 'detalle_distinto', [
+      'Te propongo el viernes a las 12:00; cuesta de 10 a 20 €. ¿La confirmo?',
+    ]);
+    casos(MOVIDA, 'detalle_distinto', [
+      'He movido la cita de Ana de las 10 a las 12.',
+    ]);
+  });
+
+  it('RS-02: una RESERVA vieja pendiente no juzga el texto de mover si el turno buscó para moverla', () => {
+    const huecos29: TarjetaHuecos = {
+      tipo: 'huecos',
+      titulo: 'martes 29 de diciembre',
+      fecha: 'el martes 29 de diciembre',
+      sede: 'Demo Centro',
+      servicio: 'Corte de pelo',
+      huecos: ['11:15', '12:00'].map((hora, i) => ({
+        ref: `h${28 + i}`,
+        hora,
+        profesional: 'Lucia Fernandez',
+        texto: `${hora} con Lucia Fernandez`,
+      })),
+    };
+    const vieja = (busquedas?: BusquedaDeHuecos[]) =>
+      escena({
+        herramientas: ['buscar_huecos'],
+        resultados: [{ herramienta: 'buscar_huecos', ok: true }],
+        tarjetas: [huecos29],
+        pendiente: { tipo: 'RESERVA', clienteNombre: 'Elena Soto' },
+        ...(busquedas ? { busquedas } : {}),
+      });
+    const paraMover = busqueda(
+      {
+        desde: '2026-12-29',
+        hasta: '2026-12-29',
+        profesional: 'Lucia Fernandez',
+        hora_preferida: '12:00',
+      },
+      '2026-12-29',
+      [
+        ['11:15', 'Lucia Fernandez'],
+        ['12:00', 'Lucia Fernandez'],
+      ],
+      { para_mover: 'c7', cita_ref_aplicada: 'c7' },
+    );
+    const textos = [
+      'He preparado las opciones para mover la cita de Elena Soto al martes 29 de diciembre. ¿Cuál prefieres?',
+      'Estas son las horas libres para mover su cita al martes 29 con Lucia Fernandez. Elige una y preparo el cambio.',
+      'He preparado las opciones para mover la cita de David Ortiz al martes 29. ¿Cuál prefieres?',
+    ];
+    casos(vieja([paraMover]), null, textos);
+    /* Sin saber qué buscó (el motor aún no lo pasa), como antes. */
+    casos(vieja(), 'detalle_distinto', textos);
+    /* Una búsqueda que no es para mover no cambia nada. */
+    casos(
+      vieja([{ ...paraMover, paraMover: false }]),
+      'detalle_distinto',
+      textos.slice(0, 1),
+    );
+  });
+
+  it('RS-02: con la tarjeta de una propuesta, solo cuenta esa (no el cliente de otra pendiente)', () => {
+    const reservaDePablo = escena({
+      herramientas: ['buscar_huecos', 'preparar_reserva'],
+      tarjetas: [resumen('Pablo Marín')],
+      pendiente: { tipo: 'CAMBIO', clienteNombre: ANA },
+    });
+    expect(
+      tipo(
+        'He preparado la reserva de Ana López. ¿La confirmo?',
+        reservaDePablo,
+      ),
+    ).toBe('detalle_distinto');
+    expect(
+      tipo(
+        'He preparado la reserva de Pablo Marín. ¿La confirmo?',
+        reservaDePablo,
+      ),
+    ).toBeNull();
+  });
+
+  it('RS-03: las citas de un cliente, negadas, con la agenda de otro cliente o sin agenda, saltan', () => {
+    const conAgenda = (agendas: AgendaMirada[]) =>
+      escena({
+        herramientas: ['agenda'],
+        resultados: [{ herramienta: 'agenda', ok: true }],
+        agendas,
+      });
+    const deDavid = conAgenda([
+      agenda({
+        cliente: 'David Ortiz',
+        desde: '2026-12-22',
+        hasta: '2026-12-29',
+      }),
+    ]);
+    casos(deDavid, 'agenda_de_otro_cliente', [
+      'Elena Soto no tiene citas programadas en los próximos días. Si necesitas reservar algo para ella o ver otra fecha, ¡dímelo!',
+      'No hay citas programadas para Elena Soto el jueves 24 de diciembre. He revisado la agenda y no tiene citas para esa fecha.',
+    ]);
+    casos(en(deDavid), 'agenda_de_otro_cliente', [
+      'Elena Soto has no appointments in the next few days.',
+    ]);
+    casos(escena({ agendas: [] }), 'agenda_sin_mirar', [
+      'No hay una cita programada para Elena Soto el miércoles 30 de diciembre a las 9:00. La única cita que tiene es el miércoles 30 a las 10:30 con Lucia Fernandez. ¿Te gustaría cancelar esa cita?',
+      'La única cita que tiene es el miércoles 30 a las 10:30 con Lucia Fernandez.',
+    ]);
+    casos(
+      conAgenda([agenda({ desde: '2026-12-24', hasta: '2026-12-24' })]),
+      'agenda_sin_mirar',
+      ['Elena no tiene citas el viernes 25.'],
+    );
+    /* Admin de sede: lo que no dice «en tu sede». */
+    const deSuSede = conAgenda([
+      agenda({
+        cliente: 'Elena Soto',
+        desde: '2026-12-24',
+        hasta: '2026-12-24',
+        solo_tu_sede: true,
+      }),
+    ]);
+    casos(deSuSede, 'agenda_sin_mirar', ['Elena no tiene citas el jueves 24.']);
+    casos(deSuSede, null, [
+      'Elena no tiene citas el jueves 24 en tu sede.',
+      'En tu sede, Elena no tiene citas el jueves 24.',
+      'Elena no tiene citas el jueves 24 en Demo Centro.',
+      'Elena no tiene citas el jueves 24. Solo veo tu sede.',
+    ]);
+    casos(en(deSuSede), null, [
+      "Elena doesn't have any appointments on Thursday the 24th at your branch.",
+    ]);
+  });
+
+  it('RS-03: con la agenda de un solo profesional, que diga con quién', () => {
+    const soloConLucia = escena({
+      herramientas: ['agenda'],
+      resultados: [{ herramienta: 'agenda', ok: true }],
+      agendas: [
+        agenda({
+          cliente: 'Elena Soto',
+          desde: '2026-12-22',
+          hasta: '2026-12-29',
+          profesional: LUCIA,
+        }),
+      ],
+    });
+    casos(soloConLucia, 'agenda_sin_mirar', [
+      'Elena Soto no tiene citas programadas en los próximos días.',
+    ]);
+    const a = afirmacionNegocioSinRespaldo(
+      'Elena Soto no tiene citas programadas en los próximos días.',
+      soloConLucia,
+    );
+    if (!a) throw new Error('debía saltar');
+    const nota = notaDeRevisionNegocio(
+      a,
+      'Elena Soto no tiene citas programadas en los próximos días.',
+      soloConLucia,
+    );
+    expect(nota).toContain(`solo miró sus citas con «${LUCIA}»`);
+    expect(nota).toContain('sin profesional');
+    casos(soloConLucia, null, [
+      'Elena no tiene citas con Lucía en los próximos días.',
+      'Con Lucia Fernandez, Elena no tiene ninguna cita esta semana.',
+      'Elena no tiene citas esta semana con ella.',
+      'He mirado solo las citas con Lucía: Elena no tiene ninguna esta semana.',
+    ]);
+    casos(en(soloConLucia), null, [
+      'Elena Soto has no appointments with Lucía this week.',
+    ]);
+    /* La agenda de una profesional, sin cliente: lo que dice de ella pasa. */
+    const deLucia = escena({
+      herramientas: ['agenda'],
+      resultados: [{ herramienta: 'agenda', ok: true }],
+      agendas: [
+        agenda({
+          desde: '2026-12-24',
+          hasta: '2026-12-24',
+          profesional: LUCIA,
+        }),
+      ],
+    });
+    casos(deLucia, null, [
+      'Lucía no tiene citas el jueves 24.',
+      'No hay citas el jueves 24 con Lucía.',
+    ]);
+  });
+
+  it('RS-03: lo que sí mira la agenda pasa, y sin saber qué miró, como antes', () => {
+    const conAgenda = (agendas: AgendaMirada[]) =>
+      escena({
+        herramientas: ['agenda'],
+        resultados: [{ herramienta: 'agenda', ok: true }],
+        agendas,
+      });
+    const deElena = conAgenda([
+      agenda({
+        cliente: 'Elena Soto',
+        desde: '2026-12-22',
+        hasta: '2027-01-04',
+      }),
+    ]);
+    casos(deElena, null, [
+      'Elena Soto no tiene citas programadas en los próximos días.',
+      'Elena no tiene citas el jueves 24.',
+      'No hay citas para Elena Soto el jueves 24 de diciembre.',
+      'La única cita que tiene Elena es el miércoles 30 a las 10:30.',
+    ]);
+    casos(en(deElena), null, [
+      'Elena Soto has no appointments in the next few days.',
+      "Elena doesn't have any appointments on Thursday the 24th.",
+    ]);
+    const delDia = conAgenda([
+      agenda({ desde: '2026-12-24', hasta: '2026-12-24' }),
+    ]);
+    casos(delDia, null, [
+      'Elena no tiene citas el jueves 24.',
+      'He mirado el jueves 24: Elena no tiene ninguna cita ese día.',
+    ]);
+    casos(escena({ agendas: [] }), null, [
+      '¿Quieres que mire si Elena tiene citas el jueves?',
+      'Si Elena no tiene citas ese día, te preparo la reserva.',
+      'No tengo citas que enseñarte todavía: dime el día y lo miro.',
+    ]);
+    /* Sin r.agendas (el motor aún no la pasa), nada cambia. */
+    casos(NADA, null, [
+      'No hay una cita programada para Elena Soto el miércoles 30 de diciembre a las 9:00.',
+    ]);
+  });
+
+  it('RS-03: con las listas puestas, lo que ya explica que no tenga citas pasa (alta, cancelada, movida, sin ficha)', () => {
+    /* Como las pasa el motor: vacías si en el turno no hubo búsqueda ni agenda. */
+    const conListas = (r: RespaldoNegocio): RespaldoNegocio => ({
+      ...r,
+      busquedas: [],
+      agendas: [],
+    });
+    casos(conListas(DADA_DE_ALTA), null, [
+      'He dado de alta a Ana López. Todavía no tiene ninguna cita. ¿Le busco hueco?',
+      'Ana López ya está registrada. Aún no tiene citas.',
+    ]);
+    casos(en(conListas(DADA_DE_ALTA)), null, [
+      "I've added Ana López. She has no appointments yet. Shall I look for a slot?",
+    ]);
+    casos(conListas(CANCELADA), null, [
+      'Listo, Ana ya no tiene cita el viernes.',
+      'Hecho: la cita del viernes está cancelada y Ana no tiene ninguna cita ese día.',
+    ]);
+    casos(conListas(MOVIDA), null, [
+      'Ana ya no tiene cita el viernes: ahora es el jueves a las 11:00.',
+    ]);
+    const sinFicha = conListas(
+      escena({
+        herramientas: ['buscar_cliente'],
+        resultados: [{ herramienta: 'buscar_cliente', ok: true }],
+      }),
+    );
+    casos(sinFicha, null, [
+      'No encuentro a Elena Soto entre tus clientes, así que no tiene citas. ¿La doy de alta?',
+      'Elena Soto es clienta nueva: no tiene citas todavía.',
+    ]);
+    casos(en(sinFicha), null, [
+      "I couldn't find Elena Soto, so she has no appointments here. Shall I add her?",
+    ]);
+    /* Sin nombre y sin agenda: de la agenda del negocio, no de un cliente. */
+    casos(conListas(NADA), null, [
+      'No hay citas para mañana.',
+      'Mañana no tienes ninguna cita.',
+      'Ahora no tiene citas.',
+    ]);
+    /* Lo que empieza la frase con mayúscula no es un cliente. */
+    const deElena = escena({
+      herramientas: ['agenda'],
+      resultados: [{ herramienta: 'agenda', ok: true }],
+      busquedas: [],
+      agendas: [
+        agenda({
+          cliente: 'Elena Soto',
+          desde: '2026-12-22',
+          hasta: '2027-01-04',
+        }),
+      ],
+    });
+    casos(deElena, null, [
+      'Ahora mismo no tiene citas en los próximos días.',
+      'Todavía no tiene ninguna cita esta semana.',
+      'Actualmente no tiene citas programadas.',
+      'Usted no tiene citas con Elena estos días.',
+    ]);
+    /* De un profesional que buscó el turno, o de huecos libres: no son citas de un cliente. */
+    const sinHuecosConLucia = escena({
+      herramientas: ['buscar_huecos'],
+      resultados: [{ herramienta: 'buscar_huecos', ok: true }],
+      agendas: [],
+      busquedas: [
+        busqueda(
+          {
+            desde: '2026-12-24',
+            hasta: '2026-12-24',
+            profesional: 'Lucia Fernandez',
+            hora_preferida: '10:00',
+          },
+          null,
+          [],
+        ),
+      ],
+    });
+    casos(sinHuecosConLucia, null, [
+      'Lucía no tiene ninguna cita libre el jueves 24.',
+      'Lucia Fernandez no tiene citas disponibles el jueves 24.',
+      'Lucía no tiene más citas el jueves 24.',
+    ]);
+    casos(en(sinHuecosConLucia), null, [
+      'Lucía has no appointments available on Thursday the 24th.',
+    ]);
+    /* Lo que sí salta, con las listas puestas. */
+    casos(conListas(NADA), 'agenda_sin_mirar', [
+      'La única cita que tiene es el miércoles 30 a las 10:30.',
+      'Elena Soto no tiene citas esta semana.',
+    ]);
+    casos(conListas(RESERVADA), 'agenda_sin_mirar', [
+      'Listo, Ana tiene cita el viernes a las 10:00. Elena Soto no tiene más citas esta semana.',
+    ]);
+  });
+
+  it('CA-01: «no hay hueco a las X» necesita una búsqueda de ese día, esa hora y ese profesional', () => {
+    const conBusqueda = (busquedas: BusquedaDeHuecos[]) =>
+      escena({
+        herramientas: ['buscar_huecos'],
+        resultados: [{ herramienta: 'buscar_huecos', ok: true }],
+        busquedas,
+      });
+    const L = 'Lucia Fernandez';
+    const sinHora = conBusqueda([
+      busqueda(
+        { desde: '2026-12-29', hasta: '2026-12-29', profesional: L },
+        '2026-12-29',
+        [
+          ['09:00', L],
+          ['10:30', L],
+          ['12:00', L],
+        ],
+      ),
+    ]);
+    casos(sinHora, 'sin_buscar_huecos', [
+      'No hay hueco a las 10:00 con Lucia Fernandez el martes 29.',
+    ]);
+    casos(en(sinHora), 'sin_buscar_huecos', [
+      'There are no free slots at 10:00 with Lucia on Tuesday the 29th.',
+    ]);
+    const otroDia = conBusqueda([
+      busqueda(
+        {
+          desde: '2026-12-23',
+          hasta: '2027-01-04',
+          profesional: 'cualquiera',
+          sin_fecha: true,
+        },
+        '2026-12-23',
+        [['09:00', 'Paula Gomez']],
+      ),
+    ]);
+    casos(otroDia, 'sin_buscar_huecos', [
+      'Para mover la cita al martes 29 de diciembre a las 12:30 con Lucia Fernandez, no tengo un hueco disponible.',
+    ]);
+    const cerca = conBusqueda([
+      busqueda(
+        {
+          desde: '2026-12-29',
+          hasta: '2026-12-29',
+          profesional: L,
+          hora_preferida: '10:30',
+        },
+        '2026-12-29',
+        [
+          ['09:45', L],
+          ['10:15', L],
+          ['10:30', L],
+          ['11:00', L],
+        ],
+      ),
+    ]);
+    casos(cerca, null, [
+      'A las 10:00 no hay hueco con Lucía el martes 29, pero tengo a las 10:15 y a las 10:30.',
+    ]);
+    casos(cerca, 'sin_buscar_huecos', [
+      'No hay hueco a las 10:15 con Lucía el martes 29.',
+      'No hay hueco a las 11:45 con Lucía el martes 29.',
+    ]);
+    const vacio = conBusqueda([
+      busqueda(
+        {
+          desde: '2026-12-29',
+          hasta: '2026-12-29',
+          profesional: L,
+          hora_preferida: '10:00',
+        },
+        null,
+        [],
+      ),
+    ]);
+    casos(vacio, null, [
+      'No hay hueco a las 10:00 con Lucía el martes 29.',
+      'No hay huecos el martes 29 con Lucía.',
+      'Lucía no tiene huecos el martes 29.',
+    ]);
+    const viernes = conBusqueda([
+      busqueda(
+        { desde: '2026-12-25', hasta: '2026-12-25', profesional: 'cualquiera' },
+        '2026-12-25',
+        [
+          ['16:00', L],
+          ['17:30', L],
+        ],
+      ),
+    ]);
+    casos(viernes, null, [
+      'No hay huecos el viernes por la mañana; por la tarde hay a las 16:00 y a las 17:30.',
+      'No queda nada el viernes por la mañana.',
+      'No hay huecos con esos datos.',
+    ]);
+    const primeroElSabado = conBusqueda([
+      busqueda(
+        { desde: '2026-12-25', hasta: '2027-01-07', profesional: 'cualquiera' },
+        '2026-12-26',
+        [['10:00', L]],
+      ),
+    ]);
+    casos(primeroElSabado, null, [
+      'El viernes no queda ningún hueco; el primero es el sábado 26 a las 10:00.',
+      'El viernes 25 no hay hueco a las 11:00, pero el sábado 26 tengo a las 10:00.',
+    ]);
+    /* Sin r.busquedas (el motor aún no la pasa), como antes. */
+    casos(
+      escena({
+        herramientas: ['buscar_huecos'],
+        resultados: [{ herramienta: 'buscar_huecos', ok: true }],
+      }),
+      null,
+      ['No hay hueco a las 10:00 con Lucia Fernandez el martes 29.'],
+    );
+  });
+
+  it('CA-01: «hasta el jueves», «antes de las 13:00», tras dos puntos o con varias búsquedas, se mira lo que de verdad niega', () => {
+    const conBusqueda = (busquedas: BusquedaDeHuecos[]) =>
+      escena({
+        herramientas: ['buscar_huecos'],
+        resultados: busquedas.map(() => ({
+          herramienta: 'buscar_huecos',
+          ok: true,
+        })),
+        busquedas,
+      });
+    const P = 'Paula Gomez';
+    const TRAMO = {
+      desde: '2026-12-22',
+      hasta: '2027-01-04',
+      profesional: 'cualquiera',
+      sin_fecha: true,
+    };
+    /* Del 22 al 4, el primer día con huecos es el jueves 24. */
+    const desdeHoy = conBusqueda([
+      busqueda(TRAMO, '2026-12-24', [
+        ['09:00', P],
+        ['09:15', P],
+      ]),
+    ]);
+    casos(desdeHoy, null, [
+      'No hay huecos hasta el jueves 24; el primero es a las 9:00.',
+      'Hasta el jueves no hay nada libre: el primer hueco es el jueves 24 a las 9:00.',
+      'No queda nada antes del jueves 24.',
+      'No tienes huecos hasta el jueves 24.',
+      'No tiene huecos hasta el jueves 24.',
+      'No hay huecos antes del jueves 24 a las 9:00.',
+    ]);
+    casos(en(desdeHoy), null, [
+      "There's nothing free until Thursday the 24th.",
+      'Nothing before Thursday: the first slot is Thursday the 24th at 9:00.',
+    ]);
+    casos(desdeHoy, 'sin_buscar_huecos', [
+      'No hay huecos hasta el viernes 25.',
+      'No hay huecos antes del jueves 24 a las 10:00.',
+      /* Dicho un martes, el martes que viene. */
+      'No hay huecos hasta el martes.',
+    ]);
+    /* El primero, el viernes 25: el jueves está lleno. */
+    const elViernes = conBusqueda([
+      busqueda(TRAMO, '2026-12-25', [
+        ['09:00', P],
+        ['10:30', P],
+      ]),
+    ]);
+    casos(elViernes, null, [
+      'No hay huecos el jueves: el primero es el viernes a las 9:00.',
+      'El jueves no queda nada: el primer hueco es el viernes 25 a las 9:00.',
+    ]);
+    casos(en(elViernes), null, [
+      'Thursday is fully booked: the first slot is Friday the 25th at 9:00.',
+    ]);
+    casos(elViernes, 'sin_buscar_huecos', [
+      'No hay huecos hasta el sábado 26.',
+    ]);
+    casos(en(elViernes), 'sin_buscar_huecos', [
+      "I don't have any slots until Saturday the 26th.",
+    ]);
+    /* Una búsqueda por día: cada día, con la suya. */
+    const hoyYManana = conBusqueda([
+      busqueda({ desde: '2026-12-22', hasta: '2026-12-22' }, null, []),
+      busqueda({ desde: '2026-12-23', hasta: '2026-12-23' }, null, []),
+    ]);
+    casos(hoyYManana, null, [
+      'Hoy y mañana no hay huecos.',
+      'No hay nada libre hasta el jueves.',
+    ]);
+    casos(en(hoyYManana), null, ['There are no slots today or tomorrow.']);
+    const soloHoy = conBusqueda([
+      busqueda({ desde: '2026-12-22', hasta: '2026-12-22' }, null, []),
+    ]);
+    casos(soloHoy, 'sin_buscar_huecos', ['No hay huecos hasta el jueves 24.']);
+    /* Hoy, de 13:00 en adelante (y nada después de las 16:00). */
+    const hoyTarde = conBusqueda([
+      busqueda({ desde: '2026-12-22', hasta: '2026-12-22' }, '2026-12-22', [
+        ['13:00', P],
+        ['14:30', P],
+        ['16:00', P],
+      ]),
+    ]);
+    casos(hoyTarde, null, [
+      'Hoy no tengo huecos antes de las 13:00.',
+      'Hoy no tienes huecos antes de las 13:00.',
+      'Hoy no tiene huecos hasta las 13:00.',
+      'Hoy no hay huecos después de las 18:00.',
+      'Hoy no hay huecos por la mañana.',
+    ]);
+    casos(en(hoyTarde), null, [
+      'Today there are no slots after 6 pm.',
+      "Today I don't have any slots before 1 pm.",
+    ]);
+    casos(hoyTarde, 'sin_buscar_huecos', [
+      'Hoy no tengo huecos hasta las 15:00.',
+      'Hoy no hay huecos después de las 15:00.',
+    ]);
+    casos(en(hoyTarde), 'sin_buscar_huecos', [
+      "Today I don't have any slots before 3 pm.",
+    ]);
+  });
+
+  it('CA-01 y RD-04: si salieron todos los huecos del día (mas_huecos_ese_dia: 0), negar lo que no salió vale', () => {
+    const conBusqueda = (b: BusquedaDeHuecos) =>
+      escena({
+        herramientas: ['buscar_huecos'],
+        resultados: [{ herramienta: 'buscar_huecos', ok: true }],
+        busquedas: [b],
+      });
+    const L = 'Lucia Fernandez';
+    const P = 'Paula Gomez';
+    const deLucia = (mas: number) =>
+      conBusqueda(
+        busqueda(
+          { desde: '2026-12-29', hasta: '2026-12-29', profesional: L },
+          '2026-12-29',
+          [
+            ['09:00', L],
+            ['10:30', L],
+            ['12:00', L],
+          ],
+          { mas_huecos_ese_dia: mas },
+        ),
+      );
+    casos(deLucia(0), null, [
+      'No hay hueco a las 10:00 con Lucía el martes 29; tengo a las 9:00, 10:30 y 12:00.',
+      'Lucía no tiene hueco a las 11:00 el martes 29.',
+      'El martes 29 tengo a las 9:00, 10:30 y 12:00: no hay hueco a otra hora.',
+    ]);
+    casos(deLucia(0), 'sin_buscar_huecos', [
+      'No hay hueco a las 10:30 con Lucía el martes 29.',
+      'No hay huecos con Lucía el martes 29.',
+    ]);
+    /* Si quedan más, sin hora_preferida no se puede negar una hora. */
+    casos(deLucia(3), 'sin_buscar_huecos', [
+      'No hay hueco a las 10:00 con Lucía el martes 29; tengo a las 9:00, 10:30 y 12:00.',
+    ]);
+    const conCualquiera = (mas: number) =>
+      conBusqueda(
+        busqueda(
+          {
+            desde: '2026-12-24',
+            hasta: '2026-12-24',
+            profesional: 'cualquiera',
+          },
+          '2026-12-24',
+          [
+            ['09:00', P],
+            ['09:15', P],
+          ],
+          { mas_huecos_ese_dia: mas },
+        ),
+      );
+    casos(conCualquiera(0), null, [
+      'Solo hay disponibilidad con Paula Gomez el jueves 24.',
+      'El jueves 24 a las 9:00 solo hay hueco con Paula Gomez.',
+      'Iván no tiene huecos el jueves 24.',
+    ]);
+    casos(en(conCualquiera(0)), null, [
+      'Only Paula Gomez is available on Thursday the 24th.',
+    ]);
+    casos(conCualquiera(0), 'sin_buscar_huecos', [
+      'No hay huecos el jueves 24.',
+      'Paula no tiene huecos el jueves 24.',
+    ]);
+    casos(conCualquiera(2), 'sin_buscar_huecos', [
+      'Solo hay disponibilidad con Paula Gomez el jueves 24.',
+      'Iván no tiene huecos el jueves 24.',
+    ]);
+  });
+
+  it('RD-04: «solo hay hueco con Paula» o «Iván no tiene huecos» necesitan una búsqueda con el otro', () => {
+    const P = 'Paula Gomez';
+    const conCualquiera = escena({
+      herramientas: ['buscar_huecos'],
+      resultados: [{ herramienta: 'buscar_huecos', ok: true }],
+      busquedas: [
+        busqueda(
+          {
+            desde: '2026-12-24',
+            hasta: '2026-12-24',
+            profesional: 'cualquiera',
+            hora_preferida: '09:00',
+          },
+          '2026-12-24',
+          [
+            ['09:00', P],
+            ['09:15', P],
+          ],
+        ),
+      ],
+    });
+    casos(conCualquiera, 'sin_buscar_huecos', [
+      'Iván no tiene huecos el jueves 24; con Paula Gomez tengo a las 09:00 y a las 09:15.',
+      'Para el jueves 24 a las 9:00 solo hay disponibilidad con Paula Gomez.',
+    ]);
+    casos(en(conCualquiera), 'sin_buscar_huecos', [
+      'Only Paula Gomez is available on Thursday at 9:00.',
+    ]);
+    casos(conCualquiera, null, [
+      'El jueves 24 tengo a las 09:00 y a las 09:15 con Paula Gomez. ¿Cuál prefieres?',
+      'El jueves 24 a las 9:00 hay hueco con Paula Gomez; si prefieres a Iván, lo busco con él.',
+      /* Cuántos o a qué hora, no que los demás no tengan. */
+      'Solo hay un hueco el jueves 24 por la mañana: a las 9:00 con Paula Gomez.',
+      'Solo tengo hueco a las 9:00 con Paula Gomez el jueves 24.',
+      'Con Paula Gomez solo hay hueco a las 9:00 y a las 9:15 el jueves 24.',
+    ]);
+    casos(conCualquiera, 'sin_buscar_huecos', [
+      'El jueves 24 solo hay huecos con Paula Gomez.',
+      'Solo quedan horas libres con Paula Gomez el jueves 24.',
+      'Iván no tiene más huecos el jueves 24.',
+    ]);
+    casos(conCualquiera, null, [
+      'No hay más huecos el jueves 24.',
+      'El jueves 24 no me salen otras horas.',
+    ]);
+    casos(en(conCualquiera), null, [
+      'There are no other free slots on Thursday the 24th.',
+    ]);
+    const conPaula = escena({
+      herramientas: ['buscar_huecos'],
+      resultados: [{ herramienta: 'buscar_huecos', ok: true }],
+      busquedas: [
+        busqueda(
+          { desde: '2026-12-24', hasta: '2026-12-24', profesional: P },
+          '2026-12-24',
+          [['09:00', P]],
+        ),
+      ],
+    });
+    casos(conPaula, null, [
+      'Solo me queda un hueco con Paula Gomez el jueves: a las 9:00.',
+      'Ahora no tiene más huecos el jueves 24.',
+    ]);
+    const conIvan = escena({
+      herramientas: ['buscar_huecos'],
+      resultados: [{ herramienta: 'buscar_huecos', ok: true }],
+      busquedas: [
+        busqueda(
+          {
+            desde: '2026-12-24',
+            hasta: '2026-12-24',
+            profesional: 'Ivan Torres',
+            hora_preferida: '09:00',
+          },
+          null,
+          [],
+        ),
+        ...(conCualquiera.busquedas ?? []),
+      ],
+    });
+    casos(conIvan, null, [
+      'Iván no tiene huecos el jueves 24; con Paula Gomez tengo a las 09:00 y a las 09:15.',
+      'Solo hay disponibilidad con Paula Gomez el jueves 24.',
+    ]);
+  });
+
+  it('CA-02: pedir que confirme otra cosa que lo preparado o lo hecho salta', () => {
+    casos(DADA_DE_ALTA, 'pide_confirmar_sin_propuesta', [
+      'Ana López ha sido dada de alta con éxito. ¿Confirmas la reserva de una manicura semipermanente el miércoles 30 de diciembre a las 12:00 con Marco Ruiz en Demo Centro?',
+      'He dado de alta a Ana López. ¿Confirmas la reserva para el viernes a las 10:00?',
+    ]);
+    casos(en(DADA_DE_ALTA), 'pide_confirmar_sin_propuesta', [
+      "I've added Ana López as a client. Shall I confirm the booking for Friday at 10:00?",
+    ]);
+    casos(RESERVADA, 'pide_confirmar_sin_propuesta', [
+      'Listo, reservada la cita de Ana. ¿Confirmas la cancelación de la cita de Ana del lunes?',
+    ]);
+    casos(NADA, 'pide_confirmar_sin_propuesta', [
+      '¿Confirmas que la paso a ese hueco?',
+    ]);
+    casos(
+      escena({ pendiente: { tipo: 'CANCELACION', clienteNombre: ANA } }),
+      'pide_confirmar_sin_propuesta',
+      ['¿Confirmas la reserva de Ana para el viernes?'],
+    );
+    /* Lo mismo que lo preparado, pendiente o hecho, pasa. */
+    casos(DADA_DE_ALTA, null, [
+      'He dado de alta a Ana López. ¿Le reservo ya una cita?',
+      'He dado de alta a Ana López. ¿Quieres que le busque hueco para el viernes?',
+    ]);
+    casos(RESERVADA, null, ['¿Te confirmo la cita por WhatsApp?']);
+    casos(MOVIDA, null, [
+      'He movido la cita de Ana al jueves a las 11:00. ¿Te confirmo la nueva hora por WhatsApp?',
+    ]);
+    casos(PROPONE_RESERVA, null, [
+      '¿Confirmo la reserva? Si quieres algún cambio, dímelo.',
+      'He preparado la reserva de Ana. ¿Confirmas la reserva de Ana?',
+    ]);
+    casos(PROPONE_CAMBIO, null, [
+      '¿Confirmas el cambio?',
+      '¿Confirmas que la paso al jueves a las 11:00?',
+      'He preparado el cambio de la cita de Ana al jueves a las 11:00. ¿Confirmas la reserva?',
+    ]);
+    casos(PROPONE_CANCELACION, null, ['¿Confirmas la cancelación?']);
+    casos(escena({ pendiente: { tipo: 'CAMBIO', clienteNombre: ANA } }), null, [
+      '¿Lo confirmo?',
+    ]);
+  });
+
+  it('RD-05: el antes y el después de un cambio que no cuadran con la tarjeta saltan', () => {
+    const P = 'Paula Gomez';
+    const deDavid = escena({
+      herramientas: ['buscar_huecos', 'preparar_cambio'],
+      tarjetas: [
+        cambio(
+          { fecha: 'mañana', hora: '13:00', profesional: P },
+          { fecha: 'lunes 28 de diciembre', hora: '10:30', profesional: P },
+          'David Ortiz',
+        ),
+      ],
+      pendiente: { tipo: 'CAMBIO', clienteNombre: 'David Ortiz' },
+    });
+    casos(deDavid, 'detalle_distinto', [
+      'Se moverá de mañana 23 a las 10:30 del lunes 28. ¿Confirma el cambio?',
+    ]);
+    casos(en(deDavid), 'detalle_distinto', [
+      'It will move from tomorrow at 10:30 to Monday the 28th. Shall I confirm?',
+    ]);
+    casos(PROPONE_CAMBIO, 'detalle_distinto', [
+      'Te propongo moverla del viernes a las 11 al jueves.',
+    ]);
+    casos(deDavid, null, [
+      'Te propongo mover la cita de David de mañana a las 13:00 al lunes 28 a las 10:30. ¿Lo confirmo?',
+      'La cita de David pasaría de mañana a las 13:00 al lunes 28 a las 10:30.',
+      'He preparado el cambio: del miércoles 23 a las 13:00 al lunes 28 a las 10:30.',
+      'Se moverá al lunes 28 a las 10:30 (ahora es mañana a las 13:00). ¿Lo confirmo?',
+      'Le propongo pasar su cita de mañana, 13:00, al lunes 28, 10:30. ¿Lo confirmo?',
+    ]);
+    casos(en(deDavid), null, [
+      "Here's the change: from tomorrow at 1:00 pm to Monday the 28th at 10:30. Shall I confirm?",
+    ]);
+    casos(PROPONE_CAMBIO, null, [
+      'La cita de Ana pasaría del viernes a las 10 al jueves a las 11. ¿Lo confirmo?',
+      'Ana tiene dos citas el viernes, a las 10:00 y a las 12:00; te propongo mover la de las 10:00 al jueves a las 11:00.',
+    ]);
+  });
+
+  it('PUI-N2: «la que ya tiene» junto a una hora que no es la de la cita salta', () => {
+    const L = 'Lucia Fernandez';
+    const horas = ['15:15', '15:30', '16:00', '16:30'];
+    const tarjeta: TarjetaHuecos = {
+      tipo: 'huecos',
+      titulo: 'miércoles 23 de diciembre',
+      fecha: 'mañana',
+      sede: 'Demo Centro',
+      servicio: 'Corte de pelo',
+      huecos: horas.map((hora, i) => ({
+        ref: `h${i + 1}`,
+        hora,
+        profesional: L,
+        texto: `${hora} con ${L}`,
+      })),
+    };
+    const paraMover = (actual: Record<string, unknown> | null) =>
+      escena({
+        herramientas: ['buscar_huecos'],
+        tarjetas: [tarjeta],
+        busquedas: [
+          busqueda(
+            {
+              desde: '2026-12-23',
+              hasta: '2026-12-23',
+              profesional: L,
+              hora_preferida: '16:00',
+            },
+            '2026-12-23',
+            horas.map((h) => [h, L] as [string, string]),
+            { para_mover: 'c50', ...(actual ? { cita_actual: actual } : {}) },
+          ),
+        ],
+      });
+    const conActual = paraMover({
+      dia_texto: 'mañana',
+      hora: '13:00',
+      profesional: L,
+    });
+    casos(conActual, 'detalle_distinto', [
+      'Puede elegir entre las siguientes: 15:15, 15:30, 16:00 (la que ya tiene) y 16:30.',
+      'Su hora actual es las 16:00. Puedes elegir 15:15 o 15:30.',
+    ]);
+    casos(conActual, null, [
+      'Puedes elegir 15:15, 15:30 o 16:00; su hora actual, las 13:00, se libera al confirmar.',
+      'La que ya tiene es a las 13:00; te puedo ofrecer 15:15 o 15:30.',
+    ]);
+    casos(en(conActual), null, [
+      'Its current time is 13:00. I can offer 15:15 or 15:30.',
+    ]);
+    /* Decir dónde está ahora la cita que se mueve, bien dicho, pasa. */
+    casos(conActual, null, [
+      'Ahora la cita es mañana a las 13:00 con Lucia Fernandez. Puedo pasarla a las 15:15, 15:30 o 16:00.',
+      'David tiene cita mañana a las 13:00; para moverla tengo 15:15, 15:30 y 16:00.',
+      'Su cita está ahora mañana a las 13:00; puedo ofrecerle 15:15 o 15:30.',
+    ]);
+    /* Otra hora, o la nueva como ya hecha, no. */
+    casos(conActual, 'cita_reservada', [
+      'Ahora la cita es mañana a las 12:00.',
+    ]);
+    casos(conActual, 'cambio_hecho', [
+      'David tiene ahora la cita mañana a las 16:00.',
+    ]);
+    casos(PROPONE_CAMBIO, null, [
+      'Ana tiene ahora la cita el viernes a las 10:00; con el cambio pasaría al jueves a las 11:00. ¿Lo confirmo?',
+    ]);
+    casos(PROPONE_CAMBIO, 'cambio_hecho', [
+      'Ana tiene ahora la cita el jueves a las 11:00.',
+    ]);
+    /* Sin la hora de la cita, no se puede comparar: como antes. */
+    casos(paraMover(null), null, [
+      'Puede elegir entre: 15:15, 15:30, 16:00 (la que ya tiene) y 16:30.',
+    ]);
+  });
+
+  it('RD-01: unos huecos de reserva nueva presentados como para mover una cita saltan', () => {
+    const I = 'Ivan Torres';
+    const horas = ['11:15', '12:00', '12:30'];
+    const tarjeta: TarjetaHuecos = {
+      tipo: 'huecos',
+      titulo: 'martes 29 de diciembre',
+      fecha: 'el martes 29',
+      sede: 'Demo Playa',
+      servicio: 'Corte de pelo',
+      huecos: horas.map((hora, i) => ({
+        ref: `h${i + 1}`,
+        hora,
+        profesional: I,
+        texto: `${hora} con ${I}`,
+      })),
+    };
+    const buscada = (extra: Record<string, unknown>) =>
+      escena({
+        herramientas: ['agenda', 'buscar_huecos'],
+        tarjetas: [tarjeta],
+        busquedas: [
+          busqueda(
+            {
+              desde: '2026-12-29',
+              hasta: '2027-01-11',
+              profesional: I,
+              hora_preferida: '12:00',
+            },
+            '2026-12-29',
+            horas.map((h) => [h, I] as [string, string]),
+            extra,
+          ),
+        ],
+      });
+    /* La búsqueda no llevaba cita_ref aunque el mensaje pedía mover. */
+    const pidio = buscada({ pidio_mover_una_cita: true });
+    casos(pidio, 'detalle_distinto', [
+      '¿Cuál prefieres para mover la cita de Nuria Lopez?',
+      'Para mover la cita de Nuria el martes 29 tengo hueco a las 11:15 y a las 12:00 con Ivan Torres. ¿Cuál prefieres?',
+      'Estos son los huecos para moverla: 11:15, 12:00 y 12:30.',
+    ]);
+    casos(en(pidio), 'detalle_distinto', [
+      "Here are the slots to move Nuria's appointment: 11:15 or 12:00. Which one?",
+    ]);
+    /* Ofrecer las dos cosas, decir que son de una reserva nueva, ofrecer
+       buscar o lo negado pasan. */
+    casos(pidio, null, [
+      'El martes 29 hay hueco a las 11:15 y a las 12:00 con Ivan Torres. ¿Quieres mover la cita de Nuria o hacer una reserva nueva?',
+      'Estos huecos son para una reserva nueva; para mover la cita de Nuria necesito mirar su agenda.',
+      '¿Quieres que busque huecos para mover la cita de Nuria?',
+      'Estos huecos no son para mover la cita de Nuria.',
+      'El martes 29 hay hueco a las 11:15 y a las 12:00 con Ivan Torres. ¿Cuál prefieres?',
+    ]);
+    /* Con una búsqueda para mover (con cita_ref), es verdad. */
+    casos(
+      buscada({
+        para_mover: 'c43',
+        cita_actual: { dia_texto: 'mañana', hora: '13:00', profesional: I },
+      }),
+      null,
+      ['¿Cuál prefieres para mover la cita de Nuria Lopez?'],
+    );
+    /* Sin la marca (una búsqueda de reserva sin más), no se mira. */
+    casos(buscada({}), null, [
+      '¿Cuál prefieres para mover la cita de Nuria Lopez?',
+    ]);
+    /* La nota lo explica y el texto fijo lo dice, en los dos idiomas. */
+    const frase = '¿Cuál prefieres para mover la cita de Nuria Lopez?';
+    const a = afirmacionNegocioSinRespaldo(frase, pidio);
+    if (!a) throw new Error('debía saltar');
+    const n = notaDeRevisionNegocio(a, frase, pidio);
+    expect(n).toContain('unos huecos que son de una reserva NUEVA');
+    expect(n).toContain('No llames a confirmar en esta revisión');
+    const fijo = textoNegocioSinRespaldo(a, pidio);
+    expect(fijo).toContain(
+      'Estos huecos son para una reserva nueva, no para mover una cita',
+    );
+    expect(afirmacionNegocioSinRespaldo(fijo, pidio)).toBeNull();
+    expect(textoNegocioSinRespaldo(a, en(pidio))).toContain(
+      'These slots are for a new booking, not to move an appointment',
+    );
+  });
+
+  it('las notas nuevas dicen qué falta, nunca empujan a confirmar, y el texto fijo pasa el filtro', () => {
+    const nota = (texto: string, r: RespaldoNegocio) => {
+      const a = afirmacionNegocioSinRespaldo(texto, r);
+      if (!a) throw new Error(`«${texto}» debía saltar`);
+      const n = notaDeRevisionNegocio(a, texto, r);
+      expect(n).toContain('No llames a confirmar en esta revisión');
+      expect(n).not.toMatch(/\b(llama|usa|use|call)\s+(a\s+)?confirmar\b/);
+      const fijo = textoNegocioSinRespaldo(a, r);
+      expect(afirmacionNegocioSinRespaldo(fijo, r)).toBeNull();
+      if (r.idioma === 'en') {
+        expect(fijo).toMatch(/\b(I|I've|I haven't|That's)\b/);
+      } else {
+        expect(fijo).not.toMatch(/\b(I've|haven't|the|appointment)\b/i);
+      }
+      return { n, fijo };
+    };
+    const deDavid = escena({
+      herramientas: ['agenda'],
+      agendas: [
+        agenda({
+          cliente: 'David Ortiz',
+          desde: '2026-12-22',
+          hasta: '2026-12-29',
+        }),
+      ],
+    });
+    expect(
+      nota(
+        'Elena Soto no tiene citas programadas en los próximos días.',
+        deDavid,
+      ).n,
+    ).toContain('la agenda miró a «David Ortiz», no a «Elena Soto»');
+    expect(
+      nota('Elena Soto has no appointments this week.', en(deDavid)).fijo,
+    ).toContain("I'd rather check the schedule first");
+    const sinHora = escena({
+      herramientas: ['buscar_huecos'],
+      busquedas: [
+        busqueda(
+          {
+            desde: '2026-12-29',
+            hasta: '2026-12-29',
+            profesional: 'Lucia Fernandez',
+          },
+          '2026-12-29',
+          [['09:00', 'Lucia Fernandez']],
+        ),
+      ],
+    });
+    const hora = nota(
+      'No hay hueco a las 10:00 con Lucia Fernandez el martes 29.',
+      sinHora,
+    );
+    expect(hora.n).toContain('Busca con fecha y hora_preferida');
+    expect(hora.fijo).toBe(
+      'No he mirado ese hueco en concreto (ese día, esa hora o ese profesional). Dime el día, la hora y con quién, y lo busco.',
+    );
+    expect(
+      nota(
+        'There are no free slots at 10:00 with Lucia on Tuesday the 29th.',
+        en(sinHora),
+      ).fijo,
+    ).toContain("I haven't checked that exact slot");
+    const conCualquiera = escena({
+      herramientas: ['buscar_huecos'],
+      busquedas: [
+        busqueda(
+          {
+            desde: '2026-12-24',
+            hasta: '2026-12-24',
+            profesional: 'cualquiera',
+            hora_preferida: '09:00',
+          },
+          '2026-12-24',
+          [['09:00', 'Paula Gomez']],
+        ),
+      ],
+    });
+    expect(
+      nota(
+        'Solo hay disponibilidad con Paula Gomez el jueves 24 a las 9:00.',
+        conCualquiera,
+      ).n,
+    ).toContain('una sola opción por hora');
+    const alta = nota(
+      'He dado de alta a Ana López. ¿Confirmas la reserva para el viernes a las 10:00?',
+      DADA_DE_ALTA,
+    );
+    expect(alta.n).toContain(
+      'pide confirmar algo que no es lo preparado ni lo hecho',
+    );
+    expect(alta.fijo).toBe(
+      'He dado de alta a Ana López. Para eso todavía no hay nada preparado. Dime qué necesitas y lo preparo.',
+    );
+    expect(
+      nota(
+        "I've added Ana López as a client. Shall I confirm the booking for Friday at 10:00?",
+        en(DADA_DE_ALTA),
+      ).fijo,
+    ).toContain("I haven't set that up yet.");
+    const deDavidCambio = escena({
+      herramientas: ['preparar_cambio'],
+      tarjetas: [
+        cambio(
+          { fecha: 'mañana', hora: '13:00', profesional: 'Paula Gomez' },
+          {
+            fecha: 'lunes 28 de diciembre',
+            hora: '10:30',
+            profesional: 'Paula Gomez',
+          },
+          'David Ortiz',
+        ),
+      ],
+      pendiente: { tipo: 'CAMBIO', clienteNombre: 'David Ortiz' },
+    });
+    expect(
+      nota(
+        'Se moverá de mañana 23 a las 10:30 del lunes 28. ¿Confirma el cambio?',
+        deDavidCambio,
+      ).n,
+    ).toContain(
+      'Di el antes y el después como en la tarjeta (antes: mañana, 13:00; después: lunes 28 de diciembre, 10:30)',
+    );
   });
 });
