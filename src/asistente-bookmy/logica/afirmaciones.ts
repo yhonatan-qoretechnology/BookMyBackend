@@ -2062,7 +2062,7 @@ const PALABRA_CORRIENTE =
 const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Las sedes que nombra un texto normalizado, entre las conocidas y las que se les parecen. */
-function sedesEn(texto: string, conocidas: string[]): string[] {
+export function sedesEn(texto: string, conocidas: string[]): string[] {
   const dichas = new Set<string>();
   for (const sede of conocidas) {
     if (sede && new RegExp(`\\b${escapar(sede)}\\b`).test(texto)) {
