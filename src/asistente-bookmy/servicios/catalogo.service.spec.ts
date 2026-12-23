@@ -651,6 +651,8 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
       descripcion: string;
       /** su nombre en inglés, si lo tiene */
       en?: string;
+      /** su categoría (category_id), si la tiene */
+      categoria?: number;
     }>;
   }
   type Texto = { contains: string };
@@ -661,11 +663,12 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
       };
     }>;
     translations?: { some: { name: Texto } };
+    categoryId?: { in: number[] };
   };
   const tiene = (valor: string, f?: Texto) =>
     !!f && valor.toLowerCase().includes(f.contains.toLowerCase());
   const cumple = (
-    s: { nombre: string; descripcion: string; en?: string },
+    s: { nombre: string; descripcion: string; en?: string; categoria?: number },
     f: FiltroServicio,
   ) => {
     /* El nombre vale en cualquiera de sus idiomas, como en la base de datos. */
@@ -677,9 +680,25 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
             (c) => nombre(c.name) || tiene(s.descripcion, c.description),
           ),
         )) &&
-      (!f.translations || nombre(f.translations.some.name))
+      (!f.translations || nombre(f.translations.some.name)) &&
+      (!f.categoryId ||
+        (s.categoria !== undefined && f.categoryId.in.includes(s.categoria)))
     );
   };
+  /* Las categorías de la base de datos de pruebas (category_translation)
+     de los servicios de Bookmy Free Demo. */
+  const CATEGORIAS = [
+    { categoryId: 11, language: 'es', name: 'Manicura' },
+    { categoryId: 11, language: 'en', name: 'Manicure' },
+    { categoryId: 12, language: 'es', name: 'Masajes corporales' },
+    { categoryId: 12, language: 'en', name: 'Body Massages' },
+    { categoryId: 13, language: 'es', name: 'Pedicura' },
+    { categoryId: 13, language: 'en', name: 'Pedicure' },
+    { categoryId: 14, language: 'es', name: 'Peluquería' },
+    { categoryId: 14, language: 'en', name: 'Hair Salon' },
+    { categoryId: 17, language: 'es', name: 'Tratamientos faciales' },
+    { categoryId: 17, language: 'en', name: 'Facial Treatments' },
+  ];
 
   /** Base de datos de mentira que aplica los filtros de texto de verdad. */
   function montarNegocios(negocios: Negocio[]) {
@@ -785,20 +804,23 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
         ),
       },
       resena: { groupBy: jest.fn().mockResolvedValue([]) },
+      categoryTranslation: {
+        findMany: jest.fn().mockResolvedValue(CATEGORIAS),
+      },
     };
     return new CatalogoAsistenteService(prisma as unknown as PrismaService);
   }
 
   /* Como en la base de datos de pruebas: las descripciones llevan el
-     nombre de la empresa («… en Bookmy Free Demo») y los nombres están
-     también en inglés. */
-  const carta = [
-    ['Corte de pelo', 'Haircut'],
-    ['Color y mechas', 'Color and highlights'],
-    ['Manicura semipermanente', 'Gel manicure'],
-    ['Pedicura spa', 'Spa pedicure'],
-    ['Tratamiento facial', 'Facial treatment'],
-    ['Masaje relajante', 'Relaxing massage'],
+     nombre de la empresa («… en Bookmy Free Demo»), los nombres están
+     también en inglés y cada uno tiene su categoría. */
+  const carta: Array<[string, string, number]> = [
+    ['Corte de pelo', 'Haircut', 14],
+    ['Color y mechas', 'Color and highlights', 14],
+    ['Manicura semipermanente', 'Gel manicure', 11],
+    ['Pedicura spa', 'Spa pedicure', 13],
+    ['Tratamiento facial', 'Facial treatment', 17],
+    ['Masaje relajante', 'Relaxing massage', 12],
   ];
   const demo = (
     id: number,
@@ -813,11 +835,12 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
     municipio,
     km,
     ...lugar,
-    servicios: carta.map(([es, en], i) => ({
+    servicios: carta.map(([es, en, categoria], i) => ({
       id: 191 + i,
       nombre: es,
       descripcion: `${es} en Bookmy Free Demo`,
       en,
+      categoria,
     })),
   });
   const demos = [
@@ -1426,6 +1449,73 @@ describe('CatalogoAsistenteService.buscarServicios · un negocio por su nombre',
       const r = await buscar(todos, texto);
       expect({ texto, sedes: sedesDe(r) }).toEqual({ texto, sedes: [id] });
     }
+  });
+
+  /* APP-5 (mensajes 3216-3217 y 3252-3253): ningún servicio se llama
+     «peluquería», pero es la categoría del corte y del color. Salía vacío
+     y el modelo decía «todavía no hay peluquerías en Bookmy». */
+  describe('lo que pidió es una categoría y ningún servicio se llama así', () => {
+    it('«Busco una peluquería en Benalmádena»: los de Peluquería, primero Demo Playa', async () => {
+      for (const texto of [
+        'peluquería',
+        'Peluquería',
+        'peluqueria',
+        'peluquerías',
+        'una peluquería',
+      ]) {
+        const r = await buscar(todos, texto, { ciudad: 'Benalmádena' });
+        expect({
+          texto,
+          nombrado: r.negocioNombrado,
+          opciones: r.opciones.map((o) => [o.sedeId, o.servicioId, o.enCiudad]),
+          ciudadSinResultados: r.ciudadSinResultados,
+        }).toEqual({
+          texto,
+          opciones: [
+            [6, 191, true],
+            [6, 192, true],
+            [5, 191, false],
+            [5, 192, false],
+          ],
+          ciudadSinResultados: false,
+        });
+      }
+    });
+
+    it('«masajes» o «manicuras», que ningún servicio dice así: los de su categoría', async () => {
+      const masajes = await buscar(todos, 'masajes');
+      expect(pares(masajes)).toEqual([
+        [5, 'Masaje relajante'],
+        [6, 'Masaje relajante'],
+      ]);
+      const manicuras = await buscar(todos, 'manicuras');
+      expect(pares(manicuras)).toEqual([
+        [5, 'Manicura semipermanente'],
+        [6, 'Manicura semipermanente'],
+      ]);
+    });
+
+    it('cada palabra tiene que estar en la categoría: «peluquería canina» no es Peluquería', async () => {
+      for (const texto of ['peluquería canina', 'peluquería para perros']) {
+        const r = await buscar(todos, texto);
+        expect({ texto, opciones: pares(r) }).toEqual({ texto, opciones: [] });
+      }
+    });
+
+    it('la categoría solo cuenta si nada coincide: un servicio que lo dice gana', async () => {
+      const rizos: Negocio = {
+        ...negocio(46, 'Estudio Rizos', 'Rizos SL', [], 1),
+        servicios: [
+          {
+            id: 460,
+            nombre: 'Peinado',
+            descripcion: 'Peinado de peluquería para eventos',
+          },
+        ],
+      };
+      const r = await buscar([...demos, rizos], 'peluquería');
+      expect(pares(r)).toEqual([[46, 'Peinado']]);
+    });
   });
 });
 

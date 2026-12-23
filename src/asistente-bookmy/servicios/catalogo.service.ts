@@ -1253,6 +1253,30 @@ export function palabrasSueltas(servicio: string): string[] {
   return [...sueltas];
 }
 
+/** ¿La misma palabra, con o sin la «s» o «es» del plural («masaje», «masajes»)? */
+const conOSinPlural = (a: string, b: string) =>
+  a === b || a === `${b}s` || b === `${a}s` || a === `${b}es` || b === `${a}es`;
+
+/**
+ * ¿Lo que pidió es el nombre de esta categoría? Cada palabra que dice qué
+ * servicio (sin «una», «busco», «barata» ni cuándo) tiene que estar en
+ * él, sin tildes y con o sin plural: «peluquería» y «una peluquería» son
+ * Peluquería, y «masajes», Masajes corporales; «peluquería canina» no es
+ * Peluquería.
+ */
+function esDeLaCategoria(pedido: string, categoria: string): boolean {
+  const suyas = palabrasDelNombre(categoria);
+  const dichas = pedido
+    .split(/\s+/)
+    .map(sinSignos)
+    .filter((p) => p && esPalabraDeServicio(p) && !HORA_O_FECHA.test(p))
+    .map(clave);
+  return (
+    dichas.length > 0 &&
+    dichas.every((d) => suyas.some((s) => conOSinPlural(d, s)))
+  );
+}
+
 /**
  * Las `maximo` opciones de la tarjeta, con todas las sedes que quepan: se
  * eligen de una en una por sede (primero las de `primero`) y se enseñan en
@@ -1422,12 +1446,18 @@ export class CatalogoAsistenteService {
    * Servicios que coinciden con alguno de los términos (nombre o
    * descripción). Los de `soloNombre` (palabras del nombre de un negocio)
    * solo en el nombre: «Demo» no vale por estar en «… en Bookmy Free Demo».
-   * Sin términos, todos los servicios.
+   * Con `categorias` (lo pedido es el nombre de una categoría y ningún
+   * servicio coincide), los de esas categorías. Sin términos, todos los
+   * servicios.
    */
   private filtroTexto(
     terminos: string[] | null,
     soloNombre: ReadonlySet<string> = new Set(),
+    categorias: number[] = [],
   ): Prisma.ServiceWhereInput {
+    if (categorias.length > 0) {
+      return { interno: false, categoryId: { in: categorias } };
+    }
     if (!terminos) return { interno: false };
     return {
       interno: false,
@@ -1533,10 +1563,29 @@ export class CatalogoAsistenteService {
   }
 
   /**
+   * Las categorías que se llaman como lo pedido (esDeLaCategoria), en
+   * cualquiera de sus idiomas. Son pocas: se leen todas.
+   */
+  private async categoriasLlamadas(texto: string): Promise<number[]> {
+    const filas = await this.prisma.categoryTranslation.findMany({
+      select: { categoryId: true, name: true },
+      orderBy: { categoryId: 'asc' },
+    });
+    return [
+      ...new Set(
+        filas
+          .filter((f) => esDeLaCategoria(texto, f.name))
+          .map((f) => f.categoryId),
+      ),
+    ];
+  }
+
+  /**
    * Todas las sedes (hasta MAX_SEDES_CANDIDATAS, por id) que ofrecen de
    * forma reservable algo que coincide. Primero las `frases` que se den (la
    * carta de un negocio que sirve de modelo) y luego la frase entera; si no
-   * hay nada, palabra a palabra.
+   * hay nada, palabra a palabra, y si tampoco, los servicios de la
+   * categoría que se llame así.
    */
   private async sedesCandidatas(
     texto: string,
@@ -1544,6 +1593,7 @@ export class CatalogoAsistenteService {
     frases: string[] = [],
   ) {
     let soloNombre = new Set<string>();
+    let categorias: number[] = [];
     const buscar = (terminos: string[]) =>
       this.prisma.sede.findMany({
         where: {
@@ -1551,7 +1601,9 @@ export class CatalogoAsistenteService {
           serviceSedeProfesional: {
             some: {
               ...RELACION_RESERVABLE,
-              service: { is: this.filtroTexto(terminos, soloNombre) },
+              service: {
+                is: this.filtroTexto(terminos, soloNombre, categorias),
+              },
             },
           },
         },
@@ -1601,17 +1653,27 @@ export class CatalogoAsistenteService {
         sedes = await buscar(terminos);
       }
     }
-    return { sedes, terminos, soloNombre };
+    if (sedes.length === 0) {
+      /* Ningún servicio se llama así, pero puede ser una categoría:
+         «peluquería» es la del corte de pelo y el color, y «masajes», la
+         de Masajes corporales. Sin esto salía vacío y el modelo decía que
+         no hay peluquerías en Bookmy. */
+      categorias = await this.categoriasLlamadas(texto);
+      if (categorias.length > 0) sedes = await buscar(terminos);
+    }
+    return { sedes, terminos, soloNombre, categorias };
   }
 
   /**
    * Los servicios que coinciden en UNA sede (como mucho
    * MAX_SERVICIOS_POR_SEDE, por id), con su relación reservable en ella.
+   * Con `categorias`, los de esas categorías (filtroTexto).
    */
   private serviciosEnSede(
     terminos: string[] | null,
     sedeId: number,
     soloNombre: ReadonlySet<string> = new Set(),
+    categorias: number[] = [],
   ) {
     const relacion: Prisma.ServiceSedeProfesionalWhereInput = {
       ...RELACION_RESERVABLE,
@@ -1619,7 +1681,7 @@ export class CatalogoAsistenteService {
     };
     return this.prisma.service.findMany({
       where: {
-        ...this.filtroTexto(terminos, soloNombre),
+        ...this.filtroTexto(terminos, soloNombre, categorias),
         serviceSedeProfesional: { some: relacion },
       },
       orderBy: { id: 'asc' },
@@ -1757,7 +1819,7 @@ export class CatalogoAsistenteService {
         : null;
     const nombreBuscado = b.porNombre ?? texto;
 
-    const [{ sedes, terminos, soloNombre }, porNombre] = await Promise.all([
+    const [{ sedes, terminos, soloNombre, categorias }, porNombre] = await Promise.all([
       this.sedesCandidatas(texto, b.palabrasDeNegocio, b.frases),
       this.prisma.sede.findMany({
         where: {
@@ -1823,7 +1885,9 @@ export class CatalogoAsistenteService {
     /* Sede a sede: los servicios de una no dejan sin sitio a los de otra. */
     const servicios = (
       await Promise.all(
-        elegidas.map((s) => this.serviciosEnSede(terminos, s.id, soloNombre)),
+        elegidas.map((s) =>
+          this.serviciosEnSede(terminos, s.id, soloNombre, categorias),
+        ),
       )
     ).flat();
     let opciones = await this.armarOpciones(
