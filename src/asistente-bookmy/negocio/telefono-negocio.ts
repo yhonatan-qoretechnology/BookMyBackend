@@ -20,6 +20,12 @@ const CIFRAS_NACIONALES: Readonly<Record<string, number>> = {
 /** Cifras de un teléfono entero: ni menos de 7 ni más de 15 (E.164). */
 const CIFRAS_MIN = 7;
 const CIFRAS_MAX = 15;
+/**
+ * Escrito sin prefijo, con al menos estas cifras se busca también con el
+ * de la empresa aunque no mida lo que mide un número de su país: hay
+ * teléfonos guardados así («+34 600 100 4009», 10 cifras tras el 34).
+ */
+const CIFRAS_SIN_PREFIJO_MIN = 9;
 
 /** «+34», «34» o «0034» → «34». Null si no hay un prefijo de 1 a 4 cifras. */
 export function prefijoEnCifras(
@@ -66,10 +72,24 @@ export function formasEnCifras(
     ) {
       nacional = cifras.slice(prefijoEmpresa.length);
     }
+  } else if (
+    prefijoEmpresa &&
+    cifras.startsWith(prefijoEmpresa) &&
+    cifras.length - prefijoEmpresa.length >= CIFRAS_SIN_PREFIJO_MIN
+  ) {
+    /* El prefijo de la empresa sin «+» («34 600 100 4009»): también sin él. */
+    internacional = cifras;
+    nacional = cifras.slice(prefijoEmpresa.length);
   } else {
     nacional = cifras;
     const largo = prefijoEmpresa ? CIFRAS_NACIONALES[prefijoEmpresa] : null;
-    if (prefijoEmpresa && (largo == null || largo === cifras.length)) {
+    if (
+      prefijoEmpresa &&
+      prefijoEmpresa.length + cifras.length <= CIFRAS_MAX &&
+      (largo == null ||
+        largo === cifras.length ||
+        cifras.length >= CIFRAS_SIN_PREFIJO_MIN)
+    ) {
       internacional = `${prefijoEmpresa}${cifras}`;
     }
   }

@@ -879,6 +879,21 @@ describe('AccionesNegocioService · dar de alta', () => {
     expect(sql.text).not.toContain('LOWER(u.email)');
   });
 
+  it('VS-06: «600 100 4009» encuentra al que se guardó como «+346001004009» (10 cifras tras el +34)', async () => {
+    const { servicio, prisma } = montar();
+
+    await servicio.usuarioPorContacto({
+      email: null,
+      telefono: '600 100 4009',
+      countryId: 2,
+      soloClientes: true,
+    });
+
+    expect(consulta(prisma).values).toEqual(
+      expect.arrayContaining(['6001004009', '346001004009']),
+    );
+  });
+
   it('un trozo de teléfono no busca nada', async () => {
     const { servicio, prisma } = montar();
 

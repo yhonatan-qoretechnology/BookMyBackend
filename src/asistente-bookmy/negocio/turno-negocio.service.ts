@@ -42,6 +42,7 @@ import {
   agendaMiradaDe,
   BusquedaDeHuecos,
   busquedaDeHuecosDe,
+  detallesDePropuesta,
   notaDeRevisionNegocio,
   RespaldoNegocio,
   textoNegocioSinRespaldo,
@@ -69,13 +70,14 @@ import {
 } from './herramientas-negocio.service';
 import {
   apuntarCitaAMover,
-  apuntarMoverPorPalabras,
-  citaAMoverVigente,
+  citaAMoverDelTurno,
   leerMemoriaNegocio,
   MemoriaNegocio,
   nombreEntreComillas,
   notaDeContextoNegocio,
+  moverPedidoVigente,
   olvidarCitaAMover,
+  olvidarMoverPedido,
   PropuestaNegocio,
   propuestaVigente,
   rechazaLaPropuesta,
@@ -105,12 +107,15 @@ import {
 } from './privacidad-negocio';
 import {
   conAvisoDeDatos,
+  conContraccionesNegocio,
+  deTuNegocio,
   memoriaParaLaNota,
   nombresConRefNegocio,
   refsConocidasNegocio,
   sesionParaLaNota,
   sinReferenciasNegocio,
 } from './saneado-negocio';
+import { textoFijoNegocio } from './textos-fijos-negocio';
 
 /** Lo que contestaba el turno antes de tener motor (ya no se usa). */
 export function textoNegocioNoListo(idioma: Idioma): string {
@@ -327,6 +332,30 @@ function sentidoDelCambio(
   return ahora < antes ? 'antes' : 'despues';
 }
 
+/**
+ * La zona de la sede de una propuesta (la de su reserva o su cambio; en
+ * una cancelación, la de la sede de su cita). Si no se sabe, la de la
+ * sesión: las fechas de su texto fijo se cuentan desde el «hoy» de ahí.
+ */
+export function zonaDeLaPropuestaNegocio(
+  p: PropuestaNegocio | null,
+  ctx: MemoriaNegocio,
+  sesion: SesionNegocio,
+): string {
+  const sedes = sesion.alcance.sedes;
+  const sedeId =
+    p?.reserva?.sedeId ??
+    p?.cambio?.sedeId ??
+    (p?.citaId != null
+      ? ctx.citas.find((c) => c.id === p.citaId)?.sedeId
+      : undefined) ??
+    null;
+  const suya =
+    (sedeId != null ? sedes.find((s) => s.id === sedeId) : undefined) ??
+    (p?.cita?.sede ? sedes.find((s) => s.nombre === p.cita?.sede) : undefined);
+  return suya?.zona ?? zonaPrincipal(sesion);
+}
+
 /** El idioma en que se viene hablando: el de la última respuesta clara. */
 function idiomaDeLaConversacion(
   mensajes: Array<{ rol: string; texto: string | null }>,
@@ -444,8 +473,10 @@ export function prepararBoton(
           herramienta: null,
         };
       }
-      /* Con su hora: volver a tocar Mover la renueva. */
-      apuntarCitaAMover(ctx, ref);
+      /* Con su hora y su turno: vale en este turno y en el siguiente
+         (volver a tocar Mover la renueva). Ya se sabe qué cita es. */
+      apuntarCitaAMover(ctx, ref, Date.now(), turno);
+      olvidarMoverPedido(ctx);
       return {
         pista: `(En pantalla: quiere mover la cita ${ref}. Pregúntale a qué día y a qué hora; luego busca con buscar_huecos y cita_ref ${ref})`,
         herramienta: null,
@@ -501,45 +532,21 @@ export function prepararBoton(
               herramienta: null,
             };
       }
-      /* Un hueco de reserva nueva mientras quiere mover una cita: nunca
-         una reserva sin decirlo. Se le pregunta qué quiere hacer. */
-      const aMover = citaAMoverVigente(ctx);
+      /* Un hueco de reserva nueva mientras quiere mover una cita (la del
+         botón Mover, de este turno o del anterior): nunca una reserva sin
+         decirlo. Se le pregunta qué quiere hacer. */
+      const aMover = citaAMoverDelTurno(ctx, turno);
       if (aMover) {
         return {
-          pista: `(En pantalla: eligió el hueco ${ref}, que es de una búsqueda para una reserva nueva, pero quería mover la cita ${aMover}. No prepares nada aún: pregúntale si quiere mover esa cita (entonces busca con buscar_huecos y cita_ref ${aMover}) o hacer una reserva nueva)`,
+          pista: `(En pantalla: eligió el hueco ${ref}, que es de una búsqueda para una reserva nueva, pero quería mover la cita ${aMover}. No prepares nada aún: pregúntale de tú: «¿Quieres mover esa cita o hacer una reserva nueva?». Para moverla, busca con buscar_huecos y cita_ref ${aMover})`,
           herramienta: null,
         };
       }
       /* Un hueco de reserva nueva de una búsqueda que pedía mover una cita
-         (sin saber cuál): nunca una reserva sin más. Si se sabe de quién y
-         tiene una sola cita conocida que se puede mover con ese servicio
-         en esa sede, el cambio (su tarjeta enseña el antes y el después);
-         si no, se le pregunta. */
+         (sin saber cuál): nunca una reserva ni un cambio sin más (el
+         servidor no elige la cita). Se le pregunta. */
       if (hueco.pidioMover) {
         const de = hueco.pidioMover.clienteId ?? hueco.clienteId ?? null;
-        const suyas =
-          de == null
-            ? []
-            : ctx.citas.filter(
-                (c) =>
-                  c.clienteId === de &&
-                  c.modificable === true &&
-                  c.servicioId === hueco.tramo.servicioId &&
-                  c.sedeId === hueco.sedeId,
-              );
-        if (suyas.length === 1) {
-          const cita = suyas[0];
-          hueco.citaId = cita.id;
-          hueco.clienteId = null;
-          hueco.pidioMover = null;
-          return {
-            pista: `(En pantalla: eligió el hueco ${ref}. Había pedido mover la cita ${cita.ref}: es para moverla)`,
-            herramienta: {
-              nombre: 'preparar_cambio',
-              args: { cita_ref: cita.ref, hueco_ref: ref },
-            },
-          };
-        }
         const nombre =
           de == null
             ? null
@@ -547,8 +554,8 @@ export function prepararBoton(
               ctx.citas.find((c) => c.clienteId === de)?.clienteNombre ??
               null);
         const pregunta = nombre
-          ? `si mueve la cita de ${nombreEntreComillas(nombre)} o hace una reserva nueva`
-          : 'si quiere mover una cita (y de quién) o hacer una reserva nueva';
+          ? `de tú qué quiere hacer con ${nombreEntreComillas(nombre)}, por ejemplo: «¿Muevo su cita o le hago una reserva nueva?»`
+          : 'de tú, por ejemplo: «¿Quieres mover una cita o hacer una reserva nueva? ¿De quién es?»';
         return {
           pista: `(En pantalla: eligió el hueco ${ref}, de una búsqueda para una reserva nueva, pero había pedido mover una cita. No prepares nada aún: pregúntale ${pregunta}. Para moverla, mira su agenda y busca con buscar_huecos y su cita_ref; para una reserva nueva, busca con reserva_nueva: true)`,
           herramienta: null,
@@ -600,6 +607,21 @@ export class TurnoNegocioService {
     return this.config.proveedor().nombre === 'anthropic'
       ? this.anthropic
       : this.openai;
+  }
+
+  /**
+   * El prefijo del país de su empresa («34»), para enmascarar los
+   * teléfonos escritos sin él. Null si no se sabe: se enmascaran igual,
+   * solo que sin esa forma.
+   */
+  private async prefijoDeLaEmpresa(
+    sesion: SesionNegocio,
+  ): Promise<string | null> {
+    try {
+      return (await this.herramientas.prefijoDeLaEmpresa(sesion)) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   async responder(entrada: EntradaTurnoNegocio): Promise<RespuestaChatNegocio> {
@@ -854,10 +876,15 @@ export class TurnoNegocioService {
        modelo solo redacta. Antes de la nota: cambia la memoria que ve. */
     const boton = accion ? prepararBoton(accion, ctx, turno) : null;
 
+    /* La cita del botón Mover vale en su turno y en el siguiente; el
+       «muévela» sin cita, unos pocos turnos. Lo que ya no vale se olvida
+       antes de la nota (que no lo vea el modelo). Nunca se apunta una cita
+       por las palabras del mensaje: la elige el modelo con su cita_ref. */
+    citaAMoverDelTurno(ctx, turno);
+    moverPedidoVigente(ctx, turno);
+
     /* Lo que escribió, antes de la nota: si rechaza la propuesta pendiente
-       («no, no quiero una reserva nueva»), se descarta; si pide mover una
-       cita y la agenda de este turno o del anterior dejó una sola que
-       encaja, queda apuntada como con el botón Mover. */
+       («no, no quiero una reserva nueva»), se descarta. */
     const mensaje = accion ? null : texto;
     const rechazada =
       mensaje &&
@@ -866,7 +893,6 @@ export class TurnoNegocioService {
         ? ctx.propuesta
         : null;
     if (rechazada) ctx.propuesta = null;
-    const aMoverPorElMensaje = apuntarMoverPorPalabras(ctx, mensaje, turno);
 
     const mensajes: AssistantMessageDto[] = [
       { role: 'system', content: instruccionesNegocio(config.nombre) },
@@ -907,7 +933,7 @@ export class TurnoNegocioService {
       enRevision: false,
       guardarContexto: () => this.guardarContexto(convId, turno, ctx),
       mensaje,
-      citaAMoverDelMensaje: aMoverPorElMensaje,
+      agendaSinFiltro: [],
     };
 
     const tarjetas: TarjetaNegocio[] = [];
@@ -946,33 +972,40 @@ export class TurnoNegocioService {
     /* El texto del modelo en plano y sin las referencias internas que se
        le escapan: las escapadas («(k2)», «ref. k2», «k2 = …») siempre; las
        sueltas en la frase, solo si existen en el chat (al empezar el turno
-       o ahora, con sus tarjetas). Nunca los nombres que llevan algo así. */
+       o ahora, con sus tarjetas, y la del botón que tocó). Con el artículo
+       que lleva delante, también la que ya se dio en el chat aunque ya no
+       exista (el contador de refs): «que sea la p24» (VS-07). Nunca los
+       nombres que llevan algo así. */
     const sinRefs = (crudo: string): string =>
       sinReferenciasNegocio(
         textoPlano(crudo),
         new Set([
           ...refsAlEmpezar,
           ...refsConocidasNegocio(ctx, tarjetas, yaHechas),
+          ...(accion?.ref ? [accion.ref] : []),
         ]),
         [...nombresAlEmpezar, ...nombresConRefNegocio(ctx, tarjetas, yaHechas)],
+        ctx.contador,
       );
     /* Y sin los teléfonos ni los emails completos de los clientes que
        salieron en la conversación (los suyos, en sus mensajes; los de un
        alta; los que el modelo pasó a las herramientas): enmascarados como
-       en las tarjetas. Sus datos se revisan en la tarjeta del alta. */
-    const sinContactos = (t: string): string =>
-      sinContactosCompletos(
-        t,
-        contactosConocidosNegocio({
-          mensajes: [
-            texto,
-            ...anteriores.filter((m) => m.rol === 'user').map((m) => m.texto),
-          ],
-          altas: [altaAlEmpezar, ctx.propuesta?.alta],
-          argumentos,
-        }),
-        null,
-      );
+       en las tarjetas, con o sin el prefijo del país de su empresa. Sus
+       datos se revisan en la tarjeta del alta. */
+    const sinContactos = async (t: string): Promise<string> => {
+      const conocidos = contactosConocidosNegocio({
+        mensajes: [
+          texto,
+          ...anteriores.filter((m) => m.rol === 'user').map((m) => m.texto),
+        ],
+        altas: [altaAlEmpezar, ctx.propuesta?.alta],
+        argumentos,
+      });
+      const prefijo = conocidos.some((c) => !!c.telefono)
+        ? await this.prefijoDeLaEmpresa(sesion)
+        : null;
+      return sinContactosCompletos(t, conocidos, prefijo);
+    };
 
     const apuntar = (
       nombre: string,
@@ -1063,13 +1096,37 @@ export class TurnoNegocioService {
         tarjetas: [...tarjetas],
         herramientas: [...llamadas],
         resultados: [...resultados],
+        /* Con su día, su hora y su profesional: «¿La confirmas?» para otra
+           hora no es lo pendiente (VS-03). */
         pendiente: pendiente
-          ? { tipo: pendiente.tipo, clienteNombre: pendiente.clienteNombre }
+          ? {
+              tipo: pendiente.tipo,
+              clienteNombre: pendiente.clienteNombre,
+              ...detallesDePropuesta(pendiente),
+            }
           : null,
         ejecutada,
         busquedas: [...busquedas],
         agendas: [...agendas],
       };
+    };
+
+    /* D2: si la respuesta enseña la tarjeta de la propuesta pendiente o la
+       de algo hecho en este turno, el texto lo pone el servidor con lo que
+       dice la tarjeta (textoFijoNegocio): lo que el dueño confirma nunca
+       lo contradice el texto del modelo. No cuentan las tarjetas de algo
+       hecho en un mensaje anterior. Null si no enseña ninguna: entonces
+       vale el texto del modelo, con el filtro. */
+    const textoFijoDelTurno = (idiomaDelTurno: Idioma): string | null => {
+      const pendiente = propuestaVigente(ctx);
+      const zonaFija = zonaDeLaPropuestaNegocio(pendiente, ctx, sesion);
+      return textoFijoNegocio({
+        tarjetas: ordenarTarjetasNegocio(tarjetas, pendiente?.ref ?? null),
+        pendiente,
+        idioma: idiomaDelTurno,
+        hoy: diaEnZona(new Date(), zonaFija),
+        zona: zonaFija,
+      });
     };
 
     let textoFinal: string | null = null;
@@ -1111,12 +1168,15 @@ export class TurnoNegocioService {
         const pedidas: LlmToolCall[] = r.toolCalls ?? [];
         if (pedidas.length === 0) {
           /* ¿Da por hecho algo que nada respalda? Una sola llamada más
-             para que lo arregle, si queda tiempo. */
+             para que lo arregle, si queda tiempo. Si la respuesta lleva el
+             texto fijo de una propuesta o de algo hecho (D2), su texto no
+             se usa: no hay nada que revisar. */
           const propio = sinRefs(r.content ?? '');
           const r0 = respaldo(propio);
-          const sinRespaldo = propio
-            ? afirmacionNegocioSinRespaldo(propio, r0)
-            : null;
+          const sinRespaldo =
+            propio && !textoFijoDelTurno(r0.idioma)
+              ? afirmacionNegocioSinRespaldo(propio, r0)
+              : null;
           if (
             sinRespaldo &&
             !revisado &&
@@ -1217,9 +1277,26 @@ export class TurnoNegocioService {
        los contactos completos de los clientes. */
     let textoLimpio = cortado
       ? textoDeCorteNegocio(tarjetas, idioma, confirmarFallido, yaHechas)
-      : sinContactos(sinRefs(textoFinal ?? ''));
+      : await sinContactos(sinRefs(textoFinal ?? ''));
     const sinTarjetas = tarjetas.length === 0 && yaHechas.length === 0;
     if (cortado && sinTarjetas) fallo = true;
+
+    /* D2: con la tarjeta de la propuesta pendiente o la de algo hecho en
+       este turno, el texto es el fijo de la tarjeta (nunca el del modelo,
+       sin filtro y sin volver a pedir el «sí»). El del corte manda. Si un
+       Confirmar no salió o vuelve algo hecho antes, el aviso va delante. */
+    const idiomaFijo = idiomaDelTexto(textoLimpio) ?? idioma;
+    const fijo = cortado ? null : textoFijoDelTurno(idiomaFijo);
+    if (fijo) {
+      const yaHecha =
+        yaHechas.map(tipoDeLoHecho).find((t) => t !== null) ?? null;
+      textoLimpio =
+        confirmarFallido && !diceQueNoSalio(fijo)
+          ? `${textoNegocioConfirmarFallido(confirmarFallido, idiomaFijo)} ${fijo}`
+          : yaHecha
+            ? `${textoNegocioYaHecha(yaHecha, idiomaFijo)} ${fijo}`
+            : fijo;
+    }
     if (!textoLimpio) {
       textoLimpio = textoDeRespaldoNegocio(tarjetas, idioma, yaHechas);
       if (sinTarjetas) fallo = true;
@@ -1228,7 +1305,7 @@ export class TurnoNegocioService {
     /* Nunca se dice que algo está hecho o preparado sin respaldo: si aun
        así lo dice, va el texto fijo del filtro. */
     let sustituido = false;
-    if (!cortado) {
+    if (!cortado && !fijo) {
       const r1 = respaldo(textoLimpio);
       const sinRespaldo = afirmacionNegocioSinRespaldo(textoLimpio, r1);
       if (sinRespaldo) {
@@ -1240,18 +1317,30 @@ export class TurnoNegocioService {
           herramienta: 'revisión',
           resumen: `texto sustituido: decía «${sinRespaldo.tipo}» sin respaldo`,
         });
-        const fijo = textoNegocioSinRespaldo(sinRespaldo, r1);
+        const delFiltro = textoNegocioSinRespaldo(sinRespaldo, r1);
         /* Un confirmar que no salió en este turno: el aviso no se pierde.
            Si se enseña la tarjeta de algo hecho antes, el texto lo dice. */
         const yaHecha =
           yaHechas.map(tipoDeLoHecho).find((t) => t !== null) ?? null;
         textoLimpio =
-          confirmarFallido && !diceQueNoSalio(fijo)
-            ? `${textoNegocioConfirmarFallido(confirmarFallido, r1.idioma)} ${fijo}`
+          confirmarFallido && !diceQueNoSalio(delFiltro)
+            ? `${textoNegocioConfirmarFallido(confirmarFallido, r1.idioma)} ${delFiltro}`
             : yaHecha
-              ? `${textoNegocioYaHecha(yaHecha, r1.idioma)} ${fijo}`
-              : fijo;
+              ? `${textoNegocioYaHecha(yaHecha, r1.idioma)} ${delFiltro}`
+              : delFiltro;
       }
+    }
+
+    /* El texto del modelo en español (nunca un texto fijo), de tú y con
+       «al jueves» en vez de «a el jueves»: una lista cerrada que solo
+       cambia lo seguro (VS-08, VN-04, RD-05). */
+    if (
+      !cortado &&
+      !fijo &&
+      !sustituido &&
+      (idiomaDelTexto(textoLimpio) ?? idioma) === 'es'
+    ) {
+      textoLimpio = deTuNegocio(conContraccionesNegocio(textoLimpio));
     }
 
     /* Lo de este turno y, detrás, lo hecho antes (si es del mismo tipo,
@@ -1265,13 +1354,16 @@ export class TurnoNegocioService {
 
     /* Volvía a pedir el «sí» de la propuesta sin su tarjeta: el siguiente
        «sí» no valdría y el botón de antes ya no está activo. Vuelve su
-       tarjeta, con una pregunta fija (nunca el texto del modelo). La
-       puerta del «sí» no cambia. */
+       tarjeta, con una pregunta fija (nunca el texto del modelo). Tras
+       algo que no es un «sí» claro, solo con la lista cerrada de lo que no
+       cambia nada (D3, en vuelveAPedirElSiNegocio). Con el texto fijo de
+       una tarjeta (D2) no hace falta. La puerta del «sí» no cambia. */
     if (
       pendiente &&
       !cortado &&
       !fallo &&
       !sustituido &&
+      !fijo &&
       vuelveAPedirElSiNegocio({
         texto: textoLimpio,
         mensaje: accion ? null : texto,
@@ -1281,10 +1373,7 @@ export class TurnoNegocioService {
         confirmarBloqueado,
       })
     ) {
-      const sedeId =
-        pendiente.reserva?.sedeId ?? pendiente.cambio?.sedeId ?? null;
-      const zonaDeSuSede =
-        sesion.alcance.sedes.find((s) => s.id === sedeId)?.zona ?? zona;
+      const zonaDeSuSede = zonaDeLaPropuestaNegocio(pendiente, ctx, sesion);
       /* Si hay que rehacerla, en el idioma del turno, como las demás. */
       const suya = tarjetaQueFaltaNegocio({
         propuesta: pendiente,
@@ -1301,10 +1390,12 @@ export class TurnoNegocioService {
           resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
         });
         mostradas = [suya];
+        /* Lo dice igual que la tarjeta que vuelve (sus fechas, ya de hoy). */
         textoLimpio = textoNegocioRepregunta(
           pendiente,
           idiomaDelTexto(textoLimpio) ?? idioma,
           diaEnZona(new Date(), zonaDeSuSede),
+          { tarjeta: suya, zona: zonaDeSuSede },
         );
       }
     }

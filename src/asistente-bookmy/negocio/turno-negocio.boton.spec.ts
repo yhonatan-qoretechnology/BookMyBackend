@@ -140,10 +140,46 @@ describe('prepararBoton · elegir un hueco de reserva', () => {
 
     expect(b.herramienta).toBeNull();
     expect(b.pista).toBe(
-      '(En pantalla: eligió el hueco h3, que es de una búsqueda para una reserva nueva, pero quería mover la cita c7. No prepares nada aún: pregúntale si quiere mover esa cita (entonces busca con buscar_huecos y cita_ref c7) o hacer una reserva nueva)',
+      '(En pantalla: eligió el hueco h3, que es de una búsqueda para una reserva nueva, pero quería mover la cita c7. No prepares nada aún: pregúntale de tú: «¿Quieres mover esa cita o hacer una reserva nueva?». Para moverla, busca con buscar_huecos y cita_ref c7)',
     );
     /* la intención sigue: aún no ha dicho qué quiere */
     expect(ctx.citaAMover).toBe('c7');
+  });
+
+  it('la del botón Mover solo vale en su turno y en el siguiente: después, el hueco de reserva es una reserva (VD-01)', () => {
+    const conTurno = (): Partial<MemoriaNegocio> => ({
+      ...moviendo(),
+      citaAMoverVence: {
+        ref: 'c7',
+        hasta: new Date(AHORA.getTime() + 10 * 60_000).toISOString(),
+        turno: 4,
+      },
+    });
+    const enElSiguiente = memoria({
+      clientes: [ANA],
+      clienteFoco: 40,
+      huecos: [hueco('h3', { clienteId: 40 })],
+      ...conTurno(),
+    });
+    expect(
+      prepararBoton({ tipo: 'elegir_hueco', ref: 'h3' }, enElSiguiente, 5)
+        .herramienta,
+    ).toBeNull();
+
+    const despues = memoria({
+      clientes: [ANA],
+      clienteFoco: 40,
+      huecos: [hueco('h3', { clienteId: 40 })],
+      ...conTurno(),
+    });
+    expect(
+      prepararBoton({ tipo: 'elegir_hueco', ref: 'h3' }, despues, 6)
+        .herramienta,
+    ).toEqual({
+      nombre: 'preparar_reserva',
+      args: { hueco_ref: 'h3', cliente_ref: 'k1' },
+    });
+    expect(despues.citaAMover).toBeNull();
   });
 
   it('si la intención de mover ya caducó, el hueco de reserva sí es una reserva', () => {
@@ -192,6 +228,18 @@ describe('prepararBoton · Mover', () => {
 
     expect(ctx.citaAMover).toBe('c7');
     expect(ctx.citaAMoverVence).toEqual({ ref: 'c7', hasta: vence });
+  });
+
+  it('con el turno, Mover la apunta para ese turno (y el siguiente) y olvida un «muévela» sin cita', () => {
+    const ctx = memoria({
+      ...moviendo(5),
+      moverPedido: { turno: 3, clientes: [40], citas: ['c7'] },
+    });
+
+    prepararBoton({ tipo: 'mover_cita', ref: 'c7' }, ctx, 4);
+
+    expect(ctx.citaAMoverVence).toEqual({ ref: 'c7', hasta: vence, turno: 4 });
+    expect(ctx.moverPedido).toBeNull();
   });
 
   it('Mover en otra cita: la intención pasa a esa, con su hora', () => {
@@ -278,34 +326,10 @@ describe('prepararBoton · hueco de una búsqueda que pedía mover una cita', ()
     pidioMover: { clienteId: 41 },
   });
 
-  it('una sola cita suya que encaja: el cambio de esa cita (nunca una reserva)', () => {
-    const ctx = memoria({
-      clientes: [ANA, LUIS],
-      clienteFoco: 40,
-      citas: [deLuis('c8', 800)],
-      huecos: [marcado()],
-    });
-
-    const b = prepararBoton({ tipo: 'elegir_hueco', ref: 'h4' }, ctx);
-
-    expect(b.herramienta).toEqual({
-      nombre: 'preparar_cambio',
-      args: { cita_ref: 'c8', hueco_ref: 'h4' },
-    });
-    expect(b.pista).toContain('Había pedido mover la cita c8');
-    /* El hueco ya es para moverla (y preparar_cambio lo acepta). */
-    expect(ctx.huecos[0]).toEqual(
-      expect.objectContaining({
-        citaId: 800,
-        clienteId: null,
-        pidioMover: null,
-      }),
-    );
-  });
-
-  it('ninguna, más de una, otra que no encaja o una que ya no se podía mover: se le pregunta y no se prepara nada', () => {
+  it('ninguna, una sola que encaja (no se elige sola), más de una, otra que no encaja o una que ya no se podía mover: se le pregunta y no se prepara nada (D1)', () => {
     const casos: CitaRecordada[][] = [
       [],
+      [deLuis('c8', 800)],
       [deLuis('c8', 800), deLuis('c9', 900)],
       [deLuis('c8', 800, { servicioId: 12 })],
       [deLuis('c8', 800, { sedeId: 4 })],
@@ -323,9 +347,10 @@ describe('prepararBoton · hueco de una búsqueda que pedía mover una cita', ()
 
       expect(b.herramienta).toBeNull();
       expect(b.pista).toContain(
-        'No prepares nada aún: pregúntale si mueve la cita de «Luis Gil» o hace una reserva nueva.',
+        'No prepares nada aún: pregúntale de tú qué quiere hacer con «Luis Gil», por ejemplo: «¿Muevo su cita o le hago una reserva nueva?».',
       );
       expect(ctx.huecos[0].citaId).toBeNull();
+      expect(ctx.huecos[0].pidioMover).toEqual({ clienteId: 41 });
     }
   });
 
@@ -340,7 +365,7 @@ describe('prepararBoton · hueco de una búsqueda que pedía mover una cita', ()
 
     expect(b.herramienta).toBeNull();
     expect(b.pista).toContain(
-      'pregúntale si quiere mover una cita (y de quién) o hacer una reserva nueva',
+      'pregúntale de tú, por ejemplo: «¿Quieres mover una cita o hacer una reserva nueva? ¿De quién es?»',
     );
   });
 });

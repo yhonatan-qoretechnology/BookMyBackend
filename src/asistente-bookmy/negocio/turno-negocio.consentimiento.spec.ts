@@ -148,6 +148,13 @@ const HISTORIAL = [
   },
 ];
 
+/**
+ * El texto fijo de la reserva de Ana ya hecha (D2): sale de su tarjeta,
+ * nunca del texto del modelo.
+ */
+const HECHO_FIJO =
+  'Hecho: he reservado la cita de Corte de Ana López para mañana a las 10:00 con Lucía en Centro.';
+
 /** Una respuesta del modelo con texto y sin herramientas. */
 const texto = (content: string): LlmChatResult => ({
   content,
@@ -184,7 +191,11 @@ type Escritura = {
 type Mensaje = { data: Record<string, unknown> };
 type Chat = LlmProvider['chat'];
 
-function montar() {
+/**
+ * `datos` y `agenda`: lo que lee el ejecutor (la base de datos y la agenda
+ * de huecos), para las pruebas que preparan una propuesta.
+ */
+function montar(op: { datos?: unknown; agenda?: unknown } = {}) {
   const prisma = {
     asistenteConversacion: {
       updateMany: jest
@@ -224,8 +235,8 @@ function montar() {
     darDeAlta: jest.fn(),
   };
   const herramientas = new HerramientasNegocioService(
-    {} as never,
-    { buscarHuecos: jest.fn() } as never,
+    (op.datos ?? {}) as never,
+    (op.agenda ?? { buscarHuecos: jest.fn() }) as never,
     acciones as never,
   );
   const openai = { chat: jest.fn<ReturnType<Chat>, Parameters<Chat>>() };
@@ -328,8 +339,9 @@ describe('turno del negocio con la puerta del «sí» de verdad', () => {
         }) as unknown,
       });
       expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
-      /* El filtro de verdad deja pasar lo que sí está hecho. */
-      expect(r.mensaje.texto).toBe(hecho);
+      /* Lo hecho lleva el texto fijo de su tarjeta (D2), no el del modelo. */
+      expect(r.mensaje.texto).toBe(HECHO_FIJO);
+      expect(r.mensaje.texto).not.toBe(hecho);
       const ctx = memoriaFinal(m);
       expect(ctx.propuesta).toBeNull();
       expect(ctx.ultimaEjecutada?.ref).toBe('p3');
@@ -410,6 +422,16 @@ describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)',
     ...HISTORIAL,
   ];
 
+  /** La pregunta fija que acompaña a la tarjeta, nunca el texto del
+   modelo. Su redacción exacta es de textos-fijos-negocio: aquí solo lo
+   que no cambia (de quién es la reserva, cuándo y la pregunta). */
+  const esLaPreguntaFija = (dicho: string | null) => {
+    expect(dicho).toContain('Aquí tienes otra vez la reserva');
+    expect(dicho).toContain('Ana López');
+    expect(dicho).toContain('mañana a las 10:00');
+    expect(dicho).toContain('¿La confirmo?');
+  };
+
   it('«ok, gracias» y el modelo vuelve a pedir el «sí» sin tarjeta: vuelve la tarjeta, y el «sí» de después reserva', async () => {
     const m = montar();
     m.openai.chat.mockResolvedValueOnce(
@@ -420,9 +442,8 @@ describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)',
 
     expect(m.acciones.reservar).not.toHaveBeenCalled();
     expect(r1.mensaje.tarjetas).toEqual([RESUMEN]);
-    expect(r1.mensaje.texto).toBe(
-      'Aquí tienes otra vez la reserva de Corte para Ana López, mañana a las 10:00 con Lucía en Centro. ¿La confirmo? (o pulsa Confirmar)',
-    );
+    esLaPreguntaFija(r1.mensaje.texto);
+    expect(r1.mensaje.texto).not.toContain('De nada');
     expect(auditoria(m)).toContainEqual({
       herramienta: 'revisión',
       resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
@@ -448,7 +469,7 @@ describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)',
     );
     expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
     expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
-    expect(r2.mensaje.texto).toBe(hecho);
+    expect(r2.mensaje.texto).toBe(HECHO_FIJO);
   });
 
   it('un «sí» que no vale porque la respuesta de antes no traía la tarjeta: no reserva, pero la tarjeta vuelve', async () => {
@@ -505,9 +526,8 @@ describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)',
         'quien te escribe (el dueño del negocio) no ha dicho un sí claro a esta propuesta. El cliente no confirma nada aquí',
       );
       expect(r1.mensaje.tarjetas).toEqual([RESUMEN]);
-      expect(r1.mensaje.texto).toBe(
-        'Aquí tienes otra vez la reserva de Corte para Ana López, mañana a las 10:00 con Lucía en Centro. ¿La confirmo? (o pulsa Confirmar)',
-      );
+      esLaPreguntaFija(r1.mensaje.texto);
+      expect(r1.mensaje.texto).not.toContain('la confirmas tú');
       expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
 
       const m2 = montar();
@@ -527,7 +547,7 @@ describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)',
 
       expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
       expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
-      expect(r2.mensaje.texto).toBe(hecho);
+      expect(r2.mensaje.texto).toBe(HECHO_FIJO);
     },
   );
 });
@@ -706,7 +726,11 @@ describe('mover una cita: «adelántala» y «el cambio de profesional» (puerta
       );
       expect(m.acciones.mover).toHaveBeenCalledTimes(1);
       expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cambiada']);
-      expect(r.mensaje.texto).toBe(hecho);
+      /* El texto fijo de lo hecho (D2), con el día junto a su hora. */
+      expect(r.mensaje.texto).toBe(
+        `Hecho: he movido la cita de Corte de Ana López a mañana a las ${n.hora} con ${n.profesional}.`,
+      );
+      expect(r.mensaje.texto).not.toBe(hecho);
     },
   );
 
@@ -761,5 +785,257 @@ describe('una herramienta que dio error no respalda nada (filtro de verdad)', ()
     expect(r.mensaje.texto).toBe(
       'Todavía no he mirado los huecos. Dime el servicio y el día y lo busco.',
     );
+  });
+});
+
+describe('una propuesta nueva lleva el texto fijo de su tarjeta (D2, ejecutor y filtro de verdad)', () => {
+  /** La agenda: el hueco de mañana a las 10:00 con Lucía sigue libre. */
+  const agendaLibre = () => ({
+    buscarHuecos: jest.fn().mockResolvedValue({
+      ok: true,
+      sede: { id: 3, nombre: 'Centro', direccion: 'Calle Mayor 1' },
+      zona: 'Europe/Madrid',
+      servicio: {
+        id: 11,
+        nombre: 'Corte',
+        tarifa: { importe: 25, duracion: 45, moneda: 'EUR' },
+        tarifas: [{ importe: 25, duracion: 45, moneda: 'EUR' }],
+      },
+      extra: null,
+      diaPedido: HUECO.dia,
+      dia: HUECO.dia,
+      huecos: [
+        {
+          dia: HUECO.dia,
+          inicioMin: 600,
+          profesionalId: 21,
+          profesional: 'Lucía',
+          tramos: [
+            {
+              servicioId: 11,
+              duracion: 45,
+              inicio: new Date(HUECO.tramo.inicio),
+              fin: new Date(HUECO.tramo.fin),
+            },
+          ],
+        },
+      ],
+      libresEseDia: 1,
+      otrosDias: [],
+    }),
+  });
+
+  /** Lo que lee el ejecutor: Lucía es del negocio y las próximas citas de Ana. */
+  const datosCon = (citasDeAna: unknown[]) => ({
+    profesional: {
+      findFirst: jest.fn().mockResolvedValue({ id: 21, nombre: 'Lucía' }),
+    },
+    appointment: { findMany: jest.fn().mockResolvedValue(citasDeAna) },
+  });
+
+  /** Ana elegida y el hueco de las 10:00 enseñado; aún sin propuesta. */
+  const sinPropuesta = (): Prisma.JsonValue =>
+    JSON.parse(
+      JSON.stringify({
+        ...memoriaNegocioVacia(),
+        contador: 3,
+        clientes: [{ ref: 'k1', ...ANA, deFuera: false, creadoAqui: false }],
+        clienteFoco: 40,
+        huecos: [HUECO],
+      }),
+    ) as Prisma.JsonValue;
+
+  /** El modelo prepara la reserva y luego dice algo que no es verdad. */
+  async function preparaYDiceOtraCosa(m: Montaje) {
+    m.prisma.asistenteMensaje.findMany.mockResolvedValue([]);
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('preparar_reserva', { hueco_ref: 'h2', cliente_ref: 'k1' }),
+      )
+      .mockResolvedValueOnce(
+        texto(
+          'Listo, la cita de Ana ya está reservada para el jueves a las 11:00 con Pedro.',
+        ),
+      );
+    return escribe(m, 'Resérvale a Ana el corte de mañana a las 10 con Lucía', {
+      contexto: sinPropuesta(),
+    });
+  }
+
+  it('el texto sale de la tarjeta, no del modelo: sin revisión y sin reservar', async () => {
+    const m = montar({ datos: datosCon([]), agenda: agendaLibre() });
+
+    const r = await preparaYDiceOtraCosa(m);
+
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['resumen']);
+    expect(r.mensaje.texto).toBe(
+      'He preparado la reserva de Corte para Ana López, mañana a las 10:00 con Lucía en Centro. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    /* Ni una vuelta más al modelo ni el texto del filtro. */
+    expect(m.openai.chat).toHaveBeenCalledTimes(2);
+    expect(auditoria(m).map((u) => u.herramienta)).toEqual([
+      'preparar_reserva',
+    ]);
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+    expect(memoriaFinal(m).propuesta?.ref).toBe('p4');
+  });
+
+  it('si Ana ya tiene una cita, el texto fijo avisa de que esta crea otra', async () => {
+    const m = montar({
+      datos: datosCon([
+        {
+          sedeId: 3,
+          horaInicio: new Date('2026-12-28T11:00:00.000Z'),
+          profesional: { nombre: 'Iván' },
+          service: { translations: [{ language: 'es', name: 'Corte' }] },
+          sede: { nombre: 'Centro' },
+        },
+      ]),
+      agenda: agendaLibre(),
+    });
+
+    const r = await preparaYDiceOtraCosa(m);
+
+    expect(r.mensaje.texto).toBe(
+      'He preparado la reserva de Corte para Ana López, mañana a las 10:00 con Lucía en Centro. Ojo: Ana López ya tiene cita de Corte el lunes 28 a las 12:00; esto crea otra. Si querías moverla, dímelo. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(memoriaFinal(m).propuesta?.otrasCitas).toEqual([
+      {
+        dia: '2026-12-28',
+        hora: '12:00',
+        servicio: 'Corte',
+        profesional: 'Iván',
+        sedeNombre: 'Centro',
+      },
+    ]);
+  });
+});
+
+describe('lo que puede cambiar la propuesta no hace volver su tarjeta (D3, puerta y filtro de verdad)', () => {
+  it.each(['Sí, con Pedro', 'sí, a las 22:00', 'Sí, para el señor Martínez'])(
+    '«%s»: confirmar se bloquea y, aunque el modelo vuelva a pedir el «sí», vale su respuesta, sin la tarjeta',
+    async (dijo) => {
+      const m = montar();
+      const pregunta = '¿Confirmas la reserva de Ana López?';
+      m.openai.chat
+        .mockResolvedValueOnce(pideConfirmar())
+        .mockResolvedValueOnce(texto(pregunta));
+
+      const r = await escribe(m, dijo);
+
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+      expect(auditoria(m)).toEqual([
+        {
+          herramienta: 'confirmar',
+          resumen: 'confirmar p3: bloqueado (sin un «sí» claro)',
+        },
+      ]);
+      expect(r.mensaje.texto).toBe(pregunta);
+      expect(r.mensaje.tarjetas).toEqual([]);
+      expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
+    },
+  );
+
+  it('«Ana confirmó» (de la lista cerrada) con la misma respuesta: sí vuelve la tarjeta', async () => {
+    const m = montar();
+    m.openai.chat
+      .mockResolvedValueOnce(pideConfirmar())
+      .mockResolvedValueOnce(texto('¿Confirmas la reserva de Ana López?'));
+
+    const r = await escribe(m, 'Ana confirmó');
+
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+    expect(r.mensaje.tarjetas).toEqual([RESUMEN]);
+    expect(r.mensaje.texto).toContain('¿La confirmo?');
+  });
+});
+
+describe('lo pendiente con su día y su hora (VS-03, ejecutor y filtro de verdad)', () => {
+  /** Un hueco de mañana con Lucía a esa hora (Madrid, UTC+1). */
+  const huecoDeLucia = (hora: string) => {
+    const [h, min] = hora.split(':').map(Number);
+    const inicio = new Date(Date.UTC(2026, 11, 23, h - 1, min));
+    return {
+      dia: HUECO.dia,
+      inicioMin: h * 60 + min,
+      profesionalId: 21,
+      profesional: 'Lucía',
+      tramos: [
+        {
+          servicioId: 11,
+          duracion: 45,
+          inicio,
+          fin: new Date(inicio.getTime() + 45 * 60_000),
+        },
+      ],
+    };
+  };
+
+  it('con la reserva de las 10:00 pendiente, buscar más horas y «¿La confirmas?» para las 10:30: una revisión y el texto fijo de lo pendiente', async () => {
+    const datos = {
+      serviceSedeProfesional: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            sedeId: 3,
+            serviceId: 11,
+            profesional: { id: 21, nombre: 'Lucía' },
+            service: {
+              translations: [{ language: 'es', name: 'Corte' }],
+              prices: [{ amount: 25, duration: 45, currency: 'EUR' }],
+            },
+            sede: { nombre: 'Centro', empresa: { country: { moneda: 'EUR' } } },
+          },
+        ]),
+      },
+    };
+    const agenda = {
+      buscarHuecos: jest.fn().mockResolvedValue({
+        ok: true,
+        sede: { id: 3, nombre: 'Centro', direccion: 'Calle Mayor 1' },
+        zona: 'Europe/Madrid',
+        servicio: {
+          id: 11,
+          nombre: 'Corte',
+          tarifa: { importe: 25, duracion: 45, moneda: 'EUR' },
+          tarifas: [{ importe: 25, duracion: 45, moneda: 'EUR' }],
+        },
+        extra: null,
+        diaPedido: HUECO.dia,
+        dia: HUECO.dia,
+        huecos: [huecoDeLucia('10:00'), huecoDeLucia('10:30')],
+        libresEseDia: 2,
+        otrosDias: [],
+      }),
+    };
+    const m = montar({ datos, agenda });
+    const otraHora = 'Lucía también tiene libre a las 10:30. ¿La confirmas?';
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 3,
+          servicio_id: 11,
+          fecha: HUECO.dia,
+          hora_preferida: '10:00',
+        }),
+      )
+      .mockResolvedValueOnce(texto(otraHora))
+      .mockResolvedValueOnce(texto(otraHora));
+
+    const r = await escribe(m, '¿Y otra hora con Lucía mañana?');
+
+    expect(agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+    expect(m.openai.chat).toHaveBeenCalledTimes(3);
+    expect(auditoria(m).map((u) => u.herramienta)).toEqual([
+      'buscar_huecos',
+      'revisión',
+      'revisión',
+    ]);
+    expect(r.mensaje.texto).not.toBe(otraHora);
+    expect(r.mensaje.texto).toContain(
+      'Lo pendiente de tu visto bueno sigue siendo',
+    );
+    expect(r.mensaje.texto).toContain('10:00');
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+    expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
   });
 });

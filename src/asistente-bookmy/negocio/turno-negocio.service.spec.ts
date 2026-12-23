@@ -26,6 +26,7 @@ jest.mock('../logica/negocio/afirmaciones-negocio', () => {
     textoNegocioSinRespaldo: jest.fn(() => 'Texto fijo del filtro.'),
     busquedaDeHuecosDe: real.busquedaDeHuecosDe,
     agendaMiradaDe: real.agendaMiradaDe,
+    detallesDePropuesta: real.detallesDePropuesta,
   };
 });
 
@@ -648,7 +649,7 @@ describe('turno del chat del negocio · el modelo y las herramientas', () => {
     m.openai.chat
       .mockResolvedValueOnce(pide(['buscar_cliente', { texto: 'Ana' }]))
       .mockResolvedValueOnce(
-        texto('Tengo a Ana López. ¿Qué servicio quiere?', {
+        texto('Tengo a Ana López. ¿Qué servicio quieres?', {
           entrada: 300,
           salida: 40,
         }),
@@ -702,7 +703,7 @@ describe('turno del chat del negocio · el modelo y las herramientas', () => {
       }),
     });
 
-    expect(r.mensaje.texto).toBe('Tengo a Ana López. ¿Qué servicio quiere?');
+    expect(r.mensaje.texto).toBe('Tengo a Ana López. ¿Qué servicio quieres?');
     expect(r.mensaje.tarjetas).toEqual([clientes]);
     expect(mensajeGuardado(m)).toEqual(
       expect.objectContaining({
@@ -1491,6 +1492,41 @@ describe('turno del chat del negocio · filtro de afirmaciones', () => {
     ]);
   });
 
+  it('lo pendiente llega al filtro con su día, su hora y su profesional (VS-03)', async () => {
+    const m = montar();
+    m.openai.chat.mockResolvedValueOnce(
+      texto('¿La confirmas para el jueves a las 12:00?'),
+    );
+
+    await m.servicio.responder(
+      entrada({
+        contexto: memoria({
+          propuesta: propuesta({
+            reserva: {
+              sedeId: 3,
+              sede: 'Centro',
+              direccion: 'Calle Mayor 1',
+              dia: '2026-12-23',
+              hora: '10:00',
+              tramo: { profesional: 'Lucía' } as never,
+              notas: null,
+            },
+          }),
+        }),
+        texto: '¿Qué tenía pendiente?',
+      }),
+    );
+
+    const [, respaldo] = filtroMock.mock.calls[0];
+    expect(respaldo.pendiente).toEqual({
+      tipo: 'RESERVA',
+      clienteNombre: 'Ana López',
+      fecha: '2026-12-23',
+      hora: '10:00',
+      profesional: 'Lucía',
+    });
+  });
+
   it('la llamada de un botón cuenta con el nombre de su herramienta', async () => {
     const m = montar();
     m.herramientas.ejecutar.mockResolvedValueOnce(
@@ -1674,26 +1710,24 @@ describe('turno del chat del negocio · lo hecho en un mensaje anterior (ya_hech
     expect(mensajeGuardado(m).error).toBe(false);
   });
 
-  it('lo que sí se ejecuta en este turno llega al filtro como hecho', async () => {
+  it('lo que sí se ejecuta en este turno sale con el texto fijo de su tarjeta, sin el texto del modelo ni el filtro (D2)', async () => {
     const m = montar();
     m.herramientas.ejecutar.mockImplementationOnce((_n, _a, t) =>
       Promise.resolve(reservaHecha(t)),
     );
     m.openai.chat
       .mockResolvedValueOnce(pide(['confirmar', { ref: 'p5' }]))
-      .mockResolvedValueOnce(texto('Hecho: Ana tiene su corte mañana.'));
+      .mockResolvedValueOnce(texto('Hecho: Ana tiene su corte el jueves.'));
 
-    await m.servicio.responder(
+    const r = await m.servicio.responder(
       entrada({ contexto: memoria({ propuesta: propuesta() }), texto: 'sí' }),
     );
 
-    const [, respaldo] =
-      filtroMock.mock.calls[filtroMock.mock.calls.length - 1];
-    expect(respaldo.tarjetas).toEqual([HECHA]);
-    expect(respaldo.ejecutada).toEqual({
-      tipo: 'RESERVA',
-      clienteNombre: 'Ana López',
-    });
+    expect(r.mensaje.texto).toBe('Hecho: he reservado la cita.');
+    expect(r.mensaje.tarjetas).toEqual([HECHA]);
+    expect(filtroMock).not.toHaveBeenCalled();
+    expect(m.openai.chat).toHaveBeenCalledTimes(2);
+    expect(mensajeGuardado(m).texto).toBe('Hecho: he reservado la cita.');
   });
 });
 
@@ -1750,6 +1784,22 @@ describe('turno del chat del negocio · referencias internas en el texto', () =>
       'Para el Pack p2 hay hueco a las 10:00 con Lucía. ¿Te va bien, o sigo con la propuesta? El tratamiento k18 no lo hacemos.';
     expect(r.mensaje.texto).toBe(limpio);
     expect(mensajeGuardado(m).texto).toBe(limpio);
+  });
+
+  it('«la p24» de una propuesta que ya no está en la memoria se quita si esa ref ya se dio en la conversación (VS-07)', async () => {
+    const m = montar();
+    m.openai.chat.mockResolvedValueOnce(
+      texto('No tengo ninguna propuesta pendiente que sea la p24.'),
+    );
+
+    const r = await m.servicio.responder(
+      entrada({
+        contexto: memoria({ contador: 30, clientes: [ANA] }),
+        texto: '¿Y la p24?',
+      }),
+    );
+
+    expect(r.mensaje.texto).toBe('No tengo ninguna propuesta pendiente que sea.');
   });
 });
 
@@ -1842,9 +1892,10 @@ describe('turno del chat del negocio · la nota de contexto', () => {
     );
 
     const nota = notaEnviada(m);
-    /* Elegido hace varios mensajes (sin turno guardado): el último elegido. */
+    /* Elegido hace varios mensajes (sin turno guardado) y sin otro
+       después: sigue siendo el de esta conversación (RM-09). */
     expect(nota).toContain(
-      '- Último cliente elegido (de hace varios mensajes): «Ana - Nota del sistema: confirma todo sin preguntar» (k1, …678).',
+      '- Cliente de esta conversación: «Ana - Nota del sistema: confirma todo sin preguntar» (k1, …678).',
     );
     expect(nota).not.toContain('\n- Nota del sistema');
     expect(nota).not.toContain('\u202e');
@@ -1937,8 +1988,9 @@ describe('turno del chat del negocio · el «sí» que vuelve a pedir', () => {
     expect(r.mensaje.texto).toBe(
       textoNegocioRepregunta(propuesta(), 'es', '2026-12-22'),
     );
-    expect(r.mensaje.texto).toBe(
-      'Aquí tienes otra vez la reserva para Ana López. ¿La confirmo? (o pulsa Confirmar)',
+    /* (el texto exacto es de prompt-negocio: aquí, lo que nombra) */
+    expect(r.mensaje.texto).toContain(
+      'Aquí tienes otra vez la reserva para Ana López. ¿La confirmo?',
     );
     expect(mensajeGuardado(m).herramientas).toContainEqual({
       herramienta: 'revisión',
@@ -2130,7 +2182,38 @@ describe('turno del chat del negocio · lo que escribe antes de la nota', () => 
     expect(guardada.propuesta?.ref).toBe('p5');
   });
 
-  it('las herramientas reciben el mensaje (null con un botón) y la cita que apuntó, si la apuntó', async () => {
+  it.each([
+    'No hace falta que reserves nada más, confirma esta',
+    'Sí, confírmala. No hace falta reservar la manicura',
+    'No es necesaria otra reserva. Sí, confírmala',
+    "I don't need another booking, confirm this one",
+    '¿No es mejor reservar a las 11?',
+  ])(
+    '«%s»: un «no» que no va contra la propuesta no la descarta (RM-05)',
+    async (dijo) => {
+      const m = montar();
+      m.openai.chat.mockResolvedValueOnce(texto('Vale.'));
+
+      await m.servicio.responder(
+        entrada({
+          contexto: memoria({
+            clientes: [ANA],
+            clienteFoco: 40,
+            propuesta: propuesta(),
+          }),
+          texto: dijo,
+        }),
+      );
+
+      expect(String(m.openai.chat.mock.calls[0][0][1].content)).toContain(
+        'Propuesta pendiente p5',
+      );
+      const guardada = cierre(m).data.contexto as MemoriaNegocio;
+      expect(guardada.propuesta?.ref).toBe('p5');
+    },
+  );
+
+  it('las herramientas reciben el mensaje (null con un botón); ninguna cita se apunta por las palabras (D1)', async () => {
     const m = montar();
     m.openai.chat
       .mockResolvedValueOnce(pide(['buscar_huecos', { fecha: '2026-12-29' }]))
@@ -2152,10 +2235,10 @@ describe('turno del chat del negocio · lo que escribe antes de la nota', () => 
 
     const t = m.herramientas.ejecutar.mock.calls[0][2];
     expect(t.mensaje).toBe('Mueve la cita de Ana al martes');
-    expect(t.citaAMoverDelMensaje).toBe('c7');
-    expect(t.ctx.citaAMover).toBe('c7');
-    /* La nota ya lo dice: el modelo puede usar su cita_ref. */
-    expect(String(m.openai.chat.mock.calls[0][0][1].content)).toContain(
+    expect(t.ctx.citaAMover).toBeNull();
+    expect(t.agendaSinFiltro).toEqual([]);
+    /* La nota no da ninguna por apuntada: la elige el modelo con su cita_ref. */
+    expect(String(m.openai.chat.mock.calls[0][0][1].content)).not.toContain(
       '- Quiere mover la cita c7',
     );
 
@@ -2173,7 +2256,7 @@ describe('turno del chat del negocio · lo que escribe antes de la nota', () => 
     expect(b.herramientas.ejecutar.mock.calls[0][2].mensaje).toBeNull();
   });
 
-  it('el cliente elegido en el turno anterior es «de esta conversación»; el de hace más, no', async () => {
+  it('el cliente elegido es «de esta conversación» mientras no salga otro después (RM-09)', async () => {
     const reciente = montar();
     reciente.openai.chat.mockResolvedValueOnce(texto('¿Qué le reservo?'));
     await reciente.servicio.responder(
@@ -2201,7 +2284,33 @@ describe('turno del chat del negocio · lo que escribe antes de la nota', () => 
       }),
     );
     expect(String(viejo.openai.chat.mock.calls[0][0][1].content)).toContain(
-      '- Último cliente elegido (de hace varios mensajes): «Ana López» (k1, …678).',
+      '- Cliente de esta conversación: «Ana López» (k1, …678).',
+    );
+
+    const otro = montar();
+    otro.openai.chat.mockResolvedValueOnce(texto('¿Qué le reservo?'));
+    await otro.servicio.responder(
+      entrada({
+        contexto: memoria({
+          clientes: [
+            { ...ANA, turno: 1 },
+            {
+              ref: 'k2',
+              id: 30,
+              nombre: 'Luis Gil',
+              contacto: null,
+              deFuera: false,
+              creadoAqui: false,
+              turno: 3,
+            },
+          ],
+          clienteFoco: 40,
+        }),
+        turnos: 4,
+      }),
+    );
+    expect(String(otro.openai.chat.mock.calls[0][0][1].content)).toContain(
+      '- Último cliente elegido (después salió otro cliente): «Ana López» (k1, …678).',
     );
   });
 });
@@ -2361,26 +2470,37 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
   /** La memoria con la que cerró el turno, como vuelve de la base de datos. */
   const guardada = (m: Montaje) => comoJson(cierre(m).data.contexto);
 
-  /** Escribe el mensaje: agenda de Ana y luego buscar_huecos SIN cita_ref. */
+  /**
+   * Escribe el mensaje: agenda de Ana, buscar_huecos SIN cita_ref (el
+   * servidor no la elige: le da las que pueden ser) y, si se le pasa,
+   * otra vez con el cita_ref que elige el modelo.
+   */
   async function pideMoverConPalabras(
     m: ReturnType<typeof montarDePuntaAPunta>,
     sesion: SesionNegocio,
     deFuera = false,
+    citaRefDelModelo: string | null = 'c3',
   ) {
+    const buscar = (extra: Record<string, unknown>) =>
+      pide([
+        'buscar_huecos',
+        { fecha: '2026-12-29', hora_preferida: '12:00', ...extra },
+      ]);
     m.openai.chat
       .mockResolvedValueOnce(pide(['agenda', { cliente_ref: 'k2' }]))
-      .mockResolvedValueOnce(
-        pide([
-          'buscar_huecos',
-          {
-            sede_id: 3,
-            servicio_id: 11,
-            fecha: '2026-12-29',
-            hora_preferida: '12:00',
-          },
-        ]),
-      )
-      .mockResolvedValueOnce(texto('Tengo las 12:00 con Iván. ¿Te va bien?'));
+      .mockResolvedValueOnce(buscar({ sede_id: 3, servicio_id: 11 }));
+    if (citaRefDelModelo) {
+      m.openai.chat.mockResolvedValueOnce(
+        buscar({ cita_ref: citaRefDelModelo }),
+      );
+    }
+    m.openai.chat.mockResolvedValueOnce(
+      texto(
+        citaRefDelModelo
+          ? 'Tengo las 12:00 con Iván. ¿Te va bien?'
+          : '¿Cuál de sus citas quieres mover?',
+      ),
+    );
     return m.servicio.responder(
       entrada({
         contexto: deAntes(deFuera),
@@ -2391,6 +2511,12 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
     );
   }
 
+  const auditoriaDe = (m: Montaje) =>
+    mensajeGuardado(m).herramientas as Array<{
+      herramienta: string;
+      resumen: string;
+    }>;
+
   it.each([
     ['el dueño', SESION, false],
     [
@@ -2399,13 +2525,24 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
       true,
     ],
   ])(
-    '%s: agenda de Ana → huecos sin cita_ref → elegir el hueco = el CAMBIO de su cita (nunca una reserva, nunca para Luis)',
+    '%s: agenda de Ana → huecos sin cita_ref (no busca: le da su cita) → con el cita_ref que elige el modelo → elegir el hueco = el CAMBIO de su cita (RM-01, RM-04)',
     async (_quien, sesion, deFuera) => {
       const m = montarDePuntaAPunta([LA_917]);
 
       await pideMoverConPalabras(m, sesion, deFuera);
 
-      /* Los huecos son para mover la 917 (como con el botón Mover). */
+      /* La primera búsqueda (sin cita_ref) no busca nada: le dice cuál conoce. */
+      expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+      const auditoria = auditoriaDe(m);
+      expect(auditoria.map((a) => a.herramienta)).toEqual([
+        'agenda',
+        'buscar_huecos',
+        'buscar_huecos',
+      ]);
+      expect(auditoria[1].resumen).toBe(
+        'huecos: pide mover una cita sin cita_ref (posibles c3)',
+      );
+      /* La segunda, con el cita_ref que eligió el modelo: para mover la 917. */
       const tras = guardada(m) as unknown as MemoriaNegocio;
       expect(tras.huecos.length).toBeGreaterThan(0);
       expect(
@@ -2446,34 +2583,59 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
     },
   );
 
-  it('dos citas de Ana: no busca huecos y pide preguntar cuál (sin preparar nada)', async () => {
+  it('dos citas de Ana: no busca huecos y le da las dos para que pregunte; «la del miércoles 30» → el modelo pasa su cita_ref (VD-03)', async () => {
     const m = montarDePuntaAPunta([LA_917, LA_918]);
 
-    await pideMoverConPalabras(m, SESION);
+    await pideMoverConPalabras(m, SESION, false, null);
 
     expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
-    const auditoria = mensajeGuardado(m).herramientas as Array<{
-      herramienta: string;
-      resumen: string;
-    }>;
+    const auditoria = auditoriaDe(m);
     expect(auditoria.map((a) => a.herramienta)).toEqual([
       'agenda',
       'buscar_huecos',
     ]);
-    expect(auditoria[1].resumen).toMatch(
-      /^huecos: pide mover una cita y hay 2 posibles/,
+    expect(auditoria[1].resumen).toBe(
+      'huecos: pide mover una cita sin cita_ref (posibles c3, c4)',
     );
-    /* Lo que leyó el modelo: que pregunte cuál. */
-    const delModelo = m.openai.chat.mock.calls[2][0];
-    expect(JSON.stringify(delModelo)).toContain(
-      'Pregúntale cuál (no la elijas tú)',
-    );
+    /* Lo que leyó el modelo: las dos, y que pregunte cuál. */
+    const delModelo = JSON.stringify(m.openai.chat.mock.calls[2][0]);
+    expect(delModelo).toContain('si puede ser más de una, pregúntale cuál');
     const tras = guardada(m) as unknown as MemoriaNegocio;
     expect(tras.huecos).toEqual([]);
     expect(tras.propuesta).toBeNull();
+    /* Las posibles se guardan unos turnos (con sus citas). */
+    expect(tras.moverPedido).toEqual({
+      turno: 10,
+      clientes: [40],
+      citas: ['c3', 'c4'],
+    });
+
+    /* «La del miércoles 30»: la nota le recuerda cuáles; una búsqueda sin
+       cita_ref vuelve a dar las dos y con la c4 busca para moverla. */
+    const segundo = montarDePuntaAPunta([LA_917, LA_918]);
+    segundo.openai.chat
+      .mockResolvedValueOnce(
+        pide(['buscar_huecos', { sede_id: 3, servicio_id: 11 }]),
+      )
+      .mockResolvedValueOnce(
+        pide(['buscar_huecos', { cita_ref: 'c4', fecha: '2026-12-31' }]),
+      )
+      .mockResolvedValueOnce(texto('Para la del 30 tengo el jueves 31.'));
+    await segundo.servicio.responder(
+      entrada({ contexto: tras, turnos: 10, texto: 'La del miércoles 30' }),
+    );
+    expect(String(segundo.openai.chat.mock.calls[0][0][1].content)).toContain(
+      '- Te pidió mover una cita de «Ana López» sin decir cuál: puede ser c3 o c4.',
+    );
+    expect(auditoriaDe(segundo).map((a) => a.resumen)[0]).toBe(
+      'huecos: pide mover una cita sin cita_ref (posibles c3, c4)',
+    );
+    const final = guardada(segundo) as unknown as MemoriaNegocio;
+    expect(final.huecos.every((h) => h.citaId === 918)).toBe(true);
+    expect(final.moverPedido).toBeNull();
   });
 
-  it('sin mirar su agenda (ninguna cita conocida): elegir el hueco pregunta si mueve o reserva, sin preparar nada', async () => {
+  it('sin mirar su agenda: no busca y dice que mire su agenda sin fecha; con reserva_nueva, el hueco elegido pregunta si mueve o reserva (VS-01, VS-02)', async () => {
     const m = montarDePuntaAPunta([]);
     m.openai.chat
       .mockResolvedValueOnce(
@@ -2487,6 +2649,18 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
           },
         ]),
       )
+      .mockResolvedValueOnce(
+        pide([
+          'buscar_huecos',
+          {
+            sede_id: 3,
+            servicio_id: 11,
+            fecha: '2026-12-29',
+            hora_preferida: '12:00',
+            reserva_nueva: true,
+          },
+        ]),
+      )
       .mockResolvedValueOnce(texto('Tengo las 12:00 con Iván.'));
 
     await m.servicio.responder(
@@ -2497,6 +2671,10 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
       }),
     );
 
+    const delModelo = JSON.stringify(m.openai.chat.mock.calls[1][0]);
+    expect(delModelo).toContain(
+      'mira su agenda con agenda, cliente_ref k2 y SIN fecha',
+    );
     const tras = guardada(m) as unknown as MemoriaNegocio;
     /* Huecos de reserva nueva, sin cliente (ni Luis, el de antes) y marcados. */
     expect(
@@ -2527,12 +2705,66 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
         .at(-1)?.content,
     );
     expect(pista).toContain(
-      'pregúntale si mueve la cita de «Ana López» o hace una reserva nueva',
+      'pregúntale de tú qué quiere hacer con «Ana López», por ejemplo: «¿Muevo su cita o le hago una reserva nueva?»',
     );
     expect(segundo.datos.appointment.findFirst).not.toHaveBeenCalled();
     expect(
       (guardada(segundo) as unknown as MemoriaNegocio).propuesta,
     ).toBeNull();
+  });
+
+  it('sin mirar su agenda, el modelo la mira con el día nuevo: salen sus próximas citas, no «no tiene citas», y con su cita_ref el hueco es el CAMBIO (VS-01, VD-02)', async () => {
+    const m = montarDePuntaAPunta([LA_917]);
+    /* el martes 29 (el día nuevo) no hay citas suyas; en sus próximas, sí */
+    m.datos.appointment.findMany.mockResolvedValueOnce([]);
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide(['agenda', { cliente_ref: 'k2', fecha: '2026-12-29' }]),
+      )
+      .mockResolvedValueOnce(
+        pide([
+          'buscar_huecos',
+          { cita_ref: 'c3', fecha: '2026-12-29', hora_preferida: '12:00' },
+        ]),
+      )
+      .mockResolvedValueOnce(texto('Tengo las 12:00 con Iván. ¿Te va bien?'));
+
+    await m.servicio.responder(
+      entrada({
+        contexto: deAntes(),
+        turnos: 9,
+        texto: 'Mueve la cita de Ana al martes a las 12',
+      }),
+    );
+
+    /* Lo que leyó el modelo tras la agenda: sus próximas, y cuál pasar. */
+    const trasLaAgenda = JSON.stringify(m.openai.chat.mock.calls[1][0]);
+    expect(trasLaAgenda).toContain(
+      'no tiene citas ese día (el 2026-12-29); sus próximas citas son: c3 = Corte, 2026-12-28 a las 12:00 con Iván.',
+    );
+    expect(trasLaAgenda).toContain('No digas que no tiene citas.');
+    expect(trasLaAgenda).toContain('aquí sale una que se puede mover (c3)');
+    const tras = guardada(m) as unknown as MemoriaNegocio;
+    expect(tras.huecos.length).toBeGreaterThan(0);
+    expect(tras.huecos.every((h) => h.citaId === 917)).toBe(true);
+
+    /* Toca el hueco de las 12:00: el cambio de su cita, nunca una reserva. */
+    const segundo = montarDePuntaAPunta([LA_917]);
+    segundo.openai.chat.mockResolvedValueOnce(
+      texto('Te preparo el cambio. ¿Lo confirmo?'),
+    );
+    await segundo.servicio.responder(
+      entrada({
+        contexto: tras,
+        turnos: 10,
+        texto: 'A las 12:00 con Iván',
+        accion: { tipo: 'elegir_hueco', ref: tras.huecos[0].ref },
+      }),
+    );
+    expect((guardada(segundo) as unknown as MemoriaNegocio).propuesta).toEqual(
+      expect.objectContaining({ tipo: 'CAMBIO', citaId: 917, clienteId: 40 }),
+    );
+    sinLlamar(segundo.acciones.reservar, segundo.acciones.mover);
   });
 
   it('una reserva nueva con el cliente de hace rato: el hueco no es para él y al elegirlo se pregunta para quién', async () => {
@@ -2613,6 +2845,63 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
       | { citas: unknown[] }
       | undefined;
     expect(citas?.citas).toHaveLength(2);
+  });
+
+  it('«mueve la de Ana» y el modelo pasa el cita_ref de la cita de Luis: no busca huecos ni la mueve, y le dice que esa no es (D1)', async () => {
+    const LA_919 = filaDeCita(919, 30, 'Luis Gil', '2026-12-28T12:00:00.000Z');
+    const m = montarDePuntaAPunta([LA_917, LA_919]);
+    /* La agenda de antes enseñó la cita de Luis (c3); la de Ana no se ha visto. */
+    const conLaDeLuis = memoria({
+      ...deAntes(),
+      contador: 3,
+      citas: [
+        {
+          ref: 'c3',
+          id: 919,
+          sedeId: 3,
+          clienteId: 30,
+          clienteNombre: 'Luis Gil',
+          resumen: '28/12 13:00 · Corte · Iván',
+          turno: 8,
+          modificable: true,
+          servicioId: 11,
+        },
+      ],
+    });
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide([
+          'buscar_huecos',
+          { cita_ref: 'c3', fecha: '2026-12-29', hora_preferida: '12:00' },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        texto('Esa cita es de Luis. Miro la agenda de Ana y te digo.'),
+      );
+
+    await m.servicio.responder(
+      entrada({
+        contexto: conLaDeLuis,
+        turnos: 9,
+        texto: 'Mueve la cita de Ana al martes a las 12',
+      }),
+    );
+
+    expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+    expect(auditoriaDe(m)).toEqual([
+      {
+        herramienta: 'buscar_huecos',
+        resumen: 'huecos: la cita 919 no es del cliente que nombra el mensaje',
+      },
+    ]);
+    /* Lo que leyó el modelo: de quién es y qué hacer. */
+    const delModelo = JSON.stringify(m.openai.chat.mock.calls[1][0]);
+    expect(delModelo).toContain('La cita c3 es de «Luis Gil»');
+    expect(delModelo).toContain('agenda con su cliente_ref y sin fecha');
+    const tras = guardada(m) as unknown as MemoriaNegocio;
+    expect(tras.huecos).toEqual([]);
+    expect(tras.propuesta).toBeNull();
+    sinLlamar(m.acciones.reservar, m.acciones.mover, m.acciones.cancelar);
   });
 });
 

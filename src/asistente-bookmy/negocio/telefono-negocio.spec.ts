@@ -56,6 +56,24 @@ describe('teléfonos del asistente del negocio · las formas en que puede estar 
     expect(formasEnCifras('61100010', '34')).toEqual(['61100010']);
   });
 
+  it('VS-06: sin prefijo y con 10 cifras, también con el +34 (así están los clientes demo: +34 y 10 cifras)', () => {
+    expect(formasEnCifras('600 100 4009', '34')).toEqual([
+      '6001004009',
+      '346001004009',
+      '00346001004009',
+    ]);
+    /* Lo guardado (+346001004009) da también las cifras escritas. */
+    expect(formasEnCifras('+346001004009', '34')).toEqual(
+      expect.arrayContaining(['6001004009', '346001004009']),
+    );
+  });
+
+  it('VS-06: con el prefijo de la empresa sin «+» («34 600 100 4009»), también sin él', () => {
+    expect(formasEnCifras('34 600 100 4009', '34')).toEqual(
+      expect.arrayContaining(['346001004009', '6001004009']),
+    );
+  });
+
   it('sin prefijo de la empresa, solo lo escrito', () => {
     expect(formasEnCifras('611 000 105', null)).toEqual(['611000105']);
   });

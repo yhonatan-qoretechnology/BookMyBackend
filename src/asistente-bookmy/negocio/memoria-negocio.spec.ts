@@ -3,23 +3,30 @@ import { contextoVacio } from '../logica/memoria';
 import { SesionNegocio } from './asistente-negocio.tipos';
 import {
   apuntarCitaAMover,
-  apuntarMoverPorPalabras,
+  apuntarMoverPedido,
+  candidatasAMover,
   CitaRecordada,
+  citaAMoverDelTurno,
   citaAMoverVigente,
-  citasQuePideMover,
   clienteReciente,
+  clientesMencionados,
   clientesNombrados,
+  fuerzaDeMover,
   HuecoNegocio,
-  huecosSinCitaRef,
   leerMemoriaNegocio,
   MemoriaNegocio,
   memoriaNegocioVacia,
+  moverPedidoVigente,
   nombraA,
   nombraAOtraPersona,
   nombreEntreComillas,
   notaDeContextoNegocio,
   olvidarCitaAMover,
+  olvidarMoverPedido,
+  personasDelMensaje,
   pideMoverCita,
+  pideMoverEnContexto,
+  pideReservaNueva,
   PropuestaNegocio,
   rechazaLaPropuesta,
   recordarCliente,
@@ -452,7 +459,7 @@ describe('memoria del chat del negocio · nota de contexto', () => {
       sesion: SESION,
     });
     expect(nota).toContain(
-      '- Quiere mover la cita c5 (de «Ana López»): si no te ha dicho el nuevo día y la hora, pregúntaselos; luego busca con buscar_huecos y cita_ref c5, con la fecha, la hora_preferida y el profesional_id que pida. Mientras siga pendiente, buscar_huecos sin cita_ref la usa sola. Si ahora pide otra cosa (una reserva nueva), busca con reserva_nueva: true.',
+      '- Quiere mover la cita c5 (de «Ana López»): si no te ha dicho el nuevo día y la hora, pregúntaselos; luego busca con buscar_huecos y cita_ref c5, con la fecha, la hora_preferida y el profesional_id que pida. Si ahora pide otra cosa (una reserva nueva u otro servicio), busca con reserva_nueva: true.',
     );
   });
 
@@ -521,11 +528,27 @@ describe('memoria del chat del negocio · el cliente de ahora y el de hace rato'
     expect(nota(conAna(5), 5)).toContain('- Cliente de esta conversación:');
   });
 
-  it('elegido hace varios mensajes (o sin turno guardado): el último elegido, no el de ahora', () => {
+  it('elegido hace varios mensajes sin que saliera otro: sigue siendo el de esta conversación (RM-09)', () => {
     for (const ctx of [conAna(2), conAna()]) {
+      expect(nota(ctx, 9)).toContain(
+        '- Cliente de esta conversación: Ana López (k1, …678).',
+      );
+    }
+  });
+
+  it('después salió otro cliente: el último elegido, no el de ahora', () => {
+    for (const ctx of [conAna(2), conAna()]) {
+      recordarCliente(ctx, {
+        id: 30,
+        nombre: 'Luis Gil',
+        contacto: null,
+        deFuera: false,
+        creadoAqui: false,
+        turno: 4,
+      });
       const texto = nota(ctx, 5);
       expect(texto).toContain(
-        '- Último cliente elegido (de hace varios mensajes): Ana López (k1, …678). Si ahora te habla de otro cliente, no es este: búscalo.',
+        '- Último cliente elegido (después salió otro cliente): Ana López (k1, …678). Si ahora te habla de otro cliente, no es este: búscalo.',
       );
       expect(texto).not.toContain('Cliente de esta conversación');
     }
@@ -713,7 +736,7 @@ describe('memoria del chat del negocio · lo que dice el mensaje', () => {
   });
 });
 
-describe('memoria del chat del negocio · mover una cita pedida con palabras', () => {
+describe('memoria del chat del negocio · mover una cita: nunca se elige por las palabras', () => {
   const cita = (
     ref: string,
     id: number,
@@ -730,9 +753,10 @@ describe('memoria del chat del negocio · mover una cita pedida con palabras', (
     turno: 5,
     modificable: true,
     servicioId: 11,
+    inicio: '2026-12-29T10:00:00.000Z',
     ...extra,
   });
-  /** Luis (A, el de hace rato) y Bea (B) conocidos; la agenda de Bea de este turno. */
+  /** Luis (el de hace rato) y Bea conocidos; la agenda de Bea de este turno. */
   const memoria = (citasDeBea: CitaRecordada[]) => {
     const ctx = memoriaNegocioVacia();
     recordarCliente(ctx, {
@@ -757,167 +781,313 @@ describe('memoria del chat del negocio · mover una cita pedida con palabras', (
     return ctx;
   };
 
-  it('nombra a Bea y la agenda dejó una sola suya que se puede mover: queda apuntada', () => {
-    const ctx = memoria([cita('c7', 77, 41, 'Bea Ruiz')]);
-    expect(
-      apuntarMoverPorPalabras(
-        ctx,
-        'mueve la cita de Bea al martes a las 12',
-        5,
-        AHORA,
-      ),
-    ).toBe('c7');
-    expect(citaAMoverVigente(ctx, AHORA)).toBe('c7');
-    expect(ctx.citaAMoverVence?.hasta).toBe('2026-12-22T09:20:00.000Z');
-  });
-
-  it('sin pedir mover, con dos suyas, con una ya pasada o vista hace varios turnos: nada', () => {
-    const dos = memoria([
-      cita('c7', 77, 41, 'Bea Ruiz'),
-      cita('c8', 78, 41, 'Bea Ruiz'),
-    ]);
-    expect(
-      apuntarMoverPorPalabras(dos, 'mueve la cita de Bea al martes', 5, AHORA),
-    ).toBeNull();
-    expect(
-      citasQuePideMover(dos, 'mueve la cita de Bea al martes', 5).citas.map(
-        (c) => c.ref,
-      ),
-    ).toEqual(['c7', 'c8']);
-    const una = memoria([cita('c7', 77, 41, 'Bea Ruiz')]);
-    expect(
-      apuntarMoverPorPalabras(una, '¿qué citas tiene Bea?', 5, AHORA),
-    ).toBeNull();
-    const pasada = memoria([
-      cita('c7', 77, 41, 'Bea Ruiz', { modificable: false }),
-    ]);
-    expect(
-      apuntarMoverPorPalabras(pasada, 'mueve la cita de Bea', 5, AHORA),
-    ).toBeNull();
-    const vieja = memoria([cita('c7', 77, 41, 'Bea Ruiz', { turno: 2 })]);
-    expect(
-      apuntarMoverPorPalabras(vieja, 'mueve la cita de Bea', 5, AHORA),
-    ).toBeNull();
-    for (const ctx of [dos, una, pasada, vieja])
-      expect(ctx.citaAMover).toBeNull();
-  });
-
-  it('nombra a alguien que el chat no conoce: no se elige ninguna (ni la de la última agenda)', () => {
-    const ctx = memoria([cita('c7', 77, 41, 'Bea Ruiz')]);
-    expect(
-      apuntarMoverPorPalabras(
-        ctx,
-        'mueve la cita de Nuria al martes',
-        5,
-        AHORA,
-      ),
-    ).toBeNull();
-    expect(
-      citasQuePideMover(ctx, 'mueve la cita de Nuria al martes', 5),
-    ).toEqual(expect.objectContaining({ citas: [], otraPersona: true }));
-    /* Sin nombrar a nadie: la de la última agenda de un cliente (Bea). */
-    expect(
-      apuntarMoverPorPalabras(ctx, 'muévela al martes a las 12', 5, AHORA),
-    ).toBe('c7');
-  });
-
-  it('la que quería mover (botón) es de otro cliente que el que nombra: se olvida', () => {
-    const ctx = memoria([cita('c7', 77, 41, 'Bea Ruiz')]);
-    apuntarCitaAMover(ctx, 'c3', AHORA);
-    expect(
-      apuntarMoverPorPalabras(ctx, 'mueve la cita de Bea al martes', 5, AHORA),
-    ).toBe('c7');
-    /* Sin nombrar a nadie, la del botón sigue. */
-    const otra = memoria([cita('c7', 77, 41, 'Bea Ruiz')]);
-    apuntarCitaAMover(otra, 'c3', AHORA);
-    expect(
-      apuntarMoverPorPalabras(otra, 'muévela al martes', 5, AHORA),
-    ).toBeNull();
-    expect(otra.citaAMover).toBe('c3');
-  });
-
-  it('huecosSinCitaRef: una → moverla; dos → cuál; ninguna → reserva nueva marcada', () => {
-    const una = memoria([cita('c7', 77, 41, 'Bea Ruiz')]);
-    expect(
-      huecosSinCitaRef(una, {
-        mensaje: 'mueve la cita de Bea al martes',
-        turno: 5,
-        ahora: AHORA,
-      }),
-    ).toEqual({ mover: 'c7', porElMensaje: true });
-    expect(una.citaAMover).toBe('c7');
-
-    const dos = memoria([
-      cita('c7', 77, 41, 'Bea Ruiz'),
-      cita('c8', 78, 41, 'Bea Ruiz'),
-    ]);
-    const cual = huecosSinCitaRef(dos, {
-      mensaje: 'mueve la cita de Bea al martes',
-      turno: 5,
-      ahora: AHORA,
+  it('la del botón Mover vale en su turno y en el siguiente; un turno sin usarla y se olvida (VD-01)', () => {
+    const ctx = memoriaNegocioVacia();
+    apuntarCitaAMover(ctx, 'c5', AHORA, 4);
+    expect(ctx.citaAMoverVence).toEqual({
+      ref: 'c5',
+      hasta: '2026-12-22T09:20:00.000Z',
+      turno: 4,
     });
-    expect('cual' in cual && cual.cual.map((c) => c.ref)).toEqual(['c7', 'c8']);
-
-    const ninguna = memoria([]);
-    expect(
-      huecosSinCitaRef(ninguna, {
-        mensaje: 'mueve la cita de Bea al martes',
-        turno: 5,
-        ahora: AHORA,
-      }),
-    ).toEqual({ pidioMover: { clienteId: 41 } });
-
-    /* Sin pedir mover y sin nada apuntado: una reserva nueva sin más. */
-    expect(
-      huecosSinCitaRef(memoria([]), {
-        mensaje: 'huecos para mañana',
-        turno: 5,
-        ahora: AHORA,
-      }),
-    ).toEqual({ pidioMover: null });
-  });
-
-  it('huecosSinCitaRef: la apuntada por el mismo mensaje se decide otra vez con la agenda de después', () => {
-    const ctx = memoria([
-      cita('c7', 77, 41, 'Bea Ruiz'),
-      cita('c8', 78, 41, 'Bea Ruiz'),
-    ]);
-    apuntarCitaAMover(ctx, 'c7', AHORA);
-    /* La puso el botón Mover: sigue siendo esa. */
-    expect(
-      huecosSinCitaRef(ctx, {
-        mensaje: 'mueve la cita de Bea al martes',
-        turno: 5,
-        ahora: AHORA,
-      }),
-    ).toEqual({ mover: 'c7', porElMensaje: false });
-    /* La puso este mensaje con lo de antes y ahora hay dos: cuál. */
-    const cual = huecosSinCitaRef(ctx, {
-      mensaje: 'mueve la cita de Bea al martes',
-      turno: 5,
-      provisional: 'c7',
-      ahora: AHORA,
-    });
-    expect('cual' in cual && cual.cual.map((c) => c.ref)).toEqual(['c7', 'c8']);
-  });
-
-  it('huecosSinCitaRef: sin pedir mover, la apuntada sigue salvo que nombre a otro cliente', () => {
-    const ctx = memoria([cita('c7', 77, 41, 'Bea Ruiz')]);
-    apuntarCitaAMover(ctx, 'c7', AHORA);
-    expect(
-      huecosSinCitaRef(ctx, {
-        mensaje: 'al martes a las 12',
-        turno: 5,
-        ahora: AHORA,
-      }),
-    ).toEqual({ mover: 'c7', porElMensaje: false });
-    expect(
-      huecosSinCitaRef(ctx, {
-        mensaje: '¿y huecos para Luis mañana?',
-        turno: 5,
-        ahora: AHORA,
-      }),
-    ).toEqual({ pidioMover: null });
+    expect(citaAMoverDelTurno(ctx, 4, AHORA)).toBe('c5');
+    expect(citaAMoverDelTurno(ctx, 5, AHORA)).toBe('c5');
+    expect(citaAMoverDelTurno(ctx, 6, AHORA)).toBeNull();
     expect(ctx.citaAMover).toBeNull();
+    /* sin turno guardado (de antes) no vale; sin turno del que llama, solo la hora */
+    const vieja = memoriaNegocioVacia();
+    apuntarCitaAMover(vieja, 'c7', AHORA);
+    expect(citaAMoverDelTurno(vieja, undefined, AHORA)).toBe('c7');
+    expect(citaAMoverDelTurno(vieja, 4, AHORA)).toBeNull();
+    /* y sigue caducando a los 20 minutos */
+    apuntarCitaAMover(ctx, 'c5', AHORA, 4);
+    expect(citaAMoverDelTurno(ctx, 4, AHORA + 20 * 60_000)).toBeNull();
+  });
+
+  it('el «muévela» sin cita se guarda unos pocos turnos y se lee sin fiarse de su forma (VD-03, VS-02)', () => {
+    const ctx = memoriaNegocioVacia();
+    apuntarMoverPedido(ctx, 5, [41, 41], ['c4', 'c6']);
+    expect(ctx.moverPedido).toEqual({
+      turno: 5,
+      clientes: [41],
+      citas: ['c4', 'c6'],
+    });
+    expect(moverPedidoVigente(ctx, 5)).not.toBeNull();
+    expect(moverPedidoVigente(ctx, 7)).not.toBeNull();
+    const leida = leerMemoriaNegocio(JSON.parse(JSON.stringify(ctx)));
+    expect(leida.moverPedido).toEqual({
+      turno: 5,
+      clientes: [41],
+      citas: ['c4', 'c6'],
+    });
+    expect(
+      leerMemoriaNegocio({ ...ctx, moverPedido: { turno: '5', citas: 3 } })
+        .moverPedido,
+    ).toBeNull();
+    expect(moverPedidoVigente(ctx, 8)).toBeNull();
+    expect(ctx.moverPedido).toBeNull();
+    apuntarMoverPedido(ctx, 5, [], []);
+    olvidarMoverPedido(ctx);
+    expect(ctx.moverPedido).toBeNull();
+  });
+
+  it('candidatasAMover: las del cliente que nombra, la más cercana primero, solo las que se pueden mover', () => {
+    const ctx = memoria([
+      cita('c4', 91, 41, 'Bea Ruiz', { inicio: '2026-12-30T10:00:00.000Z' }),
+      cita('c6', 92, 41, 'Bea Ruiz', { inicio: '2026-12-24T10:00:00.000Z' }),
+      cita('c7', 93, 41, 'Bea Ruiz', { modificable: false }),
+      cita('c8', 94, 41, 'Bea Ruiz', { inicio: '2026-12-21T10:00:00.000Z' }),
+    ]);
+    const c = candidatasAMover(ctx, {
+      mensaje: 'Mueve la cita de Bea al jueves',
+      turno: 5,
+      ahora: AHORA,
+    });
+    expect(c.citas.map((x) => x.ref)).toEqual(['c6', 'c4']);
+    expect(c.clientes).toEqual([41]);
+    expect(c.otraPersona).toBe(false);
+  });
+
+  it('candidatasAMover: alguien que el chat no conoce, ninguna (ni la de la última agenda)', () => {
+    const ctx = memoria([cita('c4', 91, 41, 'Bea Ruiz')]);
+    for (const mensaje of [
+      'Mueve la cita de Marta al jueves',
+      'Mueve la cita de Bea Torres al jueves',
+    ]) {
+      const c = candidatasAMover(ctx, { mensaje, turno: 5, ahora: AHORA });
+      expect([mensaje, c]).toEqual([
+        mensaje,
+        { citas: [], clientes: [], otraPersona: true },
+      ]);
+    }
+  });
+
+  it('candidatasAMover sin nombre: el «muévela» guardado, la agenda de un cliente, las recientes o las del foco', () => {
+    const ctx = memoria([
+      cita('c4', 91, 41, 'Bea Ruiz'),
+      cita('c6', 92, 41, 'Bea Ruiz'),
+    ]);
+    /* la agenda de Bea de este turno */
+    expect(
+      candidatasAMover(ctx, {
+        mensaje: 'muévela al jueves',
+        turno: 5,
+        ahora: AHORA,
+      }).citas.map((x) => x.ref),
+    ).toEqual(['c4', 'c6']);
+    /* el «muévela» guardado manda */
+    apuntarMoverPedido(ctx, 5, [41], ['c6']);
+    expect(
+      candidatasAMover(ctx, {
+        mensaje: 'la del jueves',
+        turno: 6,
+        ahora: AHORA,
+      })
+        .citas.map((x) => x.ref)
+        .sort(),
+    ).toEqual(['c4', 'c6']);
+    /* sin nada reciente, las del cliente en foco */
+    olvidarMoverPedido(ctx);
+    ctx.agendaDeCliente = null;
+    for (const c of ctx.citas) c.turno = 1;
+    const delFoco = candidatasAMover(ctx, {
+      mensaje: 'muévela al jueves',
+      turno: 9,
+      ahora: AHORA,
+    });
+    expect(delFoco.citas.map((x) => x.ref)).toEqual(['c3']);
+    expect(delFoco.clientes).toEqual([30]);
+  });
+
+  it('a quién nombra: todos los clientes que salen, no solo el de nombre más largo (RM-08)', () => {
+    const ctx = memoria([]);
+    recordarCliente(ctx, {
+      id: 40,
+      nombre: 'Ana López',
+      contacto: null,
+      deFuera: false,
+      creadoAqui: false,
+    });
+    expect(
+      clientesMencionados(ctx, '¿Qué citas tienen Ana López y Bea?').sort(),
+    ).toEqual([40, 41]);
+    expect(
+      clientesMencionados(
+        ctx,
+        '¿Qué citas tiene Bea, la hija de Ana López?',
+      ).sort(),
+    ).toEqual([40, 41]);
+    expect(
+      clientesNombrados(ctx, '¿Qué citas tienen Ana López y Bea?'),
+    ).toEqual([40]);
+    /* «Bea Torres» no es Bea Ruiz: otra persona */
+    expect(personasDelMensaje(ctx, 'Mueve la cita de Bea Torres')).toEqual({
+      clientes: [],
+      otraPersona: true,
+    });
+    expect(clientesMencionados(ctx, '¿Qué citas hay mañana?')).toEqual([]);
+  });
+
+  it('fuerzaDeMover: cuenta las formas indirectas y las preguntas con un «no» de cortesía (RM-03)', () => {
+    for (const si of [
+      '¿La puedes pasar al jueves a las 11?',
+      'Ponla el jueves a las 11',
+      'Que venga el jueves a las 11 en vez de mañana',
+      '¿No la puedes mover al jueves?',
+      '¿Por qué no la mueves al jueves?',
+      "Why don't you move Ana to Thursday?",
+      'No te olvides de moverla al jueves',
+      'Bea quiere cambiar su cita al jueves',
+      'A Bea muévela al jueves a las 11',
+      'Move Bea to Thursday',
+      'Reschedule Bea for Thursday',
+      'mueve a Ana al jueves',
+    ]) {
+      expect([si, fuerzaDeMover(si) !== null]).toEqual([si, true]);
+    }
+  });
+
+  it('fuerzaDeMover: no cuenta lo que no es mover una cita (RM-02)', () => {
+    for (const no of [
+      '¿Hay algún cambio para mañana?',
+      '¿Ha habido cambios de hora hoy?',
+      'Recuerda que mañana cambia el horario de la sede a las 9',
+      'Cambia el teléfono de Ana al 612345678',
+      "I already moved Ana's appointment from the panel",
+      "Let's move on: book a haircut for tomorrow",
+      'Ana has moved, her new phone is 600111222',
+      'Resérvale otro corte el jueves a las 11',
+      'Bea quiere un corte mañana a las 11',
+      'Could you not move it to Friday?',
+      'pasa a las 5 a recogerla',
+      'Pon una cita a Ana a las 10',
+      'No la puedes mover, ya empezó',
+    ]) {
+      expect([no, fuerzaDeMover(no)]).toEqual([no, null]);
+    }
+  });
+
+  it('pideMoverEnContexto: «pásala al jueves» o «mejor el jueves» solo cuenta si se hablaba de citas que ya existen', () => {
+    const ctx = memoria([cita('c4', 91, 41, 'Bea Ruiz')]);
+    expect(pideMoverEnContexto(ctx, 'Mejor el jueves a las 11', 5, AHORA)).toBe(
+      true,
+    );
+    expect(
+      pideMoverEnContexto(ctx, 'Mueve la cita de Bea al jueves', 9, AHORA),
+    ).toBe(true);
+    /* preparando una reserva nueva, sin citas recientes: no */
+    const nueva = memoria([]);
+    nueva.citas = [];
+    nueva.agendaDeCliente = null;
+    nueva.huecos = [
+      {
+        ref: 'h2',
+        sedeId: 3,
+        sede: 'Centro',
+        dia: '2026-12-23',
+        hora: '10:00',
+        profesionalId: 21,
+        profesional: 'Lucía',
+        tramo: {
+          servicioId: 11,
+          servicio: 'Corte',
+          profesionalId: 21,
+          profesional: 'Lucía',
+          inicio: '2026-12-23T09:00:00.000Z',
+          fin: '2026-12-23T09:30:00.000Z',
+          duracion: 30,
+          importe: 20,
+          moneda: 'EUR',
+        },
+        citaId: null,
+        clienteId: 30,
+      },
+    ];
+    expect(
+      pideMoverEnContexto(nueva, 'Mejor el jueves a las 11', 5, AHORA),
+    ).toBe(false);
+    expect(pideMoverEnContexto(nueva, 'pásala al jueves', 5, AHORA)).toBe(
+      false,
+    );
+    expect(pideMoverEnContexto(nueva, '¿Qué citas hay mañana?', 5, AHORA)).toBe(
+      false,
+    );
+  });
+
+  it('pideReservaNueva: «una cita nueva», «otra reserva», «new booking» (y no si lo niega)', () => {
+    for (const si of [
+      'Hazle una reserva nueva el jueves',
+      'quiero otra cita para Ana',
+      'Book another appointment for Ana',
+    ]) {
+      expect([si, pideReservaNueva(si)]).toEqual([si, true]);
+    }
+    for (const no of [
+      'No, no quiero una reserva nueva. Quiero MOVER su cita',
+      'Mueve la cita de Ana',
+      '',
+    ]) {
+      expect([no, pideReservaNueva(no)]).toEqual([no, false]);
+    }
+  });
+
+  it('rechazaLaPropuesta: con un sí al lado o un «no hace falta otra», no se rechaza (RM-05)', () => {
+    for (const [tipo, texto] of [
+      ['RESERVA', 'No hace falta que reserves nada más, confirma esta'],
+      ['RESERVA', 'No es necesaria otra reserva. Sí, confírmala'],
+      ['RESERVA', 'Sí, confírmala. No hace falta reservar la manicura'],
+      ['RESERVA', "I don't need another booking, confirm this one"],
+      ['RESERVA', '¿No es mejor reservar a las 11?'],
+      ['CANCELACION', 'No quiero cancelar las dos, solo esta: sí'],
+      [
+        'CAMBIO',
+        'No hace falta cambiar el profesional, solo la hora; sí, confirma',
+      ],
+      ['CAMBIO', 'No quiero cambiar de profesional. Sí, adelante'],
+      ['ALTA_CLIENTE', 'confírmala, no hace falta el email'],
+    ] as Array<[PropuestaNegocio['tipo'], string]>) {
+      expect([texto, rechazaLaPropuesta(texto, tipo)]).toEqual([texto, false]);
+    }
+    /* un rechazo de verdad sigue siéndolo */
+    for (const [tipo, texto] of [
+      ['RESERVA', 'No quiero reservar, no sé si podrá venir'],
+      ['RESERVA', 'cancela esa propuesta'],
+      ['CAMBIO', 'No quiero moverla al jueves sino al viernes'],
+    ] as Array<[PropuestaNegocio['tipo'], string]>) {
+      expect([texto, rechazaLaPropuesta(texto, tipo)]).toEqual([texto, true]);
+    }
+  });
+
+  it('la nota: el «muévela» sin cita dice cuáles pueden ser y que sin cita_ref no se mueve nada', () => {
+    const ctx = memoria([
+      cita('c4', 91, 41, 'Bea Ruiz'),
+      cita('c6', 92, 41, 'Bea Ruiz'),
+    ]);
+    apuntarMoverPedido(ctx, 5, [41], ['c4', 'c6']);
+    const nota = notaDeContextoNegocio(ctx, {
+      ahora: new Date('2026-12-22T09:30:00Z'),
+      sesion: SESION,
+      turno: 6,
+    });
+    expect(nota).toContain(
+      '- Te pidió mover una cita de «Bea Ruiz» sin decir cuál: puede ser c4 o c6. Si no sabes cuál, pregúntaselo; luego busca con buscar_huecos y su cita_ref (sin ella no se mueve nada). Si es una reserva nueva, busca con reserva_nueva: true.',
+    );
+    apuntarMoverPedido(ctx, 5, [41], []);
+    expect(
+      notaDeContextoNegocio(ctx, {
+        ahora: new Date('2026-12-22T09:30:00Z'),
+        sesion: SESION,
+        turno: 6,
+      }),
+    ).toContain(
+      '- Te pidió mover una cita de «Bea Ruiz» y aún no sabes cuál: mira su agenda (agenda con su cliente_ref y sin fecha) y luego busca con buscar_huecos y el cita_ref de esa cita.',
+    );
+    /* pasados sus turnos, ya no sale */
+    expect(
+      notaDeContextoNegocio(ctx, {
+        ahora: new Date('2026-12-22T09:30:00Z'),
+        sesion: SESION,
+        turno: 9,
+      }),
+    ).not.toContain('Te pidió mover una cita');
   });
 });
