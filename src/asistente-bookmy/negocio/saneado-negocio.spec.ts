@@ -10,6 +10,8 @@ import {
   conAvisoDeDatos,
   datoDeLaNota,
   memoriaParaLaNota,
+  nombresConRefNegocio,
+  refsConocidasNegocio,
   sesionParaLaNota,
   sinReferenciasNegocio,
 } from './saneado-negocio';
@@ -41,15 +43,104 @@ describe('sinReferenciasNegocio', () => {
     ).toBe('Te propongo esto: ¿lo confirmo?');
   });
 
-  it('también fuera de paréntesis: «k2 = Marta», «c7: …» y la referencia suelta', () => {
+  it('también fuera de paréntesis: «k2 = Marta», «c7: …» y la referencia suelta si es conocida', () => {
     expect(sinReferenciasNegocio('k2 = Marta Reyes, k3 = Pablo Marin.')).toBe(
       'Marta Reyes, Pablo Marin.',
     );
     expect(sinReferenciasNegocio('c7: corte de Ana mañana a las 10.')).toBe(
       'corte de Ana mañana a las 10.',
     );
-    expect(sinReferenciasNegocio('La propuesta p4 sigue pendiente.')).toBe(
-      'La propuesta sigue pendiente.',
+    expect(
+      sinReferenciasNegocio(
+        'La propuesta p4 sigue pendiente.',
+        new Set(['p4', 'k2']),
+      ),
+    ).toBe('La propuesta sigue pendiente.');
+    /* «ref. p5» fuera de un paréntesis también, sin conocerla */
+    expect(
+      sinReferenciasNegocio(
+        'La reserva de Ana (ref. p4) y la de Luis, ref. p5, siguen pendientes.',
+      ),
+    ).toBe('La reserva de Ana y la de Luis, siguen pendientes.');
+    expect(sinReferenciasNegocio('Ref. p4: la de Ana sigue pendiente.')).toBe(
+      'la de Ana sigue pendiente.',
+    );
+  });
+
+  /* R-04: lo que parece una referencia pero es texto de verdad. */
+  it('sin la referencia en la memoria, una suelta se queda: servicios, plantas, modelos', () => {
+    const conocidas = new Set(['k2', 'h3', 'h4', 'c7', 'p9']);
+    for (const texto of [
+      'Te reservo el tratamiento k18 el viernes a las 10:00.',
+      'El parking está en la planta p2.',
+      'Vitamina b12 y c1000.',
+      'La sala c3 está libre a las 10:00.',
+      'Te propongo el masaje de 60 min (pack p5) el viernes a las 10:00.',
+      'Tienes el bono (pack p5; 3 sesiones) a medias.',
+    ]) {
+      expect([texto, sinReferenciasNegocio(texto)]).toEqual([texto, texto]);
+      expect([texto, sinReferenciasNegocio(texto, conocidas)]).toEqual([
+        texto,
+        texto,
+      ]);
+    }
+  });
+
+  it('nunca dentro de comillas («Pack p2», «Corte h2»), aunque sea conocida', () => {
+    const conocidas = new Set(['p2', 'h2']);
+    for (const texto of [
+      'Ana tiene el servicio «Pack p2 (3 sesiones)» el lunes.',
+      'El servicio «Corte h2» dura 30 min.',
+      'El servicio “Corte h2” dura 30 min.',
+      'El servicio "Corte h2" dura 30 min.',
+    ]) {
+      expect([texto, sinReferenciasNegocio(texto, conocidas)]).toEqual([
+        texto,
+        texto,
+      ]);
+    }
+    expect(sinReferenciasNegocio('«Corte h2» con Lucía (h2).', conocidas)).toBe(
+      '«Corte h2» con Lucía.',
+    );
+  });
+
+  it('ni dentro de un nombre protegido (un servicio de las tarjetas)', () => {
+    expect(
+      sinReferenciasNegocio(
+        'Te reservo el Pack p2 el viernes (p2).',
+        new Set(['p2']),
+        ['Pack p2'],
+      ),
+    ).toBe('Te reservo el Pack p2 el viernes.');
+  });
+
+  it('con la memoria: la conocida se quita donde vaya, con su «·» o su «=»', () => {
+    const conocidas = new Set(['k2', 'h3', 'h4', 'p5']);
+    expect(
+      sinReferenciasNegocio(
+        'Tienes estos huecos: h3 viernes 10:00, h4 viernes 11:00.',
+        conocidas,
+      ),
+    ).toBe('Tienes estos huecos: viernes 10:00, viernes 11:00.');
+    expect(
+      sinReferenciasNegocio('Marta Reyes · k2 · …002 tiene cita.', conocidas),
+    ).toBe('Marta Reyes · …002 tiene cita.');
+    expect(
+      sinReferenciasNegocio('Te encontré a k2 = Marta Reyes.', conocidas),
+    ).toBe('Te encontré a Marta Reyes.');
+    expect(
+      sinReferenciasNegocio(
+        'Te propongo el masaje (pack p5) el viernes.',
+        conocidas,
+      ),
+    ).toBe('Te propongo el masaje (pack) el viernes.');
+    /* las que no son de la memoria, sueltas, se quedan */
+    expect(
+      sinReferenciasNegocio('La propuesta p7 y la planta p2.', conocidas),
+    ).toBe('La propuesta p7 y la planta p2.');
+    /* entre paréntesis sola sí se quita, aunque no la conozca */
+    expect(sinReferenciasNegocio('Carmen Díaz (k9).', conocidas)).toBe(
+      'Carmen Díaz.',
     );
   });
 
@@ -70,6 +161,89 @@ describe('sinReferenciasNegocio', () => {
     expect(sinReferenciasNegocio('Marta Reyes (k2)\nCarmen Díaz (k4)')).toBe(
       'Marta Reyes\nCarmen Díaz',
     );
+  });
+});
+
+describe('refsConocidasNegocio y nombresConRefNegocio', () => {
+  const memoria = (): MemoriaNegocio => ({
+    ...memoriaNegocioVacia(),
+    contador: 9,
+    clientes: [
+      {
+        ref: 'k1',
+        id: 40,
+        nombre: 'Ana López',
+        contacto: '…678',
+        deFuera: false,
+        creadoAqui: false,
+      },
+    ],
+    huecos: [
+      {
+        ref: 'h2',
+        sedeId: 3,
+        sede: 'Centro',
+        dia: '2026-12-23',
+        hora: '10:00',
+        profesionalId: 21,
+        profesional: 'Lucía',
+        tramo: { servicio: 'Pack p2', profesional: 'Lucía' } as never,
+        citaId: null,
+      },
+    ],
+    citas: [
+      {
+        ref: 'c3',
+        id: 700,
+        sedeId: 3,
+        clienteId: 40,
+        clienteNombre: 'Ana López',
+        resumen: 'Corte de Ana',
+      },
+    ],
+    citaAMover: 'c3',
+    ultimaEjecutada: {
+      ref: 'p4',
+      tipo: 'RESERVA',
+      turno: 1,
+      clienteNombre: 'Ana López',
+      tarjeta: { tipo: 'confirmada', propuesta: 'p4' } as never,
+    },
+  });
+
+  it('junta las referencias de la memoria y de las tarjetas, sin nada más', () => {
+    const tarjetas = [
+      { tipo: 'huecos', huecos: [{ ref: 'h8', hora: '10:00' }] },
+      { tipo: 'resumen', propuesta: 'p9', fecha: 'mañana' },
+      { tipo: 'aviso', texto: 'k5 no es una referencia aquí' },
+    ];
+    expect([...refsConocidasNegocio(memoria(), tarjetas, null)].sort()).toEqual(
+      ['c3', 'h2', 'h8', 'k1', 'p4', 'p9'],
+    );
+    expect(refsConocidasNegocio().size).toBe(0);
+  });
+
+  it('los nombres con algo que parece una referencia, para no tocarlos', () => {
+    expect(nombresConRefNegocio(memoria())).toEqual(['Pack p2']);
+    expect(
+      nombresConRefNegocio([
+        { tipo: 'resumen', lineas: [{ servicio: 'Tratamiento k18' }] },
+      ]),
+    ).toEqual(['Tratamiento k18']);
+  });
+
+  it('juntas: el texto pierde la referencia y conserva el servicio (aunque p2 sea también una propuesta)', () => {
+    const ctx = memoria();
+    const tarjetas = [{ tipo: 'resumen', propuesta: 'p2' }];
+    const conocidas = refsConocidasNegocio(ctx, tarjetas);
+    expect(conocidas.has('p2')).toBe(true);
+    expect(
+      sinReferenciasNegocio(
+        'El Pack p2 de Ana es a las 10:00 (h2); su cita c3 sigue en pie.',
+        conocidas,
+        nombresConRefNegocio(ctx, tarjetas),
+      ),
+    ).toBe('El Pack p2 de Ana es a las 10:00; su cita sigue en pie.');
   });
 });
 

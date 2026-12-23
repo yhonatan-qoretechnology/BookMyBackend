@@ -33,6 +33,43 @@ describe('formato', () => {
   it('quita el markdown que se le escape al modelo', () => {
     expect(textoPlano('**¡Hecho!** Te espero:\n- el *viernes*\n\n\n\n## Gracias')).toBe('¡Hecho! Te espero:\nel viernes\n\nGracias');
   });
+
+  /* RS-04: los asteriscos de un contacto enmascarado no son negrita. */
+  it('un contacto enmascarado no pierde sus asteriscos', () => {
+    /* una máscara sola */
+    expect(textoPlano('Su email es e***@bookmydemo.es.')).toBe(
+      'Su email es e***@bookmydemo.es.',
+    );
+    /* dos máscaras en el mismo texto */
+    expect(
+      textoPlano(
+        'Contacto: …006 · e***@bookmydemo.es y …007 · d***@bookmydemo.es',
+      ),
+    ).toBe('Contacto: …006 · e***@bookmydemo.es y …007 · d***@bookmydemo.es');
+    /* una máscara en negrita: se quita la negrita, no la máscara */
+    expect(
+      textoPlano('Tiene teléfono …006 y email **e***@bookmydemo.es**.'),
+    ).toBe('Tiene teléfono …006 y email e***@bookmydemo.es.');
+    expect(
+      textoPlano('**e***@bookmydemo.es** y **d***@bookmydemo.es**'),
+    ).toBe('e***@bookmydemo.es y d***@bookmydemo.es');
+    expect(textoPlano('Elige: **Ana López** (a***@gmail.com) o **Ana Ruiz**.')).toBe(
+      'Elige: Ana López (a***@gmail.com) o Ana Ruiz.',
+    );
+  });
+
+  it('la negrita de siempre se sigue quitando (también con cursiva o entre signos)', () => {
+    expect(textoPlano('***Hola*** y **Ana**, *viernes*')).toBe(
+      'Hola y Ana, viernes',
+    );
+    expect(textoPlano('(**nota**) «**Corte**» ¿**Te va bien**?')).toBe(
+      '(nota) «Corte» ¿Te va bien?',
+    );
+    expect(textoPlano('** Ana **')).toBe('Ana');
+    expect(textoPlano('Total: **25 €**.\nHora: **10:00**')).toBe(
+      'Total: 25 €.\nHora: 10:00',
+    );
+  });
 });
 
 describe('memoria', () => {
@@ -47,7 +84,7 @@ describe('memoria', () => {
   });
 
   it('respeta el presupuesto de mensajes', () => {
-    const muchos = Array.from({ length: 40 }, (_, i) => ({ rol: (i % 2 ? 'assistant' : 'user') as 'user' | 'assistant', texto: `m${i}` }));
+    const muchos: Array<{ rol: 'user' | 'assistant'; texto: string }> = Array.from({ length: 40 }, (_, i) => ({ rol: i % 2 ? 'assistant' : 'user', texto: `m${i}` }));
     const r = recortarHistorial(muchos, 10);
     expect(r.length).toBeLessThanOrEqual(10);
     expect(r[r.length - 1].texto).toBe('m39');

@@ -930,6 +930,69 @@ describe('AccionesNegocioService · dar de alta', () => {
     );
   });
 
+  /* R-06: con muchas cuentas con el mismo teléfono, el LIMIT no puede
+     dejar fuera a la mejor: se ordena en la base, antes de cortar. */
+  it('ordena por la mejor coincidencia en la base, antes del LIMIT, y con los valores como parámetros', async () => {
+    const { servicio, prisma } = montar();
+
+    await servicio.usuarioExistente('Luis.Gil@correo.es', '+34 600 999 111', 2);
+
+    const sql = consulta(prisma);
+    const texto = sql.text.replace(/\s+/g, ' ');
+    expect(texto).not.toContain('ORDER BY u.id');
+    expect(texto).toContain(
+      "ORDER BY (COALESCE(c.por_email, FALSE) AND COALESCE(c.por_telefono, FALSE)) DESC, COALESCE(c.por_email, FALSE) DESC, (c.rol = 'CLIENT') DESC, COALESCE(c.tel_exacto, FALSE) DESC, c.id ASC LIMIT 10",
+    );
+    /* el orden va antes del corte */
+    expect(texto.indexOf('ORDER BY')).toBeLessThan(texto.indexOf('LIMIT 10'));
+    /* nada de lo que escribió va en el texto de la consulta */
+    expect(sql.text).not.toContain('Luis.Gil');
+    expect(sql.text).not.toMatch(/600999111|34600999111/);
+    expect(sql.values).toEqual(
+      expect.arrayContaining([
+        'Luis.Gil@correo.es',
+        '34600999111',
+        '600999111',
+        '0034600999111',
+      ]),
+    );
+    /* en el alta se mira toda la base: el rol no va como filtro */
+    expect(sql.values).not.toContain(Role.CLIENT);
+  });
+
+  it('entre dos que solo coinciden en el teléfono, gana el guardado tal cual lo escribió', async () => {
+    const { servicio, prisma } = montar();
+    const telefono = (id: number, tel_exacto: boolean) => ({
+      ...fila({ id, por_email: false, por_telefono: true }),
+      tel_exacto,
+    });
+
+    prisma.$queryRaw.mockResolvedValue([telefono(3, false), telefono(9, true)]);
+    await expect(
+      servicio.usuarioPorContacto({
+        email: null,
+        telefono: '600 999 111',
+        countryId: 2,
+        soloClientes: true,
+      }),
+    ).resolves.toEqual(
+      expect.objectContaining({ id: 9, coincide: 'telefono' }),
+    );
+    /* el que escribió: sus cifras (sin prefijo, tal cual) */
+    expect(consulta(prisma).values).toEqual(
+      expect.arrayContaining(['600999111']),
+    );
+
+    /* el cliente sigue ganando a otra cuenta, aunque esa sea exacta */
+    prisma.$queryRaw.mockResolvedValue([
+      { ...telefono(2, true), rol: 'COMPANY_ADMIN' },
+      telefono(7, false),
+    ]);
+    await expect(
+      servicio.usuarioExistente('otro@correo.es', '600 999 111', 2),
+    ).resolves.toEqual(expect.objectContaining({ id: 7, esCliente: true }));
+  });
+
   it('si ese email es de una cuenta que no es de cliente, no hay alta (y dice qué dato es)', async () => {
     const { servicio, clientes, prisma } = montar();
     prisma.$queryRaw.mockResolvedValue([

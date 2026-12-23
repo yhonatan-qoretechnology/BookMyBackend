@@ -23,7 +23,7 @@ import {
 } from './alcance-negocio';
 import { SesionNegocio } from './asistente-negocio.tipos';
 import { PropuestaNegocio } from './memoria-negocio';
-import { contrasenaFuerte } from './privacidad-negocio';
+import { contrasenaFuerte, soloDigitos } from './privacidad-negocio';
 import { formasEnCifras, prefijoEnCifras } from './telefono-negocio';
 
 /** asistente_reservas.origen de todo lo que hace el panel. */
@@ -205,6 +205,8 @@ interface FilaContacto {
   telefono: string | null;
   por_email: boolean | null;
   por_telefono: boolean | null;
+  /** el teléfono guardado es el que escribió, cifra a cifra */
+  tel_exacto?: boolean | null;
 }
 
 /**
@@ -270,7 +272,10 @@ export class AccionesNegocioService {
    * parámetro («%» y «_» son letras, no patrones; ni LIKE ni ILIKE). El
    * teléfono, por sus cifras, con y sin el prefijo del país de la empresa.
    * Si salen varios, primero quien coincide en los dos datos, luego por el
-   * email y luego por el teléfono; a igualdad, los clientes y el más antiguo.
+   * email y luego por el teléfono; a igualdad, los clientes, luego el
+   * teléfono tal cual lo escribió (con su prefijo si lo puso) y luego el
+   * más antiguo. El orden se hace en la base, antes del LIMIT: así la
+   * mejor fila nunca se queda fuera aunque muchas compartan el teléfono.
    */
   async usuarioPorContacto(p: {
     email?: string | null;
@@ -290,24 +295,47 @@ export class AccionesNegocioService {
     const porTelefono = cifras.length
       ? Prisma.sql`(regexp_replace(COALESCE(ud.phone, ''), '[^0-9]', '', 'g') IN (${Prisma.join(cifras)}))`
       : Prisma.sql`FALSE`;
+    /* El teléfono tal cual lo escribió: sus cifras (y con «00» si llevaba prefijo). */
+    const escrito = cifras.length
+      ? soloDigitos(p.telefono).replace(/^00/, '')
+      : '';
+    const exactas = escrito
+      ? /^\s*(?:\+|00)/.test(p.telefono ?? '')
+        ? [escrito, `00${escrito}`]
+        : [escrito]
+      : [];
+    const telefonoExacto = exactas.length
+      ? Prisma.sql`(regexp_replace(COALESCE(ud.phone, ''), '[^0-9]', '', 'g') IN (${Prisma.join(exactas)}))`
+      : Prisma.sql`FALSE`;
     const soloClientes = p.soloClientes
       ? Prisma.sql`AND u.role::text = ${Role.CLIENT}`
       : Prisma.empty;
     const filas = await this.prisma.$queryRaw<FilaContacto[]>(Prisma.sql`
-      SELECT u.id, u.email, u.role::text AS rol, ud.name AS nombre,
-             ud.phone AS telefono,
-             ${porEmail} AS por_email, ${porTelefono} AS por_telefono
-      FROM users u
-      LEFT JOIN user_data ud ON ud.user_id = u.id
-      WHERE (${porEmail} OR ${porTelefono}) ${soloClientes}
-      ORDER BY u.id ASC
+      SELECT c.* FROM (
+        SELECT u.id, u.email, u.role::text AS rol, ud.name AS nombre,
+               ud.phone AS telefono,
+               ${porEmail} AS por_email, ${porTelefono} AS por_telefono,
+               ${telefonoExacto} AS tel_exacto
+        FROM users u
+        LEFT JOIN user_data ud ON ud.user_id = u.id
+        WHERE (${porEmail} OR ${porTelefono}) ${soloClientes}
+      ) c
+      ORDER BY (COALESCE(c.por_email, FALSE) AND COALESCE(c.por_telefono, FALSE)) DESC,
+               COALESCE(c.por_email, FALSE) DESC,
+               (c.rol = 'CLIENT') DESC,
+               COALESCE(c.tel_exacto, FALSE) DESC,
+               c.id ASC
       LIMIT 10
     `);
+    /* El mismo orden que la consulta (por si la base no lo respetara). */
     const rango = (f: FilaContacto) =>
       (f.por_email && f.por_telefono ? 0 : f.por_email ? 2 : 4) +
       (f.rol === Role.CLIENT ? 0 : 1);
     const mejor = [...(filas ?? [])].sort(
-      (x, y) => rango(x) - rango(y) || Number(x.id) - Number(y.id),
+      (x, y) =>
+        rango(x) - rango(y) ||
+        Number(!!y.tel_exacto) - Number(!!x.tel_exacto) ||
+        Number(x.id) - Number(y.id),
     )[0];
     if (!mejor) return null;
     return {

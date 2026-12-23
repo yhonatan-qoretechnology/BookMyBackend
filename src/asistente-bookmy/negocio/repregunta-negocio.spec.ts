@@ -1,3 +1,15 @@
+/* @nestjs/schedule y @nestjs/event-emitter solo traen ESM y Jest (CommonJS)
+   no los carga. El turno (para siClaroParaNegocio) los trae; estas pruebas
+   no usan ni el cron ni los eventos. */
+jest.mock('@nestjs/schedule', () => ({
+  Cron: () => () => undefined,
+  CronExpression: {},
+}));
+jest.mock('@nestjs/event-emitter', () => ({
+  EventEmitter2: class {},
+  OnEvent: () => () => undefined,
+}));
+
 import { formatearPrecio } from '../logica/formato';
 import { TarjetaNegocio } from './asistente-negocio.tipos';
 import {
@@ -12,6 +24,7 @@ import {
   tarjetaQueFaltaNegocio,
   vuelveAPedirElSiNegocio,
 } from './repregunta-negocio';
+import { siClaroParaNegocio } from './turno-negocio.service';
 
 /* Con la puerta del «sí» de verdad (esSoloUnSiNegocio) y la cortesía de
    la app (esCortesiaSola). */
@@ -234,6 +247,126 @@ describe('vuelveAPedirElSiNegocio', () => {
         tarjetas: [{ tipo: 'citas' } as unknown as TarjetaNegocio],
       }),
     ).toBe(false);
+  });
+});
+
+describe('confirmar se bloqueó con algo que no es un «sí» claro (RD-02)', () => {
+  /* La respuesta de la prueba 2149: pide el «sí» sin esas palabras. */
+  const RESPUESTA =
+    'Parece que necesito que Ana confirme de forma clara. ¿Podrías pedirle que lo haga?';
+  const bloqueado = (
+    mensaje: string,
+    op: { propuesta?: PropuestaNegocio; texto?: string } = {},
+  ) =>
+    vuelve(op.texto ?? RESPUESTA, {
+      mensaje,
+      propuesta: op.propuesta,
+      confirmarBloqueado: true,
+    });
+  const mariaJose = (): PropuestaNegocio => ({
+    ...alta(),
+    clienteNombre: 'María José Reprueba',
+    alta: {
+      nombre: 'María José Reprueba',
+      telefono: '600111222',
+      email: 'mj@x.es',
+    },
+  });
+
+  it('si no cambia la propuesta, vuelve su tarjeta', () => {
+    for (const mensaje of [
+      'Ana confirmó',
+      'Sí, para el señor López',
+      'Sí 👎',
+      'Sí？',
+      'Sí, el miércoles a las 10',
+      'Sí, el 23 a las 10:00',
+    ]) {
+      expect([mensaje, bloqueado(mensaje)]).toEqual([mensaje, true]);
+    }
+    expect(
+      bloqueado('Sí, para José', {
+        propuesta: mariaJose(),
+        texto: '¿Confirma darla de alta?',
+      }),
+    ).toBe(true);
+  });
+
+  it('un «no», otro cliente, otra hora, otro día, otra acción, algo más o una pregunta: no vuelve', () => {
+    for (const mensaje of [
+      'Sí, para Marta',
+      'sí, para marta',
+      'Marta confirmó',
+      'no',
+      'No, espera',
+      'sí, pero a las 11',
+      'Sí, a las 11',
+      'sí, mejor mañana',
+      'Sí, el viernes',
+      'Sí, el 28',
+      'Sí, cancélala',
+      '¿cuánto cuesta?',
+      'Sí, y otra para Luis',
+      'sí, y un tinte',
+    ]) {
+      expect([mensaje, bloqueado(mensaje)]).toEqual([mensaje, false]);
+    }
+    /* La respuesta pregunta otra cosa: se queda como está. */
+    expect(
+      bloqueado('sí, y un tinte', { texto: '¿Para cuándo quieres el tinte?' }),
+    ).toBe(false);
+    expect(
+      bloqueado('Ana confirmó', { texto: '¿A qué hora la quieres?' }),
+    ).toBe(false);
+  });
+
+  it('sin el bloqueo, lo de antes: «Ana confirmó» no trae la tarjeta', () => {
+    expect(vuelve(RESPUESTA, { mensaje: 'Ana confirmó' })).toBe(false);
+    expect(vuelve(RESPUESTA, { mensaje: 'Sí, para el señor López' })).toBe(
+      false,
+    );
+  });
+
+  it('«Ana confirmó» y luego «sí» (y lo mismo con «Sí, para el señor López»): con la tarjeta de vuelta, ese «sí» vale; la puerta no cambia', () => {
+    for (const primero of ['Ana confirmó', 'Sí, para el señor López']) {
+      const propuesta = reserva();
+      const ctx = memoria(propuesta);
+      /* Turno 3: lo que escribió no vale (la puerta lo bloquea)… */
+      const delTurno3 = (texto: string) =>
+        siClaroParaNegocio({
+          texto,
+          toque: false,
+          ctx,
+          turno: 3,
+          tarjetasAnteriores: [{ tipo: 'resumen', propuesta: 'p3' }],
+          ahora: AHORA,
+        });
+      expect([primero, delTurno3(primero)]).toEqual([primero, null]);
+      /* …pero la respuesta vuelve a llevar la tarjeta. */
+      expect([primero, bloqueado(primero)]).toEqual([primero, true]);
+      const tarjeta = tarjetaQueFaltaNegocio({
+        propuesta,
+        anteriores: [],
+        idioma: 'es',
+        zona: 'Europe/Madrid',
+        ahora: new Date(AHORA),
+      });
+      expect(tarjeta).toMatchObject({ tipo: 'resumen', propuesta: 'p3' });
+      /* Turno 4: su «sí» vale porque la tarjeta va en la última respuesta. */
+      const delTurno4 = (texto: string, tarjetasAnteriores: unknown) =>
+        siClaroParaNegocio({
+          texto,
+          toque: false,
+          ctx,
+          turno: 4,
+          tarjetasAnteriores,
+          ahora: AHORA,
+        });
+      expect(delTurno4('sí', [tarjeta])).toBe('p3');
+      /* Sin ella, como antes: no vale. Y lo mismo de antes sigue sin valer. */
+      expect(delTurno4('sí', [])).toBeNull();
+      expect(delTurno4(primero, [tarjeta])).toBeNull();
+    }
   });
 });
 

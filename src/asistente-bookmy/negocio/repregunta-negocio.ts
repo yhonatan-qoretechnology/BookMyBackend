@@ -4,11 +4,13 @@
    Como en la app (vuelveAPedirElSi y tarjetaQueFalta): un «sí»
    escrito solo vale justo después de la tarjeta de la propuesta,
    y en el panel solo la última respuesta tiene botones. Si tras
-   «ok, gracias» (o un «sí» que no pudo valer) el modelo vuelve a
-   pedir el «sí» solo con texto, el siguiente «sí» tampoco valdría
-   y el botón de la tarjeta de antes ya no está activo. Entonces
-   la respuesta lleva otra vez la tarjeta de la propuesta, con una
-   pregunta fija. La puerta del «sí» no cambia.
+   «ok, gracias», un «sí» que no pudo valer o algo que la puerta
+   bloqueó sin cambiar la propuesta («Ana confirmó», «Sí, para el
+   señor López») el modelo vuelve a pedir el «sí» solo con texto,
+   el siguiente «sí» tampoco valdría y el botón de la tarjeta de
+   antes ya no está activo. Entonces la respuesta lleva otra vez
+   la tarjeta de la propuesta, con una pregunta fija. La puerta
+   del «sí» no cambia.
 ============================================================ */
 import { normalizarTexto } from '../logica/afirmaciones';
 import {
@@ -166,6 +168,173 @@ function nombraOtraCosa(t: string, p: PropuestaNegocio): boolean {
   return false;
 }
 
+/* ── Lo que escribió: ¿cambia la propuesta? ─────────────────── */
+
+/**
+ * Palabras que dicen que no, que espere, que prefiere otra cosa o que
+ * pide algo más: «no», «espera», «mejor…», «otra», «pero», «también»,
+ * «y un tinte», «busca…». Texto normalizado.
+ */
+const CAMBIA_ALGO =
+  /\b(?:no|nop|nope|nah|not|dont|never|nunca|jamas|tampoco|esper\w*|aguard\w*|wait|hold on|stop|mejor|prefier\w*|prefer\w*|rather|instead|en vez|en lugar|otr[oa]s?|other|another|different|distint[oa]s?|diferente\w*|pero|but|aunque|although|salvo|excepto|except|sino|tambien|ademas|also|too|[ye] (?:un|una|unos|unas)|and (?:a|an|one|some)|busca\w*|search|find)\b/;
+
+/** Las acciones que no son la de la propuesta: pedirlas es otra cosa. */
+const DE_OTRA_ACCION: Record<TipoPropuestaNegocio, RegExp> = {
+  RESERVA:
+    /\b(?:cancel\w*|anul\w*|muev\w*|mover\w*|cambi\w*|move|reschedule|change)\b/,
+  CANCELACION:
+    /\b(?:reserv\w*|book\w*|agend\w*|muev\w*|mover\w*|cambi\w*|move|reschedule|change)\b/,
+  CAMBIO: /\b(?:cancel\w*|anul\w*)\b/,
+  ALTA_CLIENTE:
+    /\b(?:cancel\w*|anul\w*|muev\w*|mover\w*|cambi\w*|move|reschedule|change)\b/,
+};
+
+/** Un día o un momento dicho con palabras: «hoy», «mañana», «por la tarde», «next week». */
+const DIA_O_MOMENTO =
+  /\b(?:hoy|manana|pasado|tarde|noche|mediodia|semana|mes|today|tomorrow|tonight|morning|afternoon|evening|night|week|month)\b/;
+
+/** Un signo de pregunta de cualquier escritura («?», «？», «؟»…). */
+const SIGNO_DE_PREGUNTA =
+  /[?¿\u037E\u055E\u061F\u1367\u203D\u2047-\u2049\u2753-\u2755\u2E2E\uFE16\uFE56\uFF1F]/u;
+
+/** Lo que es un «sí» y nada más, también con pregunta: «¿Sí?», «Ok？». */
+const SOLO_SI = new Set([
+  'si',
+  'ok',
+  'okay',
+  'okey',
+  'vale',
+  'yes',
+  'yep',
+  'yeah',
+  'sure',
+  'dale',
+  'venga',
+  'claro',
+]);
+
+/**
+ * Palabras con mayúscula que no son un nombre de persona: las de decir
+ * que sí o que confirmó, cortesía, artículos, pronombres, tratamientos y
+ * canales («por WhatsApp»). Normalizadas.
+ */
+const NO_SON_NOMBRES = new Set([
+  ...SOLO_SI,
+  ...'perfecto perfecta genial bien bueno buena listo lista hecho adelante gracias muchas please thanks thank great perfect fine alright good done'.split(
+    ' ',
+  ),
+  ...'confirmo confirmado confirmada confirma confirmala confirmalo confirmar confirmamos confirmed confirm confirms acepto aceptado aceptada acepta accepted agreed agrees approved'.split(
+    ' ',
+  ),
+  ...'la el lo los las le les al del de a para por y e ya me se si su sus mi mis ella ellos ellas yo tu ti te nos usted nombre the it its for to and she he her his they them has have already'.split(
+    ' ',
+  ),
+  ...'senor senora senorita sr sra srta don dona mr mrs ms miss dr dra doctor doctora cliente clienta client customer'.split(
+    ' ',
+  ),
+  ...'whatsapp telefono email mail correo sms instagram phone'.split(' '),
+]);
+
+/** Lo que, detrás de un nombre al empezar, cuenta lo que hizo o dijo: «Marta confirmó». */
+const CUENTA_LO_QUE_HIZO = new Set(
+  'confirmo confirma confirmado confirmada confirmed confirms dice dijo ha me acepto acepta aceptado aceptada quiere accepted agreed agrees says said has wants'.split(
+    ' ',
+  ),
+);
+
+/** Las palabras de un texto normalizado, solo letras y cifras. */
+const palabrasDe = (t: string): string[] =>
+  t.split(/[^a-z0-9]+/).filter((w) => w.length > 0);
+
+/**
+ * ¿Nombra a alguien que no es el cliente de la propuesta? «Sí, para
+ * Marta», «sí, para marta» o «Marta confirmó» con Ana López. Una palabra
+ * con mayúscula al empezar la frase («Resérvala») solo es un nombre si
+ * detrás cuenta lo que hizo («Marta confirmó», «Luis dice que sí»).
+ */
+function nombraAOtro(mensaje: string, p: PropuestaNegocio): boolean {
+  const delCliente = new Set(
+    palabrasDe(normalizarTexto(p.clienteNombre ?? '')),
+  );
+  const esOtro = (w: string | undefined) =>
+    !!w &&
+    !delCliente.has(w) &&
+    !NO_SON_NOMBRES.has(w) &&
+    !/^\d/.test(w) &&
+    !w.startsWith('confirm');
+  for (const m of mensaje.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}]*/gu)) {
+    const w = palabrasDe(normalizarTexto(m[0]))[0];
+    if (!esOtro(w)) continue;
+    const inicio = m.index ?? 0;
+    const alEmpezar = /(?:^|[.!?¡¿…\n])[\s"«“]*$/u.test(
+      mensaje.slice(0, inicio),
+    );
+    if (!alEmpezar) return true;
+    const siguiente = palabrasDe(
+      normalizarTexto(mensaje.slice(inicio + m[0].length)),
+    )[0];
+    if (siguiente && CUENTA_LO_QUE_HIZO.has(siguiente)) return true;
+  }
+  /* Sin mayúscula, tras «para» o «for» (y su artículo o tratamiento). */
+  const t = palabrasDe(normalizarTexto(mensaje));
+  for (let i = 0; i < t.length - 1; i++) {
+    if (t[i] !== 'para' && t[i] !== 'for') continue;
+    let j = i + 1;
+    while (j < t.length - 1 && NO_SON_NOMBRES.has(t[j])) j += 1;
+    if (esOtro(t[j])) return true;
+  }
+  return false;
+}
+
+/**
+ * ¿Lo que escribió cambia la propuesta o pide otra cosa? Un «no» o
+ * «espera», otra hora, otro día o una fecha que no son los suyos, otro
+ * cliente, otra acción o una pregunta que no es un «¿sí?». Lo que no
+ * cambia nada: «Ana confirmó», «Sí, para el señor López», «Sí 👎»,
+ * «Sí, para José» o «Sí？» (la puerta no los acepta, pero piden lo mismo).
+ */
+function cambiaLaPropuesta(mensaje: string, p: PropuestaNegocio): boolean {
+  /* Sin su nombre: «Esperanza» o «Dolores Tarde» no dicen nada. */
+  const t = palabrasDe(normalizarTexto(p.clienteNombre ?? '')).reduce(
+    (s, w) => s.replace(new RegExp(String.raw`\b${w}\b`, 'g'), ' '),
+    normalizarTexto(mensaje),
+  );
+  if (CAMBIA_ALGO.test(t) || DE_OTRA_ACCION[p.tipo].test(t)) return true;
+  if (DIA_O_MOMENTO.test(t) || nombraOtraCosa(t, p)) return true;
+  /* Una cifra que no es una hora de la propuesta ni su día del mes («el 28»). */
+  const suyo = loDeLaPropuesta(p);
+  const diaDelMes = (p.reserva?.dia ?? p.cambio?.nuevo.dia ?? '').slice(8);
+  const sinSusHoras = t.replace(
+    /\b(?:a las|a la|at)\s+\d{1,2}(?:[:.]\d{2})?\b|\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b/g,
+    (h) => {
+      const otra = horasQueNombra(h);
+      return [...otra].every((x) => suyo.horas.has(x)) ? ' ' : h;
+    },
+  );
+  for (const n of sinSusHoras.match(/\d+/g) ?? []) {
+    if (Number(n) !== Number(diaDelMes)) return true;
+  }
+  if (nombraAOtro(mensaje, p)) return true;
+  /* Una pregunta solo vale si es un «¿sí?» (con su nombre, si lo lleva). */
+  if (SIGNO_DE_PREGUNTA.test(mensaje)) {
+    const delCliente = new Set(
+      palabrasDe(normalizarTexto(p.clienteNombre ?? '')),
+    );
+    const resto = palabrasDe(t).filter(
+      (w) =>
+        !SOLO_SI.has(w) &&
+        !delCliente.has(w) &&
+        !['para', 'a', 'de', 'for', 'la', 'el', 'al'].includes(w),
+    );
+    if (resto.length > 0) return true;
+  }
+  return false;
+}
+
+/** ¿La respuesta hace una pregunta abierta («¿Para cuándo quieres el tinte?»)? */
+const preguntaAbierta = (normal: string): boolean =>
+  (normal.match(PREGUNTA) ?? []).some((q) => ABIERTA.test(q));
+
 /**
  * ¿Hay que volver a enseñar la tarjeta de la propuesta pendiente? Solo si
  * lo que escribió en este turno (no un botón) es:
@@ -174,11 +343,17 @@ function nombraOtraCosa(t: string, p: PropuestaNegocio): boolean {
  *    pide el «sí»);
  *  · un «sí» claro a la propuesta que no pudo valer: confirmar se bloqueó
  *    (la respuesta de antes no traía su tarjeta) o la respuesta pide
- *    confirmar algo de su tipo.
- * Y la respuesta no lleva ninguna tarjeta, no lo niega («no la confirmo»),
- * no lo deja para luego («cuando quieras»), no es una pregunta abierta
- * («¿A qué hora…?») ni nombra otra hora u otro día. Un «no», un cambio o
- * una pregunta suya nunca: ahí la respuesta se queda como está.
+ *    confirmar algo de su tipo;
+ *  · cualquier otra cosa con la que el modelo llamó a confirmar y la
+ *    puerta lo bloqueó («Ana confirmó», «Sí, para el señor López», «Sí 👎»,
+ *    «Sí, para José»), si no cambia la propuesta (cambiaLaPropuesta) y la
+ *    respuesta no pregunta otra cosa («¿Para cuándo…?»). Sin la tarjeta,
+ *    el botón desaparece y su siguiente «sí» tampoco valdría.
+ * Y la respuesta no lleva ninguna tarjeta, no lo deja para luego («cuando
+ * quieras») ni nombra otra hora u otro día («no la confirmo» no cuenta
+ * como pedir el «sí»). Un «no», un cambio o una pregunta suya nunca: ahí
+ * la respuesta se queda como está. La puerta no cambia: el «sí» que vale
+ * sigue siendo uno claro justo después de la tarjeta.
  */
 export function vuelveAPedirElSiNegocio(p: {
   /** el texto de la respuesta, ya limpio */
@@ -216,8 +391,15 @@ export function vuelveAPedirElSiNegocio(p: {
     clienteNombre: propuesta.clienteNombre,
   });
   if (siClaro) return deSuTipo || p.confirmarBloqueado;
+  if (esCortesiaSola(p.mensaje) && pide && (deSuTipo || p.confirmarBloqueado)) {
+    return true;
+  }
+  /* Confirmar se bloqueó con algo que no es un «sí» claro pero tampoco
+     cambia la propuesta: vuelve su tarjeta. */
   return (
-    esCortesiaSola(p.mensaje) && pide && (deSuTipo || p.confirmarBloqueado)
+    p.confirmarBloqueado &&
+    !preguntaAbierta(normal) &&
+    !cambiaLaPropuesta(p.mensaje, propuesta)
   );
 }
 

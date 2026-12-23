@@ -257,11 +257,20 @@ export function recortar(texto: string | null | undefined, max: number): string 
   return `${(espacio > max * 0.6 ? corte.slice(0, espacio) : corte).trim()}…`;
 }
 
+/**
+ * La negrita «**…**», con sus marcas en el borde de una palabra: delante,
+ * el principio, un espacio o un signo de apertura; detrás, un espacio, un
+ * signo o el final. Los asteriscos de un contacto enmascarado
+ * («e***@x.es») nunca son marcas, aunque vaya en negrita o haya dos.
+ */
+const NEGRITA =
+  /(?<=^|[\s([{«"“‘'¿¡—–/-])\*\*(.+?)\*\*(?=$|[\s.,;:!?)\]}»"”’'…—–/-])/g;
+
 /** Quita markdown que se le escape al modelo: la app pinta texto plano. */
 export function textoPlano(texto: string): string {
   return unirListas(
     texto
-      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(NEGRITA, '$1')
       .replace(/__(.+?)__/g, '$1')
       .replace(/(^|\s)\*(\S[^*]*?)\*(?=\s|$|[.,;:!?])/g, '$1$2')
       .replace(/^#{1,6}\s+/gm, '')

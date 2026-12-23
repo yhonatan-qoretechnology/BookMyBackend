@@ -167,54 +167,204 @@ export function conAvisoDeDatos(nota: string): string {
 /** Una referencia suelta: k2, h3, c7, p14 (no dentro de otra palabra, un email o una ruta). */
 const REF = String.raw`(?<![\p{L}\p{N}_@./\\-])[hpck]\d{1,4}(?![\p{L}\p{N}_@/]|[.\-:]\p{L}|[.:]\d)`;
 const TIENE_REF = new RegExp(REF, 'u');
-/** «k2 = Marta», «c7: corte de Ana…». */
+/** Una referencia entera, tal como la guarda la memoria («k2», «p14»). */
+const ES_REF = /^[hpck]\d{1,4}$/;
+/**
+ * «k2 = Marta», «c7: corte de Ana…» al principio de una línea o tras una
+ * coma o un punto y coma: así se presenta una referencia que se escapa.
+ */
 const REF_QUE_PRESENTA = new RegExp(
-  String.raw`${REF}[ \t]*[=:][ \t]*(?=\S)`,
+  String.raw`(^|[,;][ \t]*)${REF}[ \t]*[=:][ \t]*(?=\S)`,
+  'gmu',
+);
+/** La etiqueta de delante: «ref.», «Ref», «referencia», «reference». */
+const ETIQUETA = String.raw`[Rr]ef(?:erencia|erence)?\.?[ \t]*[:=]?[ \t]*`;
+/** «ref. k2», «referencia: k2», «reference k2», donde vaya. */
+const REF_CON_ETIQUETA = new RegExp(
+  String.raw`[ \t]*\b${ETIQUETA}${REF}`,
   'gu',
 );
-const REF_SUELTA = new RegExp(REF, 'gu');
+/**
+ * Una referencia en el texto, con el separador de delante («· k2») o lo de
+ * detrás («k2 · », «k2 = », «k2: »). Solo se quita si es conocida.
+ */
+const REF_EN_EL_TEXTO = new RegExp(
+  String.raw`([ \t]*[·|][ \t]*)?(${REF})([ \t]*[=:][ \t]*(?=\S)|[ \t]*[·|][ \t]*)?`,
+  'gu',
+);
 /** Un paréntesis o un corchete en una sola línea, con el espacio de delante. */
 const GRUPO = /[ \t]*([([])([^()[\]\n]*)([)\]])/g;
 /** Una parte del grupo que solo es la referencia («k2», «ref. k2»). */
-const SOLO_REF = new RegExp(
-  String.raw`^(?:(?:ref|referencia|reference)\.?[ \t]*[:=]?[ \t]*)?${REF}$`,
-  'u',
-);
+const SOLO_REF = new RegExp(String.raw`^(?:${ETIQUETA})?${REF}$`, 'u');
 /** La referencia al principio o al final de una parte: «k2 · …002», «…002 · k2». */
 const REF_DELANTE = new RegExp(String.raw`^${REF}[ \t]*[·|–—-][ \t]*`, 'u');
 const REF_DETRAS = new RegExp(String.raw`[ \t]*[·|–—-][ \t]*${REF}$`, 'u');
+/** Lo que va entre comillas («…», “…”, "…"): un nombre o un dato, nunca se toca. */
+const ENTRE_COMILLAS = /«[^«»]*»|“[^“”]*”|"[^"\n]*"/g;
+/** Marca de un trozo guardado mientras se limpia el resto (caracteres de uso privado). */
+const GUARDADO = /\uE000(\d+)\uE001/g;
+
+/** El texto con esos trozos cambiados por una marca; `trozos` los guarda en orden. */
+function guardar(texto: string, patron: RegExp, trozos: string[]): string {
+  return texto.replace(patron, (trozo) => {
+    trozos.push(trozo);
+    return `\uE000${trozos.length - 1}\uE001`;
+  });
+}
+
+/** Los nombres (servicios, sedes…) que llevan algo con forma de referencia, como patrón. */
+function patronDeNombres(nombres: readonly string[]): RegExp | null {
+  const utiles = [
+    ...new Set(nombres.map((n) => n.trim()).filter((n) => TIENE_REF.test(n))),
+  ]
+    /* el más largo primero: «Pack p2 plus» antes que «Pack p2» */
+    .sort((a, b) => b.length - a.length)
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return utiles.length ? new RegExp(utiles.join('|'), 'giu') : null;
+}
 
 /**
  * El texto sin las referencias internas que se le escapan al modelo:
  * «Marta Reyes (k2, …002 · m***@x.es)» → «Marta Reyes (…002 · m***@x.es)»,
- * «Carmen Díaz (k4).» → «Carmen Díaz.». Solo ese patrón (una letra h, p,
- * c o k en minúscula y de 1 a 4 cifras, sola), con su paréntesis si se
- * queda vacío. Si no hay ninguna, el texto no cambia.
+ * «Carmen Díaz (k4).» → «Carmen Díaz.». Una referencia es una letra h, p,
+ * c o k en minúscula y de 1 a 4 cifras, sola.
+ *  · Donde solo puede ser una referencia, se quita siempre: sola en un
+ *    paréntesis o un corchete (o junto a «·» dentro de él), «ref. k2», y
+ *    «k2 = Marta» o «c7: …» al empezar la línea o tras una coma.
+ *  · Suelta en la frase («la propuesta p4»), solo si es una de `conocidas`
+ *    (las de la memoria y las tarjetas del turno). Sin `conocidas`, la
+ *    suelta se queda: «el tratamiento k18», «la planta p2» o «c1000»
+ *    pueden ser texto de verdad.
+ *  · Nunca dentro de comillas («Corte h2») ni dentro de `protegidos`
+ *    (nombres de servicios o sedes que lleven algo así, «Pack p2»).
+ * Si no quita nada, el texto no cambia.
  */
-export function sinReferenciasNegocio(texto: string): string {
+export function sinReferenciasNegocio(
+  texto: string,
+  conocidas?: ReadonlySet<string> | null,
+  protegidos: readonly string[] = [],
+): string {
   if (!TIENE_REF.test(texto)) return texto;
-  let t = texto.replace(
+  const trozos: string[] = [];
+  let t = guardar(texto, ENTRE_COMILLAS, trozos);
+  const nombres = patronDeNombres(protegidos);
+  if (nombres) t = guardar(t, nombres, trozos);
+  if (!TIENE_REF.test(t)) return texto;
+  const conocida = (ref: string) => !!conocidas?.has(ref);
+  /* La conocida, donde vaya; con su «·» o su «=» si los lleva. */
+  const sinConocidas = (s: string) =>
+    conocidas
+      ? s.replace(
+          REF_EN_EL_TEXTO,
+          (todo: string, antes?: string, ref?: string, despues?: string) => {
+            if (!ref || !conocida(ref)) return todo;
+            /* «Marta · k2 · …002» → «Marta · …002»; «Ana · k2 = Marta» → «Ana Marta» */
+            if (antes && despues) return /[·|]/.test(despues) ? antes : ' ';
+            return '';
+          },
+        )
+      : s;
+  const antes = t;
+  t = t.replace(
     GRUPO,
     (todo: string, abre: string, dentro: string, cierra: string) => {
       if (!TIENE_REF.test(dentro)) return todo;
-      const partes = dentro
-        .split(/[,;]/)
+      const originales = dentro.split(/[,;]/).map((parte) => parte.trim());
+      const partes = originales
         .map((parte) =>
-          parte.trim().replace(REF_DELANTE, '').replace(REF_DETRAS, ''),
+          sinConocidas(
+            parte.replace(REF_DELANTE, '').replace(REF_DETRAS, ''),
+          ).trim(),
         )
         .filter((parte) => parte && !SOLO_REF.test(parte));
+      /* Nada que quitar: el grupo se queda tal cual. */
+      if (
+        partes.length === originales.length &&
+        partes.every((parte, i) => parte === originales[i])
+      ) {
+        return todo;
+      }
       if (partes.length === 0) return '';
       const espacio = /^[ \t]/.test(todo) ? ' ' : '';
       return `${espacio}${abre}${partes.join(', ')}${cierra}`;
     },
   );
-  t = t.replace(REF_QUE_PRESENTA, '').replace(REF_SUELTA, '');
+  t = sinConocidas(
+    t.replace(REF_CON_ETIQUETA, '').replace(REF_QUE_PRESENTA, '$1'),
+  );
+  if (t === antes) return texto;
   return t
     .replace(/[ \t]+([,.;:!?)\]])/g, '$1')
     .replace(/([([¿¡])[ \t]+/g, '$1')
     .replace(/,(?:[ \t]*,)+/g, ',')
-    .replace(/^[ \t]*[,;][ \t]*/gm, '')
+    .replace(/^[ \t]*[,;:=][ \t]*/gm, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+$/gm, '')
-    .trim();
+    .trim()
+    .replace(GUARDADO, (_m, i: string) => trozos[Number(i)]);
+}
+
+/** Claves de la memoria y de las tarjetas que guardan una referencia. */
+const CLAVES_DE_REF = new Set(['ref', 'propuesta', 'citaAMover']);
+
+/**
+ * Las referencias que existen en lo que se le pase (la memoria del turno,
+ * al empezar y al acabar, y sus tarjetas): las de clientes, huecos, citas,
+ * la propuesta, lo último hecho y los botones. Para sinReferenciasNegocio.
+ */
+export function refsConocidasNegocio(...fuentes: unknown[]): Set<string> {
+  const refs = new Set<string>();
+  const vistos = new Set<unknown>();
+  const mirar = (v: unknown, clave: string | null): void => {
+    if (typeof v === 'string') {
+      if (clave && CLAVES_DE_REF.has(clave) && ES_REF.test(v)) refs.add(v);
+      return;
+    }
+    if (!v || typeof v !== 'object' || vistos.has(v)) return;
+    vistos.add(v);
+    if (Array.isArray(v)) {
+      for (const x of v) mirar(x, clave);
+      return;
+    }
+    for (const [k, x] of Object.entries(v)) mirar(x, k);
+  };
+  for (const f of fuentes) mirar(f, null);
+  return refs;
+}
+
+/** Claves de la memoria y de las tarjetas que guardan un nombre que se enseña. */
+const CLAVES_DE_NOMBRE = new Set([
+  'servicio',
+  'nombre',
+  'profesional',
+  'sede',
+  'clienteNombre',
+  'titulo',
+]);
+
+/**
+ * Los nombres de lo que se le pase (memoria y tarjetas: servicios, sedes,
+ * profesionales, clientes) que llevan algo con forma de referencia
+ * («Pack p2»): sinReferenciasNegocio no los toca.
+ */
+export function nombresConRefNegocio(...fuentes: unknown[]): string[] {
+  const nombres = new Set<string>();
+  const vistos = new Set<unknown>();
+  const mirar = (v: unknown, clave: string | null): void => {
+    if (typeof v === 'string') {
+      if (clave && CLAVES_DE_NOMBRE.has(clave) && TIENE_REF.test(v)) {
+        nombres.add(v.trim());
+      }
+      return;
+    }
+    if (!v || typeof v !== 'object' || vistos.has(v)) return;
+    vistos.add(v);
+    if (Array.isArray(v)) {
+      for (const x of v) mirar(x, clave);
+      return;
+    }
+    for (const [k, x] of Object.entries(v)) mirar(x, k);
+  };
+  for (const f of fuentes) mirar(f, null);
+  return [...nombres];
 }
