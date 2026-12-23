@@ -1426,6 +1426,24 @@ function avisoDeDescarte(
     : `${conMayuscula(que)} que preparé queda descartada; si la quieres, dímelo.`;
 }
 
+/**
+ * La propuesta que rechazó por escrito en este mensaje («olvida lo de
+ * Ana»): «La reserva de Ana Molina queda descartada, como me dijiste.»
+ * (R5M-03). Null si no se sabe qué propuesta era.
+ */
+export function textoNegocioRechazada(
+  propuesta: unknown,
+  idioma: Idioma,
+): string | null {
+  const v = leerPropuesta(propuesta);
+  if (!v) return null;
+  const que = conMayuscula(queEsLaPropuesta(v, idioma));
+  if (idioma === 'en') return `${que} is dropped, as you asked.`;
+  return v.tipo === 'CAMBIO'
+    ? `${que} queda descartado, como me dijiste.`
+    : `${que} queda descartada, como me dijiste.`;
+}
+
 /** Un texto sin tildes, en minúsculas. */
 const plano = (t: string): string =>
   t
@@ -1505,6 +1523,10 @@ export function textoFijoNegocio(e: {
   /** para quién son los huecos de una tarjeta (por sus refs), si se sabe */
   paraLosHuecos?: (refs: string[]) => ParaLosHuecos | null;
   descartada?: unknown;
+  /** las que se perdieron en este turno al preparar otras, todas (E6, R5M-05) */
+  descartadas?: readonly unknown[];
+  /** la que rechazó por escrito en este mensaje (R5M-03) */
+  rechazada?: unknown;
   mensaje?: string | null;
 }): string | null {
   const partes: string[] = [];
@@ -1540,23 +1562,38 @@ export function textoFijoNegocio(e: {
         paraLosHuecos(refsDeLosHuecos(t)) !== null,
     );
     const nueva = leerPropuesta(p);
-    const vieja = leerPropuesta(e.descartada);
-    const otraCosa = !!vieja && !!nueva && esOtraCosa(vieja, nueva);
-    if (vieja && nueva && otraCosa) {
-      partes.push(avisoDeDescarte(vieja, nueva, e.idioma));
+    /* Todas las que se perdieron en el turno (Ana, luego Marta, luego
+       otra vez Ana: la de Marta se dice), una vez cada una (R5M-05). */
+    const viejas: PropuestaLeida[] = [];
+    for (const v of [...(e.descartadas ?? []), e.descartada]) {
+      const x = leerPropuesta(v);
+      if (!x || (x.ref && x.ref === nueva?.ref)) continue;
+      if (x.ref && viejas.some((y) => y.ref === x.ref)) continue;
+      viejas.push(x);
+    }
+    const avisos = new Set<string>();
+    for (const vieja of viejas) {
+      if (!nueva || !esOtraCosa(vieja, nueva)) continue;
+      const aviso = avisoDeDescarte(vieja, nueva, e.idioma);
+      if (!avisos.has(aviso)) {
+        avisos.add(aviso);
+        partes.push(aviso);
+      }
     }
     /* La misma reserva rehecha (ya vio su «Ojo» en un turno anterior) o
        «no la muevas»: el aviso se queda, sin volver a invitar a mover. */
     const rehecha =
-      !!vieja &&
       !!nueva &&
-      !otraCosa &&
-      vieja.ref !== nueva.ref &&
-      vieja.tipo === 'RESERVA' &&
-      vieja.conAviso &&
-      vieja.turno != null &&
-      nueva.turno != null &&
-      vieja.turno < nueva.turno;
+      viejas.some(
+        (vieja) =>
+          !esOtraCosa(vieja, nueva) &&
+          vieja.ref !== nueva.ref &&
+          vieja.tipo === 'RESERVA' &&
+          vieja.conAviso &&
+          vieja.turno != null &&
+          nueva.turno != null &&
+          vieja.turno < nueva.turno,
+      );
     const propuesta = textoDePropuestaNegocio({
       tarjeta: suya,
       propuesta: p,
@@ -1583,6 +1620,11 @@ export function textoFijoNegocio(e: {
       if (frase) partes.push(frase);
     }
   }
+  /* Lo que rechazó por escrito en este mensaje, delante (R5M-03). */
+  const rechazo = partes.length
+    ? textoNegocioRechazada(e.rechazada, e.idioma)
+    : null;
+  if (rechazo) partes.unshift(rechazo);
   return partes.length ? partes.join(' ') : null;
 }
 
@@ -1655,140 +1697,9 @@ export function textoNegocioPropuestaQueYaNoEsta(p: {
 
 /* ── «Sí, pero a las 11:30» con algo pendiente (FS-09) ────────── */
 
-const DIAS_ES = [
-  'domingo',
-  'lunes',
-  'martes',
-  'miércoles',
-  'jueves',
-  'viernes',
-  'sábado',
-];
-const DIAS_EN = [
-  'Sunday',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-];
-
-/** «HH:MM» o null. */
-function enHHmm(h: number, m: number): string | null {
-  if (h > 23 || m > 59) return null;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-}
-
-/**
- * La hora y el día que da un mensaje, como los dijo: «a las 11:30», «a
- * las 5 de la tarde», «el miércoles», «mañana» (no «de la mañana»); «at
- * 11:30», «on Wednesday», «tomorrow». Sin sus emails ni teléfonos.
- */
-function horaYDiaDelMensaje(
-  mensaje: string,
-  idioma: Idioma,
-): { hora: string | null; enCifras: string | null; dia: string | null } {
-  const t = plano(mensaje)
-    .replace(/\S+@\S+/g, ' ')
-    .replace(/\+?\d[\d\s.-]{6,}\d/g, ' ');
-  const en = idioma === 'en';
-  let hora: string | null = null;
-  let enCifras: string | null = null;
-  const conMinutos =
-    /\b(?:(?:a|sobre|hacia) las?\s+|at\s+|around\s+)?(\d{1,2})[:.h](\d{2})\s*(am|pm)?\b/.exec(
-      t,
-    );
-  const sinMinutos =
-    /\b(?:(?:a|sobre|hacia) las?|at|around)\s+(\d{1,2})(?![\d:.])\s*(am|pm|de la manana|de la tarde|de la noche|del mediodia)?\b|\b(\d{1,2})\s*(am|pm)\b/.exec(
-      t,
-    );
-  if (conMinutos) {
-    const h = Number(conMinutos[1]);
-    const m = Number(conMinutos[2]);
-    const sufijo = conMinutos[3];
-    const hh = enHHmm(
-      sufijo === 'pm' && h < 12 ? h + 12 : sufijo === 'am' && h === 12 ? 0 : h,
-      m,
-    );
-    if (hh) {
-      enCifras = hh;
-      hora = en ? `at ${hh}` : `a las ${hh}`;
-    }
-  } else if (sinMinutos) {
-    const h = Number(sinMinutos[1] ?? sinMinutos[3]);
-    const sufijo = sinMinutos[2] ?? sinMinutos[4];
-    if (h >= 0 && h <= 23) {
-      const resto = sufijo
-        ? en || sufijo === 'am' || sufijo === 'pm'
-          ? ` ${sufijo}`
-          : ` ${sufijo.replace('manana', 'mañana').replace('mediodia', 'mediodía')}`
-        : '';
-      hora = en ? `at ${h}${resto}` : `a la${h === 1 ? '' : 's'} ${h}${resto}`;
-      if (!sufijo && h >= 13) enCifras = enHHmm(h, 0);
-      if (sufijo === 'pm' && h >= 1 && h <= 11) enCifras = enHHmm(h + 12, 0);
-    }
-  }
-  let dia: string | null = null;
-  const sinLaManana = t.replace(/\b(?:de|por) la manana\b/g, ' ');
-  if (/\b(?:pasado manana|day after tomorrow)\b/.test(sinLaManana)) {
-    dia = en ? 'the day after tomorrow' : 'pasado mañana';
-  } else if (/\b(?:manana|tomorrow)\b/.test(sinLaManana)) {
-    dia = en ? 'tomorrow' : 'mañana';
-  } else if (/\b(?:hoy|today)\b/.test(sinLaManana)) {
-    dia = en ? 'today' : 'hoy';
-  } else {
-    for (const palabra of sinLaManana.split(/[^a-z]+/)) {
-      const n = DIA_DE_LA_SEMANA.get(palabra);
-      if (n === undefined) continue;
-      dia = en ? `on ${DIAS_EN[n]}` : `el ${DIAS_ES[n]}`;
-      break;
-    }
-  }
-  return { hora, enCifras, dia };
-}
-
-/**
- * Con una reserva o un cambio pendientes y un mensaje que da otra hora u
- * otro día («Sí, pero a las 11:30»), la pregunta que lo ofrece tal como
- * lo dijo, en vez de pedir una hora que ya dio (FS-09): «¿Te preparo el
- * cambio a las 11:30?», «¿Te preparo la reserva el miércoles a las 11?»;
- * «Shall I set up the change for 11:30?». Null si no nombra ninguna hora
- * ni ningún día, si es la misma hora de lo pendiente (`hora`, HH:MM) o si
- * lo pendiente es una cancelación o un alta. Para el texto que sustituye
- * al del modelo cuando hay algo pendiente.
- */
-export function textoDeOtraHoraNegocio(p: {
-  /** el tipo de lo pendiente (RESERVA, CAMBIO…; lo demás da null) */
-  tipo: string;
-  mensaje: string | null | undefined;
-  idioma: Idioma;
-  hora?: string | null;
-}): string | null {
-  if (p.tipo !== 'RESERVA' && p.tipo !== 'CAMBIO') return null;
-  if (typeof p.mensaje !== 'string' || !p.mensaje.trim()) return null;
-  const { hora, enCifras, dia } = horaYDiaDelMensaje(p.mensaje, p.idioma);
-  if (!hora && !dia) return null;
-  if (!dia && enCifras && typeof p.hora === 'string' && p.hora === enCifras) {
-    return null;
-  }
-  if (p.idioma === 'en') {
-    const que = p.tipo === 'CAMBIO' ? 'the change' : 'the booking';
-    const cuando = [
-      dia
-        ? dia.startsWith('on ')
-          ? `for ${dia.slice(3)}`
-          : `for ${dia}`
-        : null,
-      hora,
-    ]
-      .filter(Boolean)
-      .join(' ');
-    return `Shall I set up ${que} ${cuando}?`;
-  }
-  const que = p.tipo === 'CAMBIO' ? 'el cambio' : 'la reserva';
-  return `¿Te preparo ${que} ${[dia, hora].filter(Boolean).join(' ')}?`;
-}
+/* La otra hora de un «Sí, pero…» vive en logica/negocio, para que el
+   filtro de lo que afirma el texto no cargue estos textos (R5F-19). */
+export { textoDeOtraHoraNegocio } from '../logica/negocio/otra-hora-negocio';
 
 /**
  * Las tarjetas sin la de los huecos de la que sale la propuesta pendiente

@@ -9,11 +9,15 @@ import {
   CitaRecordada,
   citaAMoverDelTurno,
   citaAMoverVigente,
+  citaQueDice,
   clienteQueNoCuadra,
   ClienteRecordado,
   clienteReciente,
   clientesMencionados,
   clientesNombrados,
+  cuadraConElDia,
+  diaNuevoQueDice,
+  diasQuePuedeSer,
   fuerzaDeMover,
   hablaDeUnTercero,
   HuecoNegocio,
@@ -1566,5 +1570,295 @@ describe('la propuesta que se reemplaza, la descartada y la cita recién hecha (
       'c9',
     );
     expect(ctx.citas.map((c) => c.id)).toEqual([901, 77, 900]);
+  });
+});
+
+/* ── Séptima ronda (23/12) ────────────────────────────────────── */
+
+describe('E1, séptima ronda: quién es la persona del mensaje', () => {
+  const k = (
+    ref: string,
+    id: number,
+    nombre: string,
+    turno = 1,
+  ): ClienteRecordado => ({
+    ref,
+    id,
+    nombre,
+    contacto: null,
+    deFuera: false,
+    creadoAqui: false,
+    turno,
+  });
+  const con = (
+    foco: number | null,
+    ...clientes: ClienteRecordado[]
+  ): MemoriaNegocio => ({
+    ...memoriaNegocioVacia(),
+    clientes,
+    clienteFoco: foco,
+    profesionales: [{ id: 21, nombre: 'Lucía Martín', sedeId: 3 }],
+    servicios: [
+      { id: 11, nombre: 'Corte de pelo', sedes: [3] },
+      { id: 12, nombre: 'Keratina', sedes: [3] },
+    ],
+  });
+  const OPCIONES = {
+    profesionales: ['Lucía Martín', 'Marco Ruiz'],
+    noSonPersonas: ['Centro', 'Demo Playa'],
+  };
+  const ANA = k('k1', 40, 'Ana López');
+  const LUIS = k('k2', 41, 'Luis Gil', 0);
+  const BEGO = k('k3', 42, 'Begoña Lasa');
+  const tipoDe = (
+    ctx: MemoriaNegocio,
+    texto: string,
+    cliente: ClienteRecordado,
+    opciones: Parameters<typeof clienteQueNoCuadra>[3] = OPCIONES,
+  ) => [texto, clienteQueNoCuadra(ctx, texto, cliente, opciones)?.tipo ?? null];
+
+  it('R5M-01: alguien que el chat no conoce, en cualquier sitio de la frase, no es el cliente en foco', () => {
+    const ctx = con(42, BEGO);
+    for (const t of [
+      'Wenceslao: muévele la cita al jueves',
+      'Wenceslao Ibarra, muévele la cita al jueves',
+      'Wenceslao también quiere cambiar su cita al jueves',
+      'Wenceslao viene el jueves, cámbiale la cita',
+      'Wenceslao no puede el lunes, pásale la cita al jueves',
+      'Cancela a Wenceslao la cita de mañana',
+      "Wenceslao can't make it Thursday, move him to Friday",
+      'Muévele la cita a Wenceslao al jueves',
+      '¿Qué citas tiene Wenceslao?',
+      '¿Cuándo viene Wenceslao?',
+      'Resérvale un corte a Wenceslao mañana',
+      'Busca huecos para Wenceslao mañana',
+      'Book Wenceslao in for tomorrow',
+      'Can you find a slot for Wenceslao tomorrow?',
+    ]) {
+      expect(tipoDe(ctx, t, BEGO)).toEqual([t, 'otra']);
+    }
+  });
+
+  it('R5M-01: lo que no es una persona (saludos, profesionales, sedes, servicios) no bloquea', () => {
+    const ctx = con(40, ANA);
+    for (const t of [
+      'Vale, muévela al jueves',
+      'Buenos días, cancela la cita de Ana',
+      'Urgente: cancela la cita de mañana',
+      'Muévele la cita a Lucía',
+      'Pásale la cita a Demo Playa',
+      'Ana no puede el lunes, pásala al jueves',
+      "Ana can't make it Thursday, move her to Friday",
+      'When is Ana coming?',
+      '¿Cuándo le toca a Ana?',
+      'Mañana viene Lucía tarde, mueve la cita de Ana',
+      'Nota: Ana prefiere a Lucía',
+      'Disculpa, era el jueves',
+      'Keratina, resérvasela a Ana mañana',
+      'Cancela la cita de la señora López',
+      'Asistente, cancela la cita de Ana',
+    ]) {
+      expect(tipoDe(ctx, t, ANA)).toEqual([t, null]);
+    }
+  });
+
+  it('R5M-02: el hijo o la hija de quien llama es un tercero; el pariente que llama por el cliente, no', () => {
+    const ctx = con(42, BEGO);
+    for (const t of [
+      'Begoña Lasa ha llamado por su hija: mueve su cita al jueves',
+      'Ha llamado Begoña, que su hija no puede venir el jueves, pásala al viernes',
+      'Begoña dice que su hija quiere mover la cita al jueves',
+      'Begoña called, her daughter needs to move to Friday',
+      'Begoña ha llamado: la cita de la niña pásala al jueves',
+      'Begoña ha llamado, su hijo quiere cambiar la cita',
+      'Mueve la de su hija al jueves',
+      'Resérvale un corte a la niña de Begoña',
+      'Resérvale a mi madre un corte',
+    ]) {
+      expect(tipoDe(ctx, t, BEGO)).toEqual([t, 'tercero']);
+    }
+    const deAna = con(40, ANA, LUIS);
+    for (const t of [
+      'Ha llamado el marido de Ana: cancela su cita',
+      'Su madre me ha llamado: cancela la cita de Ana',
+      'Ana viene con su hija, pásale la cita al jueves',
+      'Ana ha llamado: pásale la cita al jueves',
+      'Ha llamado la madre de Ana: que la pases al jueves',
+      'Ha llamado Begoña, que su hija Ana no puede venir el lunes, pásala al jueves',
+      'Ana no puede venir el jueves porque su hija tiene médico, pásala',
+    ]) {
+      expect(tipoDe(deAna, t, ANA)).toEqual([t, null]);
+    }
+    /* La de quien está en foco y su hija sin nombre: ¿de quién es? */
+    expect(
+      tipoDe(deAna, 'Ha llamado Ana: que su hija no puede el lunes', ANA),
+    ).toEqual(['Ha llamado Ana: que su hija no puede el lunes', 'tercero']);
+    expect(
+      tipoDe(deAna, 'Wenceslao ha llamado, mueve su cita al jueves', ANA),
+    ).toEqual(['Wenceslao ha llamado, mueve su cita al jueves', 'llama']);
+  });
+
+  it('R4M-04 sigue igual: con otro cliente en foco, la cita de su hija (otra clienta) sí vale', () => {
+    const ctx = con(41, ANA, LUIS);
+    for (const t of [
+      'Luis Gil ha llamado: mueve la cita de su hija al jueves',
+      'Ha llamado Luis Gil, que muevas la cita al jueves',
+      'Luis Gil called, move his daughter to Thursday',
+    ]) {
+      expect(tipoDe(ctx, t, ANA)).toEqual([t, null]);
+    }
+  });
+
+  it('R5M-07: los apodos corrientes, el principio de un nombre y lo que acaba de encontrar buscar_cliente', () => {
+    const casos: Array<[string, string]> = [
+      ['Francisco Javier Pérez', 'Mueve la cita de Paco al jueves'],
+      ['Francisco Javier Pérez', 'Cancela la cita de Javi'],
+      ['Begoña Lasa', 'Mueve la cita de Bego al jueves'],
+      ['María José Ruiz', 'Cancela la cita de Majo'],
+      ['María del Carmen Gómez', 'Cancela la cita de Mari Carmen'],
+      ['María del Carmen Gómez', 'Cancela la cita de Maricarmen'],
+      ['José García', 'Cancela la cita de Pepe García'],
+      ['Ignacio Ruiz', 'Mueve la cita de Nacho al jueves'],
+      ['Elizabeth Taylor', "Cancel Liz's appointment"],
+      ['Rosario Gil', 'Cancela la cita de Charo'],
+    ];
+    for (const [nombre, t] of casos) {
+      const c = k('k1', 50, nombre);
+      expect(tipoDe(con(50, c), t, c)).toEqual([t, null]);
+    }
+    /* «Chiqui» no sale del nombre: solo vale si buscar_cliente acaba de dar a esa clienta por esa palabra. */
+    const rosario = k('k1', 56, 'Rosario Gil');
+    const t = 'Cancela la cita de Chiqui';
+    expect(tipoDe(con(56, rosario), t, rosario)).toEqual([t, 'otra']);
+    expect(
+      tipoDe(con(56, rosario), t, rosario, {
+        ...OPCIONES,
+        alias: [{ palabras: ['chiqui'], ids: [56] }],
+      }),
+    ).toEqual([t, null]);
+    expect(
+      tipoDe(con(56, rosario), t, rosario, {
+        ...OPCIONES,
+        alias: [{ palabras: ['chiqui'], ids: [99] }],
+      }),
+    ).toEqual([t, 'otra']);
+  });
+
+  it('R5M-08: la errata de una letra no vale entre dos nombres de pila distintos (Marta y María)', () => {
+    const casos: Array<[string, string, string | null]> = [
+      ['María Reyes', 'Mueve la cita de Marta al jueves', 'otra'],
+      ['Laura Gil', 'Cancela la cita de Lara', 'otra'],
+      ['Paula Gil', 'Cancela la cita de Paola', 'otra'],
+      ['María Reyes', 'Mueve la cita de Maria Reyes al jueves', null],
+      ['Ana López', 'Cancela la cita de Anna López', null],
+      ['Wenceslao Ibarra', 'Cancela la cita de Wenceslau', null],
+    ];
+    for (const [nombre, t, esperado] of casos) {
+      const c = k('k1', 60, nombre);
+      expect(tipoDe(con(60, c), t, c)).toEqual([t, esperado]);
+    }
+  });
+
+  it('dos clientes en un mensaje («a Marta… y luego a Ana…»): los dos valen, un tercero no (R5M-05)', () => {
+    const marta = k('k4', 38, 'Marta Reyes');
+    const ctx = con(38, ANA, marta);
+    for (const t of [
+      'Resérvale a Marta la de las 10:30 y luego a Ana la de las 10:00',
+      'Resérvale a Marta la de las 10:30 y a Ana la de las 10:00',
+      'Resérvale a Marta la de las 10:30 y después a Ana López la de las 10:00',
+      'Reserva a Marta a las 10:30 y a Ana a las 10:00',
+      'Prepárale a Marta la de las 10:30 y después otra a Ana a las 10',
+      'Book Marta at 10:30 and Ana at 11',
+    ]) {
+      expect(tipoDe(ctx, t, ANA)).toEqual([t, null]);
+      expect(tipoDe(ctx, t, marta)).toEqual([t, null]);
+    }
+    const t =
+      'Resérvale a Marta la de las 10:30 y luego a Wenceslao la de las 10:00';
+    expect(tipoDe(con(42, BEGO, marta), t, BEGO)).toEqual([t, 'otra']);
+  });
+});
+
+describe('R5M-03: «deja» no rechaza la propuesta; «ya no la quiere» y «forget» sí', () => {
+  it.each([
+    'Deja la de Ana como está',
+    'Deja la de Ana tal cual y busca hueco para Marta',
+    'Deja la de Ana para luego',
+    'Deja la de Ana a las 10',
+    'Deja eso y busca hueco para Marta',
+    "Forget about Ana's preference for Lucía, book it with Marco",
+  ])('«%s» no la descarta', (t) => {
+    expect(rechazaLaPropuesta(t, 'RESERVA', 'Ana López')).toBe(false);
+  });
+
+  it.each([
+    'Deja la de Ana, ya no la quiere',
+    'Ana ya no la quiere',
+    'Olvida lo de Ana',
+    "Forget Ana's booking",
+    'Drop the booking for Ana',
+    'Forget about Ana',
+    "Ana doesn't want it",
+  ])('«%s» la descarta', (t) => {
+    expect(rechazaLaPropuesta(t, 'RESERVA', 'Ana López')).toBe(true);
+  });
+});
+
+describe('R5M-09 y R5M-10: el día de la cita y el día nuevo, sin los de otras frases y con «que viene»', () => {
+  it('un «hoy» o un «mañana» de otra frase no es el día de la cita (R5M-09)', () => {
+    for (const t of [
+      'Hoy ha llamado Ana: cancela su cita',
+      'Hoy me ha escrito Ana, cancélale la cita',
+      'Cancela la cita de Ana, que mañana tiene un viaje',
+      'Cancela la cita de Ana; mañana te digo otra fecha',
+      'Ana no puede venir, cancélale la cita. Hoy estoy liado',
+      'Cancela la cita de Ana: el lunes me dijo que no venía',
+    ]) {
+      expect([t, citaQueDice(t, true)]).toEqual([t, null]);
+    }
+    expect(citaQueDice('Cancela la cita de Ana del jueves', true)).toEqual(
+      expect.objectContaining({ diaSemana: 4 }),
+    );
+    expect(
+      diaNuevoQueDice('Hoy ha llamado Ana, quiere un corte').dia,
+    ).toBeNull();
+    expect(
+      diaNuevoQueDice('Hoy ha llamado Ana, quiere un corte el jueves').dia,
+    ).toEqual(expect.objectContaining({ diaSemana: 4, relativo: null }));
+  });
+
+  it('«que viene», «próximo», «de la semana que viene» y «next»: un solo día (R5M-10)', () => {
+    const MARTES_22 = '2026-12-22';
+    const casos: Array<[string, string, string[]]> = [
+      ['Resérvale a Ana el lunes que viene', MARTES_22, ['2026-12-28']],
+      ['Resérvale a Ana el próximo lunes', MARTES_22, ['2026-12-28']],
+      [
+        'Resérvale a Ana el jueves de la semana que viene',
+        MARTES_22,
+        ['2026-12-31'],
+      ],
+      ['Book Ana next Monday', MARTES_22, ['2026-12-28']],
+      ['Book Ana for Thursday next week', MARTES_22, ['2026-12-31']],
+      /* dicho un lunes: el de la semana siguiente, nunca hoy */
+      ['Resérvale a Ana el lunes que viene', '2026-12-28', ['2027-01-04']],
+      /* sin la marca, los dos de siempre */
+      ['Resérvale a Ana el lunes', '2026-12-28', ['2026-12-28', '2027-01-04']],
+    ];
+    for (const [t, hoy, dias] of casos) {
+      const { dia } = diaNuevoQueDice(t);
+      expect([t, hoy, dia ? diasQuePuedeSer(dia, hoy) : null]).toEqual([
+        t,
+        hoy,
+        dias,
+      ]);
+    }
+    /* «la cita del lunes que viene» solo cuadra con ese lunes */
+    const cita = citaQueDice(
+      'Mueve la cita del lunes que viene al jueves',
+      false,
+    );
+    expect(cita).not.toBeNull();
+    expect(cuadraConElDia(cita!, '2026-12-28', '16:00', MARTES_22)).toBe(true);
+    expect(cuadraConElDia(cita!, '2027-01-04', '16:00', MARTES_22)).toBe(false);
   });
 });

@@ -94,6 +94,7 @@ import {
   HuecoNegocio,
   llamaPorOtro,
   MemoriaNegocio,
+  palabrasDeUnNombre,
   MoverPedido,
   moverPedidoVigente,
   nombraA,
@@ -211,6 +212,12 @@ export interface TurnoHerramientasNegocio {
    * profesional, no de una clienta.
    */
   profesionalesDelNegocio?: string[];
+  /**
+   * Lo que buscó buscar_cliente en este turno (las palabras del nombre) y
+   * a quién dio: esas palabras son de esos clientes aunque no salgan en su
+   * nombre («Pepa» que da Josefa por su email). E1 no los rechaza (R5M-07).
+   */
+  nombresBuscados?: Array<{ palabras: string[]; ids: number[] }>;
 }
 
 /** Lo que algo ejecutó de verdad (para el filtro de afirmaciones). */
@@ -654,7 +661,8 @@ function diaConNombre(dia: string): string {
 
 /** Cómo dijo el día o la hora: «lunes 28 a las 16:00», «mañana», «las 10:00». */
 function diaDicho(
-  d: Pick<DiaDelMensaje, 'diaSemana' | 'numero' | 'relativo' | 'hora'>,
+  d: Pick<DiaDelMensaje, 'diaSemana' | 'numero' | 'relativo' | 'hora'> &
+    Partial<Pick<DiaDelMensaje, 'siguiente' | 'semanaQueViene'>>,
 ): string {
   const partes: string[] = [];
   if (d.relativo != null) {
@@ -665,6 +673,11 @@ function diaDicho(
   }
   if (d.diaSemana != null) partes.push(NOMBRES_DE_DIAS[d.diaSemana]);
   if (d.numero != null) partes.push(String(d.numero));
+  if (d.numero == null && d.semanaQueViene) {
+    partes.push('de la semana que viene');
+  } else if (d.numero == null && d.siguiente) {
+    partes.push('que viene');
+  }
   const dia = partes.join(' ');
   if (!d.hora) return dia;
   return dia ? `${dia} a las ${d.hora}` : `las ${d.hora}`;
@@ -1338,6 +1351,17 @@ export class HerramientasNegocioService {
     }));
     if (recordados.length === 1) t.ctx.clienteFoco = recordados[0].c.id;
     const fuera = recordados.filter((r) => r.c.deFuera).length;
+    /* Lo que acaba de dar esta búsqueda por un nombre es de esos clientes:
+       «la cita de Pepa» no se rechaza para la que encontró (R5M-07). */
+    if (recordados.length && !email && !telefono && !/[@\d]/.test(texto)) {
+      const suyas = palabrasDeUnNombre(texto);
+      if (suyas.length) {
+        t.nombresBuscados = [
+          ...(t.nombresBuscados ?? []),
+          { palabras: suyas, ids: recordados.map((r) => r.c.id) },
+        ];
+      }
+    }
 
     if (recordados.length === 0) {
       /* Nadie se llama así: puede ser una errata («marta reyez» es Marta
@@ -1862,6 +1886,7 @@ export class HerramientasNegocioService {
       clienteQueNoCuadra(t.ctx, mensaje, cliente, {
         profesionales,
         noSonPersonas,
+        alias: t.nombresBuscados,
       });
     const primera = mirar(t.profesionalesDelNegocio ?? []);
     if (!primera || t.profesionalesDelNegocio) return primera;
@@ -1981,7 +2006,12 @@ export class HerramientasNegocioService {
       /* Al mover a «el lunes» (sin número) que cae antes que la cita, sin
          pedir adelantarla: el primero que no es antes de la cita (E3). */
       const soloElDiaDeLaSemana =
-        mover && d.relativo == null && d.numero == null && d.diaSemana != null;
+        mover &&
+        d.relativo == null &&
+        d.numero == null &&
+        d.diaSemana != null &&
+        !d.siguiente &&
+        !d.semanaQueViene;
       const antesDeLaCita = (x: string): boolean =>
         soloElDiaDeLaSemana &&
         !!p.cita &&
@@ -2999,7 +3029,8 @@ export class HerramientasNegocioService {
     /* El día pedido sin hueco: si la sede cierra ese día (festivo o
        cerrado) se dice así, y con franja, que es en esa franja (FL-05). */
     const cerrados = (r.cerrados ?? []).filter((d) => d < (r.dia ?? '9999'));
-    const pedidoCerrado = r.dia !== r.diaPedido && cerrados.includes(r.diaPedido);
+    const pedidoCerrado =
+      r.dia !== r.diaPedido && cerrados.includes(r.diaPedido);
     const otroDia =
       r.dia !== r.diaPedido
         ? ` ${
@@ -3995,7 +4026,9 @@ export class HerramientasNegocioService {
       cliente: c.cliente,
       citaId: c.id,
       cita: c.datos,
-      ...(c.servicioPorIdioma ? { servicioPorIdioma: c.servicioPorIdioma } : {}),
+      ...(c.servicioPorIdioma
+        ? { servicioPorIdioma: c.servicioPorIdioma }
+        : {}),
     };
     ponerPropuesta(t.ctx, propuesta);
     /* Otra cosa: ya no está moviendo una cita. */
@@ -4162,7 +4195,9 @@ export class HerramientasNegocioService {
       },
       /* su tarjeta de huecos no va al lado de la del cambio */
       huecoRef: hueco.ref,
-      ...(c.servicioPorIdioma ? { servicioPorIdioma: c.servicioPorIdioma } : {}),
+      ...(c.servicioPorIdioma
+        ? { servicioPorIdioma: c.servicioPorIdioma }
+        : {}),
     };
     ponerPropuesta(t.ctx, propuesta);
     /* El cambio ya está preparado: la intención de mover se cumplió. */

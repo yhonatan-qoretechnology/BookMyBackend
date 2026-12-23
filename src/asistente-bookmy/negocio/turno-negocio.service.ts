@@ -130,6 +130,7 @@ import {
   textoDeOtraHoraNegocio,
   textoFijoNegocio,
   textoNegocioPropuestaQueYaNoEsta,
+  textoNegocioRechazada,
 } from './textos-fijos-negocio';
 
 /** Las herramientas que intentan coger una hora: su fallo dice si estaba ocupada (FD-08). */
@@ -1107,6 +1108,15 @@ export class TurnoNegocioService {
       idioma,
     );
     if (notaSiPero) mensajes.push({ role: 'system', content: notaSiPero });
+    /* La que rechazó por escrito ya no está: que lo diga, sin confirmarla
+       ni darla por pendiente (R5M-03). */
+    const rechazo = rechazada ? textoNegocioRechazada(rechazada, idioma) : null;
+    if (rechazo) {
+      mensajes.push({
+        role: 'system',
+        content: `La propuesta ${rechazada?.ref ?? ''} que estaba pendiente la ha rechazado en este mensaje: ya está descartada y no se puede confirmar. Díselo en una frase corta, por ejemplo: «${rechazo}», y sigue con lo demás que pida.`,
+      });
+    }
 
     /* Las tarjetas y los nombres de los servicios, en el idioma del turno:
        en una conversación en inglés, «pedicure» encuentra «Spa pedicure» y
@@ -1151,9 +1161,9 @@ export class TurnoNegocioService {
     let confirmarFallido: TipoPropuestaNegocio | null = null;
     /* un confirmar con la referencia de una propuesta descartada antes */
     let descartadaAntes: PropuestaDescartada | null = null;
-    /* la propuesta pendiente que se perdió en este turno al preparar otra
-       (la primera): su texto fijo lo dice (E6) */
-    let descartadaEnElTurno: PropuestaNegocio | null = null;
+    /* las propuestas pendientes que se perdieron en este turno al preparar
+       otras (todas, en orden): su texto fijo lo dice (E6, R5M-05) */
+    const descartadasEnElTurno: PropuestaNegocio[] = [];
     /* el modelo llamó a confirmar, no salió y la propuesta sigue pendiente */
     let confirmarBloqueado = false;
     /* La tarjeta de algo hecho en un mensaje anterior (confirmar con la
@@ -1243,8 +1253,9 @@ export class TurnoNegocioService {
     };
 
     /* La propuesta que estaba pendiente antes de una herramienta y ya no lo
-       está (otra la sustituyó, o se puso a mover una cita): la primera del
-       turno se pasa al texto fijo (E6). Un confirmar no descarta nada. */
+       está (otra la sustituyó, o se puso a mover una cita): todas las del
+       turno se pasan al texto fijo (E6, R5M-05). Un confirmar no descarta
+       nada. */
     const vigilarDescarte = (
       nombre: string,
       antes: PropuestaNegocio | null,
@@ -1254,9 +1265,10 @@ export class TurnoNegocioService {
         antes &&
         nombre !== 'confirmar' &&
         !res.ejecutada &&
-        ctx.propuesta?.ref !== antes.ref
+        ctx.propuesta?.ref !== antes.ref &&
+        !descartadasEnElTurno.some((d) => d.ref === antes.ref)
       ) {
-        descartadaEnElTurno ??= antes;
+        descartadasEnElTurno.push(antes);
       }
     };
 
@@ -1417,11 +1429,12 @@ export class TurnoNegocioService {
         hoy: diaEnZona(new Date(), zonaFija),
         zona: zonaFija,
         paraLosHuecos: (refs) => paraLosHuecosDe(ctx, refs),
-        /* la que se perdió en este turno al preparar esta (E6, FD-01) */
-        descartada:
-          descartadaEnElTurno && pendiente?.ref !== descartadaEnElTurno.ref
-            ? descartadaEnElTurno
-            : null,
+        /* las que se perdieron en este turno al preparar esta (E6, FD-01) */
+        descartadas: descartadasEnElTurno.filter(
+          (d) => d.ref !== pendiente?.ref,
+        ),
+        /* la que rechazó por escrito en este mensaje (R5M-03) */
+        rechazada,
         mensaje,
       });
     };

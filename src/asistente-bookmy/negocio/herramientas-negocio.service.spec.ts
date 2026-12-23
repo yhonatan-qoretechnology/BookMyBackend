@@ -5782,3 +5782,97 @@ describe('HerramientasNegocioService · agenda tras el botón de elegir cliente 
     expect(where.sedeId).toEqual({ in: [4] });
   });
 });
+
+/* ── Séptima ronda (23/12) ── */
+
+describe('HerramientasNegocioService · séptima ronda: el apodo que acaba de buscar y los días con «que viene»', () => {
+  it('R5M-07: «Chiqui» vale para la clienta que acaba de dar buscar_cliente por esa palabra; en otro turno, no', async () => {
+    const { servicio, prisma } = montar();
+    prisma.users.findMany.mockResolvedValue([
+      {
+        id: 56,
+        email: 'chiqui.gil@x.es',
+        UserData: { name: 'Rosario Gil', phone: '+34600111222' },
+        _count: { Appointment: 3 },
+      },
+    ]);
+    const ctx = memoriaNegocioVacia();
+    const turno = turnoDe(ctx, { mensaje: '¿Qué citas tiene Chiqui?' });
+
+    const buscado = await servicio.ejecutar(
+      'buscar_cliente',
+      { texto: 'Chiqui' },
+      turno,
+    );
+    expect(buscado.datos.error).toBeUndefined();
+    expect(ctx.clienteFoco).toBe(56);
+    const ref = ctx.clientes.find((c) => c.id === 56)?.ref;
+
+    const r = await servicio.ejecutar('agenda', { cliente_ref: ref }, turno);
+    expect(r.datos.error).toBeUndefined();
+    expect(prisma.appointment.findMany).toHaveBeenCalled();
+
+    /* En un turno nuevo, sin esa búsqueda, «Chiqui» no sale de su nombre. */
+    prisma.appointment.findMany.mockClear();
+    const otro = await servicio.ejecutar(
+      'agenda',
+      { cliente_ref: ref },
+      turnoDe(ctx, { turno: 5, mensaje: '¿Qué citas tiene Chiqui?' }),
+    );
+    expect(otro.datos.error).toContain('pero te pregunta por «Chiqui»');
+    sinLlamadas(prisma.appointment.findMany);
+  });
+
+  it('R5M-09: «Hoy ha llamado Ana: cancela su cita» no toma «hoy» por el día de la cita', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConCitaAMover();
+
+    const r = await servicio.ejecutar(
+      'preparar_cancelacion',
+      { cita_ref: 'c5' },
+      turnoDe(ctx, { mensaje: 'Hoy ha llamado Ana: cancela su cita' }),
+    );
+
+    expect(r.datos.error).toBeUndefined();
+    expect(ctx.propuesta?.tipo).toBe('CANCELACION');
+  });
+
+  it('R5M-10: «el lunes que viene» es el lunes 28 y «el jueves de la semana que viene» el 31; otra fecha da la buena', async () => {
+    const { servicio, agenda } = montar();
+
+    const mal = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, fecha: '2027-01-04' },
+      turnoDe(memoriaConAnaYHueco(), {
+        mensaje: 'Resérvale a Ana un corte el lunes que viene',
+      }),
+    );
+    expect(mal.datos.error).toContain('2026-12-28');
+    expect(mal.datos.error).toContain('lunes que viene');
+    sinLlamadas(agenda.buscarHuecos);
+
+    const otraSemana = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, fecha: '2026-12-24' },
+      turnoDe(memoriaConAnaYHueco(), {
+        mensaje: 'Resérvale a Ana un corte el jueves de la semana que viene',
+      }),
+    );
+    expect(otraSemana.datos.error).toContain('2026-12-31');
+    expect(otraSemana.datos.error).toContain('de la semana que viene');
+    sinLlamadas(agenda.buscarHuecos);
+
+    agenda.buscarHuecos.mockResolvedValue(agendaCon([[600, 21]], '2026-12-28'));
+    const bien = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, fecha: '2026-12-28' },
+      turnoDe(memoriaConAnaYHueco(), {
+        mensaje: 'Resérvale a Ana un corte el lunes que viene',
+      }),
+    );
+    expect(bien.datos.error).toBeUndefined();
+    expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({ fecha: '2026-12-28' }),
+    );
+  });
+});

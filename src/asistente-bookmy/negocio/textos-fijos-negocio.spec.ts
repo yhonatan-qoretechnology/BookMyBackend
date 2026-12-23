@@ -16,7 +16,9 @@ import {
   textoDeOtraHoraNegocio,
   textoFijoNegocio,
   textoNegocioPropuestaQueYaNoEsta,
+  textoNegocioRechazada,
 } from './textos-fijos-negocio';
+import { textoDeOtraHoraNegocio as otraHoraDeLaLogica } from '../logica/negocio/otra-hora-negocio';
 
 /* Hoy es el martes 22 de diciembre de 2026 en Madrid. Los nombres van
    sin tildes, como en la base de datos: el texto los copia tal cual. */
@@ -1329,6 +1331,158 @@ describe('FS-09: con algo pendiente, la otra hora que ya dio se ofrece, no se vu
     /* La misma hora en otro día sí es otra cosa. */
     expect(otra('Sí, a las 11:00 pero el jueves')).toBe(
       '¿Te preparo el cambio el jueves a las 11:00?',
+    );
+  });
+});
+
+/* ── Séptima ronda (23/12) ────────────────────────────────────── */
+
+describe('R5F-07 y R5M-13: el «sí, pero…» se ofrece como lo dijo, sin lo que negó', () => {
+  const otra = (
+    mensaje: string,
+    tipo: PropuestaNegocio['tipo'] = 'RESERVA',
+    idioma: 'es' | 'en' = 'es',
+  ) => textoDeOtraHoraNegocio({ tipo, mensaje, idioma, hora: '10:00' });
+
+  it('lo negado no se ofrece; con dos horas vale la de detrás de «mejor»; si siguen siendo dos, nada', () => {
+    expect(otra('No a las 10, mejor a las 11')).toBe(
+      '¿Te preparo la reserva a las 11?',
+    );
+    expect(otra('a las 10 no, a las 11')).toBe(
+      '¿Te preparo la reserva a las 11?',
+    );
+    expect(otra('Vale, pero no el lunes: el martes a las 11')).toBe(
+      '¿Te preparo la reserva el martes a las 11?',
+    );
+    expect(otra('Not at 10, at 11 instead', 'RESERVA', 'en')).toBe(
+      'Shall I set up the booking at 11?',
+    );
+    expect(otra('Sí, pero a las 10 o a las 11')).toBeNull();
+    /* «¿no?» al final pregunta, no niega */
+    expect(otra('Sí, a las 11, ¿no?')).toBe('¿Te preparo la reserva a las 11?');
+  });
+
+  it('«11h», «el 30», la franja y el profesional salen tal cual', () => {
+    expect(otra('Sí, pero a las 11h')).toBe('¿Te preparo la reserva a las 11?');
+    expect(otra('Sí, pero a las 11 horas')).toBe(
+      '¿Te preparo la reserva a las 11?',
+    );
+    expect(otra('Sí, pero el 30')).toBe('¿Te preparo la reserva el 30?');
+    expect(otra('Yes, but on the 30th', 'RESERVA', 'en')).toBe(
+      'Shall I set up the booking for the 30th?',
+    );
+    expect(otra('Sí, pero el jueves por la tarde')).toBe(
+      '¿Te preparo la reserva el jueves por la tarde?',
+    );
+    expect(otra('Sí, pero el jueves a las 5 de la tarde')).toBe(
+      '¿Te preparo la reserva el jueves a las 5 de la tarde?',
+    );
+    expect(otra('Sí, pero a las 11 con Marco', 'CAMBIO')).toBe(
+      '¿Te preparo el cambio a las 11 con Marco?',
+    );
+    expect(
+      otra('Yes, but on Thursday afternoon with Marco', 'RESERVA', 'en'),
+    ).toBe(
+      'Shall I set up the booking for Thursday in the afternoon with Marco?',
+    );
+    /* Sin hora ni día, como antes: lo dice la nota del turno. */
+    expect(otra('Sí, pero con Marco')).toBeNull();
+    expect(otra('Sí, pero por la tarde')).toBeNull();
+  });
+
+  it('vive en logica/negocio, para que el filtro no cargue los textos fijos (R5F-19)', () => {
+    expect(textoDeOtraHoraNegocio).toBe(otraHoraDeLaLogica);
+  });
+});
+
+describe('R5M-03: lo que rechazó por escrito se dice, una vez y delante', () => {
+  it('textoNegocioRechazada: cada tipo, en los dos idiomas; sin saber qué era, null', () => {
+    expect(textoNegocioRechazada(reserva(), 'es')).toBe(
+      'La reserva de Ana López queda descartada, como me dijiste.',
+    );
+    expect(textoNegocioRechazada(reserva(), 'en')).toBe(
+      'The booking for Ana López is dropped, as you asked.',
+    );
+    expect(textoNegocioRechazada(cambio(), 'es')).toBe(
+      'El cambio de la cita de Nuria Lopez queda descartado, como me dijiste.',
+    );
+    expect(textoNegocioRechazada(cancelacion(), 'es')).toBe(
+      'La cancelación de la cita de Elena Soto queda descartada, como me dijiste.',
+    );
+    expect(textoNegocioRechazada(alta(), 'en')).toBe(
+      'The sign-up for Luis Gil is dropped, as you asked.',
+    );
+    for (const nada of [null, undefined, 'p3', { ref: 'p9' }]) {
+      expect(textoNegocioRechazada(nada, 'es')).toBeNull();
+    }
+  });
+
+  it('textoFijoNegocio: delante de la propuesta nueva; sin tarjeta que contar, nada', () => {
+    expect(
+      textoFijoNegocio({
+        tarjetas: [RESUMEN_MARTA],
+        pendiente: deMarta(),
+        idioma: 'es',
+        hoy: HOY,
+        zona: ZONA,
+        rechazada: reserva(),
+      }),
+    ).toMatch(
+      /^La reserva de Ana López queda descartada, como me dijiste\. He preparado la reserva de Corte de pelo para Marta Reyes/,
+    );
+    expect(
+      textoFijoNegocio({
+        tarjetas: [],
+        pendiente: null,
+        idioma: 'es',
+        hoy: HOY,
+        zona: ZONA,
+        rechazada: reserva(),
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('R5M-05: todas las propuestas que se pierden en un turno se dicen', () => {
+  it('Ana, luego Marta y luego Ana otra vez: se dice la de Marta, una vez', () => {
+    const otraVezAna = reserva({ ref: 'p17', turno: 3 });
+    const texto = textoFijoNegocio({
+      tarjetas: [
+        tarjeta({
+          ...(RESUMEN as unknown as Record<string, unknown>),
+          propuesta: 'p17',
+        }),
+      ],
+      pendiente: otraVezAna,
+      idioma: 'es',
+      hoy: HOY,
+      zona: ZONA,
+      descartadas: [reserva(), deMarta(), deMarta()],
+    });
+    expect(texto).toMatch(
+      /^La reserva de Marta Reyes que preparé queda descartada; si la quieres, dímelo\. He preparado la reserva de Corte de pelo para Ana López/,
+    );
+    expect(texto?.match(/queda descartada/g)).toHaveLength(1);
+  });
+
+  it('dos de otros clientes: las dos, en orden', () => {
+    const deLuis = reserva({
+      ref: 'p18',
+      turno: 3,
+      clienteId: 20,
+      clienteNombre: 'Luis Gil',
+      cliente: { id: 20, nombre: 'Luis Gil', contacto: null },
+    });
+    const texto = textoFijoNegocio({
+      tarjetas: [RESUMEN_MARTA],
+      pendiente: deMarta(),
+      idioma: 'es',
+      hoy: HOY,
+      zona: ZONA,
+      descartadas: [reserva(), deLuis],
+    });
+    expect(texto).toMatch(
+      /^La reserva de Ana López que preparé queda descartada; si la quieres, dímelo\. La reserva de Luis Gil que preparé queda descartada; si la quieres, dímelo\. He preparado la reserva de Corte de pelo para Marta Reyes/,
     );
   });
 });

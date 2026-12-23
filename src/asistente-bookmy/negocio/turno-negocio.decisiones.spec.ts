@@ -211,7 +211,11 @@ const agendaCon = (dia: string, minutos: number[]) => ({
   diaPedido: dia,
   dia,
   huecos: minutos.map((inicioMin) => {
-    const h = hueco('x', dia, `${Math.floor(inicioMin / 60)}:${inicioMin % 60}`);
+    const h = hueco(
+      'x',
+      dia,
+      `${Math.floor(inicioMin / 60)}:${inicioMin % 60}`,
+    );
     return {
       dia,
       inicioMin,
@@ -631,7 +635,9 @@ describe('E4 · una errata en el nombre', () => {
   it('«marta reyez»: sale Marta Reyes como «¿Te refieres a…?» y la nota prohíbe ofrecer el alta', async () => {
     const datos = datosBase();
     Object.assign(datos, {
-      $queryRaw: jest.fn().mockResolvedValue([{ id: 38, nombre: 'Marta Reyes' }]),
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([{ id: 38, nombre: 'Marta Reyes' }]),
     });
     datos.users.findMany
       .mockResolvedValueOnce([])
@@ -659,7 +665,9 @@ describe('E4 · una errata en el nombre', () => {
   it('el alta de «Marta Reyez» con Marta Reyes en la cartera: el texto fijo del alta lo avisa', async () => {
     const datos = datosBase();
     Object.assign(datos, {
-      $queryRaw: jest.fn().mockResolvedValue([{ id: 38, nombre: 'Marta Reyes' }]),
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([{ id: 38, nombre: 'Marta Reyes' }]),
     });
     const m = montar({ datos });
     m.openai.chat
@@ -678,9 +686,7 @@ describe('E4 · una errata en el nombre', () => {
       memoriaNegocioVacia(),
     );
 
-    expect(memoriaFinal(m).propuesta?.alta?.parecidos).toEqual([
-      'Marta Reyes',
-    ]);
+    expect(memoriaFinal(m).propuesta?.alta?.parecidos).toEqual(['Marta Reyes']);
     expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['alta_cliente']);
     expect(r.mensaje.texto).toContain(
       'Ojo: ya hay una clienta parecida: Marta Reyes. Si es ella, dímelo y no la doy de alta.',
@@ -766,10 +772,15 @@ describe('E6 · dos peticiones: la propuesta que se descarta y la que ya no est�
 
     /* Luego pulsa el Confirmar de la de Ana (su tarjeta vieja). */
     const m2 = montar();
-    const r2 = await escribe(m2, 'Confirmar', tras as unknown as Prisma.JsonValue, {
-      tipo: 'confirmar',
-      ref: 'p3',
-    });
+    const r2 = await escribe(
+      m2,
+      'Confirmar',
+      tras as unknown as Prisma.JsonValue,
+      {
+        tipo: 'confirmar',
+        ref: 'p3',
+      },
+    );
 
     expect(r2.mensaje.texto).toBe(
       'Esa propuesta ya no está: quedó descartada al preparar la reserva de Marta Reyes, así que no he hecho nada. Si aún quieres la reserva de Ana López, dímelo y la preparo de nuevo.',
@@ -779,6 +790,92 @@ describe('E6 · dos peticiones: la propuesta que se descarta y la que ya no est�
     expect(m2.acciones.reservar).not.toHaveBeenCalled();
     /* la de Marta sigue pendiente */
     expect(memoriaFinal(m2).propuesta?.clienteId).toBe(38);
+  });
+
+  it('tres propuestas en un turno (Ana → Marta → Ana): el texto fijo avisa de la de Marta, que se pierde (R5M-05)', async () => {
+    const agenda = {
+      buscarHuecos: jest
+        .fn()
+        .mockResolvedValue(agendaCon('2026-12-23', [600, 630])),
+    };
+    const m = montar({ agenda });
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('preparar_reserva', { hueco_ref: 'h20', cliente_ref: 'k2' }),
+      )
+      .mockResolvedValueOnce(
+        pide('preparar_reserva', { hueco_ref: 'h2', cliente_ref: 'k1' }),
+      )
+      .mockResolvedValue(texto('Te dejo preparadas la de Marta y la de Ana.'));
+
+    /* dos clientes nombrados en el mismo mensaje: los dos valen (E1) */
+    const r = await escribe(
+      m,
+      'Resérvale a Marta la de las 10:30 y luego a Ana la de las 10:00',
+      conDos(),
+    );
+
+    expect(r.mensaje.texto).toMatch(
+      /^La reserva de Marta Reyes que preparé queda descartada; si la quieres, dímelo\. He preparado la reserva de Corte para Ana López/,
+    );
+    expect(r.mensaje.texto).not.toMatch(/La reserva de Ana López que preparé/);
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['resumen']);
+    const tras = memoriaFinal(m);
+    expect(tras.propuesta?.clienteId).toBe(40);
+    expect((tras.descartadas ?? []).map((d) => [d.ref, d.por])).toEqual([
+      ['p3', 'reemplazada'],
+      ['p21', 'reemplazada'],
+    ]);
+  });
+
+  it('«Olvida lo de Ana y prepárale a Marta…»: el texto fijo dice que la de Ana queda descartada, como pidió (R5M-03)', async () => {
+    const agenda = {
+      buscarHuecos: jest.fn().mockResolvedValue(agendaCon('2026-12-23', [630])),
+    };
+    const m = montar({ agenda });
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('preparar_reserva', { hueco_ref: 'h20', cliente_ref: 'k2' }),
+      )
+      .mockResolvedValue(texto('Te dejo la de Marta.'));
+
+    const r = await escribe(
+      m,
+      'Olvida lo de Ana y prepárale a Marta la de las 10:30',
+      conDos(),
+    );
+
+    expect(r.mensaje.texto).toMatch(
+      /^La reserva de Ana López queda descartada, como me dijiste\. He preparado la reserva de Corte para Marta Reyes/,
+    );
+    expect(auditoria(m).map((a) => a.resumen)).toContain(
+      'p3: descartada (la rechazó por escrito)',
+    );
+    const sistema = m.openai.chat.mock.calls[0][0]
+      .filter((x) => x.role === 'system')
+      .map((x) => String(x.content));
+    expect(
+      sistema.some((x) => x.includes('la ha rechazado en este mensaje')),
+    ).toBe(true);
+    expect(memoriaFinal(m).descartadas).toEqual([
+      expect.objectContaining({ ref: 'p3', por: 'rechazada' }),
+    ]);
+  });
+
+  it('«Deja la de Ana como está» no la rechaza: sigue pendiente (R5M-03)', async () => {
+    const m = montar();
+    m.openai.chat.mockResolvedValue(
+      texto('Vale, la reserva de Ana sigue pendiente de tu visto bueno.'),
+    );
+
+    await escribe(m, 'Deja la de Ana como está', conDos());
+
+    expect(auditoria(m).map((a) => a.resumen)).not.toContain(
+      'p3: descartada (la rechazó por escrito)',
+    );
+    const tras = memoriaFinal(m);
+    expect(tras.propuesta?.ref).toBe('p3');
+    expect(tras.descartadas ?? []).toEqual([]);
   });
 });
 
@@ -812,11 +909,7 @@ describe('D1 · el servidor nunca adivina la cita que se mueve', () => {
         texto('¿Es la cita de mañana a las 10:00 la que quieres mover?'),
       );
 
-    const r = await escribe(
-      m,
-      'Mueve la cita de Ana López al martes 29',
-      ctx,
-    );
+    const r = await escribe(m, 'Mueve la cita de Ana López al martes 29', ctx);
 
     expect(String(loQueVioElModelo(m)[0].error)).toContain(
       'no me has pasado su cita_ref (no la elijo yo)',
@@ -874,7 +967,12 @@ describe('D2 · «Sí, pero a las 11» con el «Ojo» de otra cita', () => {
       .mockImplementationOnce((mensajes) => {
         const hueco11 = mensajes
           .filter((x) => x.role === 'tool')
-          .map((x) => JSON.parse(String(x.content)) as { huecos?: Array<{ ref: string }> })
+          .map(
+            (x) =>
+              JSON.parse(String(x.content)) as {
+                huecos?: Array<{ ref: string }>;
+              },
+          )
           .flatMap((d) => d.huecos ?? [])[0];
         return Promise.resolve(
           pide('preparar_reserva', {
@@ -891,9 +989,13 @@ describe('D2 · «Sí, pero a las 11» con el «Ojo» de otra cita', () => {
     const sistema = m.openai.chat.mock.calls[0][0]
       .filter((x) => x.role === 'system')
       .map((x) => String(x.content));
-    expect(sistema.some((x) => x.includes('pide esa misma reserva con otra hora'))).toBe(true);
+    expect(
+      sistema.some((x) => x.includes('pide esa misma reserva con otra hora')),
+    ).toBe(true);
     /* no se confirma la de antes ni se mueve nada */
-    expect(m.openai.chat.mock.calls[0][3]?.herramientaObligatoria).toBeUndefined();
+    expect(
+      m.openai.chat.mock.calls[0][3]?.herramientaObligatoria,
+    ).toBeUndefined();
     expect(m.acciones.reservar).not.toHaveBeenCalled();
     expect(m.acciones.mover).not.toHaveBeenCalled();
     /* la reserva nueva, a las 11:00, con su texto fijo y su «Ojo», sin

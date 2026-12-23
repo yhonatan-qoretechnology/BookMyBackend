@@ -625,7 +625,9 @@ export function leerMemoriaNegocio(
 export function apuntarDescartada(
   ctx: MemoriaNegocio,
   p: Pick<PropuestaNegocio, 'ref' | 'tipo' | 'clienteNombre'> &
-    Partial<Pick<PropuestaNegocio, 'clienteId' | 'reserva' | 'cambio' | 'cita'>>,
+    Partial<
+      Pick<PropuestaNegocio, 'clienteId' | 'reserva' | 'cambio' | 'cita'>
+    >,
   por: MotivoDescarte,
   turno: number,
   sustituta?: PropuestaNegocio | null,
@@ -1172,11 +1174,24 @@ const RELATIVES = String.raw`(?:sister|brother|sisters|brothers|mother|mum|mom|m
  */
 const TERCERO: RegExp[] = [
   new RegExp(
-    String.raw`\b(?:para|a|al|de|del)\s+(?:su|sus|mi|mis|tu|tus|nuestr[oa]s?|vuestr[oa]s?)\s+${PARIENTES}\b`,
+    String.raw`\b(?:para|a|al|de|del|por)\s+(?:su|sus|mi|mis|tu|tus|nuestr[oa]s?|vuestr[oa]s?)\s+${PARIENTES}\b`,
   ),
   new RegExp(
     String.raw`\b(?:para|a|al|de|del)\s+(?:la|el|los|las)\s+${PARIENTES}\s+de\b`,
   ),
+  /* El pariente es quien quiere, puede o tiene la cita: «que su hija no
+     puede venir», «su hijo quiere cambiarla», «her daughter needs to
+     move» (no si es el motivo: «porque su hija tiene médico») (R5M-02). */
+  new RegExp(
+    String.raw`(?<!\b(?:porque|ya\s+que|pues|because|since|as)\s+)\b(?:su|sus|mi|mis|tu|tus)\s+${PARIENTES}\s+(?:(?:tambien|ya|todavia|aun|no)\s+)*(?:puede|pueden|podra|podria|quiere|quieren|queria|querria|necesita|necesitan|necesitaria|prefiere|pide|viene|vienen|vendra|va\s+a|iba\s+a|llega|(?:tiene|tienen|tenia|tendra)\s+(?:(?:una|la|su|otra)\s+)?(?:cita|hora|reserva|turno))\b`,
+  ),
+  new RegExp(
+    String.raw`(?<!\b(?:because|since|as|porque)\s+)\b(?:her|his|my|your|their|our)\s+(?:little\s+|older\s+|younger\s+|elder\s+|big\s+)?${RELATIVES}\s+(?:(?:also|still|now|just|really)\s+)*(?:can't|cant|cannot|can\s+not|can|could|couldn't|won't|wont|will|would|needs|need|wants|want|has\s+(?:an?\s+)?(?:appointment|booking)|is\s+(?:coming|booked|due))\b`,
+  ),
+  /* «la cita de la niña», «para el peque», «del bebé»: un niño sin nombre. */
+  /\b(?:para|a|de|por)\s+(?:la|el|los|las)\s+(?:nin[oa]s?|peque|pequen[oa]s?|bebe|nene|nena|cri[oa]s?)\b/,
+  /\b(?:del|al)\s+(?:nino|ninos|peque|pequeno|bebe|nene|crio)\b/,
+  /\b(?:for|of|to)\s+the\s+(?:kids?|baby|little\s+one|child|children)\b|\bthe\s+(?:kid|baby|child)'s\s+(?:appointment|booking)\b/,
   new RegExp(
     String.raw`\b(?:for|of|to|book|move|reschedule|cancel)\s+(?:her|his|my|your|their|our)\s+(?:little\s+|older\s+|younger\s+|elder\s+|big\s+)?${RELATIVES}\b`,
   ),
@@ -1209,6 +1224,31 @@ const UN_PARIENTE = new RegExp(
   String.raw`\b(?:su|sus|mi|mis|tu|tus)\s+${PARIENTES}\b|\b(?:her|his|my|your|their|our|\p{L}+'s)\s+${RELATIVES}\b`,
   'u',
 );
+
+/**
+ * ¿Sale un pariente que no acompaña («viene con su hija»), no es el
+ * motivo («porque su hija…») y no es quien llama («su madre ha llamado»,
+ * «ha llamado su madre»)? Si quien llama es el cliente, la cita puede ser
+ * de ese pariente: «Begoña ha llamado, su hijo…» (R5M-02).
+ */
+function parienteQueNoLlamaNiAcompana(texto: string): boolean {
+  const t = normalizarMensaje(texto);
+  const todos = new RegExp(UN_PARIENTE.source, 'gu');
+  for (const m of t.matchAll(todos)) {
+    const antes = t.slice(0, m.index);
+    const detras = t.slice(m.index + m[0].length);
+    if (
+      /\b(?:con|with|junto\s+a|junto\s+con|together\s+with|porque|ya\s+que|because|since)\s+$/.test(
+        antes,
+      )
+    ) {
+      continue;
+    }
+    if (LLAMA_DETRAS.test(detras) || LLAMA_DELANTE.test(antes)) continue;
+    return true;
+  }
+  return false;
+}
 
 /**
  * ¿Llama o escribe alguien por otra persona («Ha llamado Ana López…»,
@@ -1354,11 +1394,23 @@ const NO_ES_DEL_NOMBRE = new Set([
   ...'and or but with from at in on to by of if so is was are were has have had will would can could please pls thanks thank ok okay yes no not just also too then now later before after up down want need like call tell ask see look show give put get make let try keep go come called texted rang phoned emailed says said wrote messaged asked wants needs'.split(
     ' ',
   ),
+  /* Muletillas, adverbios y palabras de la cita que pueden abrir una
+     frase con mayúscula («Venga, muévela», «Solo puede el jueves», «¿Qué
+     tiene pendiente?»): nunca un nombre (R5M-01). */
+  ...'venga vamos espera esperate perdona perdon disculpa disculpe oiga mire escucha ojo cuidado atencion urgente importante nota recuerda exacto correcto entendido estupendo fenomenal guay bien entonces ademas listo hecho total igual finalmente final okey vaya uf ay eh ah uy ups jaja jajaja mmm solo solamente unicamente casi quizas quiza seguramente probablemente creo parece libre libres disponible disponibles ocupado ocupada ocupados ocupadas completo completa pendiente pendientes reservado reservada confirmado confirmada apuntado apuntada media medio medias medios nombre nombres domicilio navaja tijera maquina cero'.split(
+    ' ',
+  ),
+  ...'buenos buenas buen buena cierto porfi plis asistente bookmy bot recordatorio asunto pregunta duda cancelacion cancelaciones anulacion modificacion confirmacion cambios pedido peticion solicitud mensaje llamada whatsapp email correo telefono movil online distancia videollamada presencial remoto cualquiera cualquier uno cuanto cuanta cuantos cuantas llega llegara llegaba vendra venia tendra toca digo decir mucho mucha muchos muchas poco poca pocos pocas bastante demasiado varios varias dos tres cuatro cinco seis siete ocho nueve diez once doce sola solos solas acompanada acompanado enferma enfermo puntual mal disponibilidad preferencia alergia alergias descuento descuentos oferta ofertas deuda ganas razon prisa lio problema problemas imprevisto imprevistos asuntos recado recados medico medica medicos doctor doctora dentista hospital urgencias trabajo curro clase clases examen examenes reunion colegio cole guarderia viaje vuelo fiebre gripe operacion boda cumpleanos entierro funeral compromiso partido evento fiesta vacaciones'.split(
+    ' ',
+  ),
+  ...'hey hi hello sorry well right alright cool fine great perfect sure yeah yep nope actually anyway btw first note urgent important wait listen hmm oh free busy booked booking bookings appointment appointments cancellation reminder request question update message coming arrive arriving due does did do when where why how whose whom dentist work job school exam meeting flight trip fever flu surgery wedding birthday party holiday holidays vacation problem emergency'.split(
+    ' ',
+  ),
 ]);
 
 /** Verbos de pedir algo de una cita (con o sin pronombres): «pásala», «ponle», «cancélalo». */
 const VERBO_DE_CITA =
-  /^(?:pas|pon|muev|mov|cambi|cancel|anul|reserv|apunt|busc|mir|dej|adelant|atras|retras|reprogram|traslad|confirm|avis|llam|escrib|mand|envi|quit|borr|elimin|agend)(?:a|e|o|ale|ala|alo|ales|alas|alos|ele|ela|elo|eles|elas|elos|ame|amela|amelo|asela|aselo|aselas|aselos|le|la|lo|les|las|los|selo|sela)?$|^(?:haz|hazle|hazla|hazlo|dale|dales|daselo|dasela|dile|diles|dimelo|dimela|move|book|cancel|reschedule|shift|find|check)$/;
+  /^(?:pas|pon|muev|mov|cambi|cancel|anul|reserv|apunt|busc|mir|dej|adelant|atras|retras|reprogram|traslad|confirm|avis|llam|escrib|mand|envi|quit|borr|elimin|agend|prepar)(?:a|e|o|ale|ala|alo|ales|alas|alos|ele|ela|elo|eles|elas|elos|ame|amela|amelo|asela|aselo|aselas|aselos|le|la|lo|les|las|los|selo|sela)?$|^(?:haz|hazle|hazla|hazlo|dale|dales|daselo|dasela|dile|diles|dimelo|dimela|move|book|cancel|reschedule|shift|find|check)$/;
 
 /** Un infinitivo con pronombre («moverla», «pasarle»): nunca un nombre en minúscula. */
 const VERBO_CON_PRONOMBRE =
@@ -1375,9 +1427,21 @@ const LLAMA_DETRAS =
 const LLAMA_DELANTE =
   /(?:\b(?:ha|han|acaba\s+de|acaban\s+de)\s+(?:llamar|llamado|escribir|escrito)|\b(?:llamo|escribio)|\bde\s+parte\s+de|\ben\s+nombre\s+de|\bon\s+behalf\s+of|\b(?:called|texted)\s+by)\s+$/;
 
-/** «X quiere…», «X necesita…»: X pide algo (para sí o, con un pariente, para otro). */
-const PIDE_DETRAS =
-  /^\s*(?:quiere|queria|querria|necesita|necesitaria|pide|busca|wants|needs|would\s+like|asks)\b/;
+/**
+ * «X quiere…», «X no puede…», «X viene el jueves», «X tiene cita», «X
+ * can't make it»: X pide algo o es de quien es la cita (o, con un
+ * pariente, quien llama por otro) (R5M-01).
+ */
+const SUJETO_DETRAS =
+  /^\s*(?:(?:tambien|tampoco|ya|todavia|aun|ahora|hoy|manana|nunca|no|solo|al\s+final|finalmente)\s+)*(?:quiere|queria|querria|necesita|necesitaria|pide|pidio|busca|prefiere|preferiria|puede|podra|podria|viene|vendra|venia|vino|llega|llegara|llegaba|tiene|tenia|tendra|va\s+a|iba\s+a|cancela|anula|cambia|mueve|se\s+retrasa|se\s+ha\s+retrasado|esta|estara|sigue|ha\s+cancelado|ha\s+anulado)\b|^\s*(?:(?:also|still|now|just|really|probably|definitely|never|not)\s+)*(?:can't|cant|cannot|can\s+not|couldn't|won't|wont|will\s+not|isn't|is\s+not|is\s+coming|is\s+running|is\s+late|is\s+sick|is\s+ill|is\s+booked|is\s+free|is\s+available|has|had|needs|needed|wants|wanted|would\s+like|prefers|asks|asked\s+for|will\s+come|will\s+be|can\s+come|can\s+make|could\s+come|cancell?ed|is\s+cancell?ing|is\s+moving)\b/;
+
+/** «X: muévele la cita…», «X, pásala al jueves»: una orden sobre la cita de X. */
+const ORDEN_DETRAS =
+  /^\s*[:,\u2013-]\s*(?:(?:porfa|porfi|por\s+favor|please|pls)\s*,?\s*)?(\p{L}+)/u;
+
+/** Un verbo de la cita con «le»: «muévele», «resérvale», «pásasela», «ponle». */
+const VERBO_CON_LE =
+  /^(?:pas|pon|muev|cambi|cancel|anul|reserv|apunt|busc|mir|dej|adelant|atras|retras|reprogram|traslad|confirm|quit|borr|elimin|agend|cit|prepar)\p{L}*(?:le|les|sela|selo|selas|selos)$|^(?:ponle|ponles|dale|dales|hazle|hazles)$/u;
 
 /** Un pariente: «la hermana de X», «su hija», «X's daughter». */
 const PARIENTE_SUELTO = new RegExp(String.raw`^(?:${PARIENTES}|${RELATIVES})$`);
@@ -1458,6 +1522,8 @@ export function personasNombradas(
     if (!w) return false;
     const p = w.clave;
     if (p.length < 2 || /\d/.test(p)) return false;
+    /* «can't», «won't», «I'll»: nunca un nombre */
+    if (/'(?:t|ll|m|re|ve|d)$/.test(p)) return false;
     if (NO_ES_DEL_NOMBRE.has(p) || TRATAMIENTOS.has(p) || noEsPersona(p)) {
       return false;
     }
@@ -1544,6 +1610,31 @@ export function personasNombradas(
     'but',
     'also',
   ];
+  /**
+   * Para los marcos sueltos («a X», «viene X», «tiene X»): con mayúsculas
+   * en el mensaje, el nombre va en mayúscula o el chat lo conoce («porque
+   * su hija tiene médico» no nombra a nadie).
+   */
+  const nombreFirme = (i: number): boolean =>
+    !conMayusculas || enMayuscula(i) || conocidas.has(clave(i));
+  /**
+   * Lo que sigue a la segunda de una lista es su cita («y luego a Ana la de
+   * las 10:00», «… a las 10», «… el jueves», o nada), no un recado («y
+   * luego a Ana la llamas»).
+   */
+  const sigueLaCita = (j: number): boolean =>
+    j >= lista.length ||
+    iniciaFrase(j) ||
+    SIGUE_LA_CITA.test(clave(j)) ||
+    (clave(j) === 'la' && clave(j + 1) === 'de');
+  /** ¿Hay un verbo de la cita con «le» antes de i en la misma frase? («resérvale mañana a X») */
+  const conVerboConLe = (i: number): boolean => {
+    for (let k = i - 1; k >= 0 && k >= i - 6; k--) {
+      if (VERBO_CON_LE.test(clave(k))) return true;
+      if (iniciaFrase(k)) break;
+    }
+    return false;
+  };
   const DE_LA_CITA_EN_INGLES =
     /^(?:appointment|appointments|booking|bookings|slot|slots|visit|session|haircut|manicure|pedicure|cut|color|colour)$/;
   for (let i = 0; i < lista.length; i++) {
@@ -1566,14 +1657,38 @@ export function personasNombradas(
       apuntar(i, 'sujeto');
       continue;
     }
-    /* «la hermana de X», «hija de X»: X es de quien es pariente */
+    /* «la hermana de X», «hija de X»: X es de quien es pariente. Si ese
+       pariente es quien llama («Ha llamado la madre de Ana», «La madre de
+       Ana dice…»), la cita es de X. */
     if ((a1 === 'de' || a1 === 'del') && PARIENTE_SUELTO.test(a2)) {
-      apuntar(i, 'ancla');
+      const n = nombreDesde(i, 'ancla');
+      if (n) {
+        const desde = DETERMINANTES.includes(a3) ? i - 3 : i - 2;
+        const antes = `${normalizarMensaje(texto.slice(0, lista[desde].desde))} `;
+        const detras = normalizarMensaje(texto.slice(lista[n.fin].hasta));
+        if (LLAMA_DELANTE.test(antes) || LLAMA_DETRAS.test(detras)) {
+          n.persona.papel = 'sujeto';
+        }
+        halladas.push(n.persona);
+      }
       continue;
     }
-    /* «su madre X», «mi hermana X»: X es el pariente (quien llama) */
+    /* «su madre X», «mi hermana X»: X es el pariente (quien llama); en
+       «la cita de su hija X», «para su hija X», X es de quien es la cita,
+       y también en «su hija X no puede venir» (con un verbo de quien
+       tiene la cita, no de quien llama). */
     if (PARIENTE_SUELTO.test(a1) && POSESIVOS.includes(a2) && pegada(i)) {
-      apuntar(i, 'llama');
+      const n = nombreDesde(i, 'llama');
+      if (n) {
+        const detras = normalizarMensaje(texto.slice(lista[n.fin].hasta));
+        if (
+          /^(?:de|del|para|por|a|al|for|of)$/.test(a3) ||
+          (SUJETO_DETRAS.test(detras) && !LLAMA_DETRAS.test(detras))
+        ) {
+          n.persona.papel = 'sujeto';
+        }
+        halladas.push(n.persona);
+      }
       continue;
     }
     /* «para X», «for X» */
@@ -1586,6 +1701,36 @@ export function personasNombradas(
       apuntar(i, 'sujeto');
       continue;
     }
+    /* «muévele la cita a X», «un corte a X», «¿le toca a X?»,
+       «resérvale mañana a X» (R5M-01), «y después otra a X» */
+    if (
+      a1 === 'a' &&
+      nombreFirme(i) &&
+      (NOMBRES_DE_CITA.has(a2) ||
+        noEsPersona(a2) ||
+        a2 === 'toca' ||
+        a2 === 'otra' ||
+        a2 === 'otro' ||
+        conVerboConLe(i - 1))
+    ) {
+      apuntar(i, 'sujeto');
+      continue;
+    }
+    /* «a nombre de X» */
+    if (a1 === 'de' && a2 === 'nombre' && a3 === 'a') {
+      apuntar(i, 'sujeto');
+      continue;
+    }
+    /* «¿cuándo viene X?», «¿qué citas tiene X?», «mañana viene X» */
+    if (
+      /^(?:viene|vendra|venia|llega|llegara|llegaba|tiene|tenia|tendra)$/.test(
+        a1,
+      ) &&
+      nombreFirme(i)
+    ) {
+      apuntar(i, 'sujeto');
+      continue;
+    }
     /* «ha llamado X», «de parte de X» */
     if (
       LLAMA_DELANTE.test(
@@ -1595,10 +1740,23 @@ export function personasNombradas(
       apuntar(i, 'llama');
       continue;
     }
-    /* «y a X ponle…», «a X resérvale…» (al empezar la frase) */
-    if (p === 'a' && (iniciaFrase(i) || ENLACES.includes(a1))) {
+    /* «y a X ponle…», «a X resérvale…» (al empezar la frase); tras otro
+       cliente, «resérvale a Marta la de las 10:30 y luego a Ana la de las
+       10:00»: la segunda de la lista, también sin verbo detrás */
+    const enlazada =
+      ENLACES.includes(a1) || a1 === 'despues' || a1 === 'ademas';
+    if (p === 'a' && (iniciaFrase(i) || enlazada)) {
       const n = nombreDesde(i + 1, 'sujeto');
-      if (n && VERBO_DE_CITA.test(clave(n.fin + 1))) halladas.push(n.persona);
+      if (
+        n &&
+        (VERBO_DE_CITA.test(clave(n.fin + 1)) ||
+          (enlazada &&
+            nombreFirme(i + 1) &&
+            sigueLaCita(n.fin + 1) &&
+            halladas.some((h) => h.papel === 'sujeto')))
+      ) {
+        halladas.push(n.persona);
+      }
       continue;
     }
     /* Donde empieza un nombre: «X's appointment», «move X to…», «X ha
@@ -1624,13 +1782,38 @@ export function personasNombradas(
         halladas.push(n.persona);
       continue;
     }
+    /* La segunda de una lista: «book Marta at 10:30 and Ana at 11»,
+       «la de Marta y Ana a las 10», como la primera */
+    if (
+      (a1 === 'and' || a1 === 'y' || a1 === 'e') &&
+      nombreFirme(i) &&
+      halladas.some((h) => h.papel === 'sujeto') &&
+      /^(?:to|for|on|at|in|a|al|para)$/.test(sig)
+    ) {
+      halladas.push(n.persona);
+      continue;
+    }
+    /* «When is X coming?», «Does X have…?», «What appointments does X have?» */
+    if (
+      /^(?:is|does|did|will|has|was|can|could)$/.test(a1) &&
+      /^(?:coming|come|arrive|arriving|due|have|booked|got|scheduled|make)$/.test(
+        sig,
+      )
+    ) {
+      halladas.push(n.persona);
+      continue;
+    }
     const empieza = iniciaFrase(i) || ENLACES.includes(a1);
     if (!empieza) continue;
     const detras = normalizarMensaje(texto.slice(lista[n.fin].hasta));
+    const orden = ORDEN_DETRAS.exec(detras);
     if (LLAMA_DETRAS.test(detras)) {
       n.persona.papel = 'llama';
       halladas.push(n.persona);
-    } else if (PIDE_DETRAS.test(detras)) {
+    } else if (
+      SUJETO_DETRAS.test(detras) ||
+      (orden && (VERBO_DE_CITA.test(orden[1]) || VERBO_CON_LE.test(orden[1])))
+    ) {
       n.persona.papel = tercero ? 'llama' : 'sujeto';
       halladas.push(n.persona);
     }
@@ -1670,10 +1853,212 @@ export type ClienteQueNoCuadra =
   /** llama o escribe otra persona y el cliente es el del chat, que no nombra */
   | { tipo: 'llama'; quien: PersonaNombrada };
 
-/** Cuántas palabras de la persona salen en su nombre (null si alguna segura no sale). */
-function puntosDeNombre(p: PersonaNombrada, nombre: string): number | null {
+/** Lo que puede seguir a la segunda persona de una lista de citas («a Ana la de las 10», «a Ana a las 10», «a Ana el jueves»). */
+const SIGUE_LA_CITA =
+  /^(?:el|los|las|a|al|para|otra|otro|un|una|manana|hoy|pasado|lunes|martes|miercoles|jueves|viernes|sabado|domingo|tambien|igual|\d+)$/;
+
+/**
+ * Nombres distintos que se escriben casi igual: con una letra de
+ * diferencia no son una errata («Marta» no es «María», ni «Alba» «Alma»)
+ * (R5M-08). Solo para saber de quién habla el mensaje.
+ */
+const NOMBRES_DISTINTOS = new Set(
+  [
+    ['marta', 'maria'],
+    ['marta', 'mara'],
+    ['maria', 'mara'],
+    ['alba', 'alma'],
+    ['sara', 'sarai'],
+    ['noa', 'noah'],
+    ['nora', 'noa'],
+    ['laura', 'lara'],
+    ['paula', 'paola'],
+    ['sofia', 'sonia'],
+    ['elisa', 'elsa'],
+    ['marina', 'mariana'],
+    ['cristina', 'cristian'],
+    ['andrea', 'andres'],
+    ['mario', 'marco'],
+    ['diana', 'dina'],
+    ['diana', 'dana'],
+    ['luna', 'lina'],
+    ['rosa', 'rosi'],
+  ].flatMap(([a, b]) => [`${a}|${b}`, `${b}|${a}`]),
+);
+
+/**
+ * Nombres enteros que empiezan como otro: «Rosa» no es «Rosario», ni
+ * «Víctor» «Victoria»; no valen como acortado.
+ */
+const NOMBRES_ENTEROS = new Set(
+  'rosa julia lucia adela elisa alba mario jose angel victor carmen clara marta paula sara emilia luz mar eva ana'.split(
+    ' ',
+  ),
+);
+
+/**
+ * Apodos corrientes y el nombre (o los nombres) de los que salen: «Paco»
+ * es Francisco, «Majo» María José, «Liz» Elizabeth (R5M-07). Sin tildes.
+ */
+const DIMINUTIVOS: Readonly<Record<string, readonly string[]>> = {
+  paco: ['francisco'],
+  curro: ['francisco'],
+  pancho: ['francisco'],
+  quico: ['francisco'],
+  paca: ['francisca'],
+  paqui: ['francisca'],
+  pepe: ['jose'],
+  pepito: ['jose'],
+  pepa: ['josefa'],
+  pepi: ['josefa'],
+  fina: ['josefina'],
+  nacho: ['ignacio'],
+  lola: ['dolores'],
+  loli: ['dolores'],
+  loles: ['dolores'],
+  charo: ['rosario'],
+  chari: ['rosario'],
+  concha: ['concepcion'],
+  conchi: ['concepcion'],
+  conchita: ['concepcion'],
+  merche: ['mercedes'],
+  meche: ['mercedes'],
+  maite: ['maria teresa', 'teresa'],
+  mayte: ['maria teresa', 'teresa'],
+  majo: ['maria jose'],
+  mari: ['maria'],
+  marisa: ['maria luisa'],
+  maribel: ['maria isabel', 'isabel'],
+  marisol: ['maria soledad', 'maria sol', 'soledad'],
+  maripaz: ['maria paz'],
+  maricarmen: ['maria carmen', 'carmen'],
+  mamen: ['maria carmen', 'carmen'],
+  marichu: ['maria jesus'],
+  chus: ['jesus', 'maria jesus'],
+  chema: ['jose maria'],
+  josema: ['jose maria'],
+  quique: ['enrique'],
+  kike: ['enrique'],
+  juanjo: ['juan jose'],
+  juanma: ['juan manuel'],
+  juanra: ['juan ramon'],
+  juanlu: ['juan luis'],
+  juanan: ['juan antonio'],
+  toni: ['antonio', 'antonia'],
+  tony: ['antonio', 'anthony'],
+  manolo: ['manuel'],
+  manu: ['manuel', 'manuela'],
+  lupe: ['guadalupe'],
+  pili: ['pilar'],
+  alex: ['alejandro', 'alejandra', 'alexandra', 'alexander', 'alexis'],
+  alejo: ['alejandro'],
+  edu: ['eduardo'],
+  isa: ['isabel'],
+  bea: ['beatriz'],
+  susi: ['susana'],
+  nando: ['fernando'],
+  fer: ['fernando', 'fernanda'],
+  chelo: ['consuelo'],
+  puri: ['purificacion'],
+  goyo: ['gregorio'],
+  quino: ['joaquin'],
+  chimo: ['joaquin'],
+  nati: ['natalia', 'natividad'],
+  cata: ['catalina'],
+  gabi: ['gabriel', 'gabriela'],
+  luci: ['lucia'],
+  sofi: ['sofia'],
+  liz: ['elizabeth', 'elisabeth'],
+  lizzie: ['elizabeth'],
+  beth: ['elizabeth', 'bethany'],
+  betty: ['elizabeth'],
+  bob: ['robert'],
+  bobby: ['robert'],
+  rob: ['robert'],
+  robbie: ['robert'],
+  bill: ['william'],
+  billy: ['william'],
+  jim: ['james'],
+  jimmy: ['james'],
+  mike: ['michael'],
+  tom: ['thomas', 'tomas'],
+  tommy: ['thomas'],
+  dave: ['david'],
+  chris: ['christopher', 'christine', 'christina', 'cristina', 'cristian'],
+  kate: ['katherine', 'catherine', 'kathryn'],
+  katie: ['katherine', 'catherine'],
+  sue: ['susan', 'susana'],
+  jenny: ['jennifer'],
+  maggie: ['margaret'],
+  peggy: ['margaret'],
+  rick: ['richard', 'ricardo'],
+  ricky: ['richard', 'ricardo'],
+  andy: ['andrew', 'andres'],
+  nick: ['nicholas', 'nicolas'],
+  sam: ['samuel', 'samantha'],
+  ben: ['benjamin'],
+  danny: ['daniel'],
+  joe: ['joseph', 'jose'],
+  matt: ['matthew'],
+  pat: ['patrick', 'patricia'],
+  eddie: ['edward', 'eduardo'],
+  abby: ['abigail'],
+  becky: ['rebecca', 'rebeca'],
+  vicky: ['victoria'],
+  johnny: ['john'],
+  steve: ['steven', 'stephen'],
+};
+
+/** «Bego» de «Begoña», «Javi» de «Javier», «Guille» de «Guillermo» (4 letras o más). */
+function esAcortado(corto: string, largo: string): boolean {
+  return (
+    corto.length >= 4 &&
+    largo.length >= corto.length + 2 &&
+    largo.startsWith(corto) &&
+    !NOMBRES_ENTEROS.has(corto) &&
+    !esOtroGenero(corto, largo)
+  );
+}
+
+/**
+ * ¿Es esta palabra del mensaje la de un nombre? Igual, con una errata
+ * (salvo nombres distintos que se parecen), acortada («Bego») o su apodo
+ * («Paco» por Francisco, «Majo» por María José, y al revés).
+ */
+function palabraQueSale(w: string, suyas: string[]): boolean {
+  const a = normalizarClave(w);
+  if (!a) return false;
+  const misma = (b: string) =>
+    a === b ||
+    (!NOMBRES_DISTINTOS.has(`${a}|${b}`) &&
+      (palabrasParecidas(a, b) || esAcortado(a, b) || esAcortado(b, a)));
+  if (suyas.some(misma)) return true;
+  const enteros = DIMINUTIVOS[a];
+  if (enteros?.some((e) => e.split(' ').every((x) => suyas.includes(x)))) {
+    return true;
+  }
+  /* El cliente está apuntado con el apodo («Paco Pérez») y el mensaje dice el nombre. */
+  return suyas.some((s) =>
+    (DIMINUTIVOS[s] ?? []).some((e) => e.split(' ').includes(a)),
+  );
+}
+
+/** Las palabras de un nombre que cuentan, sin tildes (para recordar qué se buscó). */
+export function palabrasDeUnNombre(nombre: string): string[] {
+  return palabrasDeNombre(nombre);
+}
+
+/**
+ * Cuántas palabras de la persona salen en su nombre (null si alguna segura
+ * no sale). alias: palabras que una búsqueda de este turno ya dio por suyas.
+ */
+function puntosDeNombre(
+  p: PersonaNombrada,
+  nombre: string,
+  alias?: ReadonlySet<string>,
+): number | null {
   const suyas = palabrasDeNombre(nombre);
-  const sale = (w: string) => suyas.some((s) => palabrasParecidas(w, s));
+  const sale = (w: string) => !!alias?.has(w) || palabraQueSale(w, suyas);
   if (!p.palabras.every(sale)) return null;
   return p.palabras.length + p.dudosas.filter(sale).length;
 }
@@ -1702,10 +2087,24 @@ export function clienteQueNoCuadra(
   ctx: MemoriaNegocio,
   texto: string | null | undefined,
   cliente: { id: number; nombre: string },
-  opciones: { profesionales?: string[]; noSonPersonas?: string[] } = {},
+  opciones: {
+    profesionales?: string[];
+    noSonPersonas?: string[];
+    /** lo que buscó buscar_cliente en este turno y a quién dio (sus palabras cuentan) */
+    alias?: ReadonlyArray<{ palabras: string[]; ids: number[] }>;
+  } = {},
 ): ClienteQueNoCuadra | null {
   if (!texto) return null;
   const conocidos = clientesConocidos(ctx);
+  const aliasDe = (id: number): Set<string> =>
+    new Set(
+      (opciones.alias ?? [])
+        .filter((a) => a.ids.includes(id))
+        .flatMap((a) => a.palabras),
+    );
+  const delCliente = aliasDe(cliente.id);
+  const puntosDelCliente = (p: PersonaNombrada) =>
+    puntosDeNombre(p, cliente.nombre, delCliente);
   const profesionales = [
     ...ctx.profesionales.map((x) => x.nombre),
     ...(opciones.profesionales ?? []),
@@ -1717,9 +2116,7 @@ export function clienteQueNoCuadra(
       ...(opciones.noSonPersonas ?? []),
     ],
   }).filter(
-    (p) =>
-      puntosDeNombre(p, cliente.nombre) != null ||
-      !esDeUnProfesional(p, profesionales),
+    (p) => puntosDelCliente(p) != null || !esDeUnProfesional(p, profesionales),
   );
   const sujetos = personas.filter((p) => p.papel === 'sujeto');
   const llaman = personas.filter((p) => p.papel === 'llama');
@@ -1727,7 +2124,11 @@ export function clienteQueNoCuadra(
   /* «para su hermana», «la de su hija», «la hermana de Ana». Un pariente
      que llama o acompaña («su madre me ha llamado», «viene con su hija»)
      no es un tercero: la cita sigue siendo del cliente. */
-  const tercero = hablaDeUnTercero(texto) || anclas.length > 0;
+  const llamaElCliente = llaman.some((p) => puntosDelCliente(p) != null);
+  const tercero =
+    hablaDeUnTercero(texto) ||
+    anclas.length > 0 ||
+    (llamaElCliente && parienteQueNoLlamaNiAcompana(texto));
   const turnoDe = (id: number): number =>
     Math.max(
       -1,
@@ -1737,7 +2138,7 @@ export function clienteQueNoCuadra(
     );
   if (sujetos.length) {
     const suyo = sujetos
-      .map((p) => ({ p, puntos: puntosDeNombre(p, cliente.nombre) }))
+      .map((p) => ({ p, puntos: puntosDelCliente(p) }))
       .filter((x) => x.puntos != null)
       .sort((a, b) => (b.puntos ?? 0) - (a.puntos ?? 0))[0];
     const otrosQueCuadran = (p: PersonaNombrada) =>
@@ -1746,7 +2147,7 @@ export function clienteQueNoCuadra(
         .map(([id, nombre]) => ({
           id,
           nombre,
-          puntos: puntosDeNombre(p, nombre),
+          puntos: puntosDeNombre(p, nombre, aliasDe(id)),
         }))
         .filter((x) => x.puntos != null);
     if (suyo) {
@@ -1792,19 +2193,21 @@ export function clienteQueNoCuadra(
   }
   if (tercero) {
     const deQuien = [...llaman, ...anclas].find(
-      (p) => puntosDeNombre(p, cliente.nombre) != null,
+      (p) => puntosDelCliente(p) != null,
     );
     if (deQuien) return { tipo: 'tercero', quien: deQuien };
-    if (!llaman.length && !anclas.length && ctx.clienteFoco === cliente.id) {
-      return { tipo: 'tercero', quien: null };
+    /* Con el cliente en foco, el mensaje habla de otra persona («Ha
+       llamado Begoña por su hijo» con la cita de Ana, la de la
+       conversación): que pregunte de quién es (R5M-02). Con la cita de
+       otro cliente («Luis ha llamado: mueve la cita de su hija» con la de
+       Ana), puede ser la del tercero, que no es la de quien llama (R4M-04). */
+    if (ctx.clienteFoco === cliente.id) {
+      return { tipo: 'tercero', quien: anclas[0] ?? llaman[0] ?? null };
     }
     return null;
   }
-  if (
-    llaman.length &&
-    !llaman.some((p) => puntosDeNombre(p, cliente.nombre) != null) &&
-    ctx.clienteFoco === cliente.id
-  ) {
+  /* Llama o escribe otra persona y al cliente en foco no lo nombra. */
+  if (llaman.length && !llamaElCliente && ctx.clienteFoco === cliente.id) {
     return { tipo: 'llama', quien: llaman[0] };
   }
   return null;
@@ -1833,7 +2236,20 @@ export interface DiaDelMensaje {
   hora: string | null;
   /** como se escribió (sin tildes) */
   texto: string;
+  /** «el próximo lunes», «el lunes que viene», «next Monday»: desde mañana, el primero (R5M-10) */
+  siguiente?: boolean;
+  /** «el jueves de la semana que viene», «Thursday next week»: el de la semana siguiente (R5M-10) */
+  semanaQueViene?: boolean;
+  /** la frase en la que va (sin tildes), para saber de qué habla */
+  frase?: string;
 }
+
+/** Lo que de un día cuenta para saber cuál es: el día de la semana, el número, «mañana» y sus marcas. */
+export type DiaDicho = Pick<
+  DiaDelMensaje,
+  'diaSemana' | 'numero' | 'relativo'
+> &
+  Partial<Pick<DiaDelMensaje, 'siguiente' | 'semanaQueViene'>>;
 
 const DIA_SEMANA_RE = String.raw`(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday)`;
 
@@ -1861,6 +2277,28 @@ function horaDe(h: number, m: number, ampm?: string): string | null {
 /** Lo que va detrás y dice que ese día no: «el sábado no puede», «para hoy no». */
 const NO_ESE_DIA =
   /^\s*(?:\d{1,2}(?::\d{2})?\s*)?(?:,\s*)?(?:ya\s+)?no\b|^\s*(?:\d{1,2}\s*)?(?:she|he|they)?\s*(?:can'?t|cannot|isn'?t\s+able)\b/;
+
+/**
+ * Un día que no es de la cita ni el pedido, sino de lo que cuenta: «Hoy
+ * ha llamado Ana», «me lo dijo el lunes», «la que pidió el lunes», «ya
+ * hablé con ella hoy», «mañana te digo», «mañana tiene un viaje», «hoy
+ * no puede hablar», «hoy estoy liado», «Ana called today» (R5M-09).
+ */
+const CUENTA_DETRAS =
+  /^\s*(?:\p{L}+\s+)?(?:(?:me|te|nos|le|les)\s+)?(?:(?:lo|la)\s+)?(?:ha|han|he|hemos)\s+(?:llamado|escrito|dicho|avisado|comentado|contado|mandado|enviado|hablado|pedido)\b|^\s*(?:\p{L}+\s+)?(?:(?:me|te|nos|le|les)\s+)?(?:(?:lo|la)\s+)?(?:llamo|escribio|dijo|aviso|comento|conto|mando|pidio|hable|hablamos|hablo)\b|^\s*(?:te|le|os|les)\s+(?:digo|cuento|aviso|confirmo|escribo|llamo)\b|^\s*(?:\p{L}+\s+)?(?:tiene|tenia|tendra|tengo)\s+(?:un|una)\s+(?!cita|hora|reserva|turno|hueco)|^\s*(?:\p{L}+\s+)?(?:no\s+)?(?:puede|podra|podia)\s+(?:hablar|contestar|responder|ponerse|coger\s+el)|^\s*(?:estoy|estamos|ando|andamos)\b|^\s*(?:\p{L}+\s+)?(?:viaja|vuela|se\s+va\s+de\s+viaje)\b|^\s*(?:\p{L}+\s+)?(?:called|texted|rang|phoned|emailed|wrote|told\s+me|messaged|mentioned)\b|^\s*(?:i'm|im|i\s+am|we're)\s+(?:busy|swamped|out)\b/u;
+const CUENTA_DELANTE =
+  /\b(?:llamo|llamado|escribio|escrito|dijo|dicho|hable|hablamos|hablado|hablo|pidio|reservo|reservamos|reserve|aviso|avisado|comento|comentado|conto|contado|called|texted|rang|phoned|emailed|wrote|said|told\s+me|messaged|mentioned|talked|spoke)\s+(?:(?:con|to|with)\s+(?:ella|el|ellos|ellas|her|him|them|me)\s+|\p{L}+\s+)?$/u;
+
+/** Lo que dice de qué cita se habla al cancelar: «cancela», «la cita», «no puede venir». */
+const DE_LA_CANCELACION =
+  /\b(?:cancel\w*|anul\w*|borr\w*|elimin\w*|quit\w*|cita|citas|reserva|reservas|turno|appointment|booking|no\s+(?:puede|podra|viene|va\s+a\s+venir)|can'?t\s+(?:come|make))/;
+
+/** «el lunes que viene», «Thursday next week», «la semana que viene, el jueves». */
+const QUE_VIENE_DETRAS = /^\s+que\s+viene\b/;
+const SEMANA_QUE_VIENE_DETRAS =
+  /^\s*,?\s+(?:de\s+)?(?:la\s+)?(?:semana\s+(?:que\s+viene|proxima|siguiente)|proxima\s+semana)\b|^\s*,?\s+(?:of\s+)?next\s+week\b/;
+const SEMANA_QUE_VIENE_DELANTE =
+  /(?:\bsemana\s+(?:que\s+viene|proxima|siguiente)|\bproxima\s+semana|\bnext\s+week)\s*,?\s*(?:el\s+|on\s+)?$/;
 
 /** El papel por lo que va delante (y por un «no» detrás: ese día no es el nuevo). */
 function papelPor(antes: string, despues: string): PapelDelDia | 'como' {
@@ -1892,22 +2330,42 @@ export function diasDelMensaje(
     !ocupado.some(([x, y]) => a < y && b > x);
 
   const conDia = new RegExp(
-    String.raw`\b(?:(?:proxim[oa]|siguiente|next|this|este|esta)\s+)?(${DIA_SEMANA_RE})(?:\s+(?:dia\s+)?(\d{1,2})(?:st|nd|rd|th)?\b(?!\s*[:.h]\s*\d|\s*(?:h|hs|horas|hrs|am|pm|min|minutos)\b))?`,
+    String.raw`\b(?:(proxim[oa]|siguiente|next|this|este|esta)\s+)?(${DIA_SEMANA_RE})(?:\s+(?:dia\s+)?(\d{1,2})(?:st|nd|rd|th)?\b(?!\s*[:.h]\s*\d|\s*(?:h|hs|horas|hrs|am|pm|min|minutos)\b))?`,
     'g',
   );
   for (const m of t.matchAll(conDia)) {
     const desde = m.index;
-    const hasta = desde + m[0].length;
+    let hasta = desde + m[0].length;
+    /* «el lunes que viene», «el jueves de la semana que viene» (R5M-10) */
+    let siguiente = /^(?:proxim|siguiente|next)/.test(m[1] ?? '');
+    let semanaQueViene = SEMANA_QUE_VIENE_DELANTE.test(t.slice(0, desde));
+    const queViene = QUE_VIENE_DETRAS.exec(t.slice(hasta));
+    if (queViene) {
+      siguiente = true;
+      hasta += queViene[0].length;
+    }
+    const deLaSemana = SEMANA_QUE_VIENE_DETRAS.exec(t.slice(hasta));
+    if (deLaSemana) {
+      semanaQueViene = true;
+      hasta += deLaSemana[0].length;
+    }
     const papel = papelPor(t.slice(0, desde), t.slice(hasta));
     ocupado.push([desde, hasta]);
     if (papel === 'como') continue;
     dias.push({
       papel,
-      diaSemana: DIA_DE_LA_SEMANA.get(m[1]) ?? null,
-      numero: m[2] ? Number(m[2]) : null,
+      diaSemana: DIA_DE_LA_SEMANA.get(m[2]) ?? null,
+      numero: m[3] ? Number(m[3]) : null,
       relativo: null,
       hora: null,
-      texto: m[0],
+      texto: t.slice(desde, hasta),
+      ...(m[3]
+        ? {}
+        : semanaQueViene
+          ? { semanaQueViene }
+          : siguiente
+            ? { siguiente }
+            : {}),
       desde,
       hasta,
     });
@@ -2029,16 +2487,51 @@ export function diasDelMensaje(
       hasta,
     });
   }
+  /* La frase de cada día: entre puntos, punto y coma, dos puntos o un «y»
+     (sin las comas, que suelen seguir con lo mismo). */
+  const frase = (desde: number, hasta: number, conComas: boolean) => {
+    const corte = conComas ? /[.;:!?\n,]/ : /[.;:!?\n]/;
+    let a = desde;
+    while (a > 0 && !corte.test(t[a - 1])) a--;
+    let b = hasta;
+    while (b < t.length && !corte.test(t[b])) b++;
+    return { a, b };
+  };
   return dias
     .sort((a, b) => a.desde - b.desde)
-    .map((d) => ({
-      papel: d.papel,
-      diaSemana: d.diaSemana,
-      numero: d.numero,
-      relativo: d.relativo,
-      hora: d.hora,
-      texto: d.texto,
-    }));
+    .filter((d) => {
+      /* Lo que cuenta («Hoy ha llamado Ana», «me lo dijo el lunes»): no
+         es el día de la cita ni el pedido (R5M-09). */
+      const { a, b } = frase(d.desde, d.hasta, true);
+      return (
+        !CUENTA_DETRAS.test(t.slice(d.hasta, b)) &&
+        !CUENTA_DELANTE.test(t.slice(a, d.desde))
+      );
+    })
+    .map((d) => {
+      const { a, b } = frase(d.desde, d.hasta, false);
+      /* sin lo que va tras un «y» o un «pero» que empieza otra cosa */
+      const antes =
+        t
+          .slice(a, d.desde)
+          .split(/\s(?:y|e|pero|luego|despues|and|but|then)\s/)
+          .at(-1) ?? '';
+      const detras =
+        t
+          .slice(d.hasta, b)
+          .split(/\s(?:y|e|pero|luego|despues|and|but|then)\s/)[0] ?? '';
+      return {
+        papel: d.papel,
+        diaSemana: d.diaSemana,
+        numero: d.numero,
+        relativo: d.relativo,
+        hora: d.hora,
+        texto: d.texto,
+        ...(d.siguiente ? { siguiente: true } : {}),
+        ...(d.semanaQueViene ? { semanaQueViene: true } : {}),
+        frase: `${antes}${t.slice(d.desde, d.hasta)}${detras}`.trim(),
+      };
+    });
 }
 
 /** ¿Pide la misma hora que tiene la cita? «a la misma hora», «same time». */
@@ -2092,7 +2585,7 @@ export function pideAdelantar(texto: string | null | undefined): boolean {
  * las 4» también puede ser las 16).
  */
 export function cuadraConElDia(
-  d: Pick<DiaDelMensaje, 'diaSemana' | 'numero' | 'relativo' | 'hora'>,
+  d: DiaDicho & Pick<DiaDelMensaje, 'hora'>,
   dia: string,
   hora: string | null,
   hoy: string,
@@ -2100,6 +2593,15 @@ export function cuadraConElDia(
   if (d.diaSemana != null && diaSemanaDeDia(dia) !== d.diaSemana) return false;
   if (d.numero != null && Number(dia.slice(8, 10)) !== d.numero) return false;
   if (d.relativo != null && sumarDias(hoy, d.relativo) !== dia) return false;
+  /* «el lunes que viene», «el jueves de la semana que viene»: solo ese (R5M-10) */
+  if (
+    d.diaSemana != null &&
+    d.numero == null &&
+    (d.siguiente || d.semanaQueViene) &&
+    diasQuePuedeSer(d, hoy)[0] !== dia
+  ) {
+    return false;
+  }
   if (d.hora && hora) {
     const [h, m] = d.hora.split(':').map(Number);
     const [hh, mm] = hora.split(':').map(Number);
@@ -2116,12 +2618,24 @@ export function cuadraConElDia(
  * Vacío si no hay ninguno en dos meses (un «jueves 30» que no existe).
  */
 export function diasQuePuedeSer(
-  d: Pick<DiaDelMensaje, 'diaSemana' | 'numero' | 'relativo'>,
+  d: DiaDicho,
   hoy: string,
   desdeManana = false,
 ): string[] {
   if (d.relativo != null) return [sumarDias(hoy, d.relativo)];
   if (d.diaSemana == null && d.numero == null) return [];
+  if (d.diaSemana != null && d.numero == null && d.semanaQueViene) {
+    /* el de la semana siguiente (de lunes a domingo) */
+    const hoySemana = diaSemanaDeDia(hoy) || 7;
+    const lunes = sumarDias(hoy, 8 - hoySemana);
+    return [sumarDias(lunes, (d.diaSemana || 7) - 1)];
+  }
+  if (d.diaSemana != null && d.numero == null && d.siguiente) {
+    for (let n = 1; n <= 7; n++) {
+      const dia = sumarDias(hoy, n);
+      if (diaSemanaDeDia(dia) === d.diaSemana) return [dia];
+    }
+  }
   for (let n = desdeManana ? 1 : 0; n <= 62; n++) {
     const dia = sumarDias(hoy, n);
     if (d.diaSemana != null && diaSemanaDeDia(dia) !== d.diaSemana) continue;
@@ -2139,6 +2653,25 @@ const conDiaDicho = (d: DiaDelMensaje) =>
 const claveDelDia = (d: DiaDelMensaje) =>
   `${d.diaSemana ?? ''}-${d.numero ?? ''}-${d.relativo ?? ''}`;
 
+/** Las marcas de un día («que viene», «de la semana que viene»). */
+const marcasDelDia = (d: DiaDelMensaje): Partial<DiaDelMensaje> => ({
+  ...(d.siguiente ? { siguiente: true } : {}),
+  ...(d.semanaQueViene ? { semanaQueViene: true } : {}),
+});
+
+/** Los días distintos, una vez cada uno (con su marca, si alguno la lleva). */
+function diasDistintos(lista: DiaDelMensaje[]): DiaDelMensaje[] {
+  const unicos = new Map<string, DiaDelMensaje>();
+  for (const d of lista) {
+    const ya = unicos.get(claveDelDia(d));
+    unicos.set(
+      claveDelDia(d),
+      ya ? { ...d, ...marcasDelDia(ya), ...marcasDelDia(d) } : d,
+    );
+  }
+  return [...unicos.values()];
+}
+
 /**
  * El día nuevo (o el pedido) que dice el mensaje y su hora: el que va con
  * «al», «para», «to»… o, si no hay ninguno, el que va sin marca. Null si
@@ -2154,9 +2687,7 @@ export function diaNuevoQueDice(texto: string | null | undefined): {
   const lista = nuevos.length
     ? nuevos
     : dias.filter((d) => d.papel === 'neutro' && conDiaDicho(d));
-  const distintos = [
-    ...new Map(lista.map((d) => [claveDelDia(d), d])).values(),
-  ];
+  const distintos = diasDistintos(lista);
   const dia = distintos.length === 1 ? distintos[0] : null;
   const sueltas = dias.filter(
     (d) => !conDiaDicho(d) && d.hora && d.papel !== 'cita',
@@ -2180,13 +2711,18 @@ export function citaQueDice(
   cancelar = false,
 ): DiaDelMensaje | null {
   const dias = diasDelMensaje(texto);
+  /* Al cancelar, el día sin marca solo si va con la cita o con lo de
+     cancelar («cancela la de Ana el lunes»), no el de otra cosa que pide
+     («y resérvale el jueves») (R5M-09). */
   const deLaCita = dias.filter(
-    (d) => d.papel === 'cita' || (cancelar && d.papel === 'neutro'),
+    (d) =>
+      d.papel === 'cita' ||
+      (cancelar &&
+        d.papel === 'neutro' &&
+        DE_LA_CANCELACION.test(d.frase ?? '')),
   );
   const conDia = deLaCita.filter(conDiaDicho);
-  const distintos = [
-    ...new Map(conDia.map((d) => [claveDelDia(d), d])).values(),
-  ];
+  const distintos = diasDistintos(conDia);
   if (distintos.length > 1) return null;
   const horas = [
     ...new Set(deLaCita.map((d) => d.hora).filter((h): h is string => !!h)),
@@ -2654,6 +3190,9 @@ const RECHAZA: Record<TipoPropuestaNegocio, RegExp[]> = {
     ),
     /\b(?:don'?t|do not)\s+book\b/,
     /\bnot\s+a\s+new\s+(?:booking|appointment)\b/,
+    /* «Deja la de Ana, ya no la quiere» (R5M-03) */
+    /\bya\s+no\s+(?:la|lo)\s+(?:quiere|quieren|necesita|necesitan)\b/,
+    /\b(?:doesn'?t|does\s+not|no\s+longer)\s+(?:want|need)s?\s+it\b/,
   ],
   CAMBIO: [
     new RegExp(
@@ -2723,8 +3262,13 @@ const RECHAZA_CUALQUIERA: RegExp[] = [
 ];
 
 /** «Olvida lo de Carlos», «olvida la de Marta»: el nombre que va detrás. */
+/* Sin «deja»: «deja la de Ana como está» no la descarta (R5M-03). */
 const OLVIDA_LO_DE =
-  /\b(?:olvida|olvidate|olvidemos|descarta|deja)\s+(?:lo|la|el|las|los)\s+de\s+(?:la\s+|el\s+)?(\p{L}+)(?:\s+(\p{L}+))?/u;
+  /\b(?:olvida|olvidate|olvidemos|descarta)\s+(?:lo|la|el|las|los)\s+de\s+(?:la\s+|el\s+)?(\p{L}+)(?:\s+(\p{L}+))?/u;
+
+/** «Forget Ana's booking», «drop the booking for Ana», «forget about Ana». */
+const FORGET_X =
+  /\b(?:forget|drop|scrap|discard)\s+(?:about\s+)?(?:(\p{L}+)'s\s+(?:booking|appointment|reservation|change|cancellation)|(?:the\s+)?(?:booking|appointment|reservation|change|cancellation)\s+(?:for|of)\s+(\p{L}+))|\bforget\s+about\s+(\p{L}+)\b(?!['’]s\b)/u;
 
 /** ¿Las palabras de detrás de «olvida lo de» son del nombre del cliente de la propuesta? */
 function olvidaLoDe(
@@ -2732,12 +3276,17 @@ function olvidaLoDe(
   clienteNombre: string | null | undefined,
 ): boolean {
   if (!clienteNombre) return false;
+  const en = FORGET_X.exec(t);
+  if (en) {
+    const w = en[1] ?? en[2] ?? en[3];
+    if (w && palabraQueSale(w, palabrasDeNombre(clienteNombre))) return true;
+  }
   const m = OLVIDA_LO_DE.exec(t);
   if (!m) return false;
   const suyas = palabrasDeNombre(clienteNombre);
   return [m[1], m[2]]
     .filter((w): w is string => !!w && w.length >= 3)
-    .some((w) => suyas.some((s) => palabrasParecidas(w, s)));
+    .some((w) => palabraQueSale(w, suyas));
 }
 
 /**
