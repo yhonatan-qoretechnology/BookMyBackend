@@ -2197,22 +2197,75 @@ describe('HerramientasService · buscar_huecos busca el día con número que nom
     );
   });
 
-  it('un día de la semana que no cae en ese número: lo busca y avisa', async () => {
-    /* ningún 7 de enero es miércoles en los próximos 12 meses */
+  it('un día de la semana que no cae en ese número: busca el número, sin saltar de mes, y avisa', async () => {
+    const AVISO =
+      'Ojo: su mensaje dice miércoles 7, pero el 7 (2027-01-07) es jueves y el miércoles más cercano es el 6 (2027-01-06): ' +
+      'contesta con el día que has buscado, di qué día de la semana es y pregúntale si es el que quiere.';
     const m = conAgenda();
     const r = await buscar(m, 'miércoles', '¿Hay hueco el miércoles 7 de enero?');
     expect(fechaBuscada(m)).toBe('2027-01-07');
     expect(r.datos.fecha_corregida).toBe(
-      'Pediste «miércoles» (2026-12-23), pero su mensaje nombra el jueves 7 de enero (2027-01-07): se ha buscado ese día. Ojo: su mensaje dice miércoles 7, pero ese día es jueves (en los próximos 12 meses ningún 7 de enero cae en miércoles): contesta con este día diciendo que es jueves y pregúntale si es el que quiere.',
+      'Pediste «miércoles» (2026-12-23), pero su mensaje nombra el jueves 7 de enero (2027-01-07): se ha buscado ese día. ' +
+        AVISO.replace('el 7 (', 'el 7 de enero ('),
     );
+    expect(r.datos.aviso_fecha).toBeUndefined();
 
-    /* el próximo miércoles 7 es en abril: el 7 de enero es jueves */
+    /* antes se buscaba el 7 de abril, el próximo miércoles 7 */
     const m2 = conAgenda();
     const r2 = await buscar(m2, 'miércoles', '¿Hay hueco el miércoles 7?');
-    expect(fechaBuscada(m2)).toBe('2027-04-07');
+    expect(fechaBuscada(m2)).toBe('2027-01-07');
     expect(r2.datos.fecha_corregida).toBe(
-      'Pediste «miércoles» (2026-12-23), pero su mensaje nombra el miércoles 7 de abril (2027-04-07): se ha buscado ese día. Ojo: el 7 más cercano, el jueves 7 de enero (2027-01-07), es jueves: contesta con este día y pregúntale si es el que quiere o se ha equivocado de día.',
+      'Pediste «miércoles» (2026-12-23), pero su mensaje nombra el jueves 7 de enero (2027-01-07): se ha buscado ese día. ' +
+        AVISO,
     );
+  });
+
+  it('con el día de la semana que no cuadra, el 7 o el miércoles 6 del modelo se buscan tal cual, con el aviso', async () => {
+    for (const fecha of ['2027-01-07', '2027-01-06']) {
+      const m = conAgenda();
+      const r = await buscar(m, fecha, '¿Tienes hueco el miércoles 7 para manicura?');
+      expect(fechaBuscada(m)).toBe(fecha);
+      expect(r.datos.fecha_corregida).toBeUndefined();
+      expect(r.datos.aviso_fecha).toBe(
+        'Ojo: su mensaje dice miércoles 7, pero el 7 (2027-01-07) es jueves y el miércoles más cercano es el 6 (2027-01-06): ' +
+          'contesta con el día que has buscado, di qué día de la semana es y pregúntale si es el que quiere.',
+      );
+    }
+    /* si cuadra, sin aviso */
+    const m = conAgenda();
+    const r = await buscar(m, '2027-01-07', '¿Tienes hueco el jueves 7 para manicura?');
+    expect(r.datos.aviso_fecha).toBeUndefined();
+  });
+
+  it('una hora no es el número del día: se busca la fecha del modelo', async () => {
+    for (const [mensaje, fecha] of [
+      ['¿Tienes algo de manicura en Glow Benalmádena el jueves 17-19h?', '2026-12-24'],
+      ['Manicure at Glow Benalmádena Thursday 5-7pm', '2026-12-24'],
+      ['Manicura en Glow Benalmádena el sábado 10 y media', '2026-12-26'],
+      ['Manicura en Glow Benalmádena el jueves 7 p. m.', '2026-12-24'],
+      ['Manicura en Glow Benalmádena el jueves 7 en punto', '2026-12-24'],
+    ]) {
+      const m = conAgenda();
+      const r = await buscar(m, fecha, mensaje);
+      expect(fechaBuscada(m)).toBe(fecha);
+      expect(r.datos.fecha_corregida).toBeUndefined();
+      expect(r.datos.aviso_fecha).toBeUndefined();
+    }
+  });
+
+  it('«a las 5 de la tarde» detrás del día con número: «jueves» del modelo pasa al 7 de enero', async () => {
+    for (const mensaje of [
+      'Quiero manicura el jueves 7 a las 5 de la tarde en Glow Benalmádena',
+      'Quiero manicura el jueves 7 a las 10 de la mañana en Glow Benalmádena',
+      'Quiero corte y manicura el jueves 7 a las 5 de la tarde en Demo Playa',
+    ]) {
+      const m = conAgenda();
+      const r = await buscar(m, 'jueves', mensaje);
+      expect(fechaBuscada(m)).toBe('2027-01-07');
+      expect(r.datos.fecha_corregida).toBe(
+        'Pediste «jueves» (2026-12-24), pero su mensaje nombra el jueves 7 de enero (2027-01-07): se ha buscado ese día. Contesta con este día.',
+      );
+    }
   });
 
   it('dos días, un día negado, un número que es una opción o un día sin número: no se corrige', async () => {

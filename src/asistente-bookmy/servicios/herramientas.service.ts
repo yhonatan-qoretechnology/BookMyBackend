@@ -210,27 +210,20 @@ const DIAS_DE_LA_SEMANA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves',
 const MESES_DEL_ANIO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 /**
- * Para el modelo, si el día de la semana que nombra no cuadra con su
- * número: ninguno cuadra (se buscó el día de ese número) o el primero
- * que cuadra está más lejos que el primer día con ese número. Vacío si
- * cuadra o no nombra ninguno.
+ * Para el modelo, si el día de la semana que nombra no cae en su número
+ * («el miércoles 7» y el 7 es jueves): qué día es cada uno, para que le
+ * pregunte cuál quiere. Vacío si cuadra o no nombra ninguno.
  */
-function avisoDelNumero(n: DiaConNumero, hoy: string): string {
-  if (n.diaSemana === null) return '';
+function avisoDelNumero(n: DiaConNumero): string {
+  if (!n.noCuadra || n.diaSemana === null) return '';
   const nombrado = DIAS_DE_LA_SEMANA[n.diaSemana];
-  if (n.noCuadra) {
-    const real = diaDeLaSemana(n.dia);
-    const mes = n.mes ? ` de ${MESES_DEL_ANIO[n.mes - 1]}` : '';
-    return (
-      `Ojo: su mensaje dice ${nombrado} ${n.numero}, pero ese día es ${real} ` +
-      `(en los próximos 12 meses ningún ${n.numero}${mes} cae en ${nombrado}): ` +
-      `contesta con este día diciendo que es ${real} y pregúntale si es el que quiere.`
-    );
-  }
-  if (n.primero === n.dia) return '';
+  const mes = n.mes ? ` de ${MESES_DEL_ANIO[n.mes - 1]}` : '';
+  const cerca = n.cercano
+    ? ` y el ${nombrado} más cercano es el ${Number(n.cercano.slice(8))} (${n.cercano})`
+    : '';
   return (
-    `Ojo: el ${n.numero} más cercano, ${fechaRelativa(n.primero, hoy, 'es')} (${n.primero}), es ${diaDeLaSemana(n.primero)}: ` +
-    'contesta con este día y pregúntale si es el que quiere o se ha equivocado de día.'
+    `Ojo: su mensaje dice ${nombrado} ${n.numero}, pero el ${n.numero}${mes} (${n.dia}) es ${diaDeLaSemana(n.dia)}${cerca}: ` +
+    'contesta con el día que has buscado, di qué día de la semana es y pregúntale si es el que quiere.'
   );
 }
 
@@ -783,6 +776,7 @@ export class HerramientasService {
     const fechaDada = str(args.fecha, 40);
     let fecha = fechaDada;
     let fechaCorregida: string | null = null;
+    let avisoFecha: string | null = null;
     const claveDelMensaje = `${sedeId}:${servicioId}`;
     const delMensaje = await this.diaDelMensaje(
       sedeId,
@@ -803,7 +797,7 @@ export class HerramientasService {
           leyoManana &&
           fechaDada &&
           DICE_POR_LA_MANANA.test(normalizarClave(t.mensaje ?? ''));
-        const aviso = conNumero ? avisoDelNumero(conNumero, hoy) : '';
+        const aviso = conNumero ? avisoDelNumero(conNumero) : '';
         fechaCorregida =
           `Pediste ${fechaDada ? `«${fechaDada}»` : 'hoy'}${pedida && pedida !== fechaDada ? ` (${pedida})` : ''}` +
           `${pedida && pedida < hoy ? ', que ya ha pasado' : ''}, ` +
@@ -812,6 +806,11 @@ export class HerramientasService {
             ? '«Por la mañana» o «por la tarde» dicen la franja, no el día. '
             : '') +
           (aviso || 'Contesta con este día.');
+      } else if (conNumero?.noCuadra) {
+        /* Busca su número o el día de la semana más cercano, como pidió
+           el modelo, pero no cuadran: que le pregunte (antes se buscaba
+           el siguiente miércoles 7, en abril). */
+        avisoFecha = avisoDelNumero(conNumero) || null;
       }
     }
     const delMensajeDeAntes = !!(fechaCorregida && delMensaje?.deAntes);
@@ -889,6 +888,7 @@ export class HerramientasService {
     const hoy = diaEnZona(new Date(), r.zona);
     const correccion = {
       ...(fechaCorregida ? { fecha_corregida: fechaCorregida } : {}),
+      ...(avisoFecha ? { aviso_fecha: avisoFecha } : {}),
       ...(profesionalCorregido
         ? { profesional_corregido: profesionalCorregido }
         : {}),

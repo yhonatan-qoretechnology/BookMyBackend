@@ -1117,6 +1117,20 @@ const RANGO_DE_HORAS = new RegExp(
     String.raw`)\b)`,
   'g',
 );
+/**
+ * Una hora dicha con palabras («a las 5 de la tarde», «10 y media», «7
+ * en punto», «5:30 de la mañana»): queda en «5h» para quitarla como las
+ * demás. «El jueves 7 por la mañana» es el día con su franja y se queda.
+ */
+const HORA_CON_PALABRAS =
+  /\b(\d{1,2})(?:[:.h]\d{2})?(?:(?:\s+(?:y\s+(?:media|cuarto)|menos\s+cuarto|en\s+punto)|\s*o\s?clock)(?:\s+(?:de\s+la\s+(?:manana|tarde|noche|madrugada)|del\s+mediodia))?|\s+(?:de\s+la\s+(?:manana|tarde|noche|madrugada)|del\s+mediodia))\b/g;
+/**
+ * Un rato de horas con su unidad («17-19h», «5-7pm», «10 a 12h», «9 to
+ * 11am»): son horas, no el día 17 ni el 5. Se quita antes que la hora
+ * suelta, que dejaba «el jueves 17» de «el jueves 17-19h».
+ */
+const RATO_DE_HORAS =
+  /\b(?:(?:de|entre|from|between)\s+(?:las?\s+)?)?\d{1,2}(?:[:.h]\d{2})?\s*(?:h|am|pm)?\s*(?:-|–|—|a|to|till|until|hasta)\s*\d{1,2}(?:[:.h]\d{2}(?:\s*(?:h|am|pm))?|\s*(?:h|am|pm))\b/g;
 /** Un número que no es un día: un precio, un descuento, un rato o una edad. */
 const NUMERO_CON_UNIDAD =
   /\b\d+(?:[.,]\d+)?\s*(?:%|€|\$|euros?\b|eur\b|pesos?\b|cop\b|usd\b|dolares\b|dollars?\b|min\b|mins\b|minutos?\b|minutes?\b|horas?\b|hours?\b|hrs?\b|personas?\b|people\b|anos\b|years?\b)/g;
@@ -1147,13 +1161,18 @@ export interface DiaConNumero {
   mes: number | null;
   /** el día de la semana que nombra (0 = domingo), o null */
   diaSemana: number | null;
-  /** el primer día desde hoy con ese número (y ese mes), caiga en lo que caiga */
-  primero: string;
   /**
-   * Nombra un día de la semana que no cae en ese número (y mes) en los
-   * próximos 12 meses: `dia` es el siguiente con ese número.
+   * Nombra un día de la semana que no cae en ese número (y mes): casi
+   * siempre un despiste. `dia` sigue siendo el de ese número, sin saltar
+   * de mes para que cuadre («el miércoles 7» no es el 7 de abril).
    */
   noCuadra: boolean;
+  /**
+   * Con noCuadra, el día de la semana que nombra más cerca de `dia` (como
+   * mucho a 3 días y desde hoy): «el miércoles 7» → el miércoles 6. Si
+   * no, null.
+   */
+  cercano: string | null;
   /** «el 7» o «the 7th» a secas: con opciones en pantalla puede ser la 7 */
   soloElNumero: boolean;
 }
@@ -1303,26 +1322,29 @@ function conNumeroDeLaFrase(palabras: string[]): ConNumeroDeLaFrase[] | null {
 }
 
 /**
- * El día de un número (y su mes, su año y su día de la semana si los
- * nombra), desde hoy y en los próximos 12 meses. Si el día de la semana
- * no cuadra en ninguno, el primero con ese número (noCuadra).
+ * El día de un número (y su mes y su año si los nombra): el primero desde
+ * hoy, en los próximos 12 meses. Si nombra un día de la semana que no cae
+ * en él, se queda ese día (noCuadra) con el de la semana más cercano: un
+ * despiste no lleva a otro mes (antes, «el miércoles 7» era el 7 de abril).
  */
 function resolverConNumero(
   f: ConNumeroDeLaFrase,
   hoy: string,
-): Pick<DiaConNumero, 'dia' | 'primero' | 'noCuadra'> | null {
-  let primero: string | null = null;
+): Pick<DiaConNumero, 'dia' | 'noCuadra' | 'cercano'> | null {
   for (let n = 0; n <= 366; n++) {
     const dia = sumarDias(hoy, n);
     if (Number(dia.slice(8)) !== f.numero) continue;
     if (f.mes !== null && Number(dia.slice(5, 7)) !== f.mes) continue;
     if (f.anio !== null && Number(dia.slice(0, 4)) !== f.anio) continue;
-    primero ??= dia;
     if (f.diaSemana === null || diaSemanaDeDia(dia) === f.diaSemana) {
-      return { dia, primero, noCuadra: false };
+      return { dia, noCuadra: false, cercano: null };
     }
+    /* de 3 días antes a 3 después hay uno solo con ese día de la semana */
+    const adelante = (f.diaSemana - diaSemanaDeDia(dia) + 7) % 7;
+    const cercano = sumarDias(dia, adelante <= 3 ? adelante : adelante - 7);
+    return { dia, noCuadra: true, cercano: cercano >= hoy ? cercano : null };
   }
-  return primero ? { dia: primero, primero, noCuadra: true } : null;
+  return null;
 }
 
 /**
@@ -1330,9 +1352,10 @@ function resolverConNumero(
  * desde `hoy`: «el jueves 7 por la mañana», «viernes 8», «el día 7», «el
  * 7», «el 4 de enero», «lunes, 4 de enero», «Thursday 7th», «on the 7th».
  * Es el siguiente día (hoy incluido) con ese número, en su mes si lo
- * nombra y en su día de la semana si lo nombra; si ese día de la semana
- * no cae en ese número en los próximos 12 meses, el siguiente con ese
- * número (noCuadra). Con diaNombrado comparte lo que no cuenta: un día
+ * nombra; si nombra un día de la semana que no cae en él, ese mismo día
+ * con noCuadra (y en `cercano` el de la semana más cerca). Las horas no
+ * son días («a las 5 de la tarde», «17-19h», «7 p. m.», «10 y media»).
+ * Con diaNombrado comparte lo que no cuenta: un día
  * negado o que no le va, un límite («antes del 7», «hasta el jueves 7»),
  * algo que ya tiene, un evento o una cita suya («mi cita del jueves 7»).
  * Null si no nombra ninguno, si nombra dos días distintos (también uno
@@ -1351,11 +1374,16 @@ export function diaConNumero(
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase()
     .replace(/[’'`´]/g, '')
+    /* «7 p. m.», «7 a.m.»: como «7pm» */
+    .replace(/\b([ap])\.\s?m\b\.?/g, '$1m')
+    .replace(HORA_CON_PALABRAS, ' $1h ')
+    .replace(RATO_DE_HORAS, ' ')
     .replace(NO_ES_LIMITE, ' ')
     .replace(LIMITE_DE_HORA, ' ')
     .replace(/\b\d{1,2}[:.h]\d{2}\b/g, ' ')
+    /* con su «pm», que si no se pegaba al día («el jueves 7 a las 7 pm») */
     .replace(
-      /\b(?:a las?|sobre las?|hacia las?|at|around|by)\s+\d{1,2}\b/g,
+      /\b(?:a las?|sobre las?|hacia las?|at|around|by)\s+\d{1,2}(?:\s*(?:am|pm|h)\b)?\b/g,
       ' ',
     )
     .replace(/\b\d{1,2}\s*(?:am|pm|h)\b/g, ' ')
@@ -1456,8 +1484,10 @@ function esSoloUnDiaDeLaSemana(fecha: string): boolean {
  * número de su mensaje? Sí si no manda ninguna (se buscaría hoy), si no se
  * entiende, si ya ha pasado, si es un día de la semana sin número
  * («jueves»: lo calculó él) o si no cae en su número, en su mes (si lo
- * nombra) o en su día de la semana (si lo nombra y alguno cuadra). Una
- * fecha que cae en todo eso, aunque sea otro mes, la eligió él: no.
+ * nombra) o en su día de la semana (si lo nombra y cuadra con el número).
+ * Una fecha que cae en todo eso, aunque sea otro mes, la eligió él: no.
+ * Si el día de la semana no cuadra, valen su número y el de la semana más
+ * cercano (`cercano`), y nada más: solo se avisa.
  */
 export function fechaFueraDelNumero(
   fechaDada: string | null,
@@ -1467,6 +1497,9 @@ export function fechaFueraDelNumero(
   const pedida = fechaDada ? resolverFecha(fechaDada, hoy) : hoy;
   if (pedida === n.dia) return false;
   if (!fechaDada || !pedida || pedida < hoy) return true;
+  /* «el miércoles 7» y el 7 es jueves: vale el 7 o el miércoles 6, no
+     otro miércoles 7 meses después */
+  if (n.noCuadra) return pedida !== n.cercano;
   if (esSoloUnDiaDeLaSemana(fechaDada)) return true;
   if (Number(pedida.slice(8)) !== n.numero) return true;
   if (n.mes !== null && Number(pedida.slice(5, 7)) !== n.mes) return true;

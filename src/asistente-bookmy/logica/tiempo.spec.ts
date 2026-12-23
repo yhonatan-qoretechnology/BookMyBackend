@@ -494,8 +494,8 @@ describe('diaConNumero', () => {
       numero: 4,
       mes: 1,
       diaSemana: 1,
-      primero: '2027-01-04',
       noCuadra: false,
+      cercano: null,
       soloElNumero: false,
     });
     expect(diaConNumero('el 7', HOY)).toMatchObject({
@@ -510,20 +510,70 @@ describe('diaConNumero', () => {
     }
   });
 
-  it('un día de la semana que no cuadra: el siguiente que sí, o el número si ninguno cuadra', () => {
-    /* el próximo miércoles 7 es en abril; el 7 de enero es jueves */
-    expect(diaConNumero('el miércoles 7', HOY)).toMatchObject({
-      dia: '2027-04-07',
-      primero: '2027-01-07',
-      noCuadra: false,
-    });
-    /* ningún 7 de enero es miércoles en los próximos 12 meses */
-    expect(diaConNumero('el miércoles 7 de enero', HOY)).toMatchObject({
-      dia: '2027-01-07',
-      primero: '2027-01-07',
-      diaSemana: 3,
+  /* Revisión de f5f6ccb: «el miércoles 7» se buscaba el 7 de abril, el
+     próximo miércoles 7, por un despiste con el día de la semana. */
+  it('un día de la semana que no cae en su número: ese número, sin saltar de mes, y el de la semana más cercano', () => {
+    for (const texto of ['el miércoles 7', 'el miércoles 7 de enero', '¿Tienes hueco el miércoles 7 para manicura?']) {
+      expect(diaConNumero(texto, HOY)).toMatchObject({
+        dia: '2027-01-07',
+        diaSemana: 3,
+        noCuadra: true,
+        cercano: '2027-01-06',
+      });
+    }
+    /* de 3 días antes a 3 después: el domingo 10, el lunes 4, el viernes 8 */
+    expect(diaConNumero('el domingo 7', HOY)?.cercano).toBe('2027-01-10');
+    expect(diaConNumero('el lunes 7', HOY)?.cercano).toBe('2027-01-04');
+    expect(diaConNumero('el viernes 7', HOY)?.cercano).toBe('2027-01-08');
+    /* el lunes más cercano al jueves 24 ya ha pasado (el 21) */
+    expect(diaConNumero('el lunes 24', HOY)).toMatchObject({
+      dia: '2026-12-24',
       noCuadra: true,
+      cercano: null,
     });
+  });
+
+  /* Revisión de f5f6ccb: una hora se leía como el número del día, y «a
+     las 5 de la tarde» dejaba «el jueves 7 de la tarde», que no es un día. */
+  it.each([
+    ['Quiero manicura el jueves 7 a las 5 de la tarde en Glow Benalmádena', '2027-01-07'],
+    ['Quiero manicura el jueves 7 a las 10 de la mañana en Glow Benalmádena', '2027-01-07'],
+    ['Quiero corte y manicura el jueves 7 a las 5 de la tarde en Demo Playa', '2027-01-07'],
+    ['el jueves 7 a las 5 y media de la tarde', '2027-01-07'],
+    ['el jueves 7 sobre las 9 de la noche', '2027-01-07'],
+    ['el jueves 7 antes de las 5 de la tarde', '2027-01-07'],
+    ['el jueves 7 de 5 a 7 de la tarde', '2027-01-07'],
+    ['el jueves 7 de 17 a 19h', '2027-01-07'],
+    ['el jueves 7, 17-19h', '2027-01-07'],
+    ['el jueves 7 a las 7 p. m.', '2027-01-07'],
+    ['Thursday 7th at 5 pm', '2027-01-07'],
+    ['Thursday 7th, 5-7pm', '2027-01-07'],
+    /* «por la mañana» es la franja de ese día */
+    ['el jueves 7 por la mañana', '2027-01-07'],
+  ])('con la hora: «%s» → %s', (texto, esperado) => {
+    expect(dia(texto)).toBe(esperado);
+  });
+
+  it.each([
+    /* las horas no son días */
+    '¿Tienes algo de manicura en Glow Benalmádena el jueves 17-19h?',
+    'Manicure at Glow Benalmádena Thursday 5-7pm',
+    'Manicure on Thursday 5 - 7 pm',
+    'el jueves 17h-19h',
+    'el jueves 17:00-19:30',
+    'Manicura en Glow Benalmádena el sábado 10 y media',
+    'el sábado 10 y cuarto',
+    'el sábado 10 menos cuarto',
+    'Manicura en Glow Benalmádena el jueves 7 p. m.',
+    'el jueves 7 p.m.',
+    'el jueves 7 a. m.',
+    'el jueves 7 en punto',
+    'Thursday 7 oclock',
+    "Thursday 7 o'clock",
+    'el jueves 5 de la tarde',
+    'el jueves 12 del mediodía',
+  ])('una hora: «%s» → null', (texto) => {
+    expect(diaConNumero(texto, HOY)).toBeNull();
   });
 
   it.each([
@@ -591,9 +641,16 @@ describe('fechaFueraDelNumero', () => {
     expect(fechaFueraDelNumero(fecha, cuatroDeEnero, HOY)).toBe(esperado);
   });
 
-  it('el día de la semana que no cuadra en ningún caso no se comprueba', () => {
-    const n = diaConNumero('el miércoles 7 de enero', HOY)!;
-    expect(fechaFueraDelNumero('2027-01-07', n, HOY)).toBe(false);
-    expect(fechaFueraDelNumero('miércoles', n, HOY)).toBe(true);
+  it('el día de la semana que no cuadra: valen su número y el de la semana más cercano, y se avisa aparte', () => {
+    for (const texto of ['el miércoles 7 de enero', 'el miércoles 7']) {
+      const n = diaConNumero(texto, HOY)!;
+      expect(fechaFueraDelNumero('2027-01-07', n, HOY)).toBe(false);
+      expect(fechaFueraDelNumero('2027-01-06', n, HOY)).toBe(false);
+      /* otro miércoles 7, otro miércoles u otro día */
+      expect(fechaFueraDelNumero('2027-04-07', n, HOY)).toBe(true);
+      expect(fechaFueraDelNumero('miércoles', n, HOY)).toBe(true);
+      expect(fechaFueraDelNumero('2027-01-13', n, HOY)).toBe(true);
+      expect(fechaFueraDelNumero(null, n, HOY)).toBe(true);
+    }
   });
 });
