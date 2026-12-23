@@ -40,7 +40,13 @@ import {
   propuestaVigente,
 } from './memoria-negocio';
 import { avisoAltaCliente, pagoEnElLocal } from './prompt-negocio';
-import { tarjetaConFechasDeHoy } from './textos-fijos-negocio';
+import {
+  diaDeLaCitaNegocio,
+  idiomaDeLaFechaNegocio,
+  servicioEnIdiomaNegocio,
+  soloInformaJuntoA,
+  tarjetaConFechasDeHoy,
+} from './textos-fijos-negocio';
 
 /** La tarjeta con la que se enseña cada propuesta (lleva Confirmar). */
 export const TARJETA_DE_PROPUESTA: Record<
@@ -371,7 +377,13 @@ export function vuelveAPedirElSiNegocio(p: {
 }): boolean {
   const propuesta = propuestaVigente(p.ctx, p.ahora);
   if (!propuesta || propuesta.turno >= p.turno) return false;
-  if (!p.mensaje || p.tarjetas.length > 0) return false;
+  if (!p.mensaje) return false;
+  /* Con otra cosa que elegir al lado (huecos, varios clientes, la propia
+     tarjeta), no. Lo que solo informa (lo hecho, un cliente, la agenda de
+     la que sale la cita) no lo corta, como en siClaroParaNegocio (FD-09). */
+  if (p.tarjetas.some((t) => !soloInformaJuntoA(t, propuesta.tipo))) {
+    return false;
+  }
   /* Primero la respuesta: si no pide el «sí» ni se bloqueó confirmar,
      no hay nada que mirar en lo que escribió. */
   const normal = normalizarTexto(p.texto);
@@ -408,12 +420,50 @@ export function vuelveAPedirElSiNegocio(p: {
 type TarjetaLeida = { tipo?: unknown; propuesta?: unknown };
 
 /**
+ * El idioma en que está escrita una tarjeta de propuesta guardada, si se
+ * ve: por su fecha («martes 29 de diciembre» / «Tuesday 29 December»),
+ * por su pago («Se paga en el local» / «At the venue») o, en un alta, por
+ * su aviso. Null si no se ve (entonces se usa tal cual).
+ */
+export function idiomaDeLaTarjetaNegocio(t: unknown): Idioma | null {
+  if (!t || typeof t !== 'object') return null;
+  const x = t as Record<string, unknown>;
+  const fechaDe = (v: unknown) =>
+    v && typeof v === 'object'
+      ? idiomaDeLaFechaNegocio((v as { fecha?: unknown }).fecha)
+      : null;
+  switch (x.tipo) {
+    case 'resumen': {
+      const porFecha = idiomaDeLaFechaNegocio(x.fecha);
+      if (porFecha) return porFecha;
+      for (const idioma of ['es', 'en'] as const) {
+        if (x.pago === pagoEnElLocal(idioma)) return idioma;
+      }
+      return null;
+    }
+    case 'cambio':
+      return fechaDe(x.despues) ?? fechaDe(x.antes);
+    case 'cancelacion':
+      return fechaDe(x.cita);
+    case 'alta_cliente':
+      for (const idioma of ['es', 'en'] as const) {
+        if (x.aviso === avisoAltaCliente(idioma)) return idioma;
+      }
+      return null;
+    default:
+      return null;
+  }
+}
+
+/**
  * La tarjeta de la propuesta: la última que se enseñó en la conversación
  * (de la más nueva a la más vieja) o, si ya no está, rehecha con lo que
  * guarda la propuesta, como la hacen las herramientas. Sus fechas
  * relativas («hoy», «mañana») se cuentan otra vez desde hoy: pasada la
  * medianoche, la de un cambio no sigue diciendo «mañana» (RT-07).
- * `idioma`, el de la cuenta (el de las tarjetas); `zona`, la de su sede.
+ * `idioma`, el del turno (el del texto que la acompaña): si la enseñada
+ * está en otro, se rehace en el del turno (FD-11); si no se puede, va la
+ * enseñada. `zona`, la de su sede.
  */
 export function tarjetaQueFaltaNegocio(p: {
   propuesta: PropuestaNegocio;
@@ -436,8 +486,13 @@ export function tarjetaQueFaltaNegocio(p: {
         t.propuesta === propuesta.ref,
     );
     if (hallada) {
+      const suIdioma = idiomaDeLaTarjetaNegocio(hallada);
+      const enElDelTurno =
+        suIdioma && suIdioma !== p.idioma
+          ? tarjetaDeLaPropuesta(propuesta, p.idioma, p.zona, p.ahora)
+          : null;
       return tarjetaConFechasDeHoy(
-        hallada as unknown as TarjetaNegocio,
+        enElDelTurno ?? (hallada as unknown as TarjetaNegocio),
         propuesta,
         p.zona,
         p.ahora,
@@ -448,6 +503,24 @@ export function tarjetaQueFaltaNegocio(p: {
   return rehecha && tarjetaConFechasDeHoy(rehecha, propuesta, p.zona, p.ahora);
 }
 
+/**
+ * La fecha de la cita de una cancelación o de un cambio en ese idioma:
+ * la guardada si ya está en él (o no se ve en cuál está); si no, contada
+ * otra vez desde hoy con su día. Si el día no se sabe, la guardada.
+ */
+function fechaDeLaCitaEn(
+  p: PropuestaNegocio,
+  fecha: string,
+  idioma: Idioma,
+  zona: string,
+  ahora: Date,
+): string {
+  const suya = idiomaDeLaFechaNegocio(fecha);
+  if (!suya || suya === idioma) return fecha;
+  const dia = diaDeLaCitaNegocio(p, zona, ahora);
+  return dia ? fechaRelativa(dia, diaEnZona(ahora, zona), idioma) : fecha;
+}
+
 /** La tarjeta rehecha con los datos de la propuesta (null si le faltan). */
 function tarjetaDeLaPropuesta(
   p: PropuestaNegocio,
@@ -455,6 +528,9 @@ function tarjetaDeLaPropuesta(
   zona: string,
   ahora = new Date(),
 ): TarjetaNegocio | null {
+  /* El servicio en el idioma de la tarjeta, si la propuesta lo trae (FD-11). */
+  const servicio = (guardado: string) =>
+    servicioEnIdiomaNegocio(p, idioma) ?? guardado;
   if (p.tipo === 'RESERVA' && p.reserva) {
     const r = p.reserva;
     const precio = formatearPrecio(r.tramo.importe, r.tramo.moneda, idioma);
@@ -466,7 +542,7 @@ function tarjetaDeLaPropuesta(
       fecha: fechaLarga(r.dia, idioma),
       lineas: [
         {
-          servicio: r.tramo.servicio,
+          servicio: servicio(r.tramo.servicio),
           profesional: r.tramo.profesional,
           hora: r.hora,
           precio,
@@ -482,7 +558,11 @@ function tarjetaDeLaPropuesta(
     return {
       tipo: 'cancelacion',
       propuesta: p.ref,
-      cita: p.cita,
+      cita: {
+        ...p.cita,
+        servicio: servicio(p.cita.servicio),
+        fecha: fechaDeLaCitaEn(p, p.cita.fecha, idioma, zona, ahora),
+      },
       prueba: false,
       ...(p.cliente ? { cliente: p.cliente } : {}),
     };
@@ -494,10 +574,10 @@ function tarjetaDeLaPropuesta(
       tipo: 'cambio',
       propuesta: p.ref,
       cliente: p.cliente,
-      servicio: p.cambio.servicio,
+      servicio: servicio(p.cambio.servicio),
       sede: p.cambio.sede,
       antes: {
-        fecha: p.cita.fecha,
+        fecha: fechaDeLaCitaEn(p, p.cita.fecha, idioma, zona, ahora),
         hora: p.cita.hora,
         profesional: p.cita.profesional,
       },

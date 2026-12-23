@@ -5,7 +5,10 @@ import {
 import { TarjetaNegocio } from './asistente-negocio.tipos';
 import { PropuestaNegocio } from './memoria-negocio';
 import {
+  idiomaDelMensajeNegocio,
+  idiomaDelTurnoNegocio,
   instruccionesNegocio,
+  notaDeIdiomaNegocio,
   textoDeCorteNegocio,
   textoDeRespaldoNegocio,
   textoNegocioRepregunta,
@@ -383,5 +386,195 @@ describe('textoNegocioRepregunta', () => {
         ]);
       }
     }
+  });
+});
+
+describe('instruccionesNegocio · quinta ronda', () => {
+  const texto = instruccionesNegocio('Asistente Bookmy');
+
+  it('busca a quien nombra antes de hablar de ella; con parecidos, «¿Te refieres a…?» y nunca el alta (E4, FL-03)', () => {
+    expect(texto).toContain(
+      'antes de decir nada de alguien que nombra, búscalo con buscar_cliente',
+    );
+    expect(texto).toContain(
+      'Si solo salen parecidos (el nombre con otra letra), pregunta «¿Te refieres a Marta Reyes?»: mientras haya parecidos, nunca digas que no existe ni ofrezcas el alta.',
+    );
+    expect(texto).toContain(
+      'di «No encuentro a nadie con ese nombre» (no «no está registrada»)',
+    );
+    expect(texto).toContain(
+      'Si Bookmy avisa de un cliente parecido al preparar un alta y te dice que es esa persona («sí, es ella»), no confirmes el alta',
+    );
+  });
+
+  it('la persona que nombra y la cita de ese día y esa hora; «el jueves», el próximo (E1, E2, E3)', () => {
+    expect(texto).toContain(
+      'si nombra a otra («para su hija», «la señora que llamó») o a alguien que no es el cliente que te devolvió la herramienta, pregunta para quién es antes de preparar nada.',
+    );
+    expect(texto).toContain(
+      'Si te dice el día o la hora de una cita, la cita que uses tiene que ser de ese día y esa hora.',
+    );
+    expect(texto).toContain(
+      '«El jueves» es el próximo jueves de «Próximos días» (el servidor lo comprueba). Al hablar de unos huecos, di el día que buscaste.',
+    );
+    expect(texto).toContain(
+      '«A la misma hora» es la hora que tiene la cita: ponla en hora_preferida.',
+    );
+  });
+
+  it('hora pedida y libre: prepara; «¿quién está libre?», todos; «por si llama alguien», para nadie; «lo de siempre», lo habitual (FL-08, FL-09, FL-10, FL-12)', () => {
+    expect(texto).toContain(
+      'Si te pide un día y una hora y buscar_huecos la da libre, y ya sabes el cliente y el servicio, prepara la propuesta con ese hueco: no enseñes los huecos ni preguntes cuál prefiere.',
+    );
+    expect(texto).toContain(
+      '«¿Quién está libre a las 5?»: nombra a todos los profesionales que te dé buscar_huecos a esa hora, no solo al primero.',
+    );
+    expect(texto).toContain(
+      '«Por si llama alguien» o «para un cliente nuevo»: los huecos no son para el cliente de la conversación; si elige uno, pregunta para quién es.',
+    );
+    expect(texto).toContain(
+      '«Lo de siempre» es el servicio (y la sede) que buscar_cliente da como habitual de ese cliente; si no te lo da, pregunta qué le hago.',
+    );
+  });
+
+  it('una propuesta a la vez y las dos peticiones; «Sí, pero a las 11» es la misma reserva (E6, FD-01, FS-09)', () => {
+    expect(texto).toContain(
+      'Solo hay una propuesta pendiente a la vez: si preparas otra, la anterior se descarta (Bookmy lo dice en el texto). Si en un mensaje te pide dos cosas, haz las dos o di cuál queda para después',
+    );
+    expect(texto).toContain(
+      'Con una reserva pendiente, «Sí, pero a las 11» (u otro día u otro profesional) es la MISMA reserva cambiada: búscala otra vez con buscar_huecos, reserva_nueva: true y esa hora en hora_preferida, y prepárala. No muevas la otra cita del aviso «Ojo» salvo que te lo pida con esas palabras («muévela»).',
+    );
+    expect(texto).toContain('No vuelvas a preguntar una hora que ya te dio.');
+    expect(texto).toContain(
+      'Nunca digas que haces, has hecho o harás algo («la reservo», «he movido…», «te la cancelo») sin su tarjeta',
+    );
+  });
+
+  it('sin opciones numeradas, sin comillas en los nombres, «¿Qué hora…?» y «dar de alta a» (FS-06)', () => {
+    expect(texto).toContain(
+      'Tampoco opciones numeradas («1. …, 2. …»): dilas en una frase. Los nombres de sedes, servicios y personas, sin comillas («en Demo Centro», no «en la sede «Demo Centro»»).',
+    );
+    expect(texto).toContain('«¿Qué hora prefieres?», nunca «¿Cuál hora…?»');
+    expect(texto).toContain(
+      '«puedo dar de alta a un cliente nuevo», no «puedo darte de alta a…»',
+    );
+  });
+
+  it('el idioma: el del mensaje de ahora; si no se ve, el de su cuenta (FD-03)', () => {
+    expect(texto).toContain(
+      'Contesta en el idioma del mensaje que te acaba de escribir, aunque antes hablarais en otro. Si hay una nota «IDIOMA DE ESTE MENSAJE», manda ella.',
+    );
+    expect(texto).toContain(
+      'contesta en el de su cuenta (nota «IDIOMA DE SU CUENTA» o la nota de contexto)',
+    );
+    expect(texto).not.toContain('Contesta en el idioma de su cuenta (lo dice');
+  });
+});
+
+describe('el idioma del turno (FD-03)', () => {
+  it('idiomaDelMensajeNegocio: «¿», tildes, eñes y palabras del panel cuentan; un nombre o un «ok», no', () => {
+    const casos: Array<[string | null, 'es' | 'en' | null]> = [
+      ['Da de alta a Begoña Lasa, teléfono 612 345 678, email bego@x.es', 'es'],
+      ['¿Cuándo viene Begoña Ugarte?', 'es'],
+      ['Muévela a las 11', 'es'],
+      ['Resérvale el corte', 'es'],
+      ['sí', 'es'],
+      ['Confirmo', 'es'],
+      ['Yes, for her', 'en'],
+      ["What's on tomorrow?", 'en'],
+      ['Who is free at 5?', 'en'],
+      ['Book her a haircut', 'en'],
+      ['Can you find me a haircut tomorrow?', 'en'],
+      ['ok', null],
+      ['10:30', null],
+      ['Begoña Lasa', null],
+      ['Marta Reyes', null],
+      ['Hola, can you?', null],
+      ['', null],
+      [null, null],
+      ['Olá, quero marcar um corte amanhã', null],
+      ['Je voudrais un rendez-vous demain', null],
+    ];
+    for (const [mensaje, idioma] of casos) {
+      expect([mensaje, idiomaDelMensajeNegocio(mensaje)]).toEqual([
+        mensaje,
+        idioma,
+      ]);
+    }
+  });
+
+  it('idiomaDelTurnoNegocio: el del mensaje; si no se ve, un toque u otro idioma, el de su cuenta', () => {
+    expect(
+      idiomaDelTurnoNegocio({
+        mensaje: '¿Cuándo viene Begoña Ugarte?',
+        cuenta: 'en',
+      }),
+    ).toEqual({
+      idioma: 'es',
+      delMensaje: true,
+      otro: false,
+    });
+    expect(idiomaDelTurnoNegocio({ mensaje: 'ok', cuenta: 'en' })).toEqual({
+      idioma: 'en',
+      delMensaje: false,
+      otro: false,
+    });
+    expect(idiomaDelTurnoNegocio({ mensaje: null, cuenta: 'es' })).toEqual({
+      idioma: 'es',
+      delMensaje: false,
+      otro: false,
+    });
+    expect(
+      idiomaDelTurnoNegocio({
+        mensaje: 'Olá, quero marcar um corte amanhã',
+        cuenta: 'es',
+      }),
+    ).toEqual({ idioma: 'es', delMensaje: false, otro: true });
+    expect(
+      idiomaDelTurnoNegocio({
+        mensaje: 'Guten Tag',
+        cuenta: 'en',
+        otroIdioma: true,
+      }),
+    ).toEqual({ idioma: 'en', delMensaje: false, otro: true });
+  });
+
+  it('notaDeIdiomaNegocio: «IDIOMA DE ESTE MENSAJE», «IDIOMA DE SU CUENTA» o ninguna', () => {
+    expect(
+      notaDeIdiomaNegocio(
+        idiomaDelTurnoNegocio({
+          mensaje: 'Da de alta a Begoña Lasa',
+          cuenta: 'en',
+        }),
+      ),
+    ).toMatch(
+      /^IDIOMA DE ESTE MENSAJE: español\. Este mensaje está en español: contesta en español/,
+    );
+    expect(
+      notaDeIdiomaNegocio(
+        idiomaDelTurnoNegocio({ mensaje: 'Yes, for her', cuenta: 'es' }),
+      ),
+    ).toMatch(/^IDIOMA DE ESTE MENSAJE: inglés\. This message is in English/);
+    expect(
+      notaDeIdiomaNegocio(
+        idiomaDelTurnoNegocio({ mensaje: null, cuenta: 'en' }),
+        true,
+      ),
+    ).toMatch(/^IDIOMA DE SU CUENTA: inglés\. This message is a tap on a card/);
+    expect(
+      notaDeIdiomaNegocio(
+        idiomaDelTurnoNegocio({ mensaje: 'ok', cuenta: 'es' }),
+      ),
+    ).toMatch(
+      /^IDIOMA DE SU CUENTA: español\. Este mensaje no deja claro su idioma/,
+    );
+    expect(
+      notaDeIdiomaNegocio(
+        idiomaDelTurnoNegocio({
+          mensaje: 'Je voudrais un rendez-vous',
+          cuenta: 'es',
+        }),
+      ),
+    ).toBeNull();
   });
 });

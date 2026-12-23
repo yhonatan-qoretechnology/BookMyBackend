@@ -7,12 +7,15 @@ import { PropuestaNegocio } from './memoria-negocio';
 import {
   diaDeLaFechaNegocio,
   fechaDeLaCitaAlDia,
+  pideAlgoMasQueElAlta,
   sinLosHuecosDeLaPropuesta,
   soloInformaJuntoA,
   tarjetaConFechasDeHoy,
   textoDeLoHechoNegocio,
   textoDePropuestaNegocio,
+  textoDeOtraHoraNegocio,
   textoFijoNegocio,
+  textoNegocioPropuestaQueYaNoEsta,
 } from './textos-fijos-negocio';
 
 /* Hoy es el martes 22 de diciembre de 2026 en Madrid. Los nombres van
@@ -431,7 +434,7 @@ describe('textoFijoNegocio: lo que hay al lado de la propuesta (R4M-02, R4M-07)'
         refs.includes('h7') ? { cliente: 'Bea Ruiz', mover: false } : null,
     });
     expect(texto).toBe(
-      'He preparado la reserva de Corte de pelo para Ana López, mañana a las 10:00 con Lucia Fernandez en Demo Centro. También te dejo huecos de Corte de pelo el viernes 25 para Bea Ruiz: elige uno en su tarjeta. Si la reserva está bien, pulsa Confirmar en su tarjeta.',
+      'He preparado la reserva de Corte de pelo para Ana López, mañana a las 10:00 con Lucia Fernandez en Demo Centro. También te dejo huecos de Corte de pelo el viernes 25 para Bea Ruiz: elige uno en su tarjeta. Si la reserva está bien, pulsa Confirmar en su tarjeta antes de elegir un hueco: al elegirlo, esta reserva se descarta.',
     );
     expect(texto).not.toContain('¿La confirmo?');
     expect(
@@ -450,7 +453,7 @@ describe('textoFijoNegocio: lo que hay al lado de la propuesta (R4M-02, R4M-07)'
         paraLosHuecos: () => ({ cliente: 'Bea Ruiz', mover: true }),
       }),
     ).toBe(
-      "I've prepared Ana López's Corte de pelo booking for tomorrow at 10:00 with Lucia Fernandez at Demo Centro. I've also left Corte de pelo slots on Friday 25 to move Bea Ruiz's appointment: pick one on their card. If the booking looks right, press Confirm on its card.",
+      "I've prepared Ana López's Corte de pelo booking for tomorrow at 10:00 with Lucia Fernandez at Demo Centro. I've also left Corte de pelo slots on Friday 25 to move Bea Ruiz's appointment: pick one on their card. If the booking looks right, press Confirm on its card before picking a slot: picking one drops this booking.",
     );
     expect(fijo([CANCELACION, VARIOS], cancelacion())).toContain(
       'También te dejo varios clientes: elige uno en su tarjeta. Para cancelarla, pulsa «Sí, cancelar» en su tarjeta.',
@@ -778,5 +781,554 @@ describe('el filtro de afirmaciones de verdad no ve nada sin respaldo en los tex
         ]);
       }
     }
+  });
+});
+
+/* ── Quinta ronda ─────────────────────────────────────────────── */
+
+/** La reserva de Marta Reyes (otra clienta) que sustituye a la de Ana. */
+const MARTA = { id: 38, nombre: 'Marta Reyes', contacto: null };
+const deMarta = (p: Partial<PropuestaNegocio> = {}): PropuestaNegocio =>
+  reserva({
+    ref: 'p16',
+    turno: 3,
+    clienteId: 38,
+    clienteNombre: 'Marta Reyes',
+    cliente: MARTA,
+    ...p,
+  });
+const RESUMEN_MARTA = tarjeta({
+  ...(RESUMEN as unknown as Record<string, unknown>),
+  propuesta: 'p16',
+  cliente: MARTA,
+});
+const RESUMEN_MARTA_EN = tarjeta({
+  ...(RESUMEN_EN as unknown as Record<string, unknown>),
+  propuesta: 'p16',
+  cliente: MARTA,
+});
+const conDescarte = (
+  tarjetas: TarjetaNegocio[],
+  pendiente: PropuestaNegocio,
+  descartada: unknown,
+  idioma: 'es' | 'en' = 'es',
+  mensaje: string | null = null,
+) =>
+  textoFijoNegocio({
+    tarjetas,
+    pendiente,
+    idioma,
+    hoy: HOY,
+    zona: ZONA,
+    descartada,
+    mensaje,
+  });
+
+describe('E6 (FD-10): la propuesta que se descarta al preparar otra', () => {
+  it('otra clienta: lo dice antes de la nueva, y la pregunta sigue siendo la de la nueva', () => {
+    expect(conDescarte([RESUMEN_MARTA], deMarta(), reserva())).toBe(
+      'La reserva de Ana López que preparé queda descartada; si la quieres, dímelo. He preparado la reserva de Corte de pelo para Marta Reyes, mañana a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(conDescarte([RESUMEN_MARTA_EN], deMarta(), reserva(), 'en')).toBe(
+      "The booking for Ana López that I prepared is dropped; if you still want it, tell me. I've prepared Marta Reyes's Corte de pelo booking for tomorrow at 10:00 with Lucia Fernandez at Demo Centro. Shall I confirm it? (or press Confirm)",
+    );
+  });
+
+  it('el mismo cliente con otro servicio, o dos días en el mismo turno: lo dice, con el servicio', () => {
+    const manicura = reserva({
+      ref: 'p2',
+      turno: 1,
+      reserva: {
+        ...reserva().reserva!,
+        tramo: { ...TRAMO, servicioId: 5, servicio: 'Manicura' },
+      },
+    });
+    expect(conDescarte([RESUMEN], reserva(), manicura)).toMatch(
+      /^La reserva de Manicura para Ana López que preparé queda descartada; si la quieres, dímelo\. He preparado la reserva de Corte de pelo para Ana López/,
+    );
+    const elJueves = reserva({
+      ref: 'p2',
+      reserva: { ...reserva().reserva!, dia: '2026-12-24' },
+    });
+    expect(conDescarte([RESUMEN], reserva(), elJueves)).toMatch(
+      /^La reserva de Corte de pelo para Ana López que preparé queda descartada/,
+    );
+  });
+
+  it('cancelar o mover la misma cita es cambiar de idea sobre ella: sin aviso; otra cita, con él', () => {
+    const cancelarLaDeNuria = { ...cambio(), ref: 'p2', tipo: 'CANCELACION' };
+    expect(conDescarte([CAMBIO], cambio(), cancelarLaDeNuria)).toBe(
+      fijo([CAMBIO], cambio()),
+    );
+    expect(
+      conDescarte([CAMBIO], cambio(), { ...cancelarLaDeNuria, citaId: 99 }),
+    ).toMatch(
+      /^La cancelación de la cita de Corte de pelo de Nuria Lopez que preparé queda descartada; si la quieres, dímelo\. He preparado el cambio/,
+    );
+  });
+
+  it('otro tipo: la cancelación o el cambio que preparé quedan descartados', () => {
+    expect(conDescarte([RESUMEN], reserva(), cancelacion())).toMatch(
+      /^La cancelación de la cita de Elena Soto que preparé queda descartada; si la quieres, dímelo\. He preparado/,
+    );
+    expect(conDescarte([RESUMEN], reserva(), cambio())).toMatch(
+      /^El cambio de la cita de Nuria Lopez que preparé queda descartado; si lo quieres, dímelo\. He preparado/,
+    );
+    expect(conDescarte([RESUMEN_EN], reserva(), alta(), 'en')).toMatch(
+      /^The sign-up for Luis Gil that I prepared is dropped; if you still want it, tell me\. I've prepared/,
+    );
+  });
+
+  it('la misma rehecha (otra hora, otro día en otro turno, la misma ref) o lo que no es una propuesta: nada', () => {
+    const solo = fijo([RESUMEN], reserva());
+    const antes = reserva({
+      ref: 'p2',
+      turno: 1,
+      reserva: { ...reserva().reserva!, dia: '2026-12-24', hora: '11:00' },
+    });
+    for (const descartada of [
+      antes,
+      reserva(),
+      null,
+      undefined,
+      'p2',
+      { tipo: 'OTRA_COSA', clienteNombre: 'Marta' },
+      { ref: 'p2' },
+    ]) {
+      expect(conDescarte([RESUMEN], reserva(), descartada)).toBe(solo);
+    }
+    /* Un alta con el nombre corregido es la misma; con otro nombre, otra. */
+    const reyez = { ...alta(), ref: 'p5', clienteNombre: 'Luis Gli' };
+    expect(conDescarte([ALTA], alta(), reyez)).toBe(fijo([ALTA], alta()));
+    expect(
+      conDescarte([ALTA], alta(), {
+        ...alta(),
+        ref: 'p5',
+        clienteNombre: 'Sara Gil',
+      }),
+    ).toMatch(/^El alta de Sara Gil que preparé queda descartada/);
+  });
+
+  it('Confirmar sobre una propuesta que ya no está: un texto fijo corto, sin hacer nada', () => {
+    expect(
+      textoNegocioPropuestaQueYaNoEsta({
+        idioma: 'es',
+        propuesta: reserva(),
+        motivo: 'sustituida',
+        por: deMarta(),
+      }),
+    ).toBe(
+      'Esa propuesta ya no está: quedó descartada al preparar la reserva de Marta Reyes, así que no he hecho nada. Si aún quieres la reserva de Ana López, dímelo y la preparo de nuevo.',
+    );
+    expect(
+      textoNegocioPropuestaQueYaNoEsta({
+        idioma: 'en',
+        propuesta: reserva(),
+        motivo: 'sustituida',
+        por: deMarta(),
+      }),
+    ).toBe(
+      "That proposal is no longer there: it was dropped when I prepared the booking for Marta Reyes, so I haven't done anything. If you still want the booking for Ana López, tell me and I'll prepare it again.",
+    );
+    expect(
+      textoNegocioPropuestaQueYaNoEsta({
+        idioma: 'es',
+        propuesta: cambio(),
+        motivo: 'caducada',
+      }),
+    ).toBe(
+      'Esa propuesta ya no está: caducó sin confirmarse, así que no he hecho nada. Si aún quieres el cambio de la cita de Nuria Lopez, dímelo y lo preparo de nuevo.',
+    );
+    expect(
+      textoNegocioPropuestaQueYaNoEsta({ idioma: 'es', motivo: 'rechazada' }),
+    ).toBe(
+      'Esa propuesta ya no está: me dijiste que no la querías, así que no he hecho nada. Si aún la quieres, dímelo y la preparo de nuevo.',
+    );
+    expect(textoNegocioPropuestaQueYaNoEsta({ idioma: 'es' })).toBe(
+      'Esa propuesta ya no está: se descartó o caducó sin confirmarse, así que no he hecho nada. Si aún la quieres, dímelo y la preparo de nuevo.',
+    );
+    expect(
+      textoNegocioPropuestaQueYaNoEsta({
+        idioma: 'en',
+        propuesta: 'p8',
+        motivo: 42,
+        por: [],
+      }),
+    ).toBe(
+      "That proposal is no longer there: it was dropped or expired before it was confirmed, so I haven't done anything. If you still want it, tell me and I'll prepare it again.",
+    );
+    /* Del mismo cliente, con el servicio para distinguirlas. */
+    expect(
+      textoNegocioPropuestaQueYaNoEsta({
+        idioma: 'es',
+        propuesta: reserva(),
+        motivo: 'sustituida',
+        por: reserva({
+          ref: 'p9',
+          reserva: {
+            ...reserva().reserva!,
+            tramo: { ...TRAMO, servicioId: 5, servicio: 'Manicura' },
+          },
+        }),
+      }),
+    ).toBe(
+      'Esa propuesta ya no está: quedó descartada al preparar la reserva de Manicura para Ana López, así que no he hecho nada. Si aún quieres la reserva de Corte de pelo para Ana López, dímelo y la preparo de nuevo.',
+    );
+  });
+
+  it('con huecos de otro cliente al lado, pide confirmar antes de elegir uno; sin saber de quién son, no', () => {
+    const HUECOS = tarjeta({
+      tipo: 'huecos',
+      titulo: 'martes, 29 de diciembre',
+      fecha: 'el martes 29',
+      sede: 'Demo Centro',
+      servicio: 'Corte de pelo',
+      huecos: [
+        { ref: 'h20', hora: '10:30', profesional: 'Marco', texto: '10:30' },
+      ],
+    });
+    const base = {
+      tarjetas: [RESUMEN, HUECOS],
+      pendiente: reserva(),
+      idioma: 'es' as const,
+      hoy: HOY,
+      zona: ZONA,
+    };
+    expect(
+      textoFijoNegocio({
+        ...base,
+        paraLosHuecos: () => ({ cliente: 'Marta Reyes', mover: false }),
+      }),
+    ).toMatch(
+      /Si la reserva está bien, pulsa Confirmar en su tarjeta antes de elegir un hueco: al elegirlo, esta reserva se descarta\.$/,
+    );
+    expect(textoFijoNegocio(base)).toMatch(
+      /Si la reserva está bien, pulsa Confirmar en su tarjeta\.$/,
+    );
+  });
+});
+
+describe('FD-01: tras «Sí, pero a las 11», el «Ojo» no vuelve a invitar a mover la otra cita', () => {
+  const OJO =
+    'Ojo: Ana López ya tiene cita de Corte de pelo el lunes 28 a las 10:00; esto crea otra.';
+
+  it('«sí, pero» con otra hora, «no la muevas», o la misma reserva rehecha: el aviso sin la pista', () => {
+    const nueva = conOtras([OTRA]);
+    for (const mensaje of [
+      'Sí, pero a las 11',
+      'sí pero el jueves',
+      'Vale, pero mejor con Marco',
+      'Yes, but at 11',
+      'No, el corte no lo muevas, es otra cita',
+    ]) {
+      const texto = conDescarte([RESUMEN], nueva, null, 'es', mensaje) ?? '';
+      expect(texto).toContain(OJO);
+      expect(texto).not.toContain('moverla');
+      expect(texto).toMatch(/¿La confirmo\? \(o pulsa Confirmar\)$/);
+    }
+    const antes = {
+      ...conOtras([OTRA]),
+      ref: 'p2',
+      turno: 1,
+      reserva: { ...reserva().reserva!, hora: '09:00' },
+    };
+    const rehecha = conDescarte([RESUMEN], nueva, antes) ?? '';
+    expect(rehecha).toContain(OJO);
+    expect(rehecha).not.toContain('moverla');
+    expect(rehecha).not.toContain('descartada');
+  });
+
+  it('la primera vez, o si quiere mover, la pista se queda', () => {
+    const nueva = conOtras([OTRA]);
+    for (const mensaje of [
+      null,
+      'Resérvale a Ana una manicura mañana a las 10',
+      'Sí, pero muévela a las 11',
+      'sí',
+    ]) {
+      expect(conDescarte([RESUMEN], nueva, null, 'es', mensaje)).toContain(
+        `${OJO} Si querías moverla, dímelo.`,
+      );
+    }
+    expect(
+      conDescarte([RESUMEN_EN], nueva, null, 'en', 'Yes, but at 11'),
+    ).not.toContain('move it');
+  });
+});
+
+describe('FL-13: la otra mitad del pedido', () => {
+  const HUECOS_SOFIA = tarjeta({
+    tipo: 'huecos',
+    titulo: 'lunes, 28 de diciembre',
+    fecha: 'el lunes 28',
+    sede: 'Demo Playa',
+    servicio: 'Manicura semipermanente',
+    huecos: [
+      { ref: 'h22', hora: '16:00', profesional: 'Paula', texto: '16:00' },
+    ],
+  });
+
+  it('tras «Hecho: …», la tarjeta de huecos de al lado se nombra; lo que solo informa, no', () => {
+    expect(
+      textoFijoNegocio({
+        tarjetas: [CREADO, HUECOS_SOFIA],
+        pendiente: null,
+        idioma: 'es',
+        hoy: HOY,
+        zona: ZONA,
+        paraLosHuecos: () => ({ cliente: 'Luis Gil', mover: false }),
+      }),
+    ).toBe(
+      'Hecho: he dado de alta a Luis Gil con el teléfono …222 y el email l***@x.es. También te dejo huecos de Manicura semipermanente el lunes 28 para Luis Gil: elige uno en su tarjeta.',
+    );
+    expect(
+      textoFijoNegocio({
+        tarjetas: [
+          CREADO,
+          { ...HUECOS_SOFIA, fecha: 'Monday 28' } as TarjetaNegocio,
+        ],
+        pendiente: null,
+        idioma: 'en',
+        hoy: HOY,
+        zona: ZONA,
+      }),
+    ).toBe(
+      "Done: I've added Luis Gil as a client, with phone …222 and email l***@x.es. I've also left Manicura semipermanente slots on Monday 28: pick one on their card.",
+    );
+    const aviso = tarjeta({ tipo: 'aviso', texto: 'Hoy cerramos antes.' });
+    const uno = tarjeta({
+      tipo: 'clientes',
+      titulo: 'Cliente',
+      clientes: [ANA],
+    });
+    const varios = tarjeta({
+      tipo: 'clientes',
+      titulo: 'Clientes',
+      clientes: [ANA, ELENA],
+    });
+    expect(fijo([CONFIRMADA, aviso, uno], null)).toBe(fijo([CONFIRMADA], null));
+    expect(fijo([CONFIRMADA, varios], null)).toBe(
+      `${fijo([CONFIRMADA], null)} También te dejo varios clientes: elige uno en su tarjeta.`,
+    );
+    /* Al cancelar, la lista de citas de la que sale solo informa. */
+    const citas = tarjeta({ tipo: 'citas', titulo: 'Citas', citas: [] });
+    expect(fijo([CANCELADA, citas], null)).toBe(fijo([CANCELADA], null));
+  });
+
+  it('un alta que pedía algo más dice que luego sigue con ello', () => {
+    const pedido =
+      'Da de alta a Luis Gil, 600111222, luis@x.es, y ponle una manicura el lunes x la tarde en playa';
+    const es = textoFijoNegocio({
+      tarjetas: [ALTA],
+      pendiente: alta(),
+      idioma: 'es',
+      hoy: HOY,
+      zona: ZONA,
+      mensaje: pedido,
+    });
+    expect(es).toBe(
+      'He preparado el alta de Luis Gil con el teléfono …222 y el email l***@x.es. Cuando confirmes el alta, sigo con lo demás que me pediste. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(
+      textoFijoNegocio({
+        tarjetas: [ALTA],
+        pendiente: alta(),
+        idioma: 'en',
+        hoy: HOY,
+        zona: ZONA,
+        mensaje:
+          'Add Luis Gil, 600111222, luis@x.es and book him a manicure on Monday',
+      }),
+    ).toContain(
+      "Once you confirm the sign-up, I'll carry on with the rest of what you asked. Shall I confirm it? (or press Confirm)",
+    );
+    expect(
+      textoFijoNegocio({
+        tarjetas: [ALTA],
+        pendiente: alta(),
+        idioma: 'es',
+        hoy: HOY,
+        zona: ZONA,
+        mensaje: 'Da de alta a Luis Gil, teléfono 600 111 222, email luis@x.es',
+      }),
+    ).toBe(fijo([ALTA], alta()));
+  });
+
+  it('pideAlgoMasQueElAlta: reservas, huecos, días y horas, sin contar sus contactos', () => {
+    for (const si of [
+      'dala de alta y ponle una manicura el lunes x la tarde en playa',
+      'Da de alta a Sofia y resérvale corte mañana',
+      'alta de Hugo, 600111222, y búscale hueco el viernes',
+      'Add her and book a haircut tomorrow',
+      'da de alta a Ana y a las 5 le hago el tinte',
+    ]) {
+      expect([si, pideAlgoMasQueElAlta(si)]).toEqual([si, true]);
+    }
+    for (const no of [
+      'Da de alta a Begoña Lasa, teléfono 612 345 678, email bego@x.es',
+      'alta: Hugo Serrano, +34 600-111-222, hugo.serrano@mail.com',
+      'Dala de alta, que luego más tarde te digo',
+      'Add Ana Ruiz, phone 600111222',
+      '',
+      null,
+    ]) {
+      expect([no, pideAlgoMasQueElAlta(no)]).toEqual([no, false]);
+    }
+  });
+});
+
+describe('E4: el alta con un cliente muy parecido en la cartera', () => {
+  const altaDe = (nombre: string, parecidos: unknown): PropuestaNegocio =>
+    ({
+      ...alta(),
+      clienteNombre: nombre,
+      alta: { nombre, telefono: '600111222', email: 'x@x.es' },
+      parecidos,
+    }) as unknown as PropuestaNegocio;
+  const tarjetaDe = (nombre: string, extra: Record<string, unknown> = {}) =>
+    tarjeta({
+      ...(ALTA as unknown as Record<string, unknown>),
+      nombre,
+      email: 'x@x.es',
+      ...extra,
+    });
+
+  it('una clienta parecida: el aviso y una pregunta en la que «sí» es «dala de alta igualmente»', () => {
+    expect(
+      fijo(
+        [tarjetaDe('Marta Reyez')],
+        altaDe('Marta Reyez', [{ nombre: 'Marta Reyes' }]),
+      ),
+    ).toBe(
+      'He preparado el alta de Marta Reyez con el teléfono …222 y el email x***@x.es. Ojo: ya hay una clienta parecida: Marta Reyes. Si es ella, dímelo y no la doy de alta. Si no es ella, ¿la doy de alta igualmente? (o pulsa Confirmar)',
+    );
+    expect(
+      fijo(
+        [tarjetaDe('Marta Reyez')],
+        altaDe('Marta Reyez', ['Marta Reyes']),
+        'en',
+      ),
+    ).toBe(
+      "I've prepared Marta Reyez's sign-up as a client, with phone …222 and email x***@x.es. Heads up: there's already a client with a similar name: Marta Reyes. If it's her, tell me and I won't add her. If it's not her, shall I add her anyway? (or press Confirm)",
+    );
+  });
+
+  it('un cliente, el mismo nombre, sin saber el sexo, o varios', () => {
+    expect(
+      fijo([tarjetaDe('Hugo Serano')], altaDe('Hugo Serano', ['Hugo Serrano'])),
+    ).toContain(
+      'Ojo: ya hay un cliente parecido: Hugo Serrano. Si es él, dímelo y no lo doy de alta. Si no es él, ¿lo doy de alta igualmente? (o pulsa Confirmar)',
+    );
+    expect(
+      fijo([tarjetaDe('Luis Gil')], altaDe('Luis Gil', ['Luis Gil'])),
+    ).toContain(
+      'Ojo: ya hay un cliente con el mismo nombre: Luis Gil. Si es él, dímelo y no lo doy de alta.',
+    );
+    expect(
+      fijo(
+        [tarjetaDe('Alex Ruiz')],
+        altaDe('Alex Ruiz', [{ nombre: 'Alex Ruis' }]),
+      ),
+    ).toContain(
+      'Ojo: ya hay un cliente con un nombre parecido: Alex Ruis. Si es esa persona, dímelo y no hago el alta. Si es otra persona, ¿hago el alta igualmente? (o pulsa Confirmar)',
+    );
+    expect(
+      fijo(
+        [tarjetaDe('Marta Reyez')],
+        altaDe('Marta Reyez', [
+          'Marta Reyes',
+          'Marta Reyes',
+          { nombre: 'Marta Rey' },
+        ]),
+      ),
+    ).toContain(
+      'Ojo: ya hay clientes con un nombre parecido: Marta Reyes y Marta Rey. Si es una de esas personas, dímelo y no hago el alta. Si es otra persona, ¿hago el alta igualmente? (o pulsa Confirmar)',
+    );
+  });
+
+  it('los parecidos también valen desde la tarjeta; lo que no tiene su forma no cuenta', () => {
+    expect(
+      fijo(
+        [tarjetaDe('Marta Reyez', { parecidos: ['Marta Reyes'] })],
+        altaDe('Marta Reyez', undefined),
+      ),
+    ).toContain('Ojo: ya hay una clienta parecida: Marta Reyes.');
+    for (const raros of [null, 'Marta Reyes', [3, null, {}], {}]) {
+      expect(
+        fijo([tarjetaDe('Marta Reyez')], altaDe('Marta Reyez', raros)),
+      ).toBe(
+        'He preparado el alta de Marta Reyez con el teléfono …222 y el email x***@x.es. ¿La confirmo? (o pulsa Confirmar)',
+      );
+    }
+  });
+});
+
+describe('FD-11: el «Ojo» nombra los servicios en el idioma del texto', () => {
+  it('con servicioPorIdioma, el del idioma; sin él, el guardado', () => {
+    const otra = {
+      ...OTRA,
+      servicio: 'Haircut',
+      servicioPorIdioma: { es: 'Corte de pelo', en: 'Haircut' },
+    };
+    expect(fijo([RESUMEN], conOtras([otra]))).toContain(
+      'Ojo: Ana López ya tiene cita de Corte de pelo el lunes 28 a las 10:00',
+    );
+    expect(fijo([RESUMEN_EN], conOtras([otra]), 'en')).toContain('Haircut');
+    expect(
+      fijo([RESUMEN], conOtras([{ ...OTRA, servicio: 'Haircut' }])),
+    ).toContain('ya tiene cita de Haircut');
+  });
+});
+
+describe('FS-09: con algo pendiente, la otra hora que ya dio se ofrece, no se vuelve a pedir', () => {
+  const otra = (
+    mensaje: string | null,
+    tipo: PropuestaNegocio['tipo'] = 'CAMBIO',
+    idioma: 'es' | 'en' = 'es',
+    hora: string | null = '11:00',
+  ) => textoDeOtraHoraNegocio({ tipo, mensaje, idioma, hora });
+
+  it('repite la hora y el día como los dijo y ofrece prepararlo', () => {
+    expect(otra('Sí, pero a las 11:30')).toBe(
+      '¿Te preparo el cambio a las 11:30?',
+    );
+    expect(otra('sí pero el miércoles a las 11', 'RESERVA')).toBe(
+      '¿Te preparo la reserva el miércoles a las 11?',
+    );
+    expect(otra('Vale, pero a las 5 de la tarde', 'RESERVA')).toBe(
+      '¿Te preparo la reserva a las 5 de la tarde?',
+    );
+    expect(otra('mejor mañana', 'RESERVA')).toBe(
+      '¿Te preparo la reserva mañana?',
+    );
+    expect(otra('Sí, pero a las 11.30 de la mañana')).toBe(
+      '¿Te preparo el cambio a las 11:30?',
+    );
+    expect(otra('Yes, but at 11:30', 'CAMBIO', 'en')).toBe(
+      'Shall I set up the change at 11:30?',
+    );
+    expect(otra('Yes, but on Wednesday at 4 pm', 'RESERVA', 'en')).toBe(
+      'Shall I set up the booking for Wednesday at 4 pm?',
+    );
+  });
+
+  it('sin otra hora ni otro día, con la misma hora, o para una cancelación o un alta: null', () => {
+    for (const mensaje of [
+      'Sí',
+      'Vale, gracias',
+      'Sí, a las 11:00',
+      'Llámala al 600 111 222',
+      'escríbele a ana.11@x.es',
+      '',
+      null,
+    ]) {
+      expect([mensaje, otra(mensaje)]).toEqual([mensaje, null]);
+    }
+    expect(otra('Sí, pero a las 11:30', 'CANCELACION')).toBeNull();
+    expect(otra('Sí, pero a las 11:30', 'ALTA_CLIENTE')).toBeNull();
+    /* La misma hora en otro día sí es otra cosa. */
+    expect(otra('Sí, a las 11:00 pero el jueves')).toBe(
+      '¿Te preparo el cambio el jueves a las 11:00?',
+    );
   });
 });

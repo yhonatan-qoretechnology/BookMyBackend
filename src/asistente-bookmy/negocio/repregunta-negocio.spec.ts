@@ -20,6 +20,7 @@ import {
 } from './memoria-negocio';
 import { avisoAltaCliente, pagoEnElLocal } from './prompt-negocio';
 import {
+  idiomaDeLaTarjetaNegocio,
   noCambiaNadaNegocio,
   TARJETA_DE_PROPUESTA,
   tarjetaQueFaltaNegocio,
@@ -246,6 +247,27 @@ describe('vuelveAPedirElSiNegocio', () => {
     expect(
       vuelve(texto, {
         tarjetas: [{ tipo: 'citas' } as unknown as TarjetaNegocio],
+      }),
+    ).toBe(false);
+  });
+
+  it('lo que solo informa al lado (un cliente, lo hecho) no corta la repregunta; lo que se elige, sí (FD-09)', () => {
+    const texto = '¿Confirmas la reserva de Ana López?';
+    const un = { tipo: 'clientes', clientes: [{}] } as unknown as TarjetaNegocio;
+    const dos = {
+      tipo: 'clientes',
+      clientes: [{}, {}],
+    } as unknown as TarjetaNegocio;
+    const huecos = { tipo: 'huecos', huecos: [] } as unknown as TarjetaNegocio;
+    expect(vuelve(texto, { tarjetas: [un] })).toBe(true);
+    expect(vuelve(texto, { tarjetas: [dos] })).toBe(false);
+    expect(vuelve(texto, { tarjetas: [huecos] })).toBe(false);
+    /* con su propia tarjeta ya va: no hace falta */
+    expect(
+      vuelve(texto, {
+        tarjetas: [
+          { tipo: 'resumen', propuesta: 'p3' } as unknown as TarjetaNegocio,
+        ],
       }),
     ).toBe(false);
   });
@@ -752,5 +774,188 @@ describe('tarjetaQueFaltaNegocio', () => {
         zona: 'Europe/Madrid',
       }),
     ).toBeNull();
+  });
+});
+
+describe('FD-11: la tarjeta que vuelve, en el idioma del turno', () => {
+  const ahora = new Date(AHORA);
+  const vuelta = (
+    propuesta: PropuestaNegocio,
+    guardada: unknown,
+    idioma: 'es' | 'en',
+  ) =>
+    tarjetaQueFaltaNegocio({
+      propuesta,
+      anteriores: [{ rol: 'assistant', tarjetas: [guardada] }],
+      idioma,
+      zona: 'Europe/Madrid',
+      ahora,
+    });
+  const RESUMEN_ES = {
+    tipo: 'resumen',
+    propuesta: 'p3',
+    sede: 'Centro',
+    direccion: 'Calle Mayor 1',
+    fecha: 'miércoles 23 de diciembre',
+    lineas: [
+      {
+        servicio: 'Corte',
+        profesional: 'Lucía',
+        hora: '10:00',
+        precio: formatearPrecio(25, 'EUR', 'es'),
+      },
+    ],
+    total: formatearPrecio(25, 'EUR', 'es'),
+    pago: pagoEnElLocal('es'),
+    prueba: false,
+    cliente: ANA,
+  };
+
+  it('una reserva enseñada en español vuelve en inglés si el turno es en inglés, con su servicio en inglés si lo trae', () => {
+    const conNombres = {
+      ...reserva(),
+      servicioPorIdioma: { es: 'Corte', en: 'Haircut' },
+    } as unknown as PropuestaNegocio;
+    expect(vuelta(conNombres, RESUMEN_ES, 'en')).toEqual({
+      ...RESUMEN_ES,
+      fecha: 'Wednesday 23 December',
+      lineas: [
+        {
+          servicio: 'Haircut',
+          profesional: 'Lucía',
+          hora: '10:00',
+          precio: formatearPrecio(25, 'EUR', 'en'),
+        },
+      ],
+      total: formatearPrecio(25, 'EUR', 'en'),
+      pago: pagoEnElLocal('en'),
+    });
+    /* En el mismo idioma, la enseñada tal cual (la misma). */
+    expect(vuelta(conNombres, RESUMEN_ES, 'es')).toBe(RESUMEN_ES);
+    /* Sin servicioPorIdioma, el nombre guardado. */
+    expect(vuelta(reserva(), RESUMEN_ES, 'en')).toMatchObject({
+      fecha: 'Wednesday 23 December',
+      lineas: [{ servicio: 'Corte' }],
+    });
+  });
+
+  it('una cancelación y un cambio enseñados en inglés vuelven en español, con la fecha de la cita contada otra vez', () => {
+    const CITA_EN = { ...CITA, fecha: 'Wednesday 23 December' };
+    const cancelEn: PropuestaNegocio = { ...cancelacion(), cita: CITA_EN };
+    expect(
+      vuelta(
+        cancelEn,
+        {
+          tipo: 'cancelacion',
+          propuesta: 'p4',
+          cita: CITA_EN,
+          prueba: false,
+          cliente: ANA,
+        },
+        'es',
+      ),
+    ).toEqual({
+      tipo: 'cancelacion',
+      propuesta: 'p4',
+      cita: { ...CITA, fecha: 'mañana' },
+      prueba: false,
+      cliente: ANA,
+    });
+    const cambioEn: PropuestaNegocio = {
+      ...cambio(),
+      cita: CITA_EN,
+      cambio: {
+        ...cambio().cambio!,
+        inicioAnterior: '2026-12-23T09:00:00.000Z',
+      },
+    };
+    expect(
+      vuelta(
+        cambioEn,
+        {
+          tipo: 'cambio',
+          propuesta: 'p5',
+          cliente: ANA,
+          servicio: 'Corte',
+          sede: 'Centro',
+          antes: { fecha: 'tomorrow', hora: '10:00', profesional: 'Lucía' },
+          despues: { fecha: 'Friday 25', hora: '17:00', profesional: 'Marcos' },
+        },
+        'es',
+      ),
+    ).toEqual({
+      tipo: 'cambio',
+      propuesta: 'p5',
+      cliente: ANA,
+      servicio: 'Corte',
+      sede: 'Centro',
+      antes: { fecha: 'mañana', hora: '10:00', profesional: 'Lucía' },
+      despues: { fecha: 'el viernes 25', hora: '17:00', profesional: 'Marcos' },
+    });
+  });
+
+  it('un alta enseñada en inglés vuelve con el aviso en español; si no se ve en qué idioma está, la enseñada', () => {
+    const ALTA_EN = {
+      tipo: 'alta_cliente',
+      propuesta: 'p6',
+      nombre: 'Luis Gil',
+      telefono: '600111222',
+      email: 'luis@x.es',
+      aviso: avisoAltaCliente('en'),
+    };
+    expect(vuelta(alta(), ALTA_EN, 'es')).toEqual({
+      ...ALTA_EN,
+      aviso: avisoAltaCliente('es'),
+    });
+    const rara = { tipo: 'resumen', propuesta: 'p3', fecha: 'guardada' };
+    expect(vuelta(reserva(), rara, 'en')).toBe(rara);
+    /* Sin datos para rehacerla en el otro idioma: la enseñada. */
+    expect(vuelta(reserva({ reserva: undefined }), RESUMEN_ES, 'en')).toBe(
+      RESUMEN_ES,
+    );
+  });
+
+  it('idiomaDeLaTarjetaNegocio: por la fecha, el pago o el aviso; null si no se ve', () => {
+    expect(idiomaDeLaTarjetaNegocio(RESUMEN_ES)).toBe('es');
+    expect(
+      idiomaDeLaTarjetaNegocio({
+        ...RESUMEN_ES,
+        fecha: 'Thursday 24 December',
+      }),
+    ).toBe('en');
+    expect(
+      idiomaDeLaTarjetaNegocio({
+        ...RESUMEN_ES,
+        fecha: '',
+        pago: pagoEnElLocal('en'),
+      }),
+    ).toBe('en');
+    expect(
+      idiomaDeLaTarjetaNegocio({
+        tipo: 'cambio',
+        despues: { fecha: 'el lunes 28' },
+      }),
+    ).toBe('es');
+    expect(
+      idiomaDeLaTarjetaNegocio({
+        tipo: 'cancelacion',
+        cita: { fecha: 'today' },
+      }),
+    ).toBe('en');
+    expect(
+      idiomaDeLaTarjetaNegocio({
+        tipo: 'alta_cliente',
+        aviso: avisoAltaCliente('es'),
+      }),
+    ).toBe('es');
+    for (const nada of [
+      null,
+      'resumen',
+      {},
+      { tipo: 'huecos', fecha: 'hoy' },
+      { tipo: 'resumen' },
+    ]) {
+      expect(idiomaDeLaTarjetaNegocio(nada)).toBeNull();
+    }
   });
 });

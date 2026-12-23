@@ -12,6 +12,7 @@
    · En el texto en español del modelo, «a el jueves» pasa a «al
      jueves» y las formas de usted más comunes, a tú.
 ============================================================ */
+import { Idioma } from '../logica/formato';
 import { SesionNegocio } from './asistente-negocio.tipos';
 import { MemoriaNegocio, PropuestaNegocio } from './memoria-negocio';
 
@@ -764,4 +765,367 @@ export function nombresConRefNegocio(...fuentes: unknown[]): string[] {
   };
   for (const f of fuentes) mirar(f, null);
   return [...nombres];
+}
+
+/* ── Redacción del texto del modelo (FS-06) ──────────────── */
+
+/** Claves de la memoria y de las tarjetas con el nombre de una persona. */
+const CLAVES_DE_PERSONA = new Set(['clienteNombre', 'profesional']);
+/** Bajo estas claves, `nombre` es el de una persona (un cliente, un profesional). */
+const CON_NOMBRE_DE_PERSONA = new Set([
+  'cliente',
+  'clientes',
+  'profesionales',
+  'alta',
+]);
+/** Claves con el nombre de un servicio o de una sede. */
+const CLAVES_DE_NOMBRE_DE_COSA = new Set(['servicio', 'sede', 'sedeNombre']);
+
+/** Los nombres que enseñan la memoria y las tarjetas del turno. */
+export interface NombresDelTurnoNegocio {
+  /** clientes y profesionales, como los guarda Bookmy */
+  personas: string[];
+  /** servicios y sedes */
+  cosas: string[];
+}
+
+/**
+ * Los nombres de lo que se le pase (la memoria del turno, sus tarjetas,
+ * las sedes del alcance), como los guarda Bookmy: los de personas
+ * (clientes y profesionales) y los de servicios y sedes. Para
+ * pulirTextoNegocio. Lo que no es texto no cuenta.
+ */
+export function nombresDelTurnoNegocio(
+  ...fuentes: unknown[]
+): NombresDelTurnoNegocio {
+  const personas = new Set<string>();
+  const cosas = new Set<string>();
+  const vistos = new Set<unknown>();
+  const apuntar = (v: string, donde: Set<string>) => {
+    const limpio = v.trim();
+    if (limpio && limpio.length <= MAX_ETIQUETA && !/[«»“”"\n]/.test(limpio)) {
+      donde.add(limpio);
+    }
+  };
+  /* `donde`: de quién es el `nombre` de este objeto, si se sabe. */
+  const mirar = (v: unknown, clave: string | null, donde: string | null) => {
+    if (typeof v === 'string') {
+      if (clave && CLAVES_DE_PERSONA.has(clave)) apuntar(v, personas);
+      else if (clave && CLAVES_DE_NOMBRE_DE_COSA.has(clave)) apuntar(v, cosas);
+      else if (clave === 'nombre' && donde === 'persona') apuntar(v, personas);
+      else if (clave === 'nombre' && donde === 'cosa') apuntar(v, cosas);
+      return;
+    }
+    if (!v || typeof v !== 'object' || vistos.has(v)) return;
+    vistos.add(v);
+    if (Array.isArray(v)) {
+      for (const x of v) mirar(x, clave, donde);
+      return;
+    }
+    const x = v as Record<string, unknown>;
+    /* Un cliente, un profesional o un alta: su `nombre` es de una persona;
+       una sede ({ id, nombre, zona } o bajo «sedes»), de una cosa. */
+    const suyo =
+      (clave && CON_NOMBRE_DE_PERSONA.has(clave)) || x.tipo === 'alta_cliente'
+        ? 'persona'
+        : clave === 'sedes' ||
+            clave === 'servicios' ||
+            typeof x.zona === 'string'
+          ? 'cosa'
+          : null;
+    for (const [k, y] of Object.entries(x)) mirar(y, k, suyo);
+  };
+  for (const f of fuentes) mirar(f, null, null);
+  return { personas: [...personas], cosas: [...cosas] };
+}
+
+/** Sin tildes ni diéresis (la eñe también pasa a «n»), con sus mayúsculas. */
+const sinTildes = (t: string): string =>
+  t.normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC');
+
+/** Las letras que pueden llevar tilde, con todas sus formas. */
+const CON_TILDE: Readonly<Record<string, string>> = {
+  a: 'aáàâäã',
+  e: 'eéèêë',
+  i: 'iíìîï',
+  o: 'oóòôöõ',
+  u: 'uúùûü',
+  n: 'nñ',
+  c: 'cç',
+  A: 'AÁÀÂÄÃ',
+  E: 'EÉÈÊË',
+  I: 'IÍÌÎÏ',
+  O: 'OÓÒÔÖÕ',
+  U: 'UÚÙÛÜ',
+  N: 'NÑ',
+  C: 'CÇ',
+};
+
+/** Un nombre como patrón que admite cualquier tilde en sus letras («Lucia» casa con «Lucía»). */
+function patronConCualquierTilde(nombre: string): string {
+  return [...sinTildes(nombre)]
+    .map((ch) =>
+      /\s/.test(ch)
+        ? '\\s+'
+        : CON_TILDE[ch]
+          ? `[${CON_TILDE[ch]}]`
+          : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+    )
+    .join('')
+    .replace(/(?:\\s\+)+/g, '\\s+');
+}
+
+/** Palabras corrientes que, con o sin tilde, nunca se tocan como nombre suelto. */
+const NO_SE_TOCAN = new Set(
+  (
+    'mas si el tu mi que como cual cuando donde quien aqui alli ahi asi esta ' +
+    'estan estas este tambien despues ademas dia dias sabado miercoles solo ' +
+    'aun ya mama papa ingles espanol'
+  ).split(' '),
+);
+
+/**
+ * Los nombres de personas, servicios y sedes como los guarda Bookmy,
+ * aunque el modelo les ponga o les quite tildes: «Lucía Fernández» →
+ * «Lucia Fernandez» si la tarjeta dice «Lucia Fernandez», y «Begona» →
+ * «Begoña» si es «Begoña». Primero los nombres enteros (de dos palabras
+ * o más); luego el nombre o el apellido suelto de una persona, si solo
+ * puede ser uno y no es una palabra corriente («Más», «Sí»). Solo cambia
+ * las tildes: ni letras ni mayúsculas.
+ */
+export function conNombresComoEnLaTarjetaNegocio(
+  texto: string,
+  nombres: NombresDelTurnoNegocio | readonly string[],
+): string {
+  const { personas, cosas } = Array.isArray(nombres)
+    ? { personas: nombres as readonly string[], cosas: [] as string[] }
+    : (nombres as NombresDelTurnoNegocio);
+  let salida = texto.normalize('NFC');
+  const enteros = [...new Set([...personas, ...cosas])]
+    .filter((n) => n.trim().split(/\s+/).length >= 2)
+    .sort((a, b) => b.length - a.length);
+  for (const nombre of enteros) {
+    const patron = new RegExp(
+      `(?<![\\p{L}\\p{N}])${patronConCualquierTilde(nombre.trim())}(?![\\p{L}\\p{N}])`,
+      'gu',
+    );
+    salida = salida.replace(patron, (hallado) =>
+      hallado.replace(/\s+/g, ' ') === nombre.trim() ? hallado : nombre.trim(),
+    );
+  }
+  /* El nombre o el apellido suelto: solo si su forma sin tildes es de una
+     sola persona (o de varias que lo escriben igual). */
+  const sueltos = new Map<string, Set<string>>();
+  for (const persona of personas) {
+    for (const palabra of persona.trim().split(/\s+/)) {
+      const llano = sinTildes(palabra).toLowerCase();
+      if (palabra.length < 3 || NO_SE_TOCAN.has(llano)) continue;
+      if (!/^\p{Lu}/u.test(palabra)) continue;
+      const formas = sueltos.get(llano) ?? new Set<string>();
+      formas.add(palabra);
+      sueltos.set(llano, formas);
+    }
+  }
+  if (sueltos.size === 0) return salida;
+  return salida.replace(
+    /(?<![\p{L}\p{N}])\p{Lu}\p{L}{2,}(?![\p{L}\p{N}])/gu,
+    (palabra) => {
+      const formas = sueltos.get(sinTildes(palabra).toLowerCase());
+      if (!formas || formas.size !== 1) return palabra;
+      const [suya] = [...formas];
+      return sinTildes(suya) === sinTildes(palabra) ? suya : palabra;
+    },
+  );
+}
+
+/**
+ * Sin las comillas que el modelo pone a un nombre conocido: «en la sede
+ * «Demo Centro»» → «en la sede Demo Centro» (el prompt los pide sin
+ * comillas). Solo si lo de dentro es, tildes aparte, un nombre de
+ * `nombres`, o el nombre que va justo detrás de «sede», «servicio» o
+ * «profesional»; lo demás entre comillas (lo que dijo alguien) se queda.
+ */
+export function sinComillasEnNombresNegocio(
+  texto: string,
+  nombres: NombresDelTurnoNegocio | readonly string[] = [],
+): string {
+  const lista = Array.isArray(nombres)
+    ? (nombres as readonly string[])
+    : [
+        ...(nombres as NombresDelTurnoNegocio).personas,
+        ...(nombres as NombresDelTurnoNegocio).cosas,
+      ];
+  const conocidos = new Set(
+    lista.map((n) => sinTildes(n.trim()).toLowerCase().replace(/\s+/g, ' ')),
+  );
+  return texto.replace(
+    /(\b(?:sede|sedes|servicio|servicios|profesional|centro|local|location|branch|service)\s+)?(«([^«»\n]{1,60})»|“([^“”\n]{1,60})”|"([^"\n]{1,60})")/giu,
+    (
+      todo,
+      delante: string | undefined,
+      _c,
+      a?: string,
+      b?: string,
+      c?: string,
+    ) => {
+      const dentro = (a ?? b ?? c ?? '').trim();
+      const llano = sinTildes(dentro).toLowerCase().replace(/\s+/g, ' ');
+      if (!dentro) return todo;
+      if (conocidos.has(llano)) return `${delante ?? ''}${dentro}`;
+      /* Tras «sede» o «servicio», un nombre corto y con mayúscula. */
+      if (
+        delante &&
+        /^\p{Lu}/u.test(dentro) &&
+        dentro.split(/\s+/).length <= 5
+      ) {
+        return `${delante}${dentro}`;
+      }
+      return todo;
+    },
+  );
+}
+
+/** Una línea de lista numerada: «1. …», «2) …». */
+const LINEA_NUMERADA = /^[ \t]*\d{1,2}[.)][ \t]+(\S.*)$/;
+/** Lo que, al empezar un trozo de lista, va en minúscula dentro de una frase. */
+const EN_MINUSCULA: Record<Idioma, Set<string>> = {
+  es: new Set(
+    (
+      'el la los las un una unos unas lo al del de en con para por a ' +
+      'lunes martes miércoles miercoles jueves viernes sábado sabado domingo ' +
+      'hoy mañana manana pasado otra otro'
+    ).split(' '),
+  ),
+  en: new Set(
+    'on at the a an with for in from to today tomorrow another'.split(' '),
+  ),
+};
+
+/** El trozo de una lista, para ir dentro de una frase: sin su punto y con minúscula si toca. */
+function trozoDeLista(trozo: string, idioma: Idioma): string {
+  const sinPunto = trozo.trim().replace(/[.;,]+$/u, '');
+  const primera = sinPunto.split(/\s+/)[0] ?? '';
+  return EN_MINUSCULA[idioma].has(primera.toLowerCase())
+    ? primera.toLowerCase() + sinPunto.slice(primera.length)
+    : sinPunto;
+}
+
+/**
+ * Sin listas numeradas (el prompt pide texto sin listas): «Tiene dos
+ * citas:\n1. El sábado 26 …\n2. El jueves 31 …» → «Tiene dos citas: el
+ * sábado 26 … y el jueves 31 ….». Dos líneas numeradas seguidas o más
+ * (con líneas en blanco entre ellas o no). Tras una línea que acaba en
+ * «:», una sola frase («, » y « y »/« and »; con comas dentro, «; »); sin
+ * ella, cada una como su frase, sin el número. Lo demás no cambia.
+ */
+export function sinListasNumeradasNegocio(
+  texto: string,
+  idioma: Idioma = 'es',
+): string {
+  const lineas = texto.split('\n');
+  const salida: string[] = [];
+  let i = 0;
+  while (i < lineas.length) {
+    if (!LINEA_NUMERADA.test(lineas[i])) {
+      salida.push(lineas[i]);
+      i += 1;
+      continue;
+    }
+    const trozos: string[] = [];
+    let j = i;
+    while (j < lineas.length) {
+      const m = LINEA_NUMERADA.exec(lineas[j]);
+      if (m) {
+        trozos.push(m[1]);
+        j += 1;
+        continue;
+      }
+      /* Una línea en blanco entre dos numeradas no corta la lista. */
+      if (
+        !lineas[j].trim() &&
+        j + 1 < lineas.length &&
+        LINEA_NUMERADA.test(lineas[j + 1])
+      ) {
+        j += 1;
+        continue;
+      }
+      break;
+    }
+    if (trozos.length < 2) {
+      salida.push(...lineas.slice(i, j));
+      i = j;
+      continue;
+    }
+    /* La línea con «:» de antes (saltando las líneas en blanco). */
+    let k = salida.length - 1;
+    while (k >= 0 && !salida[k].trim()) k--;
+    const intro = k >= 0 && /:\s*$/.test(salida[k]) ? k : -1;
+    if (intro >= 0) {
+      const partes = trozos.map((t) => trozoDeLista(t, idioma));
+      const y = idioma === 'en' ? 'and' : 'y';
+      const unidas = partes.some((p) => p.includes(','))
+        ? partes.join('; ')
+        : `${partes.slice(0, -1).join(', ')} ${y} ${partes[partes.length - 1]}`;
+      salida.splice(intro + 1);
+      salida[intro] = `${salida[intro].replace(/\s+$/, '')} ${unidas}.`;
+    } else {
+      salida.push(
+        trozos
+          .map((t) => {
+            const limpio = t.trim();
+            return /[.!?…]$/u.test(limpio) ? limpio : `${limpio}.`;
+          })
+          .join(' '),
+      );
+    }
+    i = j;
+  }
+  return salida.join('\n');
+}
+
+/** «¿Cuál hora…?» → «¿Qué hora…?»: delante de un nombre, «qué». */
+const CUAL_DELANTE_DE_UN_NOMBRE =
+  /(?<![\p{L}\p{N}])([Cc])u[aá]l(?:es)?(\s+)(hora|horas|d[ií]a|d[ií]as|hueco|huecos|profesional|profesionales|servicio|servicios|sede|sedes|cita|citas|opci[oó]n|opciones|fecha|fechas|cliente|clientes)(?![\p{L}\p{N}])/gu;
+
+/**
+ * Dos fallos de redacción en español que van contra el prompt (FS-06):
+ * «¿Cuál hora prefieres?» → «¿Qué hora prefieres?» y «puedo darte de alta
+ * a un cliente nuevo» → «puedo dar de alta a un cliente nuevo» (el alta
+ * es del cliente). Lo que va entre «» no se toca.
+ */
+export function conRedaccionNegocio(texto: string): string {
+  const citas: string[] = [];
+  const sinCitas = texto.replace(
+    /«[^«»\n]*»/g,
+    (cita: string) => `\uE030${citas.push(cita) - 1}\uE031`,
+  );
+  return sinCitas
+    .replace(
+      CUAL_DELANTE_DE_UN_NOMBRE,
+      (_todo, c: string, sep: string, nombre: string) =>
+        `${c === 'C' ? 'Qué' : 'qué'}${sep}${nombre}`,
+    )
+    .replace(
+      /(?<![\p{L}\p{N}])([Dd])arte(\s+)de(\s+)alta(\s+)a(?![\p{L}\p{N}])/gu,
+      '$1ar$2de$3alta$4a',
+    )
+    .replace(/\uE030(\d+)\uE031/g, (_m: string, n: string) => citas[Number(n)]);
+}
+
+/**
+ * Lo que se pule del texto del modelo antes del filtro (FS-06): sin
+ * listas numeradas, sin comillas en los nombres conocidos, los nombres
+ * con sus tildes de la tarjeta y, en español, «¿Qué hora…?» y «dar de
+ * alta a». `nombres`, de nombresDelTurnoNegocio. Nunca para los textos
+ * fijos (ya salen de la tarjeta).
+ */
+export function pulirTextoNegocio(
+  texto: string,
+  p: { idioma: Idioma; nombres?: NombresDelTurnoNegocio | null },
+): string {
+  const nombres = p.nombres ?? { personas: [], cosas: [] };
+  let salida = sinListasNumeradasNegocio(texto, p.idioma);
+  salida = sinComillasEnNombresNegocio(salida, nombres);
+  salida = conNombresComoEnLaTarjetaNegocio(salida, nombres);
+  return p.idioma === 'es' ? conRedaccionNegocio(salida) : salida;
 }
