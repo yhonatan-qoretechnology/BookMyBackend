@@ -9,8 +9,10 @@
    señor López») el modelo vuelve a pedir el «sí» solo con texto,
    el siguiente «sí» tampoco valdría y el botón de la tarjeta de
    antes ya no está activo. Entonces la respuesta lleva otra vez
-   la tarjeta de la propuesta, con una pregunta fija. La puerta
-   del «sí» no cambia.
+   la tarjeta de la propuesta, con una pregunta fija. Tras algo
+   que no es un «sí» claro, solo con la lista cerrada de lo que
+   no cambia nada (noCambiaNadaNegocio). La puerta del «sí» no
+   cambia.
 ============================================================ */
 import { normalizarTexto } from '../logica/afirmaciones';
 import {
@@ -37,6 +39,7 @@ import {
   propuestaVigente,
 } from './memoria-negocio';
 import { avisoAltaCliente, pagoEnElLocal } from './prompt-negocio';
+import { tarjetaConFechasDeHoy } from './textos-fijos-negocio';
 
 /** La tarjeta con la que se enseña cada propuesta (lleva Confirmar). */
 export const TARJETA_DE_PROPUESTA: Record<
@@ -113,26 +116,34 @@ function diasQueNombra(t: string): Set<number> {
 }
 
 /**
- * Las horas que nombra un texto normalizado, en minutos módulo 12 h
- * («a las 4» y «16:00» son la misma): «10:30», «a las 10», «at 4 pm».
+ * Las horas que nombra un texto normalizado, cada una con lo que puede
+ * ser, en minutos del día: «16:00» o «22:00» solo esa; «a las 4» o
+ * «4:30», las 4 o las 16; «at 4 pm», las 16.
  */
-function horasQueNombra(t: string): Set<number> {
-  const horas = new Set<number>();
-  const apunta = (h: number, m: number) => {
-    if (h <= 24 && m < 60) horas.add((h * 60 + m) % 720);
+function horasQueNombra(t: string): number[][] {
+  const horas: number[][] = [];
+  const apunta = (h: number, m: number, sufijo?: string) => {
+    if (h > 24 || m >= 60) return;
+    if (sufijo === 'am' || sufijo === 'pm') {
+      if (h < 1 || h > 12) return;
+      horas.push([((h % 12) + (sufijo === 'pm' ? 12 : 0)) * 60 + m]);
+      return;
+    }
+    const una = (h % 24) * 60 + m;
+    horas.push(h >= 1 && h <= 12 ? [una, una + 720] : [una]);
   };
-  for (const r of t.matchAll(/\b(\d{1,2})[:.](\d{2})\b/g)) {
-    apunta(Number(r[1]), Number(r[2]));
+  for (const r of t.matchAll(/\b(\d{1,2})[:.](\d{2})(?:\s*(am|pm))?\b/g)) {
+    apunta(Number(r[1]), Number(r[2]), r[3]);
   }
   for (const r of t.matchAll(
-    /\b(?:a las|a la|at)\s+(\d{1,2})(?![:.]\d)\b|\b(\d{1,2})\s*(?:am|pm)\b/g,
+    /\b(?:a las|a la|at)\s+(\d{1,2})(?![:.]\d)(?:\s*(am|pm))?\b|\b(\d{1,2})\s*(am|pm)\b/g,
   )) {
-    apunta(Number(r[1] ?? r[2]), 0);
+    apunta(Number(r[1] ?? r[3]), 0, r[2] ?? r[4]);
   }
   return horas;
 }
 
-/** Las horas (módulo 12 h) y los días de la semana de la propuesta. */
+/** Las horas (minutos del día, también la del fin) y los días de la semana de la propuesta. */
 function loDeLaPropuesta(p: PropuestaNegocio): {
   horas: Set<number>;
   dias: Set<number>;
@@ -142,8 +153,8 @@ function loDeLaPropuesta(p: PropuestaNegocio): {
   const hora = (h: string, duracion = 0) => {
     const m = minutosDeHHmm(h);
     if (Number.isNaN(m)) return;
-    horas.add(m % 720);
-    if (duracion > 0) horas.add((m + duracion) % 720);
+    horas.add(m % 1440);
+    if (duracion > 0) horas.add((m + duracion) % 1440);
   };
   if (p.reserva) {
     hora(p.reserva.hora, p.reserva.tramo?.duracion ?? 0);
@@ -160,175 +171,156 @@ function loDeLaPropuesta(p: PropuestaNegocio): {
   return { horas, dias };
 }
 
-/** ¿Nombra una hora o un día de la semana que no son los de la propuesta? */
+/**
+ * ¿Nombra una hora o un día de la semana que no son los de la propuesta?
+ * «a las 22:00» no es la de las 10:00 (antes se comparaba sin las 12 h).
+ */
 function nombraOtraCosa(t: string, p: PropuestaNegocio): boolean {
   const suyo = loDeLaPropuesta(p);
-  for (const h of horasQueNombra(t)) if (!suyo.horas.has(h)) return true;
+  for (const puede of horasQueNombra(t)) {
+    if (!puede.some((h) => suyo.horas.has(h))) return true;
+  }
   for (const d of diasQueNombra(t)) if (!suyo.dias.has(d)) return true;
   return false;
 }
 
-/* ── Lo que escribió: ¿cambia la propuesta? ─────────────────── */
-
-/**
- * Palabras que dicen que no, que espere, que prefiere otra cosa o que
- * pide algo más: «no», «espera», «mejor…», «otra», «pero», «también»,
- * «y un tinte», «busca…». Texto normalizado.
- */
-const CAMBIA_ALGO =
-  /\b(?:no|nop|nope|nah|not|dont|never|nunca|jamas|tampoco|esper\w*|aguard\w*|wait|hold on|stop|mejor|prefier\w*|prefer\w*|rather|instead|en vez|en lugar|otr[oa]s?|other|another|different|distint[oa]s?|diferente\w*|pero|but|aunque|although|salvo|excepto|except|sino|tambien|ademas|also|too|[ye] (?:un|una|unos|unas)|and (?:a|an|one|some)|busca\w*|search|find)\b/;
-
-/** Las acciones que no son la de la propuesta: pedirlas es otra cosa. */
-const DE_OTRA_ACCION: Record<TipoPropuestaNegocio, RegExp> = {
-  RESERVA:
-    /\b(?:cancel\w*|anul\w*|muev\w*|mover\w*|cambi\w*|move|reschedule|change)\b/,
-  CANCELACION:
-    /\b(?:reserv\w*|book\w*|agend\w*|muev\w*|mover\w*|cambi\w*|move|reschedule|change)\b/,
-  CAMBIO: /\b(?:cancel\w*|anul\w*)\b/,
-  ALTA_CLIENTE:
-    /\b(?:cancel\w*|anul\w*|muev\w*|mover\w*|cambi\w*|move|reschedule|change)\b/,
-};
-
-/** Un día o un momento dicho con palabras: «hoy», «mañana», «por la tarde», «next week». */
-const DIA_O_MOMENTO =
-  /\b(?:hoy|manana|pasado|tarde|noche|mediodia|semana|mes|today|tomorrow|tonight|morning|afternoon|evening|night|week|month)\b/;
+/* ── Lo que escribió: la lista cerrada de lo que no cambia nada ── */
 
 /** Un signo de pregunta de cualquier escritura («?», «？», «؟»…). */
 const SIGNO_DE_PREGUNTA =
   /[?¿\u037E\u055E\u061F\u1367\u203D\u2047-\u2049\u2753-\u2755\u2E2E\uFE16\uFE56\uFF1F]/u;
 
-/** Lo que es un «sí» y nada más, también con pregunta: «¿Sí?», «Ok？». */
-const SOLO_SI = new Set([
-  'si',
-  'ok',
-  'okay',
-  'okey',
-  'vale',
-  'yes',
-  'yep',
-  'yeah',
-  'sure',
-  'dale',
-  'venga',
-  'claro',
-]);
+/** Un «sí» y nada más (la palabra sola, sin tildes). */
+const SI = String.raw`(?:si|ok|okay|okey|vale|yes|yep|yeah|sure|dale|venga|claro)`;
+
+/** «Sí 👍», «Sí！», «Sí 👎», «¿Sí?», «sí...»: un «sí» con solo signos o emojis. */
+const SI_CON_SIGNOS = new RegExp(
+  String.raw`^[^\p{L}\p{N}]*${SI}(?![\p{L}\p{N}])[^\p{L}\p{N}]*$`,
+  'u',
+);
 
 /**
- * Palabras con mayúscula que no son un nombre de persona: las de decir
- * que sí o que confirmó, cortesía, artículos, pronombres, tratamientos y
- * canales («por WhatsApp»). Normalizadas.
+ * Lo que hizo o dijo otro, sin nada detrás que cambie algo: «confirmó»,
+ * «ya lo ha confirmado», «dice que sí», «está de acuerdo», «dio el visto
+ * bueno», «confirmed», «says yes»; con su objeto («la cita»), por dónde
+ * («por WhatsApp») y un «gracias», si los lleva.
  */
-const NO_SON_NOMBRES = new Set([
-  ...SOLO_SI,
-  ...'perfecto perfecta genial bien bueno buena listo lista hecho adelante gracias muchas please thanks thank great perfect fine alright good done'.split(
-    ' ',
-  ),
-  ...'confirmo confirmado confirmada confirma confirmala confirmalo confirmar confirmamos confirmed confirm confirms acepto aceptado aceptada acepta accepted agreed agrees approved'.split(
-    ' ',
-  ),
-  ...'la el lo los las le les al del de a para por y e ya me se si su sus mi mis ella ellos ellas yo tu ti te nos usted nombre the it its for to and she he her his they them has have already'.split(
-    ' ',
-  ),
-  ...'senor senora senorita sr sra srta don dona mr mrs ms miss dr dra doctor doctora cliente clienta client customer'.split(
-    ' ',
-  ),
-  ...'whatsapp telefono email mail correo sms instagram phone'.split(' '),
-]);
+const CONFIRMO_OTRO = new RegExp(
+  String.raw`^(.+?)\s+(?:ya\s+)?(?:(?:me|nos|te|lo|la|le|les)\s+){0,2}(?:(?:ha|han|habia|habian)\s+)?(?:(?:me|nos|lo|la)\s+)?` +
+    String.raw`(?:confirmo|confirmaron|confirmado|confirma|confirman|acepto|aceptaron|aceptado|acepta|aceptan` +
+    String.raw`|(?:dice|dicen|dijo|dijeron|dicho)\s+que\s+si|esta\s+de\s+acuerdo|estan\s+de\s+acuerdo` +
+    String.raw`|(?:da|dio|dado|dan|dieron)\s+(?:el\s+)?(?:ok|visto\s+bueno)` +
+    String.raw`|(?:(?:has|have)\s+)?(?:already\s+)?(?:confirmed|accepted|agreed|approved|confirms|accepts|agrees|approves)` +
+    String.raw`|(?:says|said)\s+yes|(?:is|was)\s+(?:ok|okay|fine)\s+with\s+it)` +
+    String.raw`(?:\s+(?:(?:la|el|lo|the)\s+(?:cita|reserva|cambio|cancelacion|alta|hora|appointment|booking|reservation|change|cancellation|time)|it|to\s+it))?` +
+    String.raw`(?:\s+(?:por|by|via|over|on)\s+(?:whatsapp|telefono|email|mail|correo|sms|mensaje|instagram|phone|text|message))?` +
+    String.raw`(?:\s+(?:muchas\s+)?(?:gracias|thanks|thank\s+you))?$`,
+);
 
-/** Lo que, detrás de un nombre al empezar, cuenta lo que hizo o dijo: «Marta confirmó». */
-const CUENTA_LO_QUE_HIZO = new Set(
-  'confirmo confirma confirmado confirmada confirmed confirms dice dijo ha me acepto acepta aceptado aceptada quiere accepted agreed agrees says said has wants'.split(
+/** «sí, para …» / «yes, for …». */
+const SI_PARA = new RegExp(String.raw`^${SI}\s+(?:para|for)\s+(.+)$`);
+
+/** Delante de un nombre: «la clienta», «el señor», «mi clienta». */
+const ARTICULOS = new Set(
+  'el la los las mi mis su sus tu the my our your'.split(' '),
+);
+const TRATAMIENTOS = new Set(
+  'senor senora senorita sr sra srta don dona mr mrs ms miss dr dra doctor doctora cliente clienta clientes client customer'.split(
     ' ',
   ),
 );
+/** Quien hizo algo sin decir su nombre: «ella», «él», «she». */
+const PRONOMBRES = new Set('el ella ellos ellas she he they'.split(' '));
+/** Lo que une las partes de un nombre: «María de la Fuente», «Ana y Luis». */
+const UNEN_NOMBRES = new Set('de del la las los y e'.split(' '));
+/**
+ * Lo que nunca es parte de un nombre: preposiciones, negaciones, días,
+ * momentos y lo que pide otra cosa («con pedro», «en la sede norte», «a
+ * las once», «una hora antes», «otra», «también»).
+ */
+const NO_ES_NOMBRE = new Set([
+  ...'si ok okay okey vale yes yep yeah sure dale venga claro'.split(' '),
+  ...'con en a al de del para por pero no ni y e o u que sin otra otro otras otros mejor tambien ademas solo hoy manana pasado tarde noche semana mes antes despues hora horas una uno un unos unas las los sede cita reserva nadie ninguno ninguna nunca jamas tampoco todavia aun'.split(
+    ' ',
+  ),
+  ...'with at on in for to from but not no nor and or another other others instead also too only today tomorrow morning afternoon evening night week month earlier later hour hours branch an a nobody none never yet still'.split(
+    ' ',
+  ),
+]);
 
 /** Las palabras de un texto normalizado, solo letras y cifras. */
 const palabrasDe = (t: string): string[] =>
   t.split(/[^a-z0-9]+/).filter((w) => w.length > 0);
 
-/**
- * ¿Nombra a alguien que no es el cliente de la propuesta? «Sí, para
- * Marta», «sí, para marta» o «Marta confirmó» con Ana López. Una palabra
- * con mayúscula al empezar la frase («Resérvala») solo es un nombre si
- * detrás cuenta lo que hizo («Marta confirmó», «Luis dice que sí»).
- */
-function nombraAOtro(mensaje: string, p: PropuestaNegocio): boolean {
-  const delCliente = new Set(
-    palabrasDe(normalizarTexto(p.clienteNombre ?? '')),
+/** Lo que escribió sin signos, emojis ni tildes: «¡Sí, para Ana! 👍» → «si para ana». */
+const sinSignos = (mensaje: string): string =>
+  palabrasDe(normalizarTexto(mensaje.normalize('NFKC'))).join(' ');
+
+/** ¿Son las palabras de alguien («Marta», «la clienta», «María de la Fuente», «ella»)? */
+function esAlguien(palabras: string[]): boolean {
+  const n = palabras.length;
+  if (n === 1 && PRONOMBRES.has(palabras[0])) return true;
+  if (n === 0 || n > 5) return false;
+  return palabras.every((w, i) => {
+    if (!/^[a-z]+$/.test(w)) return false;
+    if (ARTICULOS.has(w) && i === 0 && n > 1) return true;
+    if (TRATAMIENTOS.has(w)) return true;
+    if (UNEN_NOMBRES.has(w) && i > 0 && i < n - 1) return true;
+    return !NO_ES_NOMBRE.has(w) && !ARTICULOS.has(w);
+  });
+}
+
+/** ¿Es su cliente? «Ana», «Ana López», «la señora López», «José» (de María José), «ella». */
+function esSuCliente(
+  palabras: string[],
+  clienteNombre: string | null,
+): boolean {
+  const suyas = new Set(palabrasDe(normalizarTexto(clienteNombre ?? '')));
+  let i = 0;
+  while (
+    i < palabras.length - 1 &&
+    (ARTICULOS.has(palabras[i]) || TRATAMIENTOS.has(palabras[i]))
+  ) {
+    i += 1;
+  }
+  const nombre = palabras.slice(i);
+  if (nombre.length === 1 && PRONOMBRES.has(nombre[0])) return true;
+  return (
+    suyas.size > 0 &&
+    nombre.length > 0 &&
+    nombre.length <= 5 &&
+    nombre.every((w) => suyas.has(w)) &&
+    !nombre.every((w) => UNEN_NOMBRES.has(w))
   );
-  const esOtro = (w: string | undefined) =>
-    !!w &&
-    !delCliente.has(w) &&
-    !NO_SON_NOMBRES.has(w) &&
-    !/^\d/.test(w) &&
-    !w.startsWith('confirm');
-  for (const m of mensaje.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}]*/gu)) {
-    const w = palabrasDe(normalizarTexto(m[0]))[0];
-    if (!esOtro(w)) continue;
-    const inicio = m.index ?? 0;
-    const alEmpezar = /(?:^|[.!?¡¿…\n])[\s"«“]*$/u.test(
-      mensaje.slice(0, inicio),
-    );
-    if (!alEmpezar) return true;
-    const siguiente = palabrasDe(
-      normalizarTexto(mensaje.slice(inicio + m[0].length)),
-    )[0];
-    if (siguiente && CUENTA_LO_QUE_HIZO.has(siguiente)) return true;
-  }
-  /* Sin mayúscula, tras «para» o «for» (y su artículo o tratamiento). */
-  const t = palabrasDe(normalizarTexto(mensaje));
-  for (let i = 0; i < t.length - 1; i++) {
-    if (t[i] !== 'para' && t[i] !== 'for') continue;
-    let j = i + 1;
-    while (j < t.length - 1 && NO_SON_NOMBRES.has(t[j])) j += 1;
-    if (esOtro(t[j])) return true;
-  }
-  return false;
 }
 
 /**
- * ¿Lo que escribió cambia la propuesta o pide otra cosa? Un «no» o
- * «espera», otra hora, otro día o una fecha que no son los suyos, otro
- * cliente, otra acción o una pregunta que no es un «¿sí?». Lo que no
- * cambia nada: «Ana confirmó», «Sí, para el señor López», «Sí 👎»,
- * «Sí, para José» o «Sí？» (la puerta no los acepta, pero piden lo mismo).
+ * La lista cerrada de lo que escribió que no cambia nada de la propuesta
+ * (D3): que otro lo confirmó, con cualquier nombre («Ana confirmó», «Marta
+ * dice que sí», «la clienta aceptó», «Ana confirmed»); un «sí» con solo un
+ * emoji o un signo («Sí 👍», «Sí！», «¿Sí?»); o «sí, para» su cliente («Sí,
+ * para Ana», «Sí, para la señora López», «yes, for Ana»). Todo lo demás
+ * («sí, con pedro», «sí, en la sede norte», «sí, a las 22:00», «sí, una
+ * hora antes», «sí, su email es …», «Ana confirmó. Dime la dirección»,
+ * «Sí, para el señor Martínez» con otro apellido) puede cambiarla: ahí
+ * vale la respuesta del modelo.
  */
-function cambiaLaPropuesta(mensaje: string, p: PropuestaNegocio): boolean {
-  /* Sin su nombre: «Esperanza» o «Dolores Tarde» no dicen nada. */
-  const t = palabrasDe(normalizarTexto(p.clienteNombre ?? '')).reduce(
-    (s, w) => s.replace(new RegExp(String.raw`\b${w}\b`, 'g'), ' '),
-    normalizarTexto(mensaje),
-  );
-  if (CAMBIA_ALGO.test(t) || DE_OTRA_ACCION[p.tipo].test(t)) return true;
-  if (DIA_O_MOMENTO.test(t) || nombraOtraCosa(t, p)) return true;
-  /* Una cifra que no es una hora de la propuesta ni su día del mes («el 28»). */
-  const suyo = loDeLaPropuesta(p);
-  const diaDelMes = (p.reserva?.dia ?? p.cambio?.nuevo.dia ?? '').slice(8);
-  const sinSusHoras = t.replace(
-    /\b(?:a las|a la|at)\s+\d{1,2}(?:[:.]\d{2})?\b|\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b/g,
-    (h) => {
-      const otra = horasQueNombra(h);
-      return [...otra].every((x) => suyo.horas.has(x)) ? ' ' : h;
-    },
-  );
-  for (const n of sinSusHoras.match(/\d+/g) ?? []) {
-    if (Number(n) !== Number(diaDelMes)) return true;
+export function noCambiaNadaNegocio(
+  mensaje: string,
+  propuesta: Pick<PropuestaNegocio, 'clienteNombre'>,
+): boolean {
+  if (SI_CON_SIGNOS.test(normalizarTexto(mensaje.normalize('NFKC')))) {
+    return true;
   }
-  if (nombraAOtro(mensaje, p)) return true;
-  /* Una pregunta solo vale si es un «¿sí?» (con su nombre, si lo lleva). */
-  if (SIGNO_DE_PREGUNTA.test(mensaje)) {
-    const delCliente = new Set(
-      palabrasDe(normalizarTexto(p.clienteNombre ?? '')),
-    );
-    const resto = palabrasDe(t).filter(
-      (w) =>
-        !SOLO_SI.has(w) &&
-        !delCliente.has(w) &&
-        !['para', 'a', 'de', 'for', 'la', 'el', 'al'].includes(w),
-    );
-    if (resto.length > 0) return true;
-  }
-  return false;
+  if (SIGNO_DE_PREGUNTA.test(mensaje.normalize('NFKC'))) return false;
+  const t = sinSignos(mensaje).replace(
+    new RegExp(String.raw`^${SI}\s+(?=\S+\s)`),
+    '',
+  );
+  const otro = CONFIRMO_OTRO.exec(t);
+  if (otro && esAlguien(otro[1].split(' '))) return true;
+  const para = SI_PARA.exec(sinSignos(mensaje));
+  return !!para && esSuCliente(para[1].split(' '), propuesta.clienteNombre);
 }
 
 /** ¿La respuesta hace una pregunta abierta («¿Para cuándo quieres el tinte?»)? */
@@ -344,11 +336,13 @@ const preguntaAbierta = (normal: string): boolean =>
  *  · un «sí» claro a la propuesta que no pudo valer: confirmar se bloqueó
  *    (la respuesta de antes no traía su tarjeta) o la respuesta pide
  *    confirmar algo de su tipo;
- *  · cualquier otra cosa con la que el modelo llamó a confirmar y la
- *    puerta lo bloqueó («Ana confirmó», «Sí, para el señor López», «Sí 👎»,
- *    «Sí, para José»), si no cambia la propuesta (cambiaLaPropuesta) y la
- *    respuesta no pregunta otra cosa («¿Para cuándo…?»). Sin la tarjeta,
- *    el botón desaparece y su siguiente «sí» tampoco valdría.
+ *  · algo de la lista cerrada que no cambia nada (noCambiaNadaNegocio:
+ *    «Ana confirmó», «Sí 👎», «Sí, para el señor López» con Ana López) y
+ *    el modelo llamó a confirmar y la puerta lo bloqueó, o la respuesta
+ *    pide el «sí» de su tipo (RT-02); y la respuesta no pregunta otra
+ *    cosa («¿Para cuándo…?»). Sin la tarjeta, el botón desaparece y su
+ *    siguiente «sí» tampoco valdría. Lo que no está en la lista («sí, con
+ *    pedro», «sí, a las 22:00») deja la respuesta del modelo (RT-01).
  * Y la respuesta no lleva ninguna tarjeta, no lo deja para luego («cuando
  * quieras») ni nombra otra hora u otro día («no la confirmo» no cuenta
  * como pedir el «sí»). Un «no», un cambio o una pregunta suya nunca: ahí
@@ -394,13 +388,13 @@ export function vuelveAPedirElSiNegocio(p: {
   if (esCortesiaSola(p.mensaje) && pide && (deSuTipo || p.confirmarBloqueado)) {
     return true;
   }
-  /* Confirmar se bloqueó con algo que no es un «sí» claro pero tampoco
-     cambia la propuesta: vuelve su tarjeta. */
-  return (
-    p.confirmarBloqueado &&
-    !preguntaAbierta(normal) &&
-    !cambiaLaPropuesta(p.mensaje, propuesta)
-  );
+  /* Solo lo de la lista cerrada («Ana confirmó», «Sí 👍», «Sí, para Ana»):
+     vuelve su tarjeta si confirmar se bloqueó o si la respuesta pide el
+     «sí» de esta propuesta aunque no se llamara a confirmar (RT-02). Lo
+     demás puede cambiar la propuesta: vale la respuesta del modelo. */
+  if (!noCambiaNadaNegocio(p.mensaje, propuesta)) return false;
+  if (preguntaAbierta(normal)) return false;
+  return p.confirmarBloqueado || deSuTipo;
 }
 
 /** Una tarjeta guardada, leída sin fiarse de su forma. */
@@ -409,8 +403,10 @@ type TarjetaLeida = { tipo?: unknown; propuesta?: unknown };
 /**
  * La tarjeta de la propuesta: la última que se enseñó en la conversación
  * (de la más nueva a la más vieja) o, si ya no está, rehecha con lo que
- * guarda la propuesta, como la hacen las herramientas. `idioma`, el de la
- * cuenta (el de las tarjetas); `zona`, la de su sede.
+ * guarda la propuesta, como la hacen las herramientas. Sus fechas
+ * relativas («hoy», «mañana») se cuentan otra vez desde hoy: pasada la
+ * medianoche, la de un cambio no sigue diciendo «mañana» (RT-07).
+ * `idioma`, el de la cuenta (el de las tarjetas); `zona`, la de su sede.
  */
 export function tarjetaQueFaltaNegocio(p: {
   propuesta: PropuestaNegocio;
@@ -432,9 +428,17 @@ export function tarjetaQueFaltaNegocio(p: {
         t.tipo === suya &&
         t.propuesta === propuesta.ref,
     );
-    if (hallada) return hallada as unknown as TarjetaNegocio;
+    if (hallada) {
+      return tarjetaConFechasDeHoy(
+        hallada as unknown as TarjetaNegocio,
+        propuesta,
+        p.zona,
+        p.ahora,
+      );
+    }
   }
-  return tarjetaDeLaPropuesta(propuesta, p.idioma, p.zona, p.ahora);
+  const rehecha = tarjetaDeLaPropuesta(propuesta, p.idioma, p.zona, p.ahora);
+  return rehecha && tarjetaConFechasDeHoy(rehecha, propuesta, p.zona, p.ahora);
 }
 
 /** La tarjeta rehecha con los datos de la propuesta (null si le faltan). */

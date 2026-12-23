@@ -19,14 +19,50 @@ import { TARJETA_DE_PROPUESTA } from './repregunta-negocio';
 describe('instruccionesNegocio', () => {
   const texto = instruccionesNegocio('Asistente Bookmy');
 
-  it('para cancelar o mover una cita dicha por día y hora, mira antes la agenda de ese día', () => {
+  it('para cancelar una cita dicha por día y hora, mira antes la agenda de ese día', () => {
     expect(texto).toContain(
-      'Para cancelar o mover una cita que te describe por día y hora («la de Jorge de mañana a las 10»), mira primero la agenda de ESE día',
+      'Para cancelar una cita que te describe por día y hora («la de Jorge de mañana a las 10»), mira primero la agenda de ESE día',
     );
     expect(texto).toContain(
       'Nunca uses una cita de otra agenda ni de otro día.',
     );
     expect(texto).toContain('- Para cancelar: agenda de su día →');
+  });
+
+  it('para mover: la agenda del cliente sin fecha, el día tras «al» es el nuevo, su cita_ref y, si hay varias, cuál (D1)', () => {
+    expect(texto).toContain(
+      'Para mover una cita, búscala con agenda y el cliente_ref de su cliente SIN fecha (salen sus próximas citas)',
+    );
+    expect(texto).toContain(
+      'El día que va tras «al», «para el» o «to» («muévela al jueves») es el día NUEVO: nunca busques la cita en él.',
+    );
+    expect(texto).toContain('Si encaja más de una cita, pregunta cuál.');
+    expect(texto).toContain(
+      'buscar_huecos SIEMPRE con su cita_ref (el servidor no adivina qué cita es: si te devuelve las citas que pueden ser, pasa la suya o pregunta cuál) → elige un hueco → preparar_cambio → su «sí» → confirmar.',
+    );
+    expect(texto).toContain(
+      'Para una reserva nueva después de hablar de mover una cita, buscar_huecos con reserva_nueva: true (nunca junto a cita_ref).',
+    );
+    /* La hora nueva, en hora_preferida (VN-02). */
+    expect(texto).toContain(
+      'La hora nueva que te diga («muévela a las 13:30») va en hora_preferida; sin otro día, se busca el día de la cita.',
+    );
+  });
+
+  it('con la tarjeta de una propuesta o de algo hecho, el texto lo pone Bookmy: una frase corta, de tú (D2)', () => {
+    expect(texto).toContain(
+      'el texto lo pone Bookmy con lo que dice la tarjeta: tú escribe solo una frase corta, de tú, sin repetir la tarjeta.',
+    );
+  });
+
+  it('«Ana confirmó»: no llama a confirmar y pregunta si la confirma él; «sí» para otra persona: pregunta para quién es (RT-02, VD-05)', () => {
+    expect(texto).toContain(
+      'Si te dice que el cliente ya aceptó («Ana confirmó»), no llames a confirmar: pregúntale solo si la confirma él («¿La confirmo?»).',
+    );
+    expect(texto).not.toContain('o que pulse Confirmar');
+    expect(texto).toContain(
+      'no pidas que confirme: pregúntale si es para Jorge Pena o para otra persona.',
+    );
   });
 
   it('no filtra la agenda por sede si no se la nombran', () => {
@@ -237,42 +273,66 @@ describe('textoNegocioRepregunta', () => {
     alta: { nombre: 'Luis Gil', telefono: '600111222', email: 'luis@x.es' },
   };
 
-  it('en español: lo que enseña la tarjeta y una sola pregunta', () => {
+  it('en español: lo que enseña la tarjeta (el antes y el después, los contactos enmascarados) y una sola pregunta con su botón', () => {
     expect(textoNegocioRepregunta(reserva('2026-12-23'), 'es', HOY)).toBe(
-      'Aquí tienes otra vez la reserva para Ana López, mañana a las 10:00. ¿La confirmo?',
+      'Aquí tienes otra vez la reserva para Ana López, mañana a las 10:00 en Centro. ¿La confirmo? (o pulsa Confirmar)',
     );
     expect(textoNegocioRepregunta(reserva('2026-12-25'), 'es', HOY)).toBe(
-      'Aquí tienes otra vez la reserva para Ana López, el viernes 25 a las 10:00. ¿La confirmo?',
+      'Aquí tienes otra vez la reserva para Ana López, el viernes 25 a las 10:00 en Centro. ¿La confirmo? (o pulsa Confirmar)',
     );
     expect(textoNegocioRepregunta(cancelacion, 'es', HOY)).toBe(
-      'Aquí tienes otra vez la cancelación de la cita de Ana López. ¿La cancelo?',
+      'Aquí tienes otra vez la cancelación de la cita de Corte de Ana López de mañana a las 10:00. ¿La cancelo? (o pulsa «Sí, cancelar»)',
     );
     expect(textoNegocioRepregunta(cambio('2026-12-25'), 'es', HOY)).toBe(
-      'Aquí tienes otra vez el cambio: la cita de Ana López pasa al viernes 25 a las 17:00. ¿Lo confirmo?',
+      'Aquí tienes otra vez el cambio de la cita de Corte de Ana López: pasa de mañana a las 10:00 con Lucía al viernes 25 a las 17:00 con Marcos. ¿Lo confirmo? (o pulsa Confirmar)',
     );
     expect(textoNegocioRepregunta(cambio('2026-12-23'), 'es', HOY)).toBe(
-      'Aquí tienes otra vez el cambio: la cita de Ana López pasa a mañana a las 17:00. ¿Lo confirmo?',
+      'Aquí tienes otra vez el cambio de la cita de Corte de Ana López: pasa de mañana a las 10:00 con Lucía a mañana a las 17:00 con Marcos. ¿Lo confirmo? (o pulsa Confirmar)',
     );
     expect(textoNegocioRepregunta(alta, 'es', HOY)).toBe(
-      'Aquí tienes otra vez el alta de Luis Gil. ¿La confirmo?',
+      'Aquí tienes otra vez el alta de Luis Gil con el teléfono …222 y el email l***@x.es. ¿La confirmo? (o pulsa Confirmar)',
+    );
+  });
+
+  it('con la tarjeta que vuelve, lo dice como ella (el servicio, el profesional y la sede)', () => {
+    const resumen = tarjeta({
+      tipo: 'resumen',
+      propuesta: 'p3',
+      sede: 'Demo Centro',
+      fecha: 'miércoles 23 de diciembre',
+      lineas: [
+        {
+          servicio: 'Corte de pelo',
+          profesional: 'Lucia Fernandez',
+          hora: '10:00',
+        },
+      ],
+    });
+    expect(
+      textoNegocioRepregunta(reserva('2026-12-23'), 'es', HOY, {
+        tarjeta: resumen,
+        zona: 'Europe/Madrid',
+      }),
+    ).toBe(
+      'Aquí tienes otra vez la reserva de Corte de pelo para Ana López, mañana a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
     );
   });
 
   it('en inglés', () => {
     expect(textoNegocioRepregunta(reserva('2026-12-23'), 'en', HOY)).toBe(
-      "Here's the booking for Ana López again, tomorrow at 10:00. Shall I confirm it?",
+      "Here's Ana López's booking again, for tomorrow at 10:00 at Centro. Shall I confirm it? (or press Confirm)",
     );
     expect(textoNegocioRepregunta(reserva('2026-12-25'), 'en', HOY)).toBe(
-      "Here's the booking for Ana López again, on Friday 25 at 10:00. Shall I confirm it?",
+      "Here's Ana López's booking again, for Friday 25 at 10:00 at Centro. Shall I confirm it? (or press Confirm)",
     );
     expect(textoNegocioRepregunta(cancelacion, 'en', HOY)).toBe(
-      "Here's the cancellation of Ana López's appointment again. Shall I cancel it?",
+      'Here\'s the cancellation of Ana López\'s Corte appointment again, tomorrow at 10:00. Shall I cancel it? (or press "Yes, cancel")',
     );
     expect(textoNegocioRepregunta(cambio('2026-12-25'), 'en', HOY)).toBe(
-      "Here's the change again: Ana López's appointment moves to Friday 25 at 17:00. Shall I confirm it?",
+      "Here's the change to Ana López's Corte appointment again: from tomorrow at 10:00 with Lucía to Friday 25 at 17:00 with Marcos. Shall I confirm it? (or press Confirm)",
     );
     expect(textoNegocioRepregunta(alta, 'en', HOY)).toBe(
-      "Here's Luis Gil's sign-up as a client again. Shall I confirm it?",
+      "Here's Luis Gil's sign-up as a client again, with phone …222 and email l***@x.es. Shall I confirm it? (or press Confirm)",
     );
   });
 
@@ -282,14 +342,20 @@ describe('textoNegocioRepregunta', () => {
       reserva: undefined,
     };
     expect(textoNegocioRepregunta(sinDatos, 'es', HOY)).toBe(
-      'Aquí tienes otra vez la reserva para Ana López. ¿La confirmo?',
+      'Aquí tienes otra vez la reserva para Ana López. ¿La confirmo? (o pulsa Confirmar)',
     );
     expect(
       textoNegocioRepregunta({ ...sinDatos, clienteNombre: null }, 'en', HOY),
-    ).toBe("Here's the booking again. Shall I confirm it?");
+    ).toBe("Here's the booking again. Shall I confirm it? (or press Confirm)");
     expect(
-      textoNegocioRepregunta({ ...alta, clienteNombre: null }, 'es', HOY),
-    ).toBe('Aquí tienes otra vez el alta del cliente. ¿La confirmo?');
+      textoNegocioRepregunta(
+        { ...alta, clienteNombre: null, alta: undefined },
+        'es',
+        HOY,
+      ),
+    ).toBe(
+      'Aquí tienes otra vez el alta del cliente. ¿La confirmo? (o pulsa Confirmar)',
+    );
   });
 
   it('el filtro de afirmaciones de verdad no ve nada hecho en ellas (van con su tarjeta)', () => {

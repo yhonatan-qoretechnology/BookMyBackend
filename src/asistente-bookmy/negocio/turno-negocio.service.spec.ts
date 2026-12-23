@@ -1938,7 +1938,7 @@ describe('turno del chat del negocio · el «sí» que vuelve a pedir', () => {
       textoNegocioRepregunta(propuesta(), 'es', '2026-12-22'),
     );
     expect(r.mensaje.texto).toBe(
-      'Aquí tienes otra vez la reserva para Ana López. ¿La confirmo?',
+      'Aquí tienes otra vez la reserva para Ana López. ¿La confirmo? (o pulsa Confirmar)',
     );
     expect(mensajeGuardado(m).herramientas).toContainEqual({
       herramienta: 'revisión',

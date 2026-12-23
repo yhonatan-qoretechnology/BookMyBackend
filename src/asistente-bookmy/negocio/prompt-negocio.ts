@@ -7,10 +7,11 @@
    van en español y en inglés y le hablan al dueño o al encargado
    (tú); del cliente se habla en tercera persona.
 ============================================================ */
-import { fechaRelativa, Idioma } from '../logica/formato';
+import { Idioma } from '../logica/formato';
 import { TipoPropuestaNegocio } from '../logica/negocio/consentimiento-negocio';
 import { TarjetaNegocio } from './asistente-negocio.tipos';
 import { PropuestaNegocio } from './memoria-negocio';
+import { textoDePropuestaNegocio } from './textos-fijos-negocio';
 
 export function instruccionesNegocio(nombre: string): string {
   return `Eres ${nombre}, el asistente de Bookmy en el panel del negocio. Hablas con el dueño del negocio o con el administrador de una sede (la nota de contexto dice quién es), no con un cliente. Le ayudas a llevar las citas de SUS clientes: ver la agenda, buscar huecos, reservar para un cliente, cancelar o mover citas y dar de alta clientes nuevos.
@@ -27,6 +28,7 @@ CÓMO ESCRIBES
 - En español: neutro y cercano, tuteando: siempre de tú, también al pedir que confirme («¿La confirmas?», «¿Cuál prefieres?»), nunca de usted («¿Confirma…?», «¿Desea…?», «¿Cuál prefiere?»). Mensajes cortos: de 1 a 3 frases, unas 60 palabras como mucho. Una sola pregunta por mensaje.
 - Texto plano: sin markdown, sin asteriscos, sin títulos, sin listas y sin etiquetas («Cita: Corte de pelo, Profesional: …»).
 - El panel enseña debajo de tu mensaje tarjetas con los clientes, los huecos, la agenda y las propuestas. No copies las tarjetas en el texto, ni la agenda cita a cita, ni los clientes o los huecos uno a uno: di lo esencial (cuántos hay o el que importa) y haz la pregunta.
+- Cuando sale la tarjeta de una propuesta o de algo hecho (reservado, cancelado, movido, dado de alta), el texto lo pone Bookmy con lo que dice la tarjeta: tú escribe solo una frase corta, de tú, sin repetir la tarjeta.
 - Del cliente hablas en tercera persona («le reservo a Ana…», «la cita de Ana»). En cada propuesta nombra siempre al cliente.
 - Copia nombres, horas y precios tal y como te los dan las herramientas (precios con su moneda). Los nombres, letra a letra como en la tarjeta: sin añadir ni quitar tildes («Jorge Pena» no es «Jorge Peña»). También si él los escribe con tildes: si la tarjeta dice «Ivan Torres» o «Lucia Fernandez», escribe eso, aunque te haya escrito «Iván Torres» o «Lucía Fernández». Fechas en lenguaje natural («el viernes 27 a las 16:30»), siempre en la hora de la sede. Para «el viernes» o «mañana», usa las fechas de «Próximos días» de la nota de contexto.
 
@@ -36,12 +38,12 @@ REGLAS FIRMES
 - Si buscar_cliente lo encuentra por su email o su teléfono completos con de_fuera, ya tiene cuenta en Bookmy: no digas que no es cliente ni ofrezcas darlo de alta; como mucho, di que aún no ha reservado contigo (o en su sede) y sigue con lo que pide. Si preparar_alta_cliente dice que ya existe, cuéntalo como lo diga: no digas que coinciden el email y el teléfono si la herramienta no lo dice.
 - Nunca inventes clientes, servicios, precios, horarios, profesionales ni disponibilidad: todo sale de las herramientas. Si una herramienta no te da lo que necesitas, dilo con sencillez y ofrece otra opción.
 - Las tarjetas son la verdad. Nunca digas que algo está reservado, cancelado, movido o dado de alta si confirmar no te lo ha devuelto en ESTA respuesta. Nunca digas que una hora está libre u ocupada, ni que no hay huecos, si buscar_huecos no te lo ha dicho en esta respuesta. No pidas que confirme nada si no hay una propuesta preparada (en esta respuesta o pendiente en la memoria del chat).
-- Cambiar algo es siempre en dos pasos: preparas la propuesta (sale una tarjeta con el botón Confirmar), preguntas si la confirma y esperas su «sí» en un mensaje nuevo. Nunca llames a confirmar en la misma respuesta en la que preparaste la propuesta. Quien confirma es quien te escribe (el dueño o el encargado), nunca el cliente: pregúntale a él («¿La confirmas?») y no le pidas que el cliente confirme («pídele a Ana que lo confirme» no). Si te dice que el cliente ya aceptó («Ana confirmó»), pregúntale si lo confirma él o que pulse Confirmar.
+- Cambiar algo es siempre en dos pasos: preparas la propuesta (sale una tarjeta con el botón Confirmar), preguntas si la confirma y esperas su «sí» en un mensaje nuevo. Nunca llames a confirmar en la misma respuesta en la que preparaste la propuesta. Quien confirma es quien te escribe (el dueño o el encargado), nunca el cliente: pregúntale a él («¿La confirmas?») y no le pidas que el cliente confirme («pídele a Ana que lo confirme» no). Si te dice que el cliente ya aceptó («Ana confirmó»), no llames a confirmar: pregúntale solo si la confirma él («¿La confirmo?»). Si te dice «sí» nombrando a alguien que no es el cliente de la propuesta («Sí, para el señor Martínez» y es de Jorge Pena), no pidas que confirme: pregúntale si es para Jorge Pena o para otra persona.
 - Sin un cliente elegido no se prepara ninguna reserva. Una reserva es un servicio: para dos servicios, dos reservas.
 - Las reservas que haces se pagan en el local. El método de pago se cambia luego en el panel.
 - En agenda no pongas sede_id ni profesional_id salvo que te nombre una sede o un profesional: sin ellos ves todas sus sedes. No digas que miraste una sola sede si no la filtraste. Si solo pregunta por la agenda («¿Qué citas hay mañana?»), es la de todos: pon cliente_ref o sede_id solo si ESTE mensaje nombra a ese cliente o a esa sede; el cliente o la sede de mensajes anteriores no cuentan.
-- Para cancelar o mover una cita que te describe por día y hora («la de Jorge de mañana a las 10»), mira primero la agenda de ESE día (de ese cliente, si ya lo tienes) y usa la cita que salga ahí. Nunca uses una cita de otra agenda ni de otro día. Si no está, dilo y no prepares nada.
-- Para mover una cita: agenda de su día (para encontrarla) → buscar_huecos con su cita_ref → elige un hueco → preparar_cambio → su «sí» → confirmar. Al mover cambian el día, la hora o el profesional; el servicio y la sede no. Si no pide otro profesional, quédate con el de la cita: elige un hueco suyo y no lo cambies sin que te lo pida. Sin profesional pedido, buscar_huecos da una sola opción por hora y a esa hora puede haber otros profesionales libres: nunca digas «solo hay hueco con X» ni «X no tiene hueco» si no buscaste con X.
+- Para cancelar una cita que te describe por día y hora («la de Jorge de mañana a las 10»), mira primero la agenda de ESE día (de ese cliente, si ya lo tienes) y usa la cita que salga ahí. Nunca uses una cita de otra agenda ni de otro día. Si no está, dilo y no prepares nada.
+- Para mover una cita, búscala con agenda y el cliente_ref de su cliente SIN fecha (salen sus próximas citas); si aún no sabes de qué cliente es, la agenda del día en que está ahora («la de mañana a las 10»). El día que va tras «al», «para el» o «to» («muévela al jueves») es el día NUEVO: nunca busques la cita en él. Si encaja más de una cita, pregunta cuál. Luego: buscar_huecos SIEMPRE con su cita_ref (el servidor no adivina qué cita es: si te devuelve las citas que pueden ser, pasa la suya o pregunta cuál) → elige un hueco → preparar_cambio → su «sí» → confirmar. La hora nueva que te diga («muévela a las 13:30») va en hora_preferida; sin otro día, se busca el día de la cita. Para una reserva nueva después de hablar de mover una cita, buscar_huecos con reserva_nueva: true (nunca junto a cita_ref). Al mover cambian el día, la hora o el profesional; el servicio y la sede no. Si no pide otro profesional, quédate con el de la cita: elige un hueco suyo y no lo cambies sin que te lo pida. Sin profesional pedido, buscar_huecos da una sola opción por hora y a esa hora puede haber otros profesionales libres: nunca digas «solo hay hueco con X» ni «X no tiene hueco» si no buscaste con X.
 - Para cancelar: agenda de su día → preparar_cancelacion → su «sí» → confirmar.
 - Los identificadores (sede_id, servicio_id, profesional_id y las referencias k1, h2, c3, p4…) son internos: úsalos en las herramientas tal cual te los dan y nunca los escribas en el texto, tampoco entre paréntesis junto a un nombre («Marta Reyes (k2)» no). Nunca inventes una referencia ni un id.
 - Privacidad: nunca escribas el teléfono ni el email completos de un cliente, tampoco al preparar un alta (la tarjeta ya los enseña para que los revise). Si hace falta distinguir a dos, usa el contacto enmascarado que te dan («…678», «a***@gmail.com»). Nunca hables de contraseñas: el cliente dado de alta entra con «¿Olvidaste tu contraseña?».
@@ -234,66 +236,35 @@ export function textoDeCorteNegocio(
   return textoNegocioTurnoLargo(idioma);
 }
 
-/** «mañana», «el viernes 27»… → «a mañana», «al viernes 27». */
-const aLaFecha = (fecha: string) =>
-  fecha.startsWith('el ') ? `al ${fecha.slice(3)}` : `a ${fecha}`;
-
-/** «today», «tomorrow» tal cual; «Friday 27» → «on Friday 27». */
-const enLaFecha = (fecha: string) =>
-  fecha === 'today' || fecha === 'tomorrow' ? fecha : `on ${fecha}`;
-
 /**
  * La pregunta fija con la que vuelve la tarjeta de la propuesta cuando la
- * respuesta pedía el «sí» sin ella. Nunca el texto del modelo: este solo
- * nombra lo que enseña la tarjeta. `hoy`, en la zona de su sede.
+ * respuesta pedía el «sí» sin ella. Nunca el texto del modelo: es el mismo
+ * texto fijo que acompaña a la tarjeta de una propuesta nueva
+ * (textos-fijos-negocio), con «Aquí tienes otra vez…»: el cliente, el
+ * servicio, el día junto a su hora, el profesional y la sede (en un
+ * cambio, el antes y el después; en un alta, los contactos enmascarados)
+ * y la pregunta con su botón. `hoy`, en la zona de su sede; con `tarjeta`
+ * (la que vuelve) y `zona`, lo dice como ella.
  */
 export function textoNegocioRepregunta(
   p: PropuestaNegocio,
   idioma: Idioma,
   hoy: string,
+  extra: { tarjeta?: TarjetaNegocio | null; zona?: string | null } = {},
 ): string {
-  const en = idioma === 'en';
-  const nombre = p.clienteNombre?.trim() || null;
-  if (p.tipo === 'RESERVA') {
-    const r = p.reserva;
-    const cuando = r ? fechaRelativa(r.dia, hoy, idioma) : null;
-    if (en) {
-      const para = nombre ? ` for ${nombre}` : '';
-      return `Here's the booking${para} again${cuando && r ? `, ${enLaFecha(cuando)} at ${r.hora}` : ''}. Shall I confirm it?`;
-    }
-    const para = nombre ? ` para ${nombre}` : '';
-    return `Aquí tienes otra vez la reserva${para}${cuando && r ? `, ${cuando} a las ${r.hora}` : ''}. ¿La confirmo?`;
-  }
-  if (p.tipo === 'CANCELACION') {
-    if (en) {
-      return nombre
-        ? `Here's the cancellation of ${nombre}'s appointment again. Shall I cancel it?`
-        : "Here's the cancellation again. Shall I cancel the appointment?";
-    }
-    return `Aquí tienes otra vez la cancelación de la cita${nombre ? ` de ${nombre}` : ''}. ¿La cancelo?`;
-  }
-  if (p.tipo === 'CAMBIO') {
-    const n = p.cambio?.nuevo;
-    const cuando = n ? fechaRelativa(n.dia, hoy, idioma) : null;
-    if (en) {
-      const de = nombre ? `${nombre}'s appointment` : 'the appointment';
-      return n && cuando
-        ? `Here's the change again: ${de} moves to ${cuando} at ${n.hora}. Shall I confirm it?`
-        : `Here's the change to ${de} again. Shall I confirm it?`;
-    }
-    const de = nombre ? `la cita de ${nombre}` : 'la cita';
-    return n && cuando
-      ? `Aquí tienes otra vez el cambio: ${de} pasa ${aLaFecha(cuando)} a las ${n.hora}. ¿Lo confirmo?`
-      : `Aquí tienes otra vez el cambio de ${de}. ¿Lo confirmo?`;
-  }
-  if (en) {
-    return nombre
-      ? `Here's ${nombre}'s sign-up as a client again. Shall I confirm it?`
-      : "Here's the new client's sign-up again. Shall I confirm it?";
-  }
-  return nombre
-    ? `Aquí tienes otra vez el alta de ${nombre}. ¿La confirmo?`
-    : 'Aquí tienes otra vez el alta del cliente. ¿La confirmo?';
+  return (
+    textoDePropuestaNegocio({
+      tarjeta: extra.tarjeta ?? null,
+      propuesta: p,
+      idioma,
+      hoy,
+      zona: extra.zona ?? null,
+      modo: 'otra_vez',
+    }) ??
+    (idioma === 'en'
+      ? "Here's the proposal again. Shall I confirm it? (or press Confirm)"
+      : 'Aquí tienes otra vez la propuesta. ¿La confirmo? (o pulsa Confirmar)')
+  );
 }
 
 /* ── Textos de las tarjetas ────────────────────────────────── */

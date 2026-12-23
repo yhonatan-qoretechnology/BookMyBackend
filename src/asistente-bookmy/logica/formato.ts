@@ -258,19 +258,28 @@ export function recortar(texto: string | null | undefined, max: number): string 
 }
 
 /**
- * La negrita «**…**», con sus marcas en el borde de una palabra: delante,
- * el principio, un espacio o un signo de apertura; detrás, un espacio, un
- * signo o el final. Los asteriscos de un contacto enmascarado
- * («e***@x.es») nunca son marcas, aunque vaya en negrita o haya dos.
+ * Los asteriscos de un contacto enmascarado («e***@x.es»): nunca son
+ * marcas de negrita, aunque vaya en negrita o haya dos. Se guardan con
+ * una marca (de uso privado) mientras se quita la negrita.
  */
-const NEGRITA =
-  /(?<=^|[\s([{«"“‘'¿¡—–/-])\*\*(.+?)\*\*(?=$|[\s.,;:!?)\]}»"”’'…—–/-])/g;
+const MASCARA = /([^\s*])\*\*\*(?=@)/g;
+const MARCA_DE_MASCARA = /\uE010/g;
+/** La negrita «**…**» en una línea, pegada a lo que sea («Total:**25 €**», «**Listo**✅»). */
+const NEGRITA = /\*\*([^*\n]+?)\*\*/g;
+/** La negrita que cruza un salto de línea («**Ana\nLópez**»), pegada a su texto. */
+const NEGRITA_EN_DOS_LINEAS = /\*\*(?=\S)([^*\n]+\n[^*\n]+?)(?<=\S)\*\*/g;
+/** Sin los espacios de dentro: «** Ana **» → «Ana». */
+const sinEspaciosDentro = (_todo: string, dentro: string) =>
+  dentro.replace(/^[ \t]+|[ \t]+$/g, '');
 
 /** Quita markdown que se le escape al modelo: la app pinta texto plano. */
 export function textoPlano(texto: string): string {
   return unirListas(
     texto
-      .replace(NEGRITA, '$1')
+      .replace(MASCARA, '$1\uE010')
+      .replace(NEGRITA, sinEspaciosDentro)
+      .replace(NEGRITA_EN_DOS_LINEAS, sinEspaciosDentro)
+      .replace(MARCA_DE_MASCARA, '***')
       .replace(/__(.+?)__/g, '$1')
       .replace(/(^|\s)\*(\S[^*]*?)\*(?=\s|$|[.,;:!?])/g, '$1$2')
       .replace(/^#{1,6}\s+/gm, '')

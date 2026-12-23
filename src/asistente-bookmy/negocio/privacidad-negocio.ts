@@ -92,39 +92,152 @@ export interface ContactoConocido {
   email?: string | null;
 }
 
-/** Lo que puede separar las cifras de un teléfono escrito: espacio, punto o guion. */
-const SEPARADOR = String.raw`[ .\-\u00A0\u2009\u202F]?`;
-
 /** Prefijos de país que pueden ir delante sin «+» (los que conoce telefono-negocio). */
 const PREFIJOS_SIN_MAS = ['34', '57'];
 
 const paraPatron = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * El patrón de un teléfono conocido tal como puede salir escrito: sus
- * cifras con o sin separadores entre ellas y, delante o no, el prefijo
- * del país («+34 », «0034», «34», «(+34)»). Nunca un trozo de otro número.
+ * Lo que puede ir entre dos grupos de cifras de un mismo teléfono
+ * escrito: de 1 a 3 espacios, puntos, guiones, rayas, barras o
+ * paréntesis («611  000  105», «611 – 000 – 105», «611/000/105», «(611)
+ * 000 105», «+57 (300) 123 4567»), o un salto de línea.
  */
-function patronDelTelefono(
+const ENTRE_CIFRAS =
+  /^(?:[ \t\u00A0\u2009\u202F.\-–—/()]{1,3}|[ \t\u00A0]*\n[ \t\u00A0]*)$/u;
+
+/** Cómo se reconoce un teléfono conocido, en cifras. */
+interface CifrasDeUnTelefono {
+  /** todas sus formas enteras (con y sin prefijo, sin el «00») */
+  enteras: Set<string>;
+  /** el número sin prefijo (o lo que puede serlo, si no se sabe su país) */
+  nacionales: Set<string>;
+}
+
+/**
+ * Las cifras con que puede salir escrito un teléfono conocido. Si es de
+ * un país que no se conoce («+44 7700 900123»), también el número entero
+ * y lo que queda sin 1, 2 o 3 cifras de prefijo.
+ */
+function cifrasDelTelefono(
   telefono: string,
   prefijoEmpresa: string | null,
-): RegExp | null {
+): CifrasDeUnTelefono | null {
   const formas = formasEnCifras(telefono, prefijoEmpresa);
   if (formas.length === 0) return null;
+  const enteras = new Set(formas.map((f) => f.replace(/^00/, '')));
   /* El número sin prefijo: la forma más corta (todas acaban en él). */
-  const nacional = formas.reduce((a, b) => (b.length < a.length ? b : a));
-  const prefijos = new Set<string>(PREFIJOS_SIN_MAS);
-  if (prefijoEmpresa) prefijos.add(prefijoEmpresa);
-  for (const f of formas) {
-    const p = f.slice(0, f.length - nacional.length).replace(/^00/, '');
-    if (p && f.endsWith(nacional)) prefijos.add(p);
+  const nacional = [...enteras].reduce((a, b) => (b.length < a.length ? b : a));
+  const nacionales = new Set([nacional]);
+  const internacional = /^\s*(?:\+|00)/.test(telefono);
+  if (internacional && nacional.length >= 10) {
+    for (let k = 1; k <= 3; k++) {
+      if (nacional.length - k >= 7) nacionales.add(nacional.slice(k));
+    }
   }
-  const cifras = [...nacional].join(SEPARADOR);
-  const conocidos = [...prefijos].map(paraPatron).join('|');
-  /* «+34», «0034», «34» o lo mismo entre paréntesis («(+34)»). */
-  const codigo = String.raw`(?:(?:\+|00)${SEPARADOR}\d{1,4}|${conocidos})`;
-  const prefijo = String.raw`(?:\(${codigo}\)|${codigo})${SEPARADOR}`;
-  return new RegExp(String.raw`(?<![\d+])(?:${prefijo})?${cifras}(?!\d)`, 'gu');
+  return { enteras, nacionales };
+}
+
+/**
+ * ¿Son esas cifras (escritas como `escrito`) el teléfono? Enteras, o el
+ * número sin prefijo con un prefijo de 1 a 4 cifras delante si lleva
+ * «+» o «00», o si el prefijo es uno de los que se escriben sin «+» (34,
+ * 57 o el de la empresa). Nunca un trozo: «1600431201» no es «600431201».
+ */
+function sonSusCifras(
+  cifras: string,
+  escrito: string,
+  t: CifrasDeUnTelefono,
+  prefijoEmpresa: string | null,
+): boolean {
+  const conDosCeros = cifras.startsWith('00');
+  const sinCeros = conDosCeros ? cifras.slice(2) : cifras;
+  if (sinCeros.length < 7) return false;
+  if (t.enteras.has(sinCeros)) return true;
+  const marcado = conDosCeros || escrito.includes('+');
+  for (const nacional of t.nacionales) {
+    if (sinCeros === nacional) return true;
+    if (!sinCeros.endsWith(nacional)) continue;
+    const prefijo = sinCeros.slice(0, sinCeros.length - nacional.length);
+    if (prefijo.length < 1 || prefijo.length > 4) continue;
+    if (
+      marcado ||
+      PREFIJOS_SIN_MAS.includes(prefijo) ||
+      prefijo === prefijoEmpresa
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * El texto con los teléfonos conocidos enmascarados («…105»), mirando
+ * las cifras: cada tramo de grupos de cifras unidos por separadores
+ * (ENTRE_CIFRAS), de izquierda a derecha y el más largo primero, con el
+ * «+» o el «(» de delante si son suyos.
+ */
+function sinTelefonos(
+  texto: string,
+  telefonos: CifrasDeUnTelefono[],
+  prefijoEmpresa: string | null,
+): string {
+  if (telefonos.length === 0) return texto;
+  const grupos = [...texto.matchAll(/\d+/g)].map((m) => ({
+    inicio: m.index ?? 0,
+    fin: (m.index ?? 0) + m[0].length,
+    cifras: m[0],
+  }));
+  const cambios: Array<{ inicio: number; fin: number }> = [];
+  let i = 0;
+  while (i < grupos.length) {
+    /* La cadena de grupos unidos que empieza en i. */
+    let ultimo = i;
+    while (
+      ultimo + 1 < grupos.length &&
+      ENTRE_CIFRAS.test(
+        texto.slice(grupos[ultimo].fin, grupos[ultimo + 1].inicio),
+      )
+    ) {
+      ultimo += 1;
+    }
+    let hallado = false;
+    for (let j = ultimo; j >= i && !hallado; j--) {
+      const cifras = grupos
+        .slice(i, j + 1)
+        .map((g) => g.cifras)
+        .join('');
+      if (cifras.length > 17) continue;
+      let inicio = grupos[i].inicio;
+      if (texto[inicio - 1] === '+') inicio -= 1;
+      if (texto[inicio - 1] === '(') inicio -= 1;
+      const fin = grupos[j].fin;
+      let escrito = texto.slice(inicio, fin);
+      /* El «(» de delante solo si su «)» va dentro: «(…105)» se queda. */
+      if (
+        escrito.startsWith('(') &&
+        (escrito.match(/\(/g) ?? []).length >
+          (escrito.match(/\)/g) ?? []).length
+      ) {
+        inicio += 1;
+        escrito = escrito.slice(1);
+      }
+      if (
+        telefonos.some((t) => sonSusCifras(cifras, escrito, t, prefijoEmpresa))
+      ) {
+        cambios.push({ inicio, fin });
+        hallado = true;
+        i = j + 1;
+      }
+    }
+    if (!hallado) i += 1;
+  }
+  let t = texto;
+  for (const c of cambios.reverse()) {
+    const escrito = t.slice(c.inicio, c.fin);
+    t = `${t.slice(0, c.inicio)}${enmascararTelefono(escrito) ?? escrito}${t.slice(c.fin)}`;
+  }
+  return t;
 }
 
 /** El patrón de un email conocido, sin mirar mayúsculas y nunca dentro de otro email. */
@@ -140,10 +253,13 @@ function patronDelEmail(email: string): RegExp | null {
 /**
  * El texto con los teléfonos y los emails COMPLETOS de los clientes que
  * salieron en la conversación enmascarados como en las tarjetas («…201»,
- * «i***@example.com»). El teléfono se reconoce con o sin espacios, puntos,
- * guiones y prefijo del país; el email, sin mirar mayúsculas. Ningún otro
- * número cambia (precios como 1.500.000, horas, fechas). Sus datos se
- * revisan en la tarjeta del alta, no en el texto.
+ * «i***@example.com»). El teléfono se reconoce por sus cifras: con o sin
+ * espacios (también varios), puntos, guiones, barras, paréntesis o un
+ * salto de línea, y con o sin el prefijo del país (también de países que
+ * no se conocen: «+44 7700 900123»); el email, sin mirar mayúsculas.
+ * Ningún otro número cambia (precios como 1.500.000, horas, fechas). Sus
+ * datos se revisan en la tarjeta del alta, no en el texto.
+ * `prefijoEmpresa`: el del país de la empresa («34»), si se sabe.
  */
 export function sinContactosCompletos(
   texto: string,
@@ -164,11 +280,14 @@ export function sinContactosCompletos(
     const patron = patronDelEmail(e);
     if (patron) t = t.replace(patron, (m) => enmascararEmail(m) ?? m);
   }
-  for (const tel of telefonos) {
-    const patron = patronDelTelefono(tel, prefijoEmpresa);
-    if (patron) t = t.replace(patron, (m) => enmascararTelefono(m) ?? m);
-  }
-  return t;
+  const prefijo = prefijoEmpresa?.replace(/\D/g, '').replace(/^00/, '') || null;
+  return sinTelefonos(
+    t,
+    [...telefonos]
+      .map((tel) => cifrasDelTelefono(tel, prefijo))
+      .filter((x): x is CifrasDeUnTelefono => !!x),
+    prefijo,
+  );
 }
 
 /** Un email escrito en un texto (lo de alrededor no cuenta). */
@@ -184,13 +303,50 @@ const DICE_TELEFONO =
 const IMPORTE = /^\d{1,3}(?:[.,]\d{3})+$/;
 /** Una moneda justo detrás («25 €», «150000 COP»). */
 const MONEDA = /^\s?(?:€|\$|eur|euros?|cop|pesos?|usd)(?!\p{L})/iu;
+/** Lo de delante dice que NO es un teléfono: un documento, un pedido, un código. */
+const NO_ES_TELEFONO =
+  /(?<!\p{L})(?:c[eé]dula|cc|nit|dni|nie|nif|cif|rut|pasaporte|documento|pedido|factura|c[oó]digo|referencia|ref|cuenta|iban|tarjeta|ticket|expediente|matr[ií]cula|licencia|order|invoice|code|id|account|card|passport)(?!\p{L})[^\d\n]{0,20}$/iu;
+/** Lo de delante dice que es el teléfono del negocio o el de quien escribe, no el de un cliente. */
+const DEL_NEGOCIO =
+  /(?<!\p{L})(?:(?:del|de la|de mi|de nuestr[oa])\s+(?:local|negocio|tienda|peluquer[ií]a|sal[oó]n|centro|empresa|oficina|sede|cl[ií]nica|estudio|barber[ií]a)|(?:mi|our|my)\s+(?:tel[eé]fono|m[oó]vil|n[uú]mero|whatsapp|celular|phone|number|mobile))(?!\p{L})[^\d\n]{0,25}$/iu;
+/** Lo de delante habla de un cliente o de buscarlo («busca a la clienta …»). */
+const DE_UN_CLIENTE =
+  /(?<!\p{L})(?:busca\w*|encuentra\w*|clientes?|clientas?|contacto|ll[aá]ma\w*|search\w*|find|clients?|customers?|contact)(?!\p{L})[^\d\n]{0,30}$/iu;
+/** Una fecha o una hora dentro («2026-12-23 10», «23/12»). */
+const FECHA_DENTRO = /\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}/;
+/** Una hora pegada detrás («…23 10:30», «10h»). */
+const HORA_DETRAS = /^(?:[:h]\d|\s?(?:h|hrs?|am|pm)(?!\p{L}))/iu;
+
+/**
+ * ¿Tiene forma de móvil o de fijo de España (9 cifras que empiezan por 6,
+ * 7, 8 o 9) o de Colombia (10 cifras que empiezan por 3 o por 60), con o
+ * sin su prefijo?
+ */
+function conFormaDeTelefono(cifras: string): boolean {
+  let n = cifras.replace(/^00/, '');
+  if (n.length === 11 && n.startsWith('34')) n = n.slice(2);
+  else if (n.length === 12 && n.startsWith('57')) n = n.slice(2);
+  return /^[6-9]\d{8}$/.test(n) || /^(?:3\d{9}|60\d{8})$/.test(n);
+}
+
+/** Un email sin lo que lo rodea: «*ana@x.es*», «_ana@x.es_», «`ana@x.es`», «ana@x.es.» → «ana@x.es». */
+function emailSinAdornos(crudo: string): string {
+  let e = crudo.replace(/[.!?…]+$/u, '');
+  const envuelto = /^([*_`~]+)(.+?)\1$/u.exec(e);
+  if (envuelto) e = envuelto[2];
+  return e.replace(/^[*`~]+|[*`~]+$/gu, '').replace(/[.!?…]+$/u, '');
+}
 
 /**
  * Los contactos completos que escribió alguien en un texto (el dueño en
- * su mensaje): los emails enteros y los teléfonos que lo parecen de
- * verdad: con prefijo («+34…», «0034…»), con una palabra de teléfono
- * delante («teléfono», «móvil», «phone»…) o de 9 cifras o más que no
- * son un importe. Así un precio, una fecha o una hora nunca cuentan.
+ * su mensaje): los emails enteros (sin los asteriscos o las comillas de
+ * alrededor) y los teléfonos que lo parecen de verdad: con prefijo
+ * («+34…», «0034…»), con una palabra de teléfono delante («teléfono»,
+ * «móvil», «phone»…) o con forma de móvil o fijo de España o de Colombia
+ * (con puntos de miles, solo si habla de un cliente: «busca a la clienta
+ * 611.000.105»). Nunca lo que va tras «cédula», «NIT», «pedido»,
+ * «factura» o «código», el teléfono del local o el suyo, una fecha, una
+ * hora, un precio ni una lista de horas.
  */
 export function contactosEnElTexto(
   texto: string | null | undefined,
@@ -198,7 +354,7 @@ export function contactosEnElTexto(
   const t = texto ?? '';
   const contactos: ContactoConocido[] = [];
   for (const m of t.matchAll(EMAIL_EN_TEXTO)) {
-    const email = emailCompleto(m[0].replace(/[.!?…]+$/u, ''));
+    const email = emailCompleto(emailSinAdornos(m[0]));
     if (email) contactos.push({ email });
   }
   for (const m of t.matchAll(TELEFONO_EN_TEXTO)) {
@@ -206,16 +362,19 @@ export function contactosEnElTexto(
     const cifras = soloDigitos(crudo);
     if (cifras.length < 7 || cifras.length > 15) continue;
     const inicio = m.index ?? 0;
-    const delante = t.slice(Math.max(0, inicio - 30), inicio);
+    const delante = t.slice(Math.max(0, inicio - 40), inicio);
     const detras = t.slice(inicio + crudo.length);
-    /* Con una moneda detrás nunca es un teléfono; con puntos de miles,
-       solo si lo dice la palabra de delante («teléfono 600.431.201»). */
+    /* Con una moneda detrás nunca es un teléfono; tampoco un documento,
+       el teléfono del local, una fecha o una hora. */
     if (MONEDA.test(detras)) continue;
+    if (NO_ES_TELEFONO.test(delante) || DEL_NEGOCIO.test(delante)) continue;
+    if (FECHA_DENTRO.test(crudo) || HORA_DETRAS.test(detras)) continue;
     const dicho = DICE_TELEFONO.test(delante);
     const conPrefijo = /^(?:\+|00)/.test(crudo);
-    if (dicho || (!IMPORTE.test(crudo) && (conPrefijo || cifras.length >= 9))) {
-      contactos.push({ telefono: crudo });
-    }
+    const conForma =
+      conFormaDeTelefono(cifras) &&
+      (!IMPORTE.test(crudo) || DE_UN_CLIENTE.test(delante));
+    if (dicho || conPrefijo || conForma) contactos.push({ telefono: crudo });
   }
   return contactos;
 }

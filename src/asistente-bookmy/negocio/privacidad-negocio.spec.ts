@@ -176,6 +176,119 @@ describe('privacidad del asistente del negocio · contactos completos en el text
     }
   });
 
+  it('teléfonos con el prefijo de otro país, también sin «+» conocido (RT-04, VS-05)', () => {
+    const casos: Array<[string, string, string]> = [
+      ['+44 7700 900123', 'Tel: +44 7700 900123.', 'Tel: …123.'],
+      ['+44 7700 900123', 'Tel: +447700900123.', 'Tel: …123.'],
+      ['+44 7700 900123', 'Tel: 0044 7700 900123.', 'Tel: …123.'],
+      ['+58 412 1234567', 'Tel: +584121234567.', 'Tel: …567.'],
+      ['+351912345678', 'Tel: +351 912 345 678.', 'Tel: …678.'],
+      ['+33612345678', 'Tel: +33 6 12 34 56 78.', 'Tel: …678.'],
+      ['+15551234567', 'Tel: +1 (555) 123-4567.', 'Tel: …567.'],
+      ['+14155550100', 'Tel: +1 415 555 0100.', 'Tel: …100.'],
+      ['+525512345678', 'Tel: +52 55 1234 5678.', 'Tel: …678.'],
+      ['+593991234567', 'Tel: +593 99 123 4567.', 'Tel: …567.'],
+      [
+        '+346001004009',
+        'He encontrado a Pablo Marin con el teléfono +346001004009',
+        'He encontrado a Pablo Marin con el teléfono …009',
+      ],
+      ['+57 300 123 4567', 'Tel: +57 (300) 123 4567.', 'Tel: …567.'],
+    ];
+    for (const [guardado, texto, sale] of casos) {
+      expect([
+        guardado,
+        texto,
+        sinContactosCompletos(texto, [{ telefono: guardado }]),
+      ]).toEqual([guardado, texto, sale]);
+    }
+    /* Con el prefijo de la empresa: guardado sin él y escrito con él. */
+    expect(
+      sinContactosCompletos(
+        'Tel: +58 412 123 4567.',
+        [{ telefono: '4121234567' }],
+        '58',
+      ),
+    ).toBe('Tel: …567.');
+  });
+
+  it('teléfonos con otros separadores: varios espacios, rayas, barras, paréntesis o un salto de línea (RT-04)', () => {
+    for (const escrito of [
+      '611  000  105',
+      '611 – 000 – 105',
+      '611/000/105',
+      '611 000\n105',
+      '(611) 000 105',
+    ]) {
+      expect([
+        escrito,
+        sinContactosCompletos(`Tel: ${escrito}.`, [{ telefono: '611000105' }]),
+      ]).toEqual([escrito, 'Tel: …105.']);
+    }
+    /* El paréntesis de alrededor se queda; dos números seguidos, cada uno. */
+    expect(
+      sinContactosCompletos(
+        'Irene (600 431 201) y Luis 600 431 201 - 611 000 105.',
+        [{ telefono: '600431201' }, { telefono: '611 000 105' }],
+      ),
+    ).toBe('Irene (…201) y Luis …201 - …105.');
+    /* Nunca un trozo de otro número ni una fecha. */
+    for (const texto of [
+      'Pedido 61100010599 y cita 23/12/2026.',
+      'Otro: 1611000105.',
+    ]) {
+      expect(sinContactosCompletos(texto, [{ telefono: '611000105' }])).toBe(
+        texto,
+      );
+    }
+  });
+
+  it('contactosEnElTexto: sin palabra de teléfono ni prefijo, solo con forma de móvil o fijo de España o Colombia (RT-05)', () => {
+    for (const texto of [
+      'Apúntale en la nota su cédula 1020304050',
+      'El NIT 900.123.456-7 es el de la empresa.',
+      'El pedido 1234567890 llegó.',
+      'El número de pedido 1234567890 llegó.',
+      'Factura 600123456.',
+      'mueve la del 2026-12-23 10:30 al jueves',
+      'tiene libres a las 10 11 12 13 14',
+      'el teléfono del local es 912 345 678',
+      'mi móvil es 600 111 222',
+    ]) {
+      expect([texto, contactosEnElTexto(texto)]).toEqual([texto, []]);
+    }
+    expect(contactosEnElTexto('Busca a la clienta 611.000.105')).toEqual([
+      { telefono: '611.000.105' },
+    ]);
+    expect(contactosEnElTexto('Busca 3001234567 o 6012345678')).toEqual([
+      { telefono: '3001234567' },
+      { telefono: '6012345678' },
+    ]);
+    expect(contactosEnElTexto('Su teléfono +44 7700 900123')).toEqual([
+      { telefono: '+44 7700 900123' },
+    ]);
+  });
+
+  it('contactosEnElTexto: el email sin los asteriscos, rayas o comillas de alrededor (RT-04)', () => {
+    expect(contactosEnElTexto('Su whatsapp es *ana@x.es*')).toEqual([
+      { email: 'ana@x.es' },
+    ]);
+    expect(
+      contactosEnElTexto('Escríbele a _ana_lopez@x.es_ o a `luis@x.es`.'),
+    ).toEqual([{ email: 'ana_lopez@x.es' }, { email: 'luis@x.es' }]);
+    expect(
+      sinContactosCompletos(
+        'Su email es ana@x.es y su teléfono 611.000.105.',
+        contactosConocidosNegocio({
+          mensajes: [
+            'Su whatsapp es *ana@x.es*',
+            'Busca a la clienta 611.000.105',
+          ],
+        }),
+      ),
+    ).toBe('Su email es a***@x.es y su teléfono …105.');
+  });
+
   it('contactosConocidosNegocio: los de sus mensajes, las altas y las herramientas', () => {
     const contactos = contactosConocidosNegocio({
       mensajes: ['Busca a Marta, teléfono 611 222 333', null],

@@ -70,6 +70,37 @@ describe('formato', () => {
       'Total: 25 €.\nHora: 10:00',
     );
   });
+
+  /* RT-06: la negrita pegada a otro signo también se quita. */
+  it('la negrita pegada a dos puntos, cifras, emojis, «€», «%», «h», «→», «·» o «|», y la que cruza un salto de línea', () => {
+    const casos: Array<[string, string]> = [
+      ['Total:**25 €**', 'Total:25 €'],
+      ['Son **25**€ en total.', 'Son 25€ en total.'],
+      ['✅**Listo**, reservado.', '✅Listo, reservado.'],
+      ['**Listo**✅', 'Listo✅'],
+      ['1.**Corte** de pelo', '1.Corte de pelo'],
+      ['Hora:**10:30**', 'Hora:10:30'],
+      ['Descuento del **20**%', 'Descuento del 20%'],
+      ['Son las **10:30**h', 'Son las 10:30h'],
+      ['Elena·**10:30**', 'Elena·10:30'],
+      ['→**Ana**', '→Ana'],
+      ['**Corte**|**Tinte**', 'Corte|Tinte'],
+      ['**Ana\nLópez**', 'Ana\nLópez'],
+      ['Hola ** Ana ** adiós', 'Hola Ana adiós'],
+    ];
+    for (const [texto, sale] of casos) {
+      expect([texto, textoPlano(texto)]).toEqual([texto, sale]);
+    }
+    /* Las máscaras, igual: pegadas a la negrita o a otro signo. */
+    expect(textoPlano('**a***@x.es** y **b***@y.es**')).toBe(
+      'a***@x.es y b***@y.es',
+    );
+    expect(textoPlano('Email:**a***@x.es**|…678')).toBe('Email:a***@x.es|…678');
+    /* Una negrita sin cerrar en su línea no se come la de la línea siguiente. */
+    expect(textoPlano('Nota **importante\nHora: **10:00**')).toBe(
+      'Nota **importante\nHora: 10:00',
+    );
+  });
 });
 
 describe('memoria', () => {

@@ -421,7 +421,7 @@ describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)',
     expect(m.acciones.reservar).not.toHaveBeenCalled();
     expect(r1.mensaje.tarjetas).toEqual([RESUMEN]);
     expect(r1.mensaje.texto).toBe(
-      'Aquí tienes otra vez la reserva para Ana López, mañana a las 10:00. ¿La confirmo?',
+      'Aquí tienes otra vez la reserva de Corte para Ana López, mañana a las 10:00 con Lucía en Centro. ¿La confirmo? (o pulsa Confirmar)',
     );
     expect(auditoria(m)).toContainEqual({
       herramienta: 'revisión',
@@ -506,7 +506,7 @@ describe('vuelve a pedir el «sí» con su tarjeta (puerta y filtro de verdad)',
       );
       expect(r1.mensaje.tarjetas).toEqual([RESUMEN]);
       expect(r1.mensaje.texto).toBe(
-        'Aquí tienes otra vez la reserva para Ana López, mañana a las 10:00. ¿La confirmo?',
+        'Aquí tienes otra vez la reserva de Corte para Ana López, mañana a las 10:00 con Lucía en Centro. ¿La confirmo? (o pulsa Confirmar)',
       );
       expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
 

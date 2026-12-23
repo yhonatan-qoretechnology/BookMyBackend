@@ -8,7 +8,9 @@ import {
 import {
   AVISO_DATOS_DE_LA_NOTA,
   conAvisoDeDatos,
+  conContraccionesNegocio,
   datoDeLaNota,
+  deTuNegocio,
   memoriaParaLaNota,
   nombresConRefNegocio,
   refsConocidasNegocio,
@@ -161,6 +163,227 @@ describe('sinReferenciasNegocio', () => {
     expect(sinReferenciasNegocio('Marta Reyes (k2)\nCarmen Díaz (k4)')).toBe(
       'Marta Reyes\nCarmen Díaz',
     );
+  });
+});
+
+describe('sinReferenciasNegocio con la referencia en la memoria (RT-03)', () => {
+  const conocidas = new Set(['k1', 'k2', 'h2', 'h3', 'p3', 'p4', 'c3']);
+
+  it('«(ref. p4)», «[ref h2]» y «(ref k2, …)» se van enteros, también si la ref es conocida (sin dejar «(ref.)»)', () => {
+    expect(
+      sinReferenciasNegocio(
+        'Te propongo esto (ref. p4): ¿lo confirmo?',
+        conocidas,
+      ),
+    ).toBe('Te propongo esto: ¿lo confirmo?');
+    expect(
+      sinReferenciasNegocio(
+        'Ana López (ref. k1) tiene pendiente el corte de mañana a las 10:00 [ref h2].',
+        conocidas,
+      ),
+    ).toBe('Ana López tiene pendiente el corte de mañana a las 10:00.');
+    expect(
+      sinReferenciasNegocio(
+        'Marta Reyes (ref k2, …002 · m***@x.es)',
+        conocidas,
+      ),
+    ).toBe('Marta Reyes (…002 · m***@x.es)');
+    expect(sinReferenciasNegocio('La de Ana [h3].', conocidas)).toBe(
+      'La de Ana.',
+    );
+  });
+
+  it('«(c3/h2)», «→ p1», «#c3», «k2 – Marta» y «k2) Marta» no dejan signos sueltos', () => {
+    expect(sinReferenciasNegocio('Ana (c3/h2) mañana.')).toBe('Ana mañana.');
+    expect(sinReferenciasNegocio('Ana (c3 / h2) mañana.', conocidas)).toBe(
+      'Ana mañana.',
+    );
+    expect(sinReferenciasNegocio('Propuesta → p3.', conocidas)).toBe(
+      'Propuesta.',
+    );
+    expect(sinReferenciasNegocio('Su cita #c3 es mañana.', conocidas)).toBe(
+      'Su cita es mañana.',
+    );
+    expect(sinReferenciasNegocio('k2 – Marta Reyes\nk3 – Pablo Marin')).toBe(
+      'Marta Reyes\nPablo Marin',
+    );
+    expect(sinReferenciasNegocio('k2) Marta Reyes')).toBe('Marta Reyes');
+    expect(
+      sinReferenciasNegocio('Opciones: h2 - 10:00, h3 - 11:00', conocidas),
+    ).toBe('Opciones: 10:00, 11:00');
+  });
+
+  it('dentro de un grupo, lo que no es la referencia se queda como estaba (con sus separadores)', () => {
+    expect(sinReferenciasNegocio('La cita (23/12, k2) sigue.', conocidas)).toBe(
+      'La cita (23/12) sigue.',
+    );
+    expect(
+      sinReferenciasNegocio(
+        'Tienes el bono (pack p5; 3 sesiones) a medias.',
+        new Set(['p5']),
+      ),
+    ).toBe('Tienes el bono (pack; 3 sesiones) a medias.');
+    /* Sin nada que quitar, igual. */
+    for (const texto of [
+      'La cita (23/12, 10:00) sigue.',
+      'Ana (corte; 25 €) mañana.',
+      'Tienes el bono (pack p5; 3 sesiones) a medias.',
+    ]) {
+      expect(sinReferenciasNegocio(texto, conocidas)).toBe(texto);
+    }
+  });
+});
+
+describe('sinReferenciasNegocio con las refs ya dadas en la conversación (VS-07)', () => {
+  it('«la p24» de una propuesta que ya no existe se va con su artículo si la ref ya se dio', () => {
+    const texto = 'No tengo ninguna propuesta pendiente que sea la p24.';
+    expect(sinReferenciasNegocio(texto, new Set(['k1']), [], 30)).toBe(
+      'No tengo ninguna propuesta pendiente que sea.',
+    );
+    expect(
+      sinReferenciasNegocio(
+        'Ya no existe el c7, búscala otra vez.',
+        null,
+        [],
+        9,
+      ),
+    ).toBe('Ya no existe, búscala otra vez.');
+    /* Una ref que aún no se ha dado, o sin el contador: se queda. */
+    expect(sinReferenciasNegocio(texto, new Set(['k1']), [], 20)).toBe(texto);
+    expect(sinReferenciasNegocio(texto, new Set(['k1']))).toBe(texto);
+  });
+
+  it('nunca tras otra palabra («la planta p2», «el Pack p2»), entre comillas ni en un nombre protegido', () => {
+    for (const texto of [
+      'La propuesta p7 y la planta p2.',
+      'El Pack p2 de Ana es mañana.',
+      'Vitamina b12 y c1000.',
+      'El servicio «la p2» dura 30 min.',
+    ]) {
+      expect([
+        texto,
+        sinReferenciasNegocio(texto, new Set(['k1']), [], 30),
+      ]).toEqual([texto, texto]);
+    }
+    expect(
+      sinReferenciasNegocio(
+        'Te reservo la p2 de siempre.',
+        null,
+        ['la p2'],
+        30,
+      ),
+    ).toBe('Te reservo la p2 de siempre.');
+  });
+});
+
+describe('conContraccionesNegocio (VS-08)', () => {
+  it('«a el» y «de el» delante de un día de la semana: «al» y «del»', () => {
+    expect(
+      conContraccionesNegocio(
+        'La paso a el miércoles 30 de diciembre a las 11:00.',
+      ),
+    ).toBe('La paso al miércoles 30 de diciembre a las 11:00.');
+    expect(conContraccionesNegocio('A el jueves 31 y de el lunes 28.')).toBe(
+      'Al jueves 31 y del lunes 28.',
+    );
+    expect(conContraccionesNegocio('De el sabado.')).toBe('Del sabado.');
+  });
+
+  it('lo demás no cambia', () => {
+    for (const texto of [
+      'Va a el centro.',
+      'Mañana a las 10:00.',
+      'Al jueves 31.',
+      'Pasa de el lunesito.',
+      'Move it to Thursday 31.',
+    ]) {
+      expect(conContraccionesNegocio(texto)).toBe(texto);
+    }
+  });
+});
+
+describe('deTuNegocio (VN-04, VS-08, RD-05)', () => {
+  it('pasa a tú las formas de usted que salieron en vivo', () => {
+    expect(deTuNegocio('¿Cuál hora prefiere para mover la cita?')).toBe(
+      '¿Cuál hora prefieres para mover la cita?',
+    );
+    expect(
+      deTuNegocio(
+        'Tengo 10:00 y 11:00. ¿A qué hora le gustaría mover la cita?',
+      ),
+    ).toBe('Tengo 10:00 y 11:00. ¿A qué hora te gustaría mover la cita?');
+    expect(deTuNegocio('¿A qué hora le gustaría moverla?')).toBe(
+      '¿A qué hora te gustaría moverla?',
+    );
+    expect(
+      deTuNegocio(
+        'Puede elegir entre las siguientes horas: 10:00, 10.30 y 11:00.',
+      ),
+    ).toBe('Puedes elegir entre las siguientes horas: 10:00, 10.30 y 11:00.');
+  });
+
+  it('y las más comunes de su lista cerrada', () => {
+    const casos: [string, string][] = [
+      ['¿Desea que la reserve?', '¿Quieres que la reserve?'],
+      ['¿La confirma?', '¿La confirmas?'],
+      [
+        '¿Me confirma si es para Ana López?',
+        '¿Me confirmas si es para Ana López?',
+      ],
+      ['¿Me puede decir el teléfono?', '¿Me puedes decir el teléfono?'],
+      ['¿Podría indicarme el email?', '¿Podrías indicarme el email?'],
+      ['¿Le parece bien?', '¿Te parece bien?'],
+      ['¿Qué le parece el lunes?', '¿Qué te parece el lunes?'],
+      ['¿Necesita algo más?', '¿Necesitas algo más?'],
+      ['¿Qué profesional prefiere?', '¿Qué profesional prefieres?'],
+      ['¿La prefiere a las 10:00?', '¿La prefieres a las 10:00?'],
+      ['Cuál prefiere?', 'Cuál prefieres?'],
+      [
+        '¿A qué hora le gustaría reservar a Ana?',
+        '¿A qué hora te gustaría reservar a Ana?',
+      ],
+      ['Dígame qué hora le va mejor.', 'Dime qué hora le va mejor.'],
+      ['Pulse Confirmar cuando quiera.', 'Pulsa Confirmar cuando quiera.'],
+      ['- Elija una hora de la lista.', '- Elige una hora de la lista.'],
+      ['Tenga en cuenta que es festivo.', 'Ten en cuenta que es festivo.'],
+      [
+        '¿Quiere «Corte de pelo» o «Tinte»?',
+        '¿Quieres «Corte de pelo» o «Tinte»?',
+      ],
+    ];
+    for (const [antes, despues] of casos) {
+      expect(deTuNegocio(antes)).toBe(despues);
+    }
+  });
+
+  it('no toca lo que habla de otro, lo que va entre «» ni lo que ya va de tú', () => {
+    for (const texto of [
+      '¿Qué hora prefiere Ana?',
+      '¿Ana prefiere la mañana?',
+      '¿Ana lo prefiere así?',
+      '¿La clienta quiere otra hora?',
+      '¿Quiere la clienta otra hora?',
+      '¿Lo confirma el cliente?',
+      '¿Quién lo confirma?',
+      '¿Se puede mover la cita?',
+      '¿Le gustaría a Ana venir el lunes?',
+      '¿A la clienta le parece bien?',
+      '¿Le parece bien a Ana?',
+      '¿Le viene bien el lunes?',
+      '¿Qué hora tiene la cita?',
+      '¿Prefiere usted la mañana?',
+      '¿Prefieres la mañana?',
+      'Ana puede elegir otra hora.',
+      'La clienta prefiere la tarde.',
+      'Si quiere, la muevo.',
+      'Para que Ana elija, dime.',
+      'Puede que no haya hueco.',
+      'Puede ser el lunes.',
+      'Ana me escribió «¿Puede cambiarme la cita?».',
+      'Shall I confirm it?',
+    ]) {
+      expect(deTuNegocio(texto)).toBe(texto);
+    }
   });
 });
 

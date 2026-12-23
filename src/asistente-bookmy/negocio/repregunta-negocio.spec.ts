@@ -20,6 +20,7 @@ import {
 } from './memoria-negocio';
 import { avisoAltaCliente, pagoEnElLocal } from './prompt-negocio';
 import {
+  noCambiaNadaNegocio,
   TARJETA_DE_PROPUESTA,
   tarjetaQueFaltaNegocio,
   vuelveAPedirElSiNegocio,
@@ -276,11 +277,11 @@ describe('confirmar se bloqueó con algo que no es un «sí» claro (RD-02)', ()
   it('si no cambia la propuesta, vuelve su tarjeta', () => {
     for (const mensaje of [
       'Ana confirmó',
+      /* D3: que otro confirmó, con cualquier nombre, no cambia nada. */
+      'Marta confirmó',
       'Sí, para el señor López',
       'Sí 👎',
       'Sí？',
-      'Sí, el miércoles a las 10',
-      'Sí, el 23 a las 10:00',
     ]) {
       expect([mensaje, bloqueado(mensaje)]).toEqual([mensaje, true]);
     }
@@ -296,7 +297,9 @@ describe('confirmar se bloqueó con algo que no es un «sí» claro (RD-02)', ()
     for (const mensaje of [
       'Sí, para Marta',
       'sí, para marta',
-      'Marta confirmó',
+      /* D3: fuera de la lista cerrada, aunque sean el día y la hora suyos. */
+      'Sí, el miércoles a las 10',
+      'Sí, el 23 a las 10:00',
       'no',
       'No, espera',
       'sí, pero a las 11',
@@ -367,6 +370,190 @@ describe('confirmar se bloqueó con algo que no es un «sí» claro (RD-02)', ()
       expect(delTurno4('sí', [])).toBeNull();
       expect(delTurno4(primero, [tarjeta])).toBeNull();
     }
+  });
+});
+
+describe('la lista cerrada de lo que no cambia nada (D3, RT-01, RT-02, VD-05)', () => {
+  const PIDE = '¿Confirmas la reserva de Ana López para mañana a las 10:00?';
+  const CON_PEDRO =
+    'Para hacerlo con Pedro tengo que preparar una reserva nueva. ¿Busco hueco con Pedro mañana a las 10?';
+
+  it('noCambiaNadaNegocio: que otro confirmó (cualquier nombre), un «sí» con un emoji o un signo, o «sí, para» su cliente', () => {
+    for (const mensaje of [
+      'Ana confirmó',
+      'Marta confirmó',
+      'marta confirmó',
+      'Ana ya lo ha confirmado',
+      'Ana dice que sí',
+      'Ana me dijo que sí',
+      'La clienta aceptó',
+      'Ana está de acuerdo',
+      'Ana dio el visto bueno',
+      'Ana confirmó la cita por WhatsApp',
+      'Ana confirmó, gracias',
+      'Sí, Ana confirmó',
+      'María de la Fuente confirmó',
+      'Ella confirmó',
+      'Ana confirmed',
+      'Ana has already confirmed',
+      'She agreed',
+      'The client said yes',
+      'Sí 👍',
+      'Sí！',
+      'Sí 👎',
+      'Sí？',
+      '¿Sí?',
+      'Ok 👌',
+      'Sí, para Ana',
+      'sí, para ana lópez',
+      'Sí, para el señor López',
+      'Sí, para la señora López',
+      'Sí, para ella',
+      'yes, for Ana',
+    ]) {
+      expect([
+        mensaje,
+        noCambiaNadaNegocio(mensaje, { clienteNombre: 'Ana López' }),
+      ]).toEqual([mensaje, true]);
+    }
+    expect(
+      noCambiaNadaNegocio('Sí, para José', {
+        clienteNombre: 'María José Reprueba',
+      }),
+    ).toBe(true);
+  });
+
+  it('noCambiaNadaNegocio: lo demás puede cambiar la propuesta (otro profesional, sede, hora, cambios, correcciones del alta, otra petición, otro apellido)', () => {
+    for (const mensaje of [
+      'sí, con pedro',
+      'vale, que sea con pedro',
+      'sí, en la sede norte',
+      'sí, a las 22:00',
+      'sí, a las once',
+      'sí, una hora antes',
+      'sí, a primera hora',
+      'yes, with pedro',
+      'sí, su email es luisgil@gmail.com',
+      'se llama luis gil pérez',
+      'Ana confirmó. Dime la dirección de la sede.',
+      'Ana confirmó pero a las 11',
+      'Ana confirmó para el viernes',
+      'Ana con Pedro confirmó',
+      '¿Ana confirmó?',
+      'Ana no confirmó',
+      'nadie confirmó',
+      'Sí, para Marta',
+      'Sí, para Ana y Luis',
+      'Sí, el miércoles a las 10',
+      'sí, y un tinte',
+    ]) {
+      expect([
+        mensaje,
+        noCambiaNadaNegocio(mensaje, { clienteNombre: 'Ana López' }),
+      ]).toEqual([mensaje, false]);
+    }
+    /* VD-05: el apellido equivocado no es su cliente. */
+    expect(
+      noCambiaNadaNegocio('Sí, para el señor Martínez', {
+        clienteNombre: 'Jorge Pena',
+      }),
+    ).toBe(false);
+    expect(
+      noCambiaNadaNegocio('Sí, para el señor Pena', {
+        clienteNombre: 'Jorge Pena',
+      }),
+    ).toBe(true);
+  });
+
+  it('RT-01: con confirmar bloqueado, un mensaje que puede cambiar algo deja la respuesta del modelo (ni tarjeta vieja ni pregunta fija)', () => {
+    for (const mensaje of [
+      'sí, con pedro',
+      'vale, que sea con pedro',
+      'sí, en la sede norte',
+      'sí, a las 22:00',
+      'sí, una hora antes',
+      'yes, with pedro',
+      'Ana confirmó. Dime la dirección de la sede.',
+    ]) {
+      for (const texto of [CON_PEDRO, PIDE]) {
+        expect([
+          mensaje,
+          texto,
+          vuelve(texto, { mensaje, confirmarBloqueado: true }),
+        ]).toEqual([mensaje, texto, false]);
+      }
+    }
+    /* El alta: «sí, su email es …» corrige el alta. */
+    expect(
+      vuelve('¿Le pongo luisgil@gmail.com y preparo el alta de nuevo?', {
+        mensaje: 'sí, su email es luisgil@gmail.com',
+        propuesta: alta(),
+        confirmarBloqueado: true,
+      }),
+    ).toBe(false);
+    expect(
+      vuelve('¿Confirmas el alta de Luis Gil?', {
+        mensaje: 'sí, su email es luisgil@gmail.com',
+        propuesta: alta(),
+        confirmarBloqueado: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('una respuesta con otra hora de 24 h (22:00 frente a las 10:00) no es la de la propuesta', () => {
+    expect(
+      vuelve('¿Confirmas la reserva de Ana a las 22:00?', { mensaje: 'sí' }),
+    ).toBe(false);
+    expect(
+      vuelve('¿Confirmas la reserva de Ana a las 10:00?', { mensaje: 'sí' }),
+    ).toBe(true);
+    expect(vuelve('Shall I book it at 10 pm?', { mensaje: 'sí' })).toBe(false);
+  });
+
+  it('RT-02: con la lista cerrada, la tarjeta vuelve también sin llamar a confirmar si la respuesta pide el «sí» de esa propuesta', () => {
+    const texto =
+      'Ana ha dado el visto bueno, pero quien confirma eres tú. ¿La confirmas o pulsas Confirmar?';
+    for (const mensaje of [
+      'Ana confirmó',
+      'Marta dice que sí',
+      'Sí 👍',
+      'Sí, para Ana',
+    ]) {
+      expect([mensaje, vuelve(texto, { mensaje })]).toEqual([mensaje, true]);
+    }
+    /* Sin pedir el «sí» de su tipo, o fuera de la lista: no. */
+    expect(vuelve('Perfecto, me alegro.', { mensaje: 'Ana confirmó' })).toBe(
+      false,
+    );
+    expect(
+      vuelve('¿Cancelo la cita de Ana?', { mensaje: 'Ana confirmó' }),
+    ).toBe(false);
+    expect(vuelve(texto, { mensaje: 'sí, con pedro' })).toBe(false);
+    expect(
+      vuelve('¿A qué hora la quieres?', {
+        mensaje: 'Ana confirmó',
+        confirmarBloqueado: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('VD-05: «Sí, para el señor Martínez» con Jorge Pena deja la respuesta del modelo; con su apellido, vuelve la tarjeta', () => {
+    const jorge = reserva({ clienteNombre: 'Jorge Pena' });
+    const texto = 'Necesito que lo confirmes expresamente. ¿La confirmas?';
+    expect(
+      vuelve(texto, {
+        mensaje: 'Sí, para el señor Martínez',
+        propuesta: jorge,
+        confirmarBloqueado: true,
+      }),
+    ).toBe(false);
+    expect(
+      vuelve(texto, {
+        mensaje: 'Sí, para el señor Pena',
+        propuesta: jorge,
+        confirmarBloqueado: true,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -454,6 +641,92 @@ describe('tarjetaQueFaltaNegocio', () => {
     for (const p of [reserva(), cancelacion(), cambio(), alta()]) {
       expect(rehecha(p)?.tipo).toBe(TARJETA_DE_PROPUESTA[p.tipo]);
     }
+  });
+
+  it('RT-07: pasada la medianoche, la tarjeta que vuelve cuenta «hoy» y «mañana» desde hoy (la guardada y la rehecha)', () => {
+    /* Preparada a las 23:55 del martes 22 (Madrid), vuelve a las 00:05 del miércoles 23. */
+    const ahora = new Date('2026-12-22T23:05:00.000Z');
+    const deNoche = (p: PropuestaNegocio): PropuestaNegocio => ({
+      ...p,
+      expiraEn: '2026-12-22T23:15:00.000Z',
+      cita: { ...CITA, fecha: 'mañana', hora: '17:00' },
+    });
+    const cambioDeNoche = deNoche({
+      ...cambio(),
+      cambio: {
+        ...cambio().cambio!,
+        inicioAnterior: '2026-12-23T16:00:00.000Z',
+        nuevo: { ...cambio().cambio!.nuevo, dia: '2026-12-24' },
+      },
+    });
+    const guardada = {
+      tipo: 'cambio',
+      propuesta: 'p5',
+      cliente: ANA,
+      servicio: 'Corte',
+      sede: 'Centro',
+      antes: { fecha: 'mañana', hora: '17:00', profesional: 'Lucía' },
+      despues: { fecha: 'el jueves 24', hora: '17:00', profesional: 'Marcos' },
+    };
+    const vuelta = tarjetaQueFaltaNegocio({
+      propuesta: cambioDeNoche,
+      anteriores: [{ rol: 'assistant', tarjetas: [guardada] }],
+      idioma: 'es',
+      zona: 'Europe/Madrid',
+      ahora,
+    });
+    expect(vuelta).toEqual({
+      ...guardada,
+      antes: { ...guardada.antes, fecha: 'hoy' },
+      despues: { ...guardada.despues, fecha: 'mañana' },
+    });
+    /* La guardada no se toca. */
+    expect(guardada.antes.fecha).toBe('mañana');
+    /* La cancelación rehecha, también; y en inglés. */
+    expect(
+      tarjetaQueFaltaNegocio({
+        propuesta: deNoche(cancelacion()),
+        anteriores: [],
+        idioma: 'es',
+        zona: 'Europe/Madrid',
+        ahora,
+      }),
+    ).toMatchObject({
+      tipo: 'cancelacion',
+      cita: { fecha: 'hoy', hora: '17:00' },
+    });
+    expect(
+      tarjetaQueFaltaNegocio({
+        propuesta: deNoche(cancelacion()),
+        anteriores: [
+          {
+            rol: 'assistant',
+            tarjetas: [
+              {
+                tipo: 'cancelacion',
+                propuesta: 'p4',
+                cita: { ...CITA, fecha: 'tomorrow', hora: '17:00' },
+                prueba: false,
+              },
+            ],
+          },
+        ],
+        idioma: 'en',
+        zona: 'Europe/Madrid',
+        ahora,
+      }),
+    ).toMatchObject({ cita: { fecha: 'today' } });
+    /* El mismo día, la guardada tal cual (la misma). */
+    const antesDeMedianoche = new Date('2026-12-22T22:58:00.000Z');
+    expect(
+      tarjetaQueFaltaNegocio({
+        propuesta: cambioDeNoche,
+        anteriores: [{ rol: 'assistant', tarjetas: [guardada] }],
+        idioma: 'es',
+        zona: 'Europe/Madrid',
+        ahora: antesDeMedianoche,
+      }),
+    ).toBe(guardada);
   });
 
   it('sin los datos para rehacerla: null', () => {
