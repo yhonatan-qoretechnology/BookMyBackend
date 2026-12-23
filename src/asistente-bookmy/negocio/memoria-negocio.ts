@@ -191,6 +191,13 @@ export interface PropuestaNegocio {
    * primero). Sin el campo (o vacío), no tiene ninguna.
    */
   otrasCitas?: OtraCitaDelCliente[];
+  /** RESERVA: tiene más otras citas próximas que las de otrasCitas. */
+  masOtrasCitas?: true;
+  /**
+   * RESERVA y CAMBIO: el hueco del que sale (su ref). Su tarjeta de huecos
+   * no va al lado de la propuesta: si no, un «sí» escrito no valdría.
+   */
+  huecoRef?: string;
   /** CANCELACION y CAMBIO: la cita y cómo se enseña */
   citaId?: number;
   cita?: DatosDeCita;
@@ -259,8 +266,15 @@ export interface MemoriaNegocio {
    * hasta cuándo vale citaAMover: la ref a la que se le puso la hora, la
    * hora (ISO) y el turno en que se apuntó o se usó por última vez (vale
    * ese turno y el siguiente). Sin turno (memorias de antes), no vale.
+   * porBusqueda: la apuntó una búsqueda con su cita_ref (no el botón
+   * Mover): entonces no se aplica sola a una búsqueda sin cita_ref.
    */
-  citaAMoverVence: { ref: string; hasta: string; turno?: number } | null;
+  citaAMoverVence: {
+    ref: string;
+    hasta: string;
+    turno?: number;
+    porBusqueda?: true;
+  } | null;
   /**
    * Pidió con palabras mover una cita sin que se sepa cuál: en qué turno,
    * de quién hablaba (users.id) y qué citas podían ser (refs). Vale ese
@@ -360,11 +374,16 @@ function leerEjecutada(valor: unknown): EjecucionNegocio | null {
 
 function leerVence(valor: unknown): MemoriaNegocio['citaAMoverVence'] {
   if (!esObjeto(valor)) return null;
-  const { ref, hasta, turno } = valor;
+  const { ref, hasta, turno, porBusqueda } = valor;
   return typeof ref === 'string' &&
     typeof hasta === 'string' &&
     !Number.isNaN(Date.parse(hasta))
-    ? { ref, hasta, ...(typeof turno === 'number' ? { turno } : {}) }
+    ? {
+        ref,
+        hasta,
+        ...(typeof turno === 'number' ? { turno } : {}),
+        ...(porBusqueda === true ? { porBusqueda: true as const } : {}),
+      }
     : null;
 }
 
@@ -472,19 +491,32 @@ export function olvidarCitaAMover(ctx: MemoriaNegocio): void {
 /**
  * Apunta (o renueva) la intención de mover esta cita: vale
  * VIGENCIA_MOVER_MIN más y, con el turno, ese turno y el siguiente.
+ * porBusqueda: la apunta una búsqueda con su cita_ref, no el botón Mover
+ * (entonces no se aplica sola a otra búsqueda sin cita_ref).
  */
 export function apuntarCitaAMover(
   ctx: MemoriaNegocio,
   ref: string,
   ahora = Date.now(),
   turno?: number,
+  porBusqueda = false,
 ): void {
   ctx.citaAMover = ref;
   ctx.citaAMoverVence = {
     ref,
     hasta: new Date(ahora + VIGENCIA_MOVER_MIN * 60_000).toISOString(),
     ...(typeof turno === 'number' ? { turno } : {}),
+    ...(porBusqueda ? { porBusqueda: true as const } : {}),
   };
+}
+
+/** ¿La cita a mover la apuntó una búsqueda con su cita_ref (no el botón Mover)? */
+export function citaAMoverPorBusqueda(ctx: MemoriaNegocio): boolean {
+  return (
+    !!ctx.citaAMover &&
+    ctx.citaAMoverVence?.ref === ctx.citaAMover &&
+    ctx.citaAMoverVence.porBusqueda === true
+  );
 }
 
 /**
@@ -800,8 +832,9 @@ function esTocayoAMedias(
  * A quién nombra el texto: los clientes que conoce el chat que nombra,
  * todos («Ana López y Bea», «Bea, la hija de Ana López»), salvo el que
  * solo comparte el nombre de pila con otro nombrado más entero («Ana
- * García» frente a «Ana López») o es un tocayo a medias; y si nombra a
- * alguien que el chat no conoce.
+ * García» frente a «Ana López») o es un tocayo a medias; y si habla de
+ * alguien que el chat no conoce (por su nombre, o sin él: «para su
+ * hermana», «for her sister», «para otra persona»).
  */
 export function personasDelMensaje(
   ctx: MemoriaNegocio,
@@ -822,7 +855,10 @@ export function personasDelMensaje(
   const aMedias = enteros.filter((p) => esTocayoAMedias(texto, p, conocidas));
   return {
     clientes: enteros.filter((p) => !aMedias.includes(p)).map((p) => p.id),
-    otraPersona: aMedias.length > 0 || nombraAOtraPersona(ctx, texto),
+    otraPersona:
+      aMedias.length > 0 ||
+      nombraAOtraPersona(ctx, texto) ||
+      hablaDeUnTercero(texto),
   };
 }
 
@@ -871,6 +907,75 @@ export function nombraAOtraPersona(
       const p = m[1] ?? '';
       return p.length >= 3 && !NO_ES_PERSONA.has(p) && !conocidas.has(p);
     }),
+  );
+}
+
+/** Sin tildes ni mayúsculas, y con el apóstrofo curvo («don’t») como el recto. */
+const normalizarMensaje = (texto: string): string =>
+  normalizarClave(texto).replace(/[’‘]/g, "'");
+
+/** Parientes y gente cercana, sin tildes: «hermana», «hijo», «suegra»… */
+const PARIENTES = String.raw`(?:herman[oa]s?|madre|padre|padres|mama|papa|hij[oa]s?|mujer|marido|espos[oa]s?|novi[oa]s?|pareja|sobrin[oa]s?|prim[oa]s?|amig[oa]s?|abuel[oa]s?|ti[oa]s?|niet[oa]s?|suegr[oa]s?|cunad[oa]s?|companer[oa]s?|jef[ea]|vecin[oa]s?|nin[oa]s?|nuera|yerno|ahijad[oa]|madrina|padrino|bebe|peque|hijastr[oa]|madrastra|padrastro|familiar|familia|acompanante)`;
+const RELATIVES = String.raw`(?:sister|brother|sisters|brothers|mother|mum|mom|mommy|mummy|father|dad|daddy|parents?|daughters?|sons?|wife|husband|partner|girlfriend|boyfriend|fiancee?|niece|nephew|cousin|friends?|grandmother|grandma|granny|grandfather|grandpa|grandson|granddaughter|aunt|auntie|uncle|kids?|child|children|baby|colleague|coworker|boss|neighbou?r|family|stepdaughter|stepson|stepmother|stepfather)(?:-in-law)?`;
+
+/**
+ * Hablar de otra persona sin dar su nombre: la cita es «para su hermana»,
+ * «de mi sobrina», «for her sister», «of Ana's daughter», «para la hija
+ * de Ana», «para otra persona», «for someone else». No cuenta quien llama
+ * o acompaña («su madre me ha llamado», «viene con su hija»).
+ */
+const TERCERO: RegExp[] = [
+  new RegExp(
+    String.raw`\b(?:para|a|al|de|del)\s+(?:su|sus|mi|mis|tu|tus|nuestr[oa]s?|vuestr[oa]s?)\s+${PARIENTES}\b`,
+  ),
+  new RegExp(
+    String.raw`\b(?:para|a|al|de|del)\s+(?:la|el|los|las)\s+${PARIENTES}\s+de\b`,
+  ),
+  new RegExp(
+    String.raw`\b(?:for|of|to|book|move|reschedule|cancel)\s+(?:her|his|my|your|their|our)\s+(?:little\s+|older\s+|younger\s+|elder\s+|big\s+)?${RELATIVES}\b`,
+  ),
+  new RegExp(
+    String.raw`\b(?:her|his|my|your|their|our)\s+(?:little\s+|older\s+|younger\s+|elder\s+|big\s+)?${RELATIVES}'s\s+(?:appointment|booking)`,
+  ),
+  new RegExp(
+    String.raw`\b(?:for|of|to|book|move|reschedule|cancel)\s+(?:the\s+|\p{L}+'s\s+)${RELATIVES}\b`,
+    'u',
+  ),
+  /\b(?:para|de|es)\s+(?:otra|otro)\s+(?:persona|cliente|clienta)\b/,
+  /\b(?:para|de)\s+alguien\s+(?:mas|distint[oa]|diferente)\b/,
+  /\b(?:for|of)\s+(?:someone|somebody)\s+else\b|\b(?:someone|somebody)\s+else's\b/,
+  /\bfor\s+(?:another|a\s+different)\s+(?:person|client|customer)\b/,
+];
+
+/**
+ * ¿Habla de otra persona sin nombrarla («resérvale a su hermana», «la
+ * cita de su hija», «for her sister», «para otra persona»)? Entonces no
+ * es el cliente que nombra ni el de esta conversación.
+ */
+export function hablaDeUnTercero(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  const t = normalizarMensaje(texto);
+  return TERCERO.some((p) => p.test(t));
+}
+
+/** Un pariente de alguien: «su madre», «sus hijos», «her mum», «Ana's sister». */
+const UN_PARIENTE = new RegExp(
+  String.raw`\b(?:su|sus|mi|mis|tu|tus)\s+${PARIENTES}\b|\b(?:her|his|my|your|their|our|\p{L}+'s)\s+${RELATIVES}\b`,
+  'u',
+);
+
+/**
+ * ¿Llama o escribe alguien por otra persona («Ha llamado Ana López…»,
+ * «me lo ha pedido Ana», «de parte de Ana», «Ana called…», «su madre
+ * Ana…»)? Entonces el nombre que sale puede no ser el de la cita.
+ */
+export function llamaPorOtro(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  const t = normalizarMensaje(texto);
+  return (
+    /\b(?:ha\s+llamado|han\s+llamado|acaba\s+de\s+llamar|ha\s+escrito|han\s+escrito|me\s+(?:lo\s+|la\s+)?(?:ha\s+pedido|pide|pidio)|de\s+parte\s+de|en\s+nombre\s+de|called|rang|phoned|texted|emailed|asked\s+me|on\s+behalf\s+of)\b/.test(
+      t,
+    ) || UN_PARIENTE.test(t)
   );
 }
 
@@ -1033,6 +1138,21 @@ function fuerzasEnFrase(
       }
     }
   }
+  /* «¿Se puede cambiar al viernes?», «¿se podría pasar a las 12?». */
+  const sePuede =
+    /\bse\s+(?:puede|podria|pueden|podrian)\s+(?:cambiar|mover|pasar|adelantar|atrasar|retrasar|trasladar)\b/.exec(
+      frase,
+    );
+  if (sePuede) {
+    const tras = frase.slice(
+      sePuede.index + sePuede[0].length,
+      sePuede.index + sePuede[0].length + 40,
+    );
+    const hacia = HACIA.exec(tras);
+    if (hacia && !NO_ES_DE_LA_CITA.test(tras.slice(0, hacia.index))) {
+      halladas.push({ fuerza: 'destino', en: sePuede.index });
+    }
+  }
   /* En inglés: «move it to Friday», «move Bea to Thursday», «push it back». */
   const move =
     /\bmove\b(?!\s+(?:on|in|out|away|ahead|along|house|forward\s+with)\b)/.exec(
@@ -1049,6 +1169,38 @@ function fuerzasEnFrase(
       halladas.push({ fuerza: 'clara', en: move.index });
     }
   }
+  /* «Shift her appointment to Friday» (con la cita dicha: «her shift» es su turno). */
+  const shift =
+    /\bshift\s+(?:it|her|him|them|the\s+(?:appointment|booking)|(?:her|his|their|my|your|our)\s+(?:appointment|booking))\b/.exec(
+      frase,
+    );
+  if (shift) halladas.push({ fuerza: 'clara', en: shift.index });
+  /* Con adónde: «change it to Friday», «swap her to Friday», «put her on
+     Friday», «make it Friday at 11». */
+  const unDia = new RegExp(
+    String.raw`^\s*(?:(?:on|at|for|to)\s+)?${DIA_U_HORA}`,
+  );
+  for (const p of [
+    /\b(?:change|switch|swap)\s+(?:it|her|him|them|that|this)\s+(?:to|for|onto|over\s+to)\b/,
+    /\bput\s+(?:it|her|him|them)\s+(?:down\s+for|in\s+for|in\s+on|on|for|to)\b/,
+    /\bmake\s+it\b/,
+  ]) {
+    const m = p.exec(frase);
+    if (m && unDia.test(frase.slice(m.index + m[0].length))) {
+      halladas.push({ fuerza: 'destino', en: m.index });
+    }
+  }
+  /* «Can we do Friday instead?», «Friday at 11 instead»: otro día en vez del suyo. */
+  const enSuLugar = new RegExp(
+    String.raw`${DIA_U_HORA}[^.?!;]{0,25}\binstead\b(?!\s+of)`,
+  ).exec(frase);
+  if (enSuLugar) halladas.push({ fuerza: 'destino', en: enSuLugar.index });
+  /* «Ana can't make it tomorrow»: no puede venir a su cita. */
+  const noPuede =
+    /\b(?:can'?t|cannot|can\s+not|won'?t\s+be\s+able\s+to|couldn'?t)\s+make\s+it\b/.exec(
+      frase,
+    );
+  if (noPuede) halladas.push({ fuerza: 'destino', en: noPuede.index });
   for (const p of [
     /\bpush\b[^.?!;]{0,20}\bback\b/,
     /\bbring\b[^.?!;]{0,20}\bforward\b/,
@@ -1104,7 +1256,7 @@ export function fuerzaDeMover(
 ): FuerzaDeMover | null {
   if (!texto) return null;
   const pregunta = /[?¿]/.test(texto);
-  const frases = normalizarClave(texto).split(
+  const frases = normalizarMensaje(texto).split(
     /[.,;:!?¿¡\n]+|\b(?:pero|sino|but)\b/,
   );
   let mejor: FuerzaDeMover | null = null;
@@ -1165,17 +1317,99 @@ export function pideMoverEnContexto(
   return deCitas && !reservaEnCurso;
 }
 
-/** ¿Pide expresamente una reserva nueva («una cita nueva», «otra reserva», «new booking»)? */
+/**
+ * Pide reservar (no mover): «una cita nueva», «otra reserva», «new
+ * booking»; «resérvale…», «reserva un corte», «hazle una reserva», «dale
+ * cita», «book her for Friday», «make her a booking».
+ */
+const PIDE_RESERVAR: RegExp[] = [
+  /\b(?:reserva|cita|reservas|citas)\s+(?:nueva|nuevas|aparte|adicional)\b/,
+  /\b(?:nueva|otra|otras)\s+(?:reserva|cita|reservas|citas)\b/,
+  /\b(?:new|another|extra|separate)\s+(?:booking|appointment)\b/,
+  /\breserva(?:le|les|la|lo|las|los|me|nos)\b/,
+  /\breserva(?:r|rle|rles|rla|rlo|rme)?\s+(?:un|una|otro|otra)\b/,
+  /\bha(?:z|cer)(?:le|les|me|nos)?\s+(?:una|otra)\s+(?:reserva|cita)\b/,
+  /\bda(?:le|les|me|nos)\s+(?:una\s+|otra\s+)?cita\b/,
+  /\bbook\s+(?:her|him|them|me|us|a|an|another|one)\b/,
+  /\bmake\s+(?:(?:her|him|them|me|us)\s+)?(?:a|an|another)\s+(?:new\s+)?(?:booking|appointment|reservation)\b/,
+];
+
+/** Delante de «reserva», que sea el nombre y no el verbo: «la reserva una hora más tarde». */
+const RESERVA_NOMBRE =
+  /\b(?:la|su|sus|esa|esta|esas|estas|mi|tu|una|de|del|las|nuestra|otra|nueva)\s+$/;
+
+/**
+ * ¿Pide expresamente reservar, y no mover («una cita nueva», «otra
+ * reserva», «resérvale otro corte», «hazle una reserva», «book her for
+ * Friday»)? No si lo niega («no quiero otra reserva») ni si habla de
+ * ponerla en lugar de la que ya tiene («en vez de», «instead»).
+ */
 export function pideReservaNueva(texto: string | null | undefined): boolean {
   if (!texto) return false;
-  const t = normalizarClave(texto);
-  return [
-    /\b(?:reserva|cita|reservas|citas)\s+(?:nueva|nuevas|aparte|adicional)\b/,
-    /\b(?:nueva|otra|otras)\s+(?:reserva|cita|reservas|citas)\b/,
-    /\b(?:new|another|extra|separate)\s+(?:booking|appointment)\b/,
-  ].some((p) => {
+  const t = normalizarMensaje(texto);
+  return PIDE_RESERVAR.some((p) => {
     const m = p.exec(t);
-    return !!m && !NIEGA.test(t.slice(Math.max(0, m.index - 25), m.index));
+    if (!m) return false;
+    /* lo de delante en su misma frase: «No, resérvale otro» no lo niega */
+    const antes =
+      t
+        .slice(Math.max(0, m.index - 25), m.index)
+        .split(/[,.;:!?¿¡]/)
+        .pop() ?? '';
+    if (NIEGA.test(antes)) return false;
+    if (/^reserva\s/.test(m[0]) && RESERVA_NOMBRE.test(antes)) return false;
+    const frase = t.slice(m.index).split(/[.;!?\n]/)[0];
+    return !/\b(?:en\s+(?:vez|lugar)\s+del?|instead)\b/.test(frase);
+  });
+}
+
+/**
+ * Dice que no la mueva: «no la muevas», «no hace falta moverla», «déjala
+ * como está», «olvida lo de moverla», «don't move it», «leave it as it
+ * is», «never mind». No si lo que niega es solo una parte o un momento
+ * («no la muevas al jueves sino al viernes», «no la muevas todavía»).
+ */
+const NO_LA_MUEVAS: RegExp[] = [
+  /\bno\s+(?:se\s+)?(?:la|lo|las|los|le)\s+(?:muevas|mueva|movais|muevan|cambies|cambie|cambieis|toques|toque|pases|adelantes|atrases|retrases|reprogrames|traslades)\b/,
+  /\bno\s+(?:hace\s+falta|es\s+necesario|quiero|queria|quiere|queremos|necesito|necesita|hay\s+que|vamos\s+a|voy\s+a)\s+(?:que\s+(?:la|lo)\s+(?:muevas|cambies|toques)\b|(?:moverla|moverlo|moverlas|cambiarla|cambiarlo|tocarla|tocarlo|reprogramarla|reprogramarlo|pasarla|pasarlo|mover|cambiar|reprogramar)\b)/,
+  /\bya\s+no\s+(?:hace\s+falta|quiere|quiero|queria|necesita|necesito)\b[^.?!;]{0,15}\b(?:mover\w*|cambiar\w*|reprogramar\w*)/,
+  /\bdeja(?:la|lo|las|los)\b(?=\s*(?:$|[.,;:!?)]|(?:como|tal)\s+(?:esta|estaba|cual)\b|asi\b|igual\b|donde\s+esta\b|en\s+paz\b|estar\b|y\s))/,
+  /\bque\s+se\s+quede\s+(?:como\s+esta|asi|igual|donde\s+esta|tal\s+cual)\b/,
+  /\bolvid(?:a|ate|alo|ala|ad|emos)\b[^.?!;]{0,20}\b(?:mover\w*|cambiar\w*|reprogramar\w*|cambio)\b/,
+  /\bolvid(?:alo|ala|ate\s+de\s+eso)\b(?=\s*(?:$|[.,;:!?]))/,
+  /\b(?:don'?t|do\s+not|no\s+need\s+to|not\s+going\s+to|won'?t)\s+(?:move|reschedule|change|touch|shift)\b/,
+  /\bleave\s+(?:it|her|him|them|that|the\s+appointment|(?:her|his|their)\s+appointment)\b(?=\s*(?:$|[.,;:!?)]|as\s+(?:it\s+)?is\b|alone\b|where\s+it\s+is\b|there\b|be\b))/,
+  /\bkeep\s+(?:it|the\s+appointment|(?:her|his|their)\s+appointment)\s+(?:as\s+(?:it\s+)?is|where\s+it\s+is|the\s+same)\b/,
+  /\bforget\s+(?:about\s+)?(?:moving|rescheduling|changing)\b/,
+  /\bforget\s+(?:about\s+)?(?:it|that)\b(?=\s*(?:$|[.,;:!?]))/,
+  /\bnever\s*mind\b/,
+];
+
+/** Lo que dice que la negación es solo de una parte o de un momento. */
+const SOLO_AHORA_O_UNA_PARTE =
+  /\b(?:sino|solo|solamente|unicamente|todavia|aun|primero|hasta\s+que|only|just|instead|yet|first|until)\b/;
+
+/** «olvida lo de moverla», «olvídate de cambiarla»: no es pedir moverla. */
+const OLVIDA_MOVERLA =
+  /\bolvid(?:a|ate|alo|ala|ad|emos)\b[^.?!;,]{0,20}?\b(?:mover|cambiar|reprogramar|pasar)\w*/g;
+
+/**
+ * ¿Dice que no mueva la cita (ver NO_LA_MUEVAS)? Nunca si a la vez pide
+ * moverla («no la muevas al jueves, muévela al viernes») ni si solo niega
+ * un día o un momento («no la muevas al jueves», «no la muevas todavía»).
+ */
+export function noQuiereMoverla(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  const t = normalizarMensaje(texto);
+  if (fuerzaDeMover(t.replace(OLVIDA_MOVERLA, ' '))) return false;
+  return NO_LA_MUEVAS.some((p) => {
+    const m = p.exec(t);
+    if (!m) return false;
+    /* en su frase, nada que diga que es solo una parte o un momento; en
+       su trozo (hasta la coma), ningún día al que no la mueva */
+    const frase = t.slice(m.index).split(/[.;!?\n]/)[0];
+    const trozo = frase.split(',')[0];
+    return !SOLO_AHORA_O_UNA_PARTE.test(frase) && !HACIA.test(trozo);
   });
 }
 
@@ -1289,11 +1523,13 @@ export interface CandidatasAMover {
 
 /**
  * Pidió mover una cita sin decir cuál (sin cita_ref): las que puede ser,
- * para que se elija una (nunca la elige el servidor). Las del cliente que
- * nombra el mensaje; si nombra a alguien que el chat no conoce, ninguna;
- * si no nombra a nadie, las del «muévela» sin cita de hace poco, las de
- * la última agenda de un cliente (de este turno o del anterior), las de
- * la agenda reciente o las del cliente en foco.
+ * para que se elija una (nunca la elige el servidor). Si habla de alguien
+ * que el chat no conoce («la cita de Marta, la hermana de Ana López», «la
+ * de su hija»), ninguna (aunque nombre también a un cliente conocido); si
+ * no, las del cliente que nombra el mensaje; si no nombra a nadie, las del
+ * «muévela» sin cita de hace poco, las de la última agenda de un cliente
+ * (de este turno o del anterior), las de la agenda reciente o las del
+ * cliente en foco.
  */
 export function candidatasAMover(
   ctx: MemoriaNegocio,
@@ -1315,6 +1551,7 @@ export function candidatasAMover(
     ctx,
     p.mensaje,
   );
+  if (otraPersona) return { citas: [], clientes: [], otraPersona: true };
   if (nombrados.length) {
     return {
       citas: ordenar(deClientes(nombrados)),
@@ -1322,7 +1559,6 @@ export function candidatasAMover(
       otraPersona: false,
     };
   }
-  if (otraPersona) return { citas: [], clientes: [], otraPersona: true };
   const pedido = moverPedidoVigente(ctx, p.turno);
   if (pedido) {
     const delPedido = ctx.citas.filter(

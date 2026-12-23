@@ -1729,6 +1729,129 @@ describe('turno del chat del negocio · lo hecho en un mensaje anterior (ya_hech
     expect(m.openai.chat).toHaveBeenCalledTimes(2);
     expect(mensajeGuardado(m).texto).toBe('Hecho: he reservado la cita.');
   });
+
+  /* Busca huecos y prepara la reserva con uno de ellos en el mismo turno. */
+  const HUECOS_H3 = tarjeta({
+    tipo: 'huecos',
+    titulo: 'miércoles, 23 de diciembre',
+    fecha: 'mañana',
+    sede: 'Centro',
+    servicio: 'Corte',
+    huecos: [
+      {
+        ref: 'h3',
+        hora: '10:00',
+        profesional: 'Lucía',
+        texto: '10:00 con Lucía',
+      },
+      {
+        ref: 'h4',
+        hora: '11:00',
+        profesional: 'Lucía',
+        texto: '11:00 con Lucía',
+      },
+    ],
+  });
+  const RESUMEN_H3 = tarjeta({
+    tipo: 'resumen',
+    propuesta: 'p5',
+    sede: 'Centro',
+    direccion: null,
+    fecha: 'miércoles 23 de diciembre',
+    lineas: [
+      {
+        servicio: 'Corte',
+        profesional: 'Lucía',
+        hora: '10:00',
+        precio: '20,00 €',
+      },
+    ],
+    total: '20,00 €',
+    pago: 'Se paga en el local.',
+    prueba: false,
+    cliente: { id: 40, nombre: 'Ana López', contacto: '…678' },
+  });
+  const buscaYPrepara = (m: Montaje) => {
+    m.herramientas.ejecutar
+      .mockImplementationOnce((_n, _a, t) => {
+        t.ctx.huecos = [
+          { ...hueco('h3'), clienteId: 40 },
+          { ...hueco('h4'), clienteId: 40, hora: '11:00' },
+        ];
+        return Promise.resolve(resultado({ tarjetas: [HUECOS_H3] }));
+      })
+      .mockImplementationOnce((_n, _a, t) => {
+        t.ctx.propuesta = propuesta({ turno: t.turno, huecoRef: 'h3' });
+        return Promise.resolve(resultado({ tarjetas: [RESUMEN_H3] }));
+      });
+  };
+
+  it('con los huecos y la propuesta en el mismo turno no enseña la tarjeta de huecos de la que sale, y el «sí» siguiente vale (R4M-02)', async () => {
+    const m = montar();
+    buscaYPrepara(m);
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide(
+          ['buscar_huecos', { sede_id: 3, cliente_ref: 'k1' }],
+          ['preparar_reserva', { hueco_ref: 'h3', cliente_ref: 'k1' }],
+        ),
+      )
+      .mockResolvedValueOnce(texto('Te dejo la reserva. ¿La confirmo?'));
+
+    const r = await m.servicio.responder(
+      entrada({
+        contexto: memoria({ clientes: [ANA] }),
+        texto: 'Reserva a Ana un corte mañana a las 10',
+      }),
+    );
+
+    expect(r.mensaje.tarjetas).toEqual([RESUMEN_H3]);
+    expect(r.mensaje.texto).toContain('¿La confirmo? (o pulsa Confirmar)');
+    expect(r.mensaje.texto).not.toContain('También te dejo');
+    expect(mensajeGuardado(m).tarjetas).toEqual([RESUMEN_H3]);
+
+    /* El «sí» del turno siguiente, sobre lo que se enseñó, confirma. */
+    siMock.mockReturnValue(true);
+    const ctx = comoJson(cierre(m).data.contexto) as unknown as MemoriaNegocio;
+    expect(
+      siClaroParaNegocio({
+        texto: 'sí',
+        toque: false,
+        ctx,
+        turno: 4,
+        tarjetasAnteriores: comoJson(r.mensaje.tarjetas),
+      }),
+    ).toBe('p5');
+  });
+
+  it('el texto fijo de la propuesta va en el idioma del turno aunque el modelo conteste en otro (R4M-11)', async () => {
+    const m = montar();
+    buscaYPrepara(m);
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide(
+          ['buscar_huecos', { sede_id: 3, cliente_ref: 'k1' }],
+          ['preparar_reserva', { hueco_ref: 'h3', cliente_ref: 'k1' }],
+        ),
+      )
+      .mockResolvedValueOnce(
+        texto(
+          "I've prepared Ana's booking for tomorrow at 10:00. Shall I confirm it?",
+        ),
+      );
+
+    const r = await m.servicio.responder(
+      entrada({
+        contexto: memoria({ clientes: [ANA] }),
+        texto: 'Reserva a Ana un corte mañana a las 10',
+      }),
+    );
+
+    expect(r.mensaje.texto).toMatch(
+      /^He preparado la reserva de Corte para Ana López/,
+    );
+    expect(r.mensaje.texto).toContain('¿La confirmo? (o pulsa Confirmar)');
+  });
 });
 
 describe('turno del chat del negocio · referencias internas en el texto', () => {
@@ -2740,7 +2863,7 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
     /* Lo que leyó el modelo tras la agenda: sus próximas, y cuál pasar. */
     const trasLaAgenda = JSON.stringify(m.openai.chat.mock.calls[1][0]);
     expect(trasLaAgenda).toContain(
-      'no tiene citas ese día (el 2026-12-29); sus próximas citas son: c3 = Corte, 2026-12-28 a las 12:00 con Iván.',
+      'no tiene citas en lo pedido (el 2026-12-29); sus próximas citas (desde ahora, con todos los profesionales y en todas tus sedes) son: c3 = Corte, 2026-12-28 a las 12:00 con Iván en Centro.',
     );
     expect(trasLaAgenda).toContain('No digas que no tiene citas.');
     expect(trasLaAgenda).toContain('aquí sale una que se puede mover (c3)');

@@ -10,7 +10,9 @@
 
 import { esSoloUnSi } from '../intencion';
 import {
+  esNombreDeMujerNegocio,
   esSoloUnSiNegocio,
+  pronombreDeOtroSexoNegocio,
   PropuestaParaConsentimiento,
   TipoPropuestaNegocio,
 } from './consentimiento-negocio';
@@ -474,5 +476,30 @@ describe('esSoloUnSiNegocio', () => {
         esSoloUnSi(texto, tipo),
       );
     }
+  });
+});
+
+describe('el sexo por el primer nombre (R4M-14 y R4F-04)', () => {
+  it('pronombreDeOtroSexoNegocio: «him» o «él» con Ana; «her» o «ella» con Luis', () => {
+    expect(pronombreDeOtroSexoNegocio('him', ANA)).toBe(true);
+    expect(pronombreDeOtroSexoNegocio('el', ANA)).toBe(true);
+    expect(pronombreDeOtroSexoNegocio('her', ANA)).toBe(false);
+    expect(pronombreDeOtroSexoNegocio('ella', ANA)).toBe(false);
+    expect(pronombreDeOtroSexoNegocio('her', 'Luis Gil')).toBe(true);
+    expect(pronombreDeOtroSexoNegocio('ella', 'Luis Gil')).toBe(true);
+    expect(pronombreDeOtroSexoNegocio('him', 'Luis Gil')).toBe(false);
+    /* Sin saber el sexo del cliente, nunca es «del otro». */
+    expect(pronombreDeOtroSexoNegocio('him', 'Alex Pérez')).toBe(false);
+    expect(pronombreDeOtroSexoNegocio('her', null)).toBe(false);
+  });
+
+  it('esNombreDeMujerNegocio: sí, no, o null si no se sabe', () => {
+    expect(esNombreDeMujerNegocio('Lucía Fernández')).toBe(true);
+    expect(esNombreDeMujerNegocio('Lucia Fernandez')).toBe(true);
+    expect(esNombreDeMujerNegocio('Iván Torres')).toBe(false);
+    expect(esNombreDeMujerNegocio('Alex')).toBeNull();
+    expect(esNombreDeMujerNegocio('')).toBeNull();
+    expect(esNombreDeMujerNegocio(null)).toBeNull();
+    expect(esNombreDeMujerNegocio(undefined)).toBeNull();
   });
 });

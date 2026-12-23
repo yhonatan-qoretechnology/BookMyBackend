@@ -369,6 +369,35 @@ const DE_OTRO_SEXO: Record<string, Set<string>> = {
   hombre: new Set(['her', 'hers', 'she']),
 };
 
+/**
+ * ¿Es el pronombre (sin tildes ni mayúsculas: «el», «ella», «him»,
+ * «her»…) de otro sexo que el cliente, por su primer nombre («him» o «él»
+ * con Ana)? false si no se sabe.
+ */
+export function pronombreDeOtroSexoNegocio(
+  pronombre: string,
+  clienteNombre: string | null,
+): boolean {
+  const sexo = sexoDe(
+    clienteNombre ? palabrasDelNombre(clienteNombre)[0] : undefined,
+  );
+  if (!sexo) return false;
+  const otro = sexo === 'mujer' ? 'el' : 'ella';
+  return pronombre === otro || DE_OTRO_SEXO[sexo].has(pronombre);
+}
+
+/**
+ * ¿Es de mujer el nombre, por su primer nombre de pila («Lucía
+ * Fernández»: sí; «Iván Torres»: no)? null si no se sabe. Para el filtro
+ * de afirmaciones: «mañana está completa» tras buscar con una profesional.
+ */
+export function esNombreDeMujerNegocio(
+  nombre: string | null | undefined,
+): boolean | null {
+  const sexo = sexoDe(nombre ? palabrasDelNombre(nombre)[0] : undefined);
+  return sexo === null ? null : sexo === 'mujer';
+}
+
 /** El sexo de un tratamiento, con el artículo de delante si lo lleva; null si no lo dice. */
 function sexoDelTratamiento(
   tratamiento: string,

@@ -12,14 +12,17 @@ import {
   clientesMencionados,
   clientesNombrados,
   fuerzaDeMover,
+  hablaDeUnTercero,
   HuecoNegocio,
   leerMemoriaNegocio,
+  llamaPorOtro,
   MemoriaNegocio,
   memoriaNegocioVacia,
   moverPedidoVigente,
   nombraA,
   nombraAOtraPersona,
   nombreEntreComillas,
+  noQuiereMoverla,
   notaDeContextoNegocio,
   olvidarCitaAMover,
   olvidarMoverPedido,
@@ -1027,6 +1030,171 @@ describe('memoria del chat del negocio · mover una cita: nunca se elige por las
       '',
     ]) {
       expect([no, pideReservaNueva(no)]).toEqual([no, false]);
+    }
+  });
+
+  it('pideReservaNueva: también «resérvale…», «hazle una reserva», «book her» (R4M-01)', () => {
+    for (const si of [
+      'Resérvale otro corte el jueves',
+      'Hazle una reserva de corte el jueves',
+      'No, resérvale otro corte el jueves',
+      'Reserva un corte para Ana',
+      'Quiero reservar otra para el viernes',
+      'Dale cita el viernes',
+      'Book her for Thursday too',
+      'Make her a booking for Friday',
+      'Can you make an appointment for Bea?',
+    ]) {
+      expect([si, pideReservaNueva(si)]).toEqual([si, true]);
+    }
+    for (const no of [
+      'Mueve la reserva una hora más tarde',
+      'Cambia su reserva una hora antes',
+      'No quiero reservar otra, muévela',
+      'Resérvale el viernes en vez del jueves',
+      'Book her for Friday instead',
+      'Book it',
+    ]) {
+      expect([no, pideReservaNueva(no)]).toEqual([no, false]);
+    }
+  });
+
+  it('noQuiereMoverla: «no la muevas», «déjala», «olvida lo de moverla», «don’t move it»; no si pide moverla o solo niega un día (R4M-01)', () => {
+    for (const si of [
+      'No la muevas',
+      'No la muevas, busca huecos el jueves',
+      'Déjala',
+      'Déjala como está',
+      'Olvida lo de moverla',
+      'Olvídate de moverla, ¿qué hay el jueves?',
+      'No hace falta moverla',
+      'Que se quede como está',
+      "Don't move it",
+      'Don’t move it',
+      'Leave it as it is',
+      'Never mind',
+      'Forget about moving it',
+    ]) {
+      expect([si, noQuiereMoverla(si)]).toEqual([si, true]);
+    }
+    for (const no of [
+      'No la muevas al jueves, muévela al viernes',
+      'No la muevas al jueves',
+      'No la muevas todavía',
+      'No la muevas, solo cámbiale el profesional',
+      'Déjala para el viernes',
+      'Muévela al jueves',
+      '¿Qué huecos hay el jueves?',
+      '',
+    ]) {
+      expect([no, noQuiereMoverla(no)]).toEqual([no, false]);
+    }
+  });
+
+  it('hablaDeUnTercero: un pariente o «otra persona» sin nombre; no quien llama o acompaña (R4M-03)', () => {
+    for (const si of [
+      'Ana López quiere una cita para su hermana',
+      'Busca hueco para mi sobrina',
+      'Find a slot for her sister',
+      'Mueve la cita de su hija al jueves',
+      'Mueve la cita de la hija de Ana López',
+      "Book Ana's daughter for Friday",
+      'Es para otra persona',
+      'Es para alguien más',
+      'It is for someone else',
+    ]) {
+      expect([si, hablaDeUnTercero(si)]).toEqual([si, true]);
+    }
+    for (const no of [
+      'Su madre me ha llamado: busca hueco el jueves',
+      'Ana viene con su hija',
+      'Bea, la hija de Ana López, quiere cita',
+      '¿Hay otra persona que pueda hacerlo?',
+      'Busca hueco para Ana López',
+      '',
+    ]) {
+      expect([no, hablaDeUnTercero(no)]).toEqual([no, false]);
+    }
+    /* y cuenta como otra persona */
+    const ctx = memoriaNegocioVacia();
+    recordarCliente(ctx, {
+      id: 40,
+      nombre: 'Ana López',
+      contacto: null,
+      deFuera: false,
+      creadoAqui: false,
+    });
+    expect(
+      personasDelMensaje(ctx, 'Ana López quiere una cita para su hermana'),
+    ).toEqual({ clientes: [40], otraPersona: true });
+  });
+
+  it('llamaPorOtro: quien llama, escribe o pide por otro, o un pariente con su nombre (R4M-04)', () => {
+    for (const si of [
+      'Ana López ha llamado: mueve la cita',
+      'Me lo ha pedido Ana López',
+      'De parte de Ana López',
+      'Ana called, move it to Friday',
+      'Su madre Ana López dice que la pases al jueves',
+    ]) {
+      expect([si, llamaPorOtro(si)]).toEqual([si, true]);
+    }
+    for (const no of ['Mueve la cita de Ana López', 'Te llamo luego', '']) {
+      expect([no, llamaPorOtro(no)]).toEqual([no, false]);
+    }
+  });
+
+  it('candidatasAMover: con otra persona al lado de un cliente conocido, ninguna (R4M-05)', () => {
+    const ctx = memoria([cita('c4', 91, 41, 'Bea Ruiz')]);
+    for (const mensaje of [
+      'Mueve la cita de Marta, la hermana de Bea Ruiz, al jueves',
+      'Bea Ruiz ha llamado: mueve la cita de su hija al jueves',
+    ]) {
+      expect([
+        mensaje,
+        candidatasAMover(ctx, { mensaje, turno: 5, ahora: AHORA }),
+      ]).toEqual([mensaje, { citas: [], clientes: [], otraPersona: true }]);
+    }
+  });
+
+  it('fuerzaDeMover: también «Change it to Friday», «Friday instead», «can’t make it», «¿Se puede cambiar al viernes?» (R4M-12)', () => {
+    for (const si of [
+      'Change it to Friday',
+      'Can we do Friday instead?',
+      'Shift her appointment to Friday',
+      'Put her on Friday at 11 instead',
+      "Ana can't make it tomorrow, can she come Friday?",
+      'Ana can’t make it tomorrow',
+      'Swap her to Friday',
+      'Make it Friday at 11 instead',
+      '¿Se puede cambiar al viernes?',
+    ]) {
+      expect([si, fuerzaDeMover(si) !== null]).toEqual([si, true]);
+    }
+    /* y sigue sin contar lo que no es mover (las de la revisión) */
+    for (const no of [
+      '¿Hay algún cambio para mañana?',
+      'Cambia el teléfono de Ana al 612345678',
+      'Resérvale otro corte el viernes',
+      '¿Qué citas hay el viernes?',
+      'Recuerda que mañana cambia el horario de la sede a las 9',
+      'Pasa por caja el viernes',
+      'Ponle una nota: que traiga el pelo limpio',
+      'Mejor no la muevas',
+      'No la muevas, déjala',
+      '¿Cuándo viene Ana?',
+      'Resérvale a Bea el viernes a las 11',
+      "Let's move on: book a haircut for Bea on Friday",
+      'I already moved her appointment from the panel',
+      "Don't move it",
+      'Don’t move it',
+      'Book Ana for Friday at 11 too',
+      'Ana has moved, her new phone is 612345678',
+      'What changes are there for tomorrow?',
+      'Can you cover her shift on Friday?',
+      'Put her on the waiting list',
+    ]) {
+      expect([no, fuerzaDeMover(no)]).toEqual([no, null]);
     }
   });
 

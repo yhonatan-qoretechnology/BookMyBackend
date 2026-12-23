@@ -115,7 +115,12 @@ import {
   sesionParaLaNota,
   sinReferenciasNegocio,
 } from './saneado-negocio';
-import { textoFijoNegocio } from './textos-fijos-negocio';
+import {
+  ParaLosHuecos,
+  sinLosHuecosDeLaPropuesta,
+  soloInformaJuntoA,
+  textoFijoNegocio,
+} from './textos-fijos-negocio';
 
 /** Lo que contestaba el turno antes de tener motor (ya no se usa). */
 export function textoNegocioNoListo(idioma: Idioma): string {
@@ -283,18 +288,9 @@ export function siClaroParaNegocio(p: {
   const esLaSuya = (t: TarjetaLeida) =>
     t.tipo === suya && t.propuesta === propuesta.ref;
   /* Lo que solo informa: lo ya hecho, un único cliente y, al cancelar o
-     mover, la lista de citas de la que sale la cita. */
-  const soloInforma = (t: TarjetaLeida) =>
-    t.tipo === 'confirmada' ||
-    t.tipo === 'cancelada' ||
-    t.tipo === 'cambiada' ||
-    t.tipo === 'cliente_creado' ||
-    t.tipo === 'aviso' ||
-    (t.tipo === 'clientes' &&
-      Array.isArray(t.clientes) &&
-      t.clientes.length <= 1) ||
-    (t.tipo === 'citas' &&
-      (propuesta.tipo === 'CANCELACION' || propuesta.tipo === 'CAMBIO'));
+     mover, la lista de citas de la que sale la cita (la misma regla con
+     la que el texto fijo pide pulsar el botón). */
+  const soloInforma = (t: TarjetaLeida) => soloInformaJuntoA(t, propuesta.tipo);
   const tarjetas = tarjetasLeidas(p.tarjetasAnteriores);
   if (!tarjetas.some(esLaSuya)) return null;
   if (tarjetas.some((t) => !esLaSuya(t) && !soloInforma(t))) return null;
@@ -354,6 +350,30 @@ export function zonaDeLaPropuestaNegocio(
     (sedeId != null ? sedes.find((s) => s.id === sedeId) : undefined) ??
     (p?.cita?.sede ? sedes.find((s) => s.nombre === p.cita?.sede) : undefined);
   return suya?.zona ?? zonaPrincipal(sesion);
+}
+
+/**
+ * Para quién son los huecos de una tarjeta (por sus refs, los de la
+ * última búsqueda): mover la cita de un cliente o una reserva para él.
+ * null si no se sabe (huecos sin cliente o que ya no están).
+ */
+export function paraLosHuecosDe(
+  ctx: MemoriaNegocio,
+  refs: readonly string[],
+): ParaLosHuecos | null {
+  const hueco = ctx.huecos.find((h) => refs.includes(h.ref));
+  if (!hueco) return null;
+  if (hueco.citaId != null) {
+    const cita = ctx.citas.find((c) => c.id === hueco.citaId);
+    return cita?.clienteNombre
+      ? { cliente: cita.clienteNombre, mover: true }
+      : null;
+  }
+  const cliente =
+    hueco.clienteId != null
+      ? ctx.clientes.find((c) => c.id === hueco.clienteId)
+      : undefined;
+  return cliente?.nombre ? { cliente: cliente.nombre, mover: false } : null;
 }
 
 /** El idioma en que se viene hablando: el de la última respuesta clara. */
@@ -1121,11 +1141,15 @@ export class TurnoNegocioService {
       const pendiente = propuestaVigente(ctx);
       const zonaFija = zonaDeLaPropuestaNegocio(pendiente, ctx, sesion);
       return textoFijoNegocio({
-        tarjetas: ordenarTarjetasNegocio(tarjetas, pendiente?.ref ?? null),
+        tarjetas: sinLosHuecosDeLaPropuesta(
+          ordenarTarjetasNegocio(tarjetas, pendiente?.ref ?? null),
+          pendiente,
+        ),
         pendiente,
         idioma: idiomaDelTurno,
         hoy: diaEnZona(new Date(), zonaFija),
         zona: zonaFija,
+        paraLosHuecos: (refs) => paraLosHuecosDe(ctx, refs),
       });
     };
 
@@ -1285,7 +1309,8 @@ export class TurnoNegocioService {
        este turno, el texto es el fijo de la tarjeta (nunca el del modelo,
        sin filtro y sin volver a pedir el «sí»). El del corte manda. Si un
        Confirmar no salió o vuelve algo hecho antes, el aviso va delante. */
-    const idiomaFijo = idiomaDelTexto(textoLimpio) ?? idioma;
+    /* En el idioma del turno: el de las tarjetas (R4M-11). */
+    const idiomaFijo = idioma;
     const fijo = cortado ? null : textoFijoDelTurno(idiomaFijo);
     if (fijo) {
       const yaHecha =
@@ -1346,10 +1371,15 @@ export class TurnoNegocioService {
     /* Lo de este turno y, detrás, lo hecho antes (si es del mismo tipo,
        gana lo de este turno). */
     const pendiente = propuestaVigente(ctx);
-    let mostradas = ordenarTarjetasNegocio(
-      [...yaHechas, ...tarjetas],
-      pendiente?.ref ?? null,
-      (ref) => ctx.citas.find((c) => c.ref === ref)?.inicio ?? null,
+    /* Sin la tarjeta de los huecos de la que sale la propuesta: ya está
+       elegido, y con ella al lado un «sí» escrito no valdría (R4M-02). */
+    let mostradas = sinLosHuecosDeLaPropuesta(
+      ordenarTarjetasNegocio(
+        [...yaHechas, ...tarjetas],
+        pendiente?.ref ?? null,
+        (ref) => ctx.citas.find((c) => c.ref === ref)?.inicio ?? null,
+      ),
+      pendiente,
     );
 
     /* Volvía a pedir el «sí» de la propuesta sin su tarjeta: el siguiente
@@ -1390,10 +1420,11 @@ export class TurnoNegocioService {
           resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
         });
         mostradas = [suya];
-        /* Lo dice igual que la tarjeta que vuelve (sus fechas, ya de hoy). */
+        /* Lo dice igual que la tarjeta que vuelve (sus fechas, ya de hoy),
+           en el idioma del turno, como ella. */
         textoLimpio = textoNegocioRepregunta(
           pendiente,
-          idiomaDelTexto(textoLimpio) ?? idioma,
+          idioma,
           diaEnZona(new Date(), zonaDeSuSede),
           { tarjeta: suya, zona: zonaDeSuSede },
         );

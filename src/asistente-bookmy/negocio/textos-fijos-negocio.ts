@@ -321,6 +321,8 @@ type DatosPropuesta =
       momento: Momento;
       sede: string | null;
       otras: OtraCita[];
+      /** tiene más otras citas que las de `otras` */
+      masOtras: boolean;
     }
   | {
       tipo: 'CAMBIO';
@@ -436,6 +438,8 @@ function datosDePropuesta(
       ),
       sede: texto(t?.sede) ?? texto(r?.sede),
       otras: otrasCitasDe(p, hoy, idioma),
+      masOtras:
+        (p as { masOtrasCitas?: unknown } | null)?.masOtrasCitas === true,
     };
   }
   if (tarjeta?.tipo === 'cambio' || tipo === 'CAMBIO') {
@@ -566,23 +570,32 @@ function avisoDeOtras(
   idioma: Idioma,
 ): string | null {
   if (d.otras.length === 0) return null;
+  const n = d.otras.length;
   if (idioma === 'en') {
     const quien = d.cliente ?? 'This client';
-    if (d.otras.length === 1) {
-      return `Heads up: ${quien} already has an appointment for ${otraEn(d.otras[0], d.sede)}; this creates another one. If you meant to move it, tell me.`;
+    const items = d.otras.map((o) => otraEn(o, d.sede));
+    if (d.masOtras) {
+      return `Heads up: ${quien} already has more than ${n === 1 ? 'one appointment' : `${n} appointments`}: ${items.join(', ')} and more; this creates another one. If you meant to move one of them, tell me.`;
     }
-    return `Heads up: ${quien} already has ${d.otras.length} appointments: ${lista(
-      d.otras.map((o) => otraEn(o, d.sede)),
+    if (n === 1) {
+      return `Heads up: ${quien} already has an appointment for ${items[0]}; this creates another one. If you meant to move it, tell me.`;
+    }
+    return `Heads up: ${quien} already has ${n} appointments: ${lista(
+      items,
       'and',
       'more',
     )}; this creates another one. If you meant to move one of them, tell me.`;
   }
   const quien = d.cliente ?? 'Este cliente';
-  if (d.otras.length === 1) {
-    return `Ojo: ${quien} ya tiene cita de ${otraEs(d.otras[0], d.sede)}; esto crea otra. Si querías moverla, dímelo.`;
+  const items = d.otras.map((o) => otraEs(o, d.sede));
+  if (d.masOtras) {
+    return `Ojo: ${quien} ya tiene más de ${n === 1 ? 'una cita' : `${n} citas`}: ${items.join(', ')} y más; esto crea otra. Si querías mover una, dímelo.`;
   }
-  return `Ojo: ${quien} ya tiene ${d.otras.length} citas: ${lista(
-    d.otras.map((o) => otraEs(o, d.sede)),
+  if (n === 1) {
+    return `Ojo: ${quien} ya tiene cita de ${items[0]}; esto crea otra. Si querías moverla, dímelo.`;
+  }
+  return `Ojo: ${quien} ya tiene ${n} citas: ${lista(
+    items,
     'y',
     'más',
   )}; esto crea otra. Si querías mover una, dímelo.`;
@@ -591,8 +604,38 @@ function avisoDeOtras(
 /** Nueva (se acaba de preparar) o la misma otra vez (vuelve su tarjeta). */
 export type ModoTextoPropuesta = 'nueva' | 'otra_vez';
 
-/** La pregunta del final, con el botón que lleva su tarjeta. */
-function pregunta(tipo: DatosPropuesta['tipo'], idioma: Idioma): string {
+/**
+ * La pregunta del final, con el botón que lleva su tarjeta. soloBoton: al
+ * lado hay otra cosa que elegir (huecos, varios clientes…), así que un
+ * «sí» escrito no confirmaría (la puerta del «sí»): solo el botón.
+ */
+function pregunta(
+  tipo: DatosPropuesta['tipo'],
+  idioma: Idioma,
+  soloBoton = false,
+): string {
+  if (soloBoton) {
+    if (idioma === 'en') {
+      if (tipo === 'CANCELACION') {
+        return 'To cancel it, press "Yes, cancel" on its card.';
+      }
+      const que =
+        tipo === 'CAMBIO'
+          ? 'the change'
+          : tipo === 'ALTA_CLIENTE'
+            ? 'the sign-up'
+            : 'the booking';
+      return `If ${que} looks right, press Confirm on its card.`;
+    }
+    if (tipo === 'CANCELACION') {
+      return 'Para cancelarla, pulsa «Sí, cancelar» en su tarjeta.';
+    }
+    return tipo === 'CAMBIO'
+      ? 'Si el cambio está bien, pulsa Confirmar en su tarjeta.'
+      : tipo === 'ALTA_CLIENTE'
+        ? 'Si el alta está bien, pulsa Confirmar en su tarjeta.'
+        : 'Si la reserva está bien, pulsa Confirmar en su tarjeta.';
+  }
   if (idioma === 'en') {
     return tipo === 'CANCELACION'
       ? 'Shall I cancel it? (or press "Yes, cancel")'
@@ -710,6 +753,11 @@ export function textoDePropuestaNegocio(p: {
   hoy: string;
   zona?: string | null;
   modo: ModoTextoPropuesta;
+  /**
+   * Lo que hay al lado que se puede elegir, ya dicho (una frase por
+   * tarjeta): con algo, la pregunta pide pulsar el botón de la tarjeta.
+   */
+  alLado?: readonly string[];
 }): string | null {
   const datos = datosDePropuesta(
     p.tarjeta,
@@ -722,7 +770,13 @@ export function textoDePropuestaNegocio(p: {
   const frase =
     p.idioma === 'en' ? fraseEn(datos, p.modo) : fraseEs(datos, p.modo);
   const aviso = datos.tipo === 'RESERVA' ? avisoDeOtras(datos, p.idioma) : null;
-  return [frase, aviso, pregunta(datos.tipo, p.idioma)]
+  const alLado = p.alLado ?? [];
+  return [
+    frase,
+    aviso,
+    ...alLado,
+    pregunta(datos.tipo, p.idioma, alLado.length > 0),
+  ]
     .filter(Boolean)
     .join(' ');
 }
@@ -816,6 +870,83 @@ const DE_LO_HECHO = new Set<string>([
   'cliente_creado',
 ]);
 
+/** Una tarjeta, leída sin fiarse de su forma. */
+type TarjetaAlLado = { tipo?: unknown; clientes?: unknown };
+
+/**
+ * ¿Solo informa esta tarjeta al lado de la de una propuesta de ese tipo?
+ * Lo ya hecho, un aviso, un único cliente y, al cancelar o mover, la
+ * lista de citas de la que sale la cita. Lo demás (huecos, varios
+ * clientes, citas al lado de una reserva…) es otra cosa que elegir: con
+ * ella al lado, un «sí» escrito no confirma (la puerta del «sí») y el
+ * texto fijo pide pulsar el botón de la tarjeta.
+ */
+export function soloInformaJuntoA(
+  t: TarjetaAlLado,
+  tipo: PropuestaNegocio['tipo'],
+): boolean {
+  return (
+    DE_LO_HECHO.has(t.tipo as string) ||
+    t.tipo === 'aviso' ||
+    (t.tipo === 'clientes' &&
+      Array.isArray(t.clientes) &&
+      t.clientes.length <= 1) ||
+    (t.tipo === 'citas' && (tipo === 'CANCELACION' || tipo === 'CAMBIO'))
+  );
+}
+
+/** Para quién son unos huecos (el cliente, o la cita de quién se mueve). */
+export interface ParaLosHuecos {
+  cliente: string;
+  mover: boolean;
+}
+
+/**
+ * Una frase fija por cada tarjeta que se puede elegir al lado de la
+ * propuesta: que no se pierda lo otro que pidió («También te dejo huecos
+ * de Corte el viernes 26 para Bea Ruiz: elige uno en su tarjeta.»).
+ */
+function fraseAlLado(
+  t: TarjetaNegocio,
+  idioma: Idioma,
+  paraLosHuecos: (refs: string[]) => ParaLosHuecos | null,
+): string | null {
+  const en = idioma === 'en';
+  if (t.tipo === 'huecos') {
+    const servicio = texto(t.servicio);
+    const fecha = texto(t.fecha);
+    const refs = (Array.isArray(t.huecos) ? t.huecos : [])
+      .map((h) => texto(h?.ref))
+      .filter((r): r is string => !!r);
+    const para = refs.length ? paraLosHuecos(refs) : null;
+    if (en) {
+      const quien = para
+        ? para.mover
+          ? ` to move ${de(para.cliente)} appointment`
+          : ` for ${para.cliente}`
+        : '';
+      return `I've also left${servicio ? ` ${servicio}` : ''} slots${fecha ? ` ${enLaFecha(fecha)}` : ''}${quien}: pick one on their card.`;
+    }
+    const quien = para
+      ? para.mover
+        ? ` para mover la cita de ${para.cliente}`
+        : ` para ${para.cliente}`
+      : '';
+    return `También te dejo huecos${servicio ? ` de ${servicio}` : ''}${fecha ? ` ${fecha}` : ''}${quien}: elige uno en su tarjeta.`;
+  }
+  if (t.tipo === 'clientes') {
+    return en
+      ? "I've also listed several clients: pick one on their card."
+      : 'También te dejo varios clientes: elige uno en su tarjeta.';
+  }
+  if (t.tipo === 'citas') {
+    return en
+      ? "I've also listed the appointments on their card."
+      : 'También te dejo las citas en su tarjeta.';
+  }
+  return null;
+}
+
 /**
  * El texto fijo de una respuesta que enseña la tarjeta de una propuesta
  * o la de algo hecho en este turno; null si no enseña ninguna (entonces
@@ -834,6 +965,8 @@ export function textoFijoNegocio(e: {
   idioma: Idioma;
   hoy: string;
   zona: string;
+  /** para quién son los huecos de una tarjeta (por sus refs), si se sabe */
+  paraLosHuecos?: (refs: string[]) => ParaLosHuecos | null;
 }): string | null {
   const partes: string[] = [];
   for (const t of e.tarjetas) {
@@ -850,6 +983,17 @@ export function textoFijoNegocio(e: {
       )
     : undefined;
   if (p && suya) {
+    /* Lo otro que se puede elegir al lado: se dice, y entonces solo vale
+       su botón (un «sí» escrito no confirmaría). */
+    const alLado = e.tarjetas
+      .filter((t) => t !== suya && !soloInformaJuntoA(t, p.tipo))
+      .map(
+        (t) =>
+          fraseAlLado(t, e.idioma, e.paraLosHuecos ?? (() => null)) ??
+          (e.idioma === 'en'
+            ? "I've also left another card to choose from."
+            : 'También te dejo otra tarjeta para elegir.'),
+      );
     const propuesta = textoDePropuestaNegocio({
       tarjeta: suya,
       propuesta: p,
@@ -857,8 +1001,27 @@ export function textoFijoNegocio(e: {
       hoy: e.hoy,
       zona: e.zona,
       modo: 'nueva',
+      alLado,
     });
     if (propuesta) partes.push(propuesta);
   }
   return partes.length ? partes.join(' ') : null;
+}
+
+/**
+ * Las tarjetas sin la de los huecos de la que sale la propuesta pendiente
+ * (su huecoRef): ya está elegido. Con ella al lado, un «sí» escrito no
+ * confirmaría.
+ */
+export function sinLosHuecosDeLaPropuesta(
+  tarjetas: readonly TarjetaNegocio[],
+  pendiente: PropuestaNegocio | null,
+): TarjetaNegocio[] {
+  const ref = pendiente?.huecoRef;
+  if (!ref) return [...tarjetas];
+  return tarjetas.filter(
+    (t) =>
+      t.tipo !== 'huecos' ||
+      !(Array.isArray(t.huecos) ? t.huecos : []).some((h) => h?.ref === ref),
+  );
 }

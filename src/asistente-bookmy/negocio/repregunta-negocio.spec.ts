@@ -423,6 +423,20 @@ describe('la lista cerrada de lo que no cambia nada (D3, RT-01, RT-02, VD-05)', 
     ).toBe(true);
   });
 
+  it('R4M-14: «Yes, for her» con Ana está en la lista; un pronombre del otro sexo, no', () => {
+    const conAna = { clienteNombre: 'Ana López' };
+    const conLuis = { clienteNombre: 'Luis Gil' };
+    expect(noCambiaNadaNegocio('Yes, for her', conAna)).toBe(true);
+    expect(noCambiaNadaNegocio('yes, for her.', conAna)).toBe(true);
+    expect(noCambiaNadaNegocio('Yes, for him', conLuis)).toBe(true);
+    expect(noCambiaNadaNegocio('Sí, para él', conLuis)).toBe(true);
+    /* el otro sexo puede ser otra persona: no se da por hecho */
+    expect(noCambiaNadaNegocio('Yes, for him', conAna)).toBe(false);
+    expect(noCambiaNadaNegocio('Sí, para él', conAna)).toBe(false);
+    expect(noCambiaNadaNegocio('Sí, para ella', conLuis)).toBe(false);
+    expect(noCambiaNadaNegocio('Yes, for her', conLuis)).toBe(false);
+  });
+
   it('noCambiaNadaNegocio: lo demás puede cambiar la propuesta (otro profesional, sede, hora, cambios, correcciones del alta, otra petición, otro apellido)', () => {
     for (const mensaje of [
       'sí, con pedro',

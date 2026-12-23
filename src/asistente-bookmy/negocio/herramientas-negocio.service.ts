@@ -71,20 +71,24 @@ import {
   CandidatasAMover,
   candidatasAMover,
   citaAMoverDelTurno,
+  citaAMoverPorBusqueda,
   CitaRecordada,
   ClienteRecordado,
   clienteEnFoco,
   clientesMencionados,
   clientesNombrados,
   DatosDeCita,
+  hablaDeUnTercero,
   hayOtroClienteDespues,
   HuecoNegocio,
+  llamaPorOtro,
   MemoriaNegocio,
   MoverPedido,
   moverPedidoVigente,
   nombraA,
   nombraAOtraPersona,
   nombreEntreComillas,
+  noQuiereMoverla,
   olvidarCitaAMover,
   olvidarMoverPedido,
   OtraCitaDelCliente,
@@ -520,6 +524,11 @@ function textoMoverSinCitaRef(
       c.citas.length > 1 ? '; si puede ser más de una, pregúntale cuál' : ''
     }. Si no es ${c.citas.length === 1 ? 'esa' : 'ninguna'}, mira su agenda (agenda con su cliente_ref, sin fecha).${nueva}`;
   }
+  const luego =
+    'mira su agenda (agenda con su cliente_ref y SIN fecha) y vuelve a llamar a buscar_huecos con el cita_ref de esa cita.';
+  if (c.otraPersona) {
+    return `${empieza} Habla de alguien que aún no conozco: si no te ha dicho claro de quién es la cita, pregúntaselo; si te dio su nombre, búscalo con buscar_cliente. Luego ${luego}${nueva}`;
+  }
   const k =
     c.clientes.length === 1
       ? ctx.clientes.find((x) => x.id === c.clientes[0])
@@ -527,15 +536,19 @@ function textoMoverSinCitaRef(
   if (k) {
     return `${empieza} Aún no conozco sus citas: mira su agenda con agenda, cliente_ref ${k.ref} y SIN fecha (el día que te dice puede ser el nuevo, no el de la cita), y luego vuelve a llamar a buscar_huecos con el cita_ref de esa cita.${nueva}`;
   }
-  return `${empieza} Aún no sé ${
-    c.otraPersona ? 'quién es esa persona' : 'de quién es'
-  }: búscalo con buscar_cliente, mira su agenda (agenda con su cliente_ref y SIN fecha) y luego vuelve a llamar a buscar_huecos con el cita_ref de esa cita.${nueva}`;
+  if (nombre) {
+    return `${empieza} Aún no conozco citas suyas que se puedan mover: búscalo con buscar_cliente, ${luego}${nueva}`;
+  }
+  return `${empieza} No sé de quién es: pregúntale de quién es la cita; luego búscalo con buscar_cliente, ${luego}${nueva}`;
 }
 
 /**
  * El cita_ref es de un cliente y el mensaje nombra a otro (uno solo, que
  * el chat conoce): el error, para que no se mueva ni cancele la cita de
- * otra persona. null si no (o si no hay mensaje).
+ * otra persona. null si no (o si no hay mensaje), ni si el mensaje habla
+ * de un tercero sin nombrarlo («mueve la cita de su hija») o de quien
+ * llama por otro («Ha llamado Ana López…»): ahí el nombre que sale puede
+ * no ser el de la cita.
  */
 function citaDeOtroCliente(
   t: TurnoHerramientasNegocio,
@@ -544,7 +557,8 @@ function citaDeOtroCliente(
   if (typeof t.mensaje !== 'string') return null;
   const nombrados = clientesMencionados(t.ctx, t.mensaje);
   if (nombrados.length !== 1 || nombrados[0] === c.clienteId) return null;
-  return `La cita ${c.ref} es de ${nombreEntreComillas(c.clienteNombre)}, pero te habla de ${clienteConRef(t.ctx, nombrados[0])}: esa no es. Usa el cita_ref de una cita suya; si no la conoces, mira su agenda (agenda con su cliente_ref y sin fecha).`;
+  if (hablaDeUnTercero(t.mensaje) || llamaPorOtro(t.mensaje)) return null;
+  return `La cita ${c.ref} es de ${nombreEntreComillas(c.clienteNombre)}, pero te habla de ${clienteConRef(t.ctx, nombrados[0])}: no cuadra. Si es una cita de ${nombreEntreComillas(nombreDeCliente(t.ctx, nombrados[0]) ?? 'ese cliente')}, mira su agenda (agenda con su cliente_ref y sin fecha) y usa el cita_ref de esa cita; si de verdad es la de ${nombreEntreComillas(c.clienteNombre)}, pregúntale para confirmarlo.`;
 }
 
 /** Una cita del alcance que se puede cancelar o mover, lista para enseñar. */
@@ -1318,9 +1332,10 @@ export class HerramientasNegocioService {
    * Para quién son los huecos de una reserva nueva: el cliente de esta
    * conversación mientras no salga otro (que el mensaje nombre a otra
    * persona, o que después se buscara, se eligiera o se usara otro
-   * cliente). Para el encargado de una sede, nunca uno de fuera de ella
-   * que el mensaje no nombra. ultimo: el elegido que no se usa (para
-   * decirlo).
+   * cliente). Si habla de un tercero sin nombrarlo («para su hermana»,
+   * «for her sister»), de nadie, aunque nombre al cliente. Para el
+   * encargado de una sede, nunca uno de fuera de ella que el mensaje no
+   * nombra. ultimo: el elegido que no se usa (para decirlo).
    */
   private clienteParaHuecos(t: TurnoHerramientasNegocio): {
     cliente: ClienteRecordado | null;
@@ -1328,6 +1343,7 @@ export class HerramientasNegocioService {
   } {
     const foco = clienteEnFoco(t.ctx);
     if (!foco) return { cliente: null, ultimo: null };
+    if (hablaDeUnTercero(t.mensaje)) return { cliente: null, ultimo: foco };
     const { clientes, otraPersona } = personasDelMensaje(t.ctx, t.mensaje);
     if (clientes.includes(foco.id)) return { cliente: foco, ultimo: null };
     if (clientes.length || otraPersona) return { cliente: null, ultimo: null };
@@ -1403,23 +1419,30 @@ export class HerramientasNegocioService {
       );
     }
     /* La cita que se mueve la elige el modelo con su cita_ref: el servidor
-       no la saca de las palabras. Solo la del botón Mover (o la de una
-       búsqueda con su cita_ref) se usa sola, en su turno y en el
-       siguiente, y nunca para otro cliente ni para otro servicio. Si el
-       mensaje pide mover una cita y la búsqueda no trae cita_ref ni
+       no la saca de las palabras. Solo la del botón Mover se usa sola, en
+       su turno y en el siguiente, y nunca para otro cliente ni para otro
+       servicio, ni si dice que no la mueva o pide reservar. La de una
+       búsqueda con su cita_ref no se aplica sola: se le pide que la pase.
+       Si el mensaje pide mover una cita y la búsqueda no trae cita_ref ni
        reserva_nueva, no se busca: se le dicen las citas que pueden ser. */
     let aplicada = false;
     let pidioMover: { clienteId: number | null } | null = null;
     const conMensaje = typeof t.mensaje === 'string';
     const pideOtra = conMensaje && pideReservaNueva(t.mensaje);
+    /* «no la muevas», «déjala», «don't move it»: ya no es moverla */
+    const noMover = conMensaje && !pideOtra && noQuiereMoverla(t.mensaje);
+    if (noMover) olvidarMoverPedido(t.ctx);
     const pideMover =
       conMensaje &&
       !pideOtra &&
+      !noMover &&
       pideMoverEnContexto(t.ctx, t.mensaje, t.turno, ahora);
     /* Un «muévela» de hace poco sin cita sigue («sí», «la del jueves»),
        salvo que ahora hable de otro cliente o busque otro servicio. */
     const moverPedido =
-      conMensaje && !pideOtra ? moverPedidoVigente(t.ctx, t.turno) : null;
+      conMensaje && !pideOtra && !noMover
+        ? moverPedidoVigente(t.ctx, t.turno)
+        : null;
     const sigueElPedido =
       !!moverPedido && !pideMover && this.sigueElPedido(t, moverPedido, args);
     if (reservaNueva) {
@@ -1450,8 +1473,17 @@ export class HerramientasNegocioService {
           servicioPedido != null &&
           suya?.servicioId != null &&
           servicioPedido !== suya.servicioId;
-        if (deOtro || otroServicio || pideOtra) {
+        if (deOtro || otroServicio || pideOtra || noMover) {
           olvidarCitaAMover(t.ctx);
+        } else if (citaAMoverPorBusqueda(t.ctx)) {
+          /* La apuntó una búsqueda con su cita_ref, no el botón: no se
+             aplica sola. Que la pase (o diga que es una reserva nueva). */
+          return error(
+            `Hace poco buscaste huecos para mover la cita ${apuntada}${
+              suya ? ` (${nombreEntreComillas(suya.resumen, 200)})` : ''
+            }, pero esta búsqueda no lleva su cita_ref y no la aplico yo. Si sigue siendo para moverla, vuelve a llamar a buscar_huecos con cita_ref ${apuntada}; si es una reserva nueva, con reserva_nueva: true; si no lo sabes, pregúntaselo.`,
+            `huecos: sin cita_ref tras buscar para mover ${apuntada} (no se aplica sola)`,
+          );
         } else {
           citaRef = apuntada;
           aplicada = true;
@@ -1522,9 +1554,11 @@ export class HerramientasNegocioService {
       /* La intención de mover esta cita empieza (o sigue) aquí: con su
          cita_ref, o si el mensaje pide mover, vale en este turno y en el
          siguiente. Aplicada sola a una búsqueda que no pide mover, no se
-         renueva: el plazo sigue siendo el del botón Mover (VD-01). */
+         renueva: el plazo sigue siendo el del botón Mover (VD-01). La de
+         una búsqueda con cita_ref queda como de búsqueda: no se aplicará
+         sola a otra búsqueda sin cita_ref (R4M-06). */
       if (!aplicada || pideMover) {
-        apuntarCitaAMover(t.ctx, citaRef, ahora, t.turno);
+        apuntarCitaAMover(t.ctx, citaRef, ahora, t.turno, !aplicada);
       }
       olvidarMoverPedido(t.ctx);
       /* Se habla de su cliente: pasa a ser el de esta conversación. */
@@ -2022,18 +2056,25 @@ export class HerramientasNegocioService {
     const pideMover =
       !!t.mensaje && pideMoverEnContexto(t.ctx, t.mensaje, t.turno, ahora);
 
-    const leer = (de: string, hastaDia: string) =>
+    /* proximas: las próximas citas de verdad del cliente (desde ahora,
+       pendientes o confirmadas), en todas las sedes de su alcance y con
+       todos los profesionales: sin los filtros de lo pedido. */
+    const leer = (de: string, hastaDia: string, proximas = false) =>
       this.prisma.appointment.findMany({
         where: {
-          sedeId: { in: sedes.map((s) => s.id) },
+          sedeId: { in: (proximas ? a.sedes : sedes).map((s) => s.id) },
           horaInicio: {
-            gte: horaLocalAInstante(de, 0, zona),
+            gte: proximas ? new Date(ahora) : horaLocalAInstante(de, 0, zona),
             lt: horaLocalAInstante(sumarDias(hastaDia, 1), 0, zona),
           },
-          ...(conCanceladas
-            ? {}
-            : { estado: { not: AppointmentStatus.CANCELLED } }),
-          ...(profesional ? { profesionalId: profesional.id } : {}),
+          ...(proximas
+            ? { estado: { in: ESTADOS_QUE_SE_CAMBIAN } }
+            : conCanceladas
+              ? {}
+              : { estado: { not: AppointmentStatus.CANCELLED } }),
+          ...(profesional && !proximas
+            ? { profesionalId: profesional.id }
+            : {}),
           ...(cliente ? { userId: cliente.id } : {}),
         },
         orderBy: [{ horaInicio: 'asc' }, { id: 'asc' }],
@@ -2061,9 +2102,10 @@ export class HerramientasNegocioService {
       });
     let filas = await leer(desde, hasta);
     /* Con fecha y ni una cita de ese cliente: también sus próximas citas
-       (14 días desde hoy), marcadas como fuera de lo pedido. El día que
-       dice puede ser el nuevo («muévela al jueves»), no el de la cita: que
-       no diga que no tiene ninguna. */
+       (desde ahora hasta dentro de 14 días, pendientes o confirmadas, con
+       todos los profesionales y en todas sus sedes), marcadas como fuera
+       de lo pedido. El día que dice puede ser el nuevo («muévela al
+       jueves»), no el de la cita: que no diga que no tiene ninguna. */
     const finProximas = sumarDias(hoy, MAX_DIAS_AGENDA - 1);
     let fueraDeLoPedido = false;
     if (
@@ -2073,7 +2115,7 @@ export class HerramientasNegocioService {
       hasta >= hoy &&
       desde <= sumarDias(hoy, MAX_DIAS_AGENDA)
     ) {
-      filas = await leer(hoy, finProximas);
+      filas = await leer(hoy, finProximas, true);
       fueraDeLoPedido = true;
     }
     /* Lo mirado de verdad: lo pedido y, si se miraron, sus próximas citas. */
@@ -2257,21 +2299,29 @@ export class HerramientasNegocioService {
     const sinFecha = deUnCliente
       ? ' Sin fecha: se miraron los próximos 14 días.'
       : '';
-    /* Sin citas suyas en lo pedido: sus próximas citas, aparte. */
-    const textoPedido =
-      desde === hasta ? `el ${desde}` : `del ${desde} al ${hasta}`;
+    /* Sin citas suyas en lo pedido: sus próximas citas, aparte (sin los
+       filtros de profesional ni de sede de lo pedido, que se dicen). */
+    const textoPedido = `${
+      desde === hasta ? `el ${desde}` : `del ${desde} al ${hasta}`
+    }${profesional ? `, con ${nombreEntreComillas(profesional.nombre)}` : ''}${
+      una && a.sedes.length > 1 ? `, en ${nombreEntreComillas(una.nombre)}` : ''
+    }`;
+    const sinFiltros =
+      a.sedes.length > 1
+        ? 'con todos los profesionales y en todas tus sedes'
+        : 'con todos los profesionales';
     const fuera =
       fueraDeLoPedido && cliente
         ? vistas.length
-          ? ` ${nombreEntreComillas(cliente.nombre)} no tiene citas ese día (${textoPedido}); sus próximas citas son: ${vistas
+          ? ` ${nombreEntreComillas(cliente.nombre)} no tiene citas en lo pedido (${textoPedido}); sus próximas citas (desde ahora, ${sinFiltros}) son: ${vistas
               .map(
                 (v) =>
-                  `${v.ref} = ${v.servicio}, ${v.dia} a las ${v.hora} con ${v.profesional}`,
+                  `${v.ref} = ${v.servicio}, ${v.dia} a las ${v.hora} con ${v.profesional}${a.sedes.length > 1 ? ` en ${v.sede}` : ''}`,
               )
               .join(
                 '; ',
               )}. Van en la tarjeta, fuera de lo pedido (fuera_de_lo_pedido). No digas que no tiene citas. Si te dijo «al» o «para» ese día, puede ser el día nuevo, no el de la cita.`
-          : ` ${nombreEntreComillas(cliente.nombre)} no tiene citas ese día (${textoPedido}) ni en los próximos 14 días (del ${hoy} al ${finProximas}).`
+          : ` ${nombreEntreComillas(cliente.nombre)} no tiene citas en lo pedido (${textoPedido}) ni próximas desde ahora hasta el ${finProximas} (${sinFiltros}).`
         : '';
     /* El admin de sede no puede mirar otra sede: no se le ofrece. */
     const noNegar =
@@ -2336,13 +2386,13 @@ export class HerramientasNegocioService {
   /**
    * Las próximas citas del cliente (los próximos DIAS_OTRAS_CITAS días,
    * sin las canceladas ni las de «no vino», de su alcance), la más cercana
-   * primero y MAX_OTRAS_CITAS como mucho: con ellas se avisa de que una
-   * reserva crea otra cita. Si no se pueden leer, ninguna.
+   * primero y MAX_OTRAS_CITAS como mucho (mas: tiene más): con ellas se
+   * avisa de que una reserva crea otra cita. Si no se pueden leer, ninguna.
    */
   private async otrasCitasDelCliente(
     t: TurnoHerramientasNegocio,
     clienteId: number,
-  ): Promise<OtraCitaDelCliente[]> {
+  ): Promise<{ citas: OtraCitaDelCliente[]; mas: boolean }> {
     const a = t.sesion.alcance;
     const ahora = Date.now();
     const filas = await this.prisma.appointment
@@ -2358,7 +2408,8 @@ export class HerramientasNegocioService {
           },
         },
         orderBy: [{ horaInicio: 'asc' }, { id: 'asc' }],
-        take: MAX_OTRAS_CITAS,
+        /* una más: para saber si tiene más de las que se cuentan */
+        take: MAX_OTRAS_CITAS + 1,
         select: {
           sedeId: true,
           horaInicio: true,
@@ -2372,8 +2423,8 @@ export class HerramientasNegocioService {
         },
       })
       .catch(() => null);
-    if (!Array.isArray(filas)) return [];
-    return filas.map((c) => {
+    if (!Array.isArray(filas)) return { citas: [], mas: false };
+    const citas = filas.slice(0, MAX_OTRAS_CITAS).map((c) => {
       const zona = sedeDelAlcance(a, c.sedeId)?.zona ?? zonaPrincipal(t.sesion);
       return {
         dia: diaEnZona(c.horaInicio, zona),
@@ -2383,6 +2434,7 @@ export class HerramientasNegocioService {
         sedeNombre: c.sede?.nombre ?? null,
       };
     });
+    return { citas, mas: filas.length > MAX_OTRAS_CITAS };
   }
 
   private async prepararReserva(
@@ -2494,11 +2546,15 @@ export class HerramientasNegocioService {
         tramo,
         notas: str(args.notas, 300),
       },
+      /* su tarjeta de huecos no va al lado de la de la reserva */
+      huecoRef: hueco.ref,
     };
     /* Si ya tiene citas próximas, la tarjeta y el texto lo dicen: esta
        reserva crea otra cita, no mueve ninguna. */
-    const otrasCitas = await this.otrasCitasDelCliente(t, cliente.id);
+    const { citas: otrasCitas, mas: masOtras } =
+      await this.otrasCitasDelCliente(t, cliente.id);
     if (otrasCitas.length) propuesta.otrasCitas = otrasCitas;
+    if (otrasCitas.length && masOtras) propuesta.masOtrasCitas = true;
     t.ctx.propuesta = propuesta;
     t.ctx.clienteFoco = cliente.id;
     cliente.turno = t.turno;
@@ -2547,12 +2603,17 @@ export class HerramientasNegocioService {
                 profesional: o.profesional,
                 sede: o.sedeNombre,
               })),
+              ...(masOtras ? { tiene_mas_citas: true } : {}),
             }
           : {}),
         nota: `Enseñado en una tarjeta con el botón Confirmar.${
           otrasCitas.length
             ? ` Ojo: ${nombreEntreComillas(cliente.nombre)} ya tiene ${
-                otrasCitas.length === 1 ? 'otra cita' : 'otras citas'
+                masOtras
+                  ? `más de ${MAX_OTRAS_CITAS} citas próximas; las primeras`
+                  : otrasCitas.length === 1
+                    ? 'otra cita'
+                    : 'otras citas'
               } (${otrasCitas
                 .map(
                   (o) =>
@@ -2740,6 +2801,8 @@ export class HerramientasNegocioService {
           profesional: valido.profesional,
         },
       },
+      /* su tarjeta de huecos no va al lado de la del cambio */
+      huecoRef: hueco.ref,
     };
     t.ctx.propuesta = propuesta;
     /* El cambio ya está preparado: la intención de mover se cumplió. */

@@ -24,6 +24,7 @@ import {
 import { esCortesiaSola } from '../logica/intencion';
 import {
   esSoloUnSiNegocio,
+  pronombreDeOtroSexoNegocio,
   TipoPropuestaNegocio,
 } from '../logica/negocio/consentimiento-negocio';
 import {
@@ -229,8 +230,10 @@ const TRATAMIENTOS = new Set(
     ' ',
   ),
 );
-/** Quien hizo algo sin decir su nombre: «ella», «él», «she». */
-const PRONOMBRES = new Set('el ella ellos ellas she he they'.split(' '));
+/** Quien hizo algo sin decir su nombre: «ella», «él», «she», «her». */
+const PRONOMBRES = new Set(
+  'el ella ellos ellas she he they her him them'.split(' '),
+);
 /** Lo que une las partes de un nombre: «María de la Fuente», «Ana y Luis». */
 const UNEN_NOMBRES = new Set('de del la las los y e'.split(' '));
 /**
@@ -284,7 +287,11 @@ function esSuCliente(
     i += 1;
   }
   const nombre = palabras.slice(i);
-  if (nombre.length === 1 && PRONOMBRES.has(nombre[0])) return true;
+  /* «Sí, para ella», «Yes, for her»: su cliente, salvo que sea de otro
+     sexo («for him» con Ana). */
+  if (nombre.length === 1 && PRONOMBRES.has(nombre[0])) {
+    return !pronombreDeOtroSexoNegocio(nombre[0], clienteNombre);
+  }
   return (
     suyas.size > 0 &&
     nombre.length > 0 &&

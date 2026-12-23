@@ -7,6 +7,8 @@ import { PropuestaNegocio } from './memoria-negocio';
 import {
   diaDeLaFechaNegocio,
   fechaDeLaCitaAlDia,
+  sinLosHuecosDeLaPropuesta,
+  soloInformaJuntoA,
   tarjetaConFechasDeHoy,
   textoDeLoHechoNegocio,
   textoDePropuestaNegocio,
@@ -366,6 +368,20 @@ describe('textoFijoNegocio: el aviso de que el cliente ya tiene citas (D2)', () 
     );
   });
 
+  it('con más de las que se guardan: «más de 3 citas: a, b, c y más», nunca «3 citas» (R4M-09)', () => {
+    const tres = {
+      ...conOtras([OTRA, OTRA_NORTE, OTRA]),
+      masOtrasCitas: true,
+    } as PropuestaNegocio;
+    expect(fijo([RESUMEN], tres)).toContain(
+      'Ojo: Ana López ya tiene más de 3 citas: Corte de pelo el lunes 28 a las 10:00, Tinte el martes 5 de enero a las 17:30 en Demo Norte, Corte de pelo el lunes 28 a las 10:00 y más; esto crea otra. Si querías mover una, dímelo.',
+    );
+    expect(fijo([RESUMEN_EN], tres, 'en')).toContain(
+      'Heads up: Ana López already has more than 3 appointments: Corte de pelo on Monday 28 at 10:00, Tinte on Tuesday 5 January at 17:30 at Demo Norte, Corte de pelo on Monday 28 at 10:00 and more; this creates another one.',
+    );
+    expect(fijo([RESUMEN], tres)).not.toContain('ya tiene 3 citas');
+  });
+
   it('lo que no tiene la forma de una cita no cuenta', () => {
     for (const otras of [
       [{ dia: '2026-12-28', servicio: 'Corte' }],
@@ -379,6 +395,116 @@ describe('textoFijoNegocio: el aviso de que el cliente ya tiene citas (D2)', () 
         fijo([RESUMEN], reserva()),
       );
     }
+  });
+});
+
+describe('textoFijoNegocio: lo que hay al lado de la propuesta (R4M-02, R4M-07)', () => {
+  const HUECOS = tarjeta({
+    tipo: 'huecos',
+    titulo: 'viernes, 25 de diciembre',
+    fecha: 'el viernes 25',
+    sede: 'Demo Centro',
+    servicio: 'Corte de pelo',
+    huecos: [
+      {
+        ref: 'h7',
+        hora: '10:00',
+        profesional: 'Lucia',
+        texto: '10:00 con Lucia',
+      },
+    ],
+  });
+  const VARIOS = tarjeta({
+    tipo: 'clientes',
+    titulo: 'Clientes',
+    clientes: [ANA, ELENA],
+  });
+
+  it('con otra cosa que elegir al lado, la dice y pide pulsar el botón (un «sí» escrito no valdría)', () => {
+    const texto = textoFijoNegocio({
+      tarjetas: [RESUMEN, HUECOS],
+      pendiente: reserva(),
+      idioma: 'es',
+      hoy: HOY,
+      zona: ZONA,
+      paraLosHuecos: (refs) =>
+        refs.includes('h7') ? { cliente: 'Bea Ruiz', mover: false } : null,
+    });
+    expect(texto).toBe(
+      'He preparado la reserva de Corte de pelo para Ana López, mañana a las 10:00 con Lucia Fernandez en Demo Centro. También te dejo huecos de Corte de pelo el viernes 25 para Bea Ruiz: elige uno en su tarjeta. Si la reserva está bien, pulsa Confirmar en su tarjeta.',
+    );
+    expect(texto).not.toContain('¿La confirmo?');
+    expect(
+      textoFijoNegocio({
+        tarjetas: [
+          RESUMEN_EN,
+          tarjeta({
+            ...(HUECOS as unknown as Record<string, unknown>),
+            fecha: 'Friday 25',
+          }),
+        ],
+        pendiente: reserva(),
+        idioma: 'en',
+        hoy: HOY,
+        zona: ZONA,
+        paraLosHuecos: () => ({ cliente: 'Bea Ruiz', mover: true }),
+      }),
+    ).toBe(
+      "I've prepared Ana López's Corte de pelo booking for tomorrow at 10:00 with Lucia Fernandez at Demo Centro. I've also left Corte de pelo slots on Friday 25 to move Bea Ruiz's appointment: pick one on their card. If the booking looks right, press Confirm on its card.",
+    );
+    expect(fijo([CANCELACION, VARIOS], cancelacion())).toContain(
+      'También te dejo varios clientes: elige uno en su tarjeta. Para cancelarla, pulsa «Sí, cancelar» en su tarjeta.',
+    );
+    expect(fijo([CAMBIO, VARIOS], cambio())).toContain(
+      'Si el cambio está bien, pulsa Confirmar en su tarjeta.',
+    );
+  });
+
+  it('lo que solo informa (un cliente, lo hecho, la lista de citas al cancelar) no cambia la pregunta', () => {
+    const uno = tarjeta({
+      tipo: 'clientes',
+      titulo: 'Cliente',
+      clientes: [ANA],
+    });
+    expect(fijo([RESUMEN, uno], reserva())).toContain(
+      '¿La confirmo? (o pulsa Confirmar)',
+    );
+    const citas = tarjeta({ tipo: 'citas', citas: [] });
+    expect(fijo([CANCELACION, citas], cancelacion())).toContain(
+      '¿La cancelo? (o pulsa «Sí, cancelar»)',
+    );
+  });
+
+  it('sinLosHuecosDeLaPropuesta: quita la tarjeta de huecos de la que sale la propuesta, y solo esa', () => {
+    const conRef = { ...reserva(), huecoRef: 'h7' } as PropuestaNegocio;
+    expect(sinLosHuecosDeLaPropuesta([HUECOS, RESUMEN], conRef)).toEqual([
+      RESUMEN,
+    ]);
+    expect(
+      sinLosHuecosDeLaPropuesta([HUECOS, RESUMEN], {
+        ...conRef,
+        huecoRef: 'h1',
+      } as PropuestaNegocio),
+    ).toEqual([HUECOS, RESUMEN]);
+    expect(sinLosHuecosDeLaPropuesta([HUECOS, RESUMEN], reserva())).toEqual([
+      HUECOS,
+      RESUMEN,
+    ]);
+    expect(sinLosHuecosDeLaPropuesta([HUECOS], null)).toEqual([HUECOS]);
+  });
+
+  it('soloInformaJuntoA: la regla de la puerta del «sí»', () => {
+    expect(soloInformaJuntoA({ tipo: 'huecos' }, 'RESERVA')).toBe(false);
+    expect(
+      soloInformaJuntoA({ tipo: 'clientes', clientes: [1, 2] }, 'RESERVA'),
+    ).toBe(false);
+    expect(
+      soloInformaJuntoA({ tipo: 'clientes', clientes: [1] }, 'RESERVA'),
+    ).toBe(true);
+    expect(soloInformaJuntoA({ tipo: 'citas' }, 'RESERVA')).toBe(false);
+    expect(soloInformaJuntoA({ tipo: 'citas' }, 'CAMBIO')).toBe(true);
+    expect(soloInformaJuntoA({ tipo: 'confirmada' }, 'RESERVA')).toBe(true);
+    expect(soloInformaJuntoA({ tipo: 'aviso' }, 'RESERVA')).toBe(true);
   });
 });
 
