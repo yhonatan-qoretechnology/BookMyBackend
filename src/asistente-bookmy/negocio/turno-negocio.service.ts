@@ -4,7 +4,7 @@
    Igual que el turno de la app (AsistenteBookmyService): un turno
    a la vez por conversación (409 si hay otro en curso), el mensaje
    del usuario siempre guardado, los topes, el mismo proveedor de
-   IA con las herramientas del negocio (máx. 6 vueltas y 45 s), la
+   IA con las herramientas del negocio (máx. 8 vueltas y 45 s), la
    puerta de consentimiento, el filtro de afirmaciones y la
    respuesta guardada soltando el turno. Las herramientas pasan
    SIEMPRE por HerramientasNegocioService, también las que pone el
@@ -179,8 +179,14 @@ export interface EntradaTurnoNegocio {
   topes: () => Promise<TopesNegocio>;
 }
 
-/** Llamadas al modelo como mucho en un turno (como en la app). */
-const MAX_VUELTAS = 6;
+/**
+ * Llamadas al modelo como mucho en un turno. La app se queda en 6; aquí
+ * son 8 porque el dueño pide dos cosas a la vez («resérvale a Ana y
+ * busca huecos para David») y gpt-6-luna, el sustituto de gpt-4o-mini,
+ * llama a más herramientas: con 6 se cortaba. El tope de tiempo
+ * (PRESUPUESTO_TURNO_MS, 45 s) sigue igual.
+ */
+const MAX_VUELTAS = 8;
 
 /**
  * Cuánto retiene un turno la conversación si el proceso muere a mitad

@@ -836,20 +836,20 @@ describe('turno del chat del negocio · el modelo y las herramientas', () => {
     expect(segundo).toMatch(/ya no está activo/);
   });
 
-  it('sin respuesta final en 6 vueltas se corta: 6 llamadas al modelo como mucho', async () => {
+  it('sin respuesta final en 8 vueltas se corta: 8 llamadas al modelo como mucho', async () => {
     const m = montar();
     m.openai.chat.mockResolvedValue(pide(['agenda', { fecha: '2026-12-23' }]));
 
     const r = await m.servicio.responder(entrada({ texto: 'Mira la agenda' }));
 
-    expect(m.openai.chat).toHaveBeenCalledTimes(6);
-    expect(m.herramientas.ejecutar).toHaveBeenCalledTimes(5);
+    expect(m.openai.chat).toHaveBeenCalledTimes(8);
+    expect(m.herramientas.ejecutar).toHaveBeenCalledTimes(7);
     /* El texto fijo del corte, como al acabarse el tiempo. */
     expect(r.mensaje.texto).toBe(textoDeCorteNegocio([], 'es', null));
     expect(mensajeGuardado(m).error).toBe(true);
   });
 
-  it('sin respuesta final en 6 vueltas: el texto fijo del corte con lo que ya hay, nunca el que acompañaba a las herramientas («Mira:»)', async () => {
+  it('sin respuesta final en 8 vueltas: el texto fijo del corte con lo que ya hay, nunca el que acompañaba a las herramientas («Mira:»)', async () => {
     const m = montar();
     const clientes = tarjeta({
       tipo: 'clientes',
@@ -868,7 +868,7 @@ describe('turno del chat del negocio · el modelo y las herramientas', () => {
       entrada({ texto: 'Busca a Ana y mira su agenda' }),
     );
 
-    expect(m.openai.chat).toHaveBeenCalledTimes(6);
+    expect(m.openai.chat).toHaveBeenCalledTimes(8);
     expect(r.mensaje.texto).toBe(textoDeCorteNegocio([clientes], 'es', null));
     expect(r.mensaje.texto).not.toContain('Mira:');
     expect(r.mensaje.tarjetas).toEqual([clientes]);
