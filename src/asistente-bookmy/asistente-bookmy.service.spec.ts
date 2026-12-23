@@ -2390,6 +2390,23 @@ describe('respaldoDelTurno', () => {
     expect(respaldoDelTurno([], conPropuesta()).pendiente).toBe('RESERVA');
   });
 
+  /* APP-3 (msg3243): solo se ve la última tarjeta de huecos. */
+  it('los servicios de los huecos son los de la última tarjeta, los dos si se buscaron juntos', () => {
+    const juntos: Tarjeta = {
+      ...tarjetaHuecos,
+      servicio: 'Corte de pelo + Manicura semipermanente',
+    } as Tarjeta;
+    const ctx = contextoVacio();
+    expect(respaldoDelTurno([juntos, tarjetaHuecos], ctx).serviciosDeLosHuecos).toEqual([
+      'Manicura semipermanente',
+    ]);
+    expect(respaldoDelTurno([tarjetaHuecos, juntos], ctx).serviciosDeLosHuecos).toEqual([
+      'Corte de pelo',
+      'Manicura semipermanente',
+    ]);
+    expect(respaldoDelTurno([], ctx).serviciosDeLosHuecos).toEqual([]);
+  });
+
   it('si tocó otro hueco u otra opción, o se enseñan huecos nuevos, la propuesta vieja no respalda nada', () => {
     expect(
       respaldoDelTurno([], conPropuesta(), { eligioAlgoNuevo: true }).pendiente,

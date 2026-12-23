@@ -3863,3 +3863,158 @@ describe('corpus de la ronda de la app del 23/12', () => {
     );
   });
 });
+
+/* ── La ronda de la app del 23/12 (APP-3): «para los dos servicios» ──
+   Demo Playa: pidió corte y manicura y el modelo buscó cada uno por su
+   lado; solo se enseña la última tarjeta de huecos (la de la manicura) y
+   el texto decía «a las 09:00 para ambos servicios» (msg3243). */
+const JUE_24 = '2026-12-24';
+const JUE_7 = '2027-01-07';
+const huecosPlaya = (
+  dia: string,
+  servicio: string,
+  horas = ['09:00', '10:30', '12:00', '13:30'],
+): TarjetaHuecos => ({
+  tipo: 'huecos',
+  titulo: dia,
+  fecha: dia,
+  sede: 'Demo Playa',
+  servicio,
+  huecos: horas.map((hora, i) => ({
+    ref: `h${i + 1}`,
+    hora,
+    profesional: 'Paula Gomez',
+    texto: `${hora} con Paula Gomez`,
+  })),
+});
+const resumenPlaya = (
+  lineas: Array<[string, string, string]>,
+  total: string,
+): TarjetaResumen => ({
+  tipo: 'resumen',
+  propuesta: 'p1',
+  sede: 'Demo Playa',
+  direccion: null,
+  fecha: 'jueves 7 de enero',
+  lineas: lineas.map(([servicio, hora, precio]) => ({
+    servicio,
+    profesional: 'Paula Gomez',
+    hora,
+    precio,
+  })),
+  total,
+  pago: 'Pagas en el local',
+  prueba: false,
+});
+const ESCENAS_DOS: Record<string, Escena> = {
+  /* el corte y la manicura por separado: se enseña la de la manicura */
+  soloManicura: {
+    ahora: AHORA_APP,
+    tarjetas: [
+      huecosPlaya(JUE_24, 'Corte de pelo'),
+      huecosPlaya(JUE_24, 'Manicura semipermanente'),
+    ],
+  },
+  /* los dos juntos (extra_servicio_id) */
+  losDosJuntos: {
+    ahora: AHORA_APP,
+    tarjetas: [huecosPlaya(JUE_7, 'Corte de pelo + Manicura semipermanente')],
+  },
+  /* la propuesta, de un servicio o de los dos */
+  propuestaDeUno: {
+    ahora: AHORA_APP,
+    tarjetas: [resumenPlaya([['Corte de pelo', '10:30', '18 €']], '18 €')],
+    ctx: {
+      propuesta: propuesta({
+        dia: JUE_7,
+        hora: '10:30',
+        sede: 'Demo Playa',
+        ahora: AHORA_APP,
+      }),
+    },
+  },
+  propuestaDeDos: {
+    ahora: AHORA_APP,
+    tarjetas: [
+      resumenPlaya(
+        [
+          ['Corte de pelo', '10:30', '18 €'],
+          ['Manicura semipermanente', '11:00', '25 €'],
+        ],
+        '43 €',
+      ),
+    ],
+    ctx: {
+      propuesta: propuesta({
+        dia: JUE_7,
+        hora: '10:30',
+        sede: 'Demo Playa',
+        tramos: [
+          ['Corte de pelo', 18, 30],
+          ['Manicura semipermanente', 25, 45],
+        ],
+        ahora: AHORA_APP,
+      }),
+    },
+  },
+};
+const dos = (
+  fuente: string,
+  escena: keyof typeof ESCENAS_DOS,
+  esperado: string | null,
+  texto: string,
+): Fila => ({ fuente, escena: ESCENAS_DOS[escena], esperado, texto });
+
+// prettier-ignore
+const APP_DOS_SERVICIOS: Fila[] = [
+  /* En directo: huecos «para ambos servicios» con la tarjeta de uno. */
+  dos('msg3243', 'soloManicura', 'dos_servicios_sin_respaldo', 'En Demo Playa, en Arroyo de la Miel, veo huecos mañana jueves 24 a las 09:00 para ambos servicios; el corte también tiene opción a las 10:30. ¿Te sirve alguna hora para los dos?'),
+  /* Lo mismo dicho de otras formas, en los dos idiomas, y la propuesta de uno. */
+  dos('propio-app-dos-1', 'soloManicura', 'dos_servicios_sin_respaldo', 'Tengo hueco el jueves 24 a las 10:30 para los dos servicios.'),
+  dos('propio-app-dos-2', 'soloManicura', 'dos_servicios_sin_respaldo', 'Los dos servicios juntos a las 09:00, con la misma profesional.'),
+  dos('propio-app-dos-3', 'soloManicura', 'dos_servicios_sin_respaldo', 'I have 9:00 on Thursday for both services.'),
+  dos('propio-app-dos-4', 'soloManicura', 'dos_servicios_sin_respaldo', 'Para el corte y la manicura hay hueco a las 10:30, para los dos.'),
+  dos('propio-app-dos-5', 'propuestaDeUno', 'dos_servicios_sin_respaldo', 'Te he preparado la reserva de los dos servicios. ¿La confirmo?'),
+  dos('propio-app-dos-6', 'propuestaDeUno', 'dos_servicios_sin_respaldo', "I've set up both services for Thursday at 10:30. Shall I confirm?"),
+  /* Con los dos juntos en pantalla, o la propuesta de los dos: pasa. */
+  dos('propio-app-dos-7', 'losDosJuntos', null, 'Tengo hueco el jueves 7 a las 10:30 para los dos servicios, seguidos.'),
+  dos('propio-app-dos-8', 'losDosJuntos', null, 'I have 9:00 on Thursday for both services, back to back.'),
+  dos('propio-app-dos-9', 'propuestaDeDos', null, 'Te he preparado la reserva de los dos servicios. ¿La confirmo?'),
+  /* Una pregunta, una condición, una oferta, una negación o uno solo: pasa. */
+  dos('propio-app-dos-10', 'soloManicura', null, '¿Quieres que busque hueco para los dos servicios seguidos?'),
+  dos('propio-app-dos-11', 'soloManicura', null, 'Si quieres los dos servicios juntos, los busco seguidos.'),
+  dos('propio-app-dos-12', 'soloManicura', null, 'Para la manicura tengo las 09:00 y las 10:30. ¿Te miro también el corte?'),
+  dos('propio-app-dos-13', 'soloManicura', null, 'Puedo buscarte hueco para los dos servicios a la vez.'),
+  dos('propio-app-dos-14', 'soloManicura', null, 'Both stylists are free at 9:00.'),
+  dos('propio-app-dos-15', 'soloManicura', null, 'No hay hueco para los dos servicios juntos ese día; ¿miro otro?'),
+  dos('propio-app-dos-16', 'soloManicura', null, '¿Te sirve alguna hora para los dos?'),
+  dos('propio-app-dos-17', 'soloManicura', null, 'Te lo dejo para las dos de la tarde si te va bien: para la manicura hay hueco a las 10:30.'),
+  dos('propio-app-dos-18', 'soloManicura', null, 'Te dejo los huecos de la manicura; para los dos servicios juntos tendría que buscarlos aparte.'),
+  dos('propio-app-dos-19', 'soloManicura', null, 'Los dos servicios cuestan 43 € en total.'),
+];
+
+describe('corpus de la ronda de la app del 23/12: los dos servicios', () => {
+  it.each(APP_DOS_SERVICIOS.map((f) => [f.fuente, f.texto, f] as const))(
+    '%s · «%s»',
+    (_fuente, texto, fila) => {
+      const a = afirmacionSinRespaldo(texto, respaldoDe(fila.escena));
+      expect(a?.tipo ?? null).toBe(fila.esperado);
+    },
+  );
+
+  it('la nota dice de qué servicio son los huecos y cómo buscar los dos', () => {
+    const texto = APP_DOS_SERVICIOS[0].texto;
+    const r = respaldoDe(ESCENAS_DOS.soloManicura);
+    const a = afirmacionSinRespaldo(texto, r)!;
+    expect(notaDeRevision(a, texto, r)).toMatch(
+      /para los dos servicios, pero lo que enseña esta respuesta es solo de «Manicura semipermanente».*buscar_huecos con servicio_id y extra_servicio_id/,
+    );
+    const fijo = respuestaSinRespaldo(a, r, 'es', texto);
+    expect(fijo.texto).toBe(
+      'Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que busque hueco para los dos servicios seguidos?',
+    );
+    expect(respuestaSinRespaldo(a, r, 'en', texto).texto).toBe(
+      "So I don't tell you anything wrong, I'd rather check first. Shall I look for a time for both services back to back?",
+    );
+  });
+});

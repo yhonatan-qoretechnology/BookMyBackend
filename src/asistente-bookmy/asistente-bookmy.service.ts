@@ -425,6 +425,14 @@ export function respaldoDelTurno(
       (Array.isArray(ctx.opciones) && ctx.opciones.length > 0) ||
       (Array.isArray(ctx.huecos) && ctx.huecos.length > 0),
     profesionales: profesionalesDelTurno(tarjetas, ctx, turno.profesionales),
+    /* Solo se ve la última tarjeta de huecos: sus servicios («A + B» si
+       se buscaron juntos), para lo que diga de «los dos servicios». */
+    serviciosDeLosHuecos: huecos.length
+      ? huecos[huecos.length - 1].servicio
+          .split(' + ')
+          .map((x) => x.trim())
+          .filter(Boolean)
+      : [],
     /* La propuesta viva y nada más en pantalla: con su tarjeta, un «Sí» a
        una pregunta que solo pide confirmarla la confirma. */
     soloLaPropuesta:

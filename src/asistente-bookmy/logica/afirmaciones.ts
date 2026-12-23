@@ -47,6 +47,8 @@
     · «Te dejo un botón» sin ese botón en la respuesta.
     · «Katy no hace ese servicio» o «no hay hueco con Katy» sin haber
       buscado con ella ni que una herramienta diga que no lo hace.
+    · Huecos, una propuesta o una reserva «para los dos servicios» con
+      lo de un solo servicio en pantalla.
 ============================================================ */
 import { fechaLarga, formatearPrecio, Idioma } from './formato';
 import { formasDeLosNombres } from './profesionales';
@@ -76,7 +78,9 @@ export type TipoAfirmacion =
   /** «te dejo un botón» sin ese botón en la respuesta */
   | 'boton_sin_tarjeta'
   /** «Katy no hace ese servicio», «no hay hueco con Katy», sin buscar con ella */
-  | 'profesional_sin_buscar';
+  | 'profesional_sin_buscar'
+  /** «a las 9:00 para los dos servicios» con los huecos o la propuesta de uno */
+  | 'dos_servicios_sin_respaldo';
 
 export type Sobre = 'RESERVA' | 'CANCELACION';
 
@@ -241,6 +245,13 @@ export interface Respaldo {
    * esto no se mira lo que el texto dice de un profesional.
    */
   profesionales?: ProfesionalesDelTurno | null;
+  /**
+   * Los servicios de los huecos que enseña esta respuesta (la última
+   * tarjeta de huecos, la única que se ve; dos si se buscaron juntos),
+   * vacío sin huecos. Sin esto no se mira lo que dice de «los dos
+   * servicios» (ver dosServiciosSinRespaldo).
+   */
+  serviciosDeLosHuecos?: string[];
   /**
    * La propuesta guardada sigue viva y esta respuesta no enseña ninguna
    * otra tarjeta que la suya («Cliente habitual» solo informa). Con su
@@ -3861,6 +3872,91 @@ function profesionalSinBuscar(t: string, r: Respaldo): string | undefined {
   return undefined;
 }
 
+/* ── «Para los dos servicios»: ¿lo enseña algo? ──────────────
+   «Veo huecos a las 09:00 para ambos servicios», «los dos servicios
+   juntos a las 10:30», «te he preparado los dos servicios», «I have 9:00
+   for both services»: en directo (msg3243) lo decía tras buscar el corte
+   y la manicura por separado, y solo se ve la última tarjeta de huecos
+   (la de la manicura). Lo respalda lo que esta respuesta enseña con los
+   dos: los huecos de los dos juntos (buscar_huecos con
+   extra_servicio_id), la propuesta o la reserva de los dos, o sus citas.
+   «Los dos» o «both» a secas solo cuentan si el texto nombra dos
+   servicios («para el corte y la manicura…, para los dos»); «las dos» a
+   secas es una hora. Lo preguntado, lo condicional, lo negado y lo que
+   ofrece buscar («puedo buscarte hueco para los dos servicios») no
+   afirman nada. D es el sitio de «los dos». */
+
+/** «Los dos servicios», «ambos tratamientos», «las dos cosas», «both services». */
+const LOS_DOS_SERVICIOS = String.raw`(?:(?:los dos|ambos)\s+(?:servicios|tratamientos)|(?:las dos|ambas)\s+cosas|both\s+(?:services|treatments))`;
+/** «Los dos», «ambos», «both» a secas (no «los dos días», «both stylists»). */
+const LOS_DOS_A_SECAS = String.raw`(?:los dos|ambos|both)\b(?!\s+(?:dias|horas|huecos|profesionales|estilistas|personas|days|times|slots|stylists|professionals|people|of (?:us|you)))`;
+/** Unos huecos para los dos. */
+const HUECOS_PARA_LOS_DOS = [
+  String.raw`\b(?:huecos?|horas?|disponibilidad|sitio|opcion|opciones|citas?|libres?|slots?|times?|availability|openings?|space)\b[^.;!?]{0,60}?\b(?:para|de|for)\s+(?:the\s+)?D`,
+  String.raw`(?:\b\d{1,2}:\d{2}\b|\ba las \d{1,2}\b|\bat \d{1,2}\b)[^.;!?]{0,40}?\b(?:para|for)\s+(?:the\s+)?D`,
+  String.raw`\b(?:para|for)\s+(?:the\s+)?D[^.;!?]{0,40}?(?:\b(?:hay|tengo|tienes|tenemos|queda|quedan|veo|libres?|disponibles?|there is|there are|theres|i have|i see|available|free)\b|\b\d{1,2}:\d{2}\b|\ba las \d|\bat \d)`,
+  String.raw`\bD\s+(?:juntos|seguidos|a la vez|uno detras de otro|uno tras otro|together|back to back|one after the other|a las \d|at \d)`,
+];
+/** Una propuesta o una reserva de los dos (solo con «servicios»). */
+const RESERVA_DE_LOS_DOS = [
+  String.raw`\b(?:preparad[oa]s?|reservad[oa]s?|apuntad[oa]s?|incluye|incluyen|prepared|booked|reserved|set up|includes|covers)\b[^.;!?]{0,40}?\bD`,
+  String.raw`\bD\b[^.;!?]{0,30}?\b(?:preparad[oa]s|reservad[oa]s|apuntad[oa]s|incluid[oa]s|are (?:prepared|booked|reserved|set up|included|ready))\b`,
+];
+/** Lo que ofrece buscar o mirar (o dice que habría que hacerlo): no dice que haya nada. */
+const OFRECE_BUSCAR =
+  /\b(puedo|podemos|podria|podriamos|quieres|quiere|busco|buscar\w*|miro|mirar\w*|compruebo|comprobar\w*|tendria que|habria que|let me|i can|i could|we can|shall i|should i|would you like|do you want|want me to|look for|check|would have to|need to search)\b/;
+
+/**
+ * ¿Lo que enseña o sabe esta respuesta lleva dos servicios? Los huecos de
+ * los dos juntos, la propuesta o la reserva de los dos, sus citas o dos
+ * citas que ya tiene.
+ */
+function conDosServicios(r: Respaldo): boolean {
+  const dos = (d: DatosDeReserva | null | undefined) =>
+    (d?.citas.length ?? 0) >= 2;
+  return (
+    (r.serviciosDeLosHuecos?.length ?? 0) >= 2 ||
+    dos(r.propuesta) ||
+    dos(r.confirmada) ||
+    dos(r.anterior) ||
+    dos(r.susCitas) ||
+    (r.conocidas?.length ?? 0) >= 2 ||
+    (r.reservasHechas?.length ?? 0) >= 2
+  );
+}
+
+/** ¿Dice que unos huecos, una propuesta o una reserva son de los dos servicios sin que nada lo enseñe? */
+function dosServiciosSinRespaldo(t: string, r: Respaldo): boolean {
+  if (r.serviciosDeLosHuecos === undefined || conDosServicios(r)) return false;
+  const aSecas = serviciosEn(t).length >= 2;
+  const con = (fuente: string, dos: string) =>
+    new RegExp(fuente.replace('D', () => dos), 'g');
+  const patrones = [
+    ...HUECOS_PARA_LOS_DOS.map((f) => con(f, LOS_DOS_SERVICIOS)),
+    ...RESERVA_DE_LOS_DOS.map((f) => con(f, LOS_DOS_SERVICIOS)),
+    ...(aSecas ? HUECOS_PARA_LOS_DOS.map((f) => con(f, LOS_DOS_A_SECAS)) : []),
+  ];
+  for (const frase of frasesDe(t)) {
+    /* «…; para los dos juntos te los busco»: la frase ofrece buscarlo */
+    if (OFRECE_BUSCAR.test(frase.texto)) continue;
+    for (const patron of patrones) {
+      for (const m of frase.texto.matchAll(patron)) {
+        const indice = frase.inicio + (m.index ?? 0);
+        const antes = antesEnLaFrase(t, indice);
+        if (
+          enPregunta(t, frase, indice) ||
+          SI_O_CUANDO.test(antes) ||
+          NEGACION.test(`${antes} ${m[0]}`)
+        ) {
+          continue;
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /* ── Un extra que nadie ha ofrecido ───────────────────────────
    Ofrecer añadir un servicio («¿te añado una manicura justo después?»,
    «¿te reservo también…?», «would you also like…») solo vale si una
@@ -4212,6 +4308,9 @@ export function afirmacionSinRespaldo(
   if (profesional) {
     return { tipo: 'profesional_sin_buscar', sobre: null, profesional };
   }
+  if (dosServiciosSinRespaldo(t, r)) {
+    return { tipo: 'dos_servicios_sin_respaldo', sobre: null };
+  }
   if (extraSinOfrecer(t, r)) {
     return { tipo: 'extra_inventado', sobre: null };
   }
@@ -4491,6 +4590,14 @@ export function notaDeRevision(
   if (a.tipo === 'profesional_sin_buscar') {
     const quien = a.profesional ?? 'ese profesional';
     return `${inicio} decía que ${quien} no hace lo que pide o no tiene hueco, pero en esta respuesta no has buscado con ${quien} y ninguna herramienta dice que no lo haga. Si la persona lo pidió, llama a buscar_huecos con el profesional_id de ${quien} (sale en los datos de buscar_huecos) y di solo lo que salga; si no lo buscas, no digas que no lo hace ni que no tiene hueco. ${sinConfirmar}`;
+  }
+  if (a.tipo === 'dos_servicios_sin_respaldo') {
+    const uno =
+      r.serviciosDeLosHuecos?.[0] ??
+      r.propuesta?.citas[0]?.servicio ??
+      r.confirmada?.citas[0]?.servicio;
+    const deUno = uno ? `de «${uno}»` : 'de un servicio';
+    return `${inicio} decía que hay huecos, una propuesta o una reserva para los dos servicios, pero lo que enseña esta respuesta es solo ${deUno}. Si quiere los dos seguidos, llama a buscar_huecos con servicio_id y extra_servicio_id (los dos juntos, con la misma profesional) y di solo lo que salga; si no, habla solo de lo que enseña la tarjeta, sin decir que vale para los dos. ${sinConfirmar}`;
   }
   if (a.tipo === 'boton_sin_tarjeta') {
     return `${inicio} decía que le dejas un botón que esta respuesta no enseña. Quita solo esa frase y deja el resto igual (los botones de las tarjetas que sí hay valen). Si hace falta un botón para la app, llama a abrir_en_app con la pantalla que toca; si no, no lo prometas. ${sinConfirmar}`;
@@ -4926,6 +5033,12 @@ function textoSinTarjeta(
     return en
       ? `So I don't tell you anything wrong, I'd rather check first. Shall I look at ${dia ?? 'that day'} for you?`
       : `Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que lo compruebe para ${dia ? `el ${dia}` : 'ese día'}?`;
+  }
+  /* Sin decir que haya nada para los dos: se ofrece buscarlo. */
+  if (a.tipo === 'dos_servicios_sin_respaldo') {
+    return en
+      ? "So I don't tell you anything wrong, I'd rather check first. Shall I look for a time for both services back to back?"
+      : 'Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que busque hueco para los dos servicios seguidos?';
   }
   /* Sin negar ni afirmar nada de esa persona: se ofrece mirarlo. */
   if (a.tipo === 'profesional_sin_buscar') {
