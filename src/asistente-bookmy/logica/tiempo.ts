@@ -1042,3 +1042,437 @@ export function diaNombrado(
   /* «this morning» sola no nombra un día (y con otro día ya eran dos) */
   return soloConLaFranja ? null : dia;
 }
+
+/* ── El día con su número («el jueves 7», «el 4 de enero») ─────
+   En directo el modelo leía «el jueves 7 por la mañana» como el jueves
+   de esta semana («jueves», que es el 24/12) o como el 7 de este mes, ya
+   pasado («2026-12-07»), y «el lunes 4 de enero» como «2026-01-04». El
+   número manda: es el siguiente día (hoy incluido) con ese número, en su
+   mes si lo nombra y en su día de la semana si lo nombra. */
+
+/** Los meses, sin tildes y en minúsculas (1 = enero), también abreviados. */
+const MES_DEL_ANIO: ReadonlyMap<string, number> = new Map([
+  ['enero', 1],
+  ['febrero', 2],
+  ['marzo', 3],
+  ['abril', 4],
+  ['mayo', 5],
+  ['junio', 6],
+  ['julio', 7],
+  ['agosto', 8],
+  ['septiembre', 9],
+  ['setiembre', 9],
+  ['octubre', 10],
+  ['noviembre', 11],
+  ['diciembre', 12],
+  ['january', 1],
+  ['february', 2],
+  ['march', 3],
+  ['april', 4],
+  ['may', 5],
+  ['june', 6],
+  ['july', 7],
+  ['august', 8],
+  ['september', 9],
+  ['october', 10],
+  ['november', 11],
+  ['december', 12],
+  ['ene', 1],
+  ['jan', 1],
+  ['feb', 2],
+  ['mar', 3],
+  ['abr', 4],
+  ['apr', 4],
+  ['jun', 6],
+  ['jul', 7],
+  ['aug', 8],
+  ['sep', 9],
+  ['sept', 9],
+  ['oct', 10],
+  ['nov', 11],
+  ['dic', 12],
+  ['dec', 12],
+]);
+
+/**
+ * Con esto no se sabe qué día con número es: una semana o una costumbre,
+ * «18/12», los lunes (todos) o dos números («del 7 al 9», «el 7 u 8»,
+ * «between the 7th and the 9th»). Sobre el texto ya sin horas.
+ */
+const NUMERO_DUDOSO = new RegExp(
+  [
+    String.raw`\b(semana|semanas|finde|week|weeks|weekend|cada|every)\b`,
+    String.raw`\d{1,2}\s*[/-]\s*\d{1,2}`,
+    String.raw`\b(sabados|domingos|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)\b`,
+    String.raw`\b\d{1,2}(st|nd|rd|th)?\s+(al?|y|e|o|u|hasta|to|and|or|till|until|through)\s+(el\s+|the\s+)?\d{1,2}(st|nd|rd|th)?\b`,
+  ].join('|'),
+);
+/**
+ * Una franja de horas («de 9 a 13», «entre las 10 y las 12», «from 9 to
+ * 1»), que no son días; «del 7 al 9 de enero» sí lo son y se queda.
+ */
+const RANGO_DE_HORAS = new RegExp(
+  String.raw`\b(?:de|entre|from|between)\s+(?:las?\s+)?\d{1,2}(?:\s*(?:h|am|pm))?\s+(?:a|y|hasta|to|and|till|until)\s+(?:las?\s+)?\d{1,2}(?:\s*(?:h|am|pm))?\b(?!\s+(?:de\s+|of\s+)?(?:` +
+    [...MES_DEL_ANIO.keys()].join('|') +
+    String.raw`)\b)`,
+  'g',
+);
+/** Un número que no es un día: un precio, un descuento, un rato o una edad. */
+const NUMERO_CON_UNIDAD =
+  /\b\d+(?:[.,]\d+)?\s*(?:%|€|\$|euros?\b|eur\b|pesos?\b|cop\b|usd\b|dolares\b|dollars?\b|min\b|mins\b|minutos?\b|minutes?\b|horas?\b|hours?\b|hrs?\b|personas?\b|people\b|anos\b|years?\b)/g;
+/** Detrás del número dicen que es una opción («the 2nd option», «el 2 hueco»). */
+const OPCION = new Set([
+  'opcion',
+  'opciones',
+  'hueco',
+  'huecos',
+  'option',
+  'options',
+  'one',
+  'ones',
+  'slot',
+  'slots',
+  'choice',
+  'time',
+  'times',
+]);
+
+/** El día con su número que nombra un mensaje (ver diaConNumero). */
+export interface DiaConNumero {
+  /** el día (YYYY-MM-DD), contando desde hoy */
+  dia: string;
+  /** su número («el jueves 7» → 7) */
+  numero: number;
+  /** el mes que nombra (1 = enero), o null */
+  mes: number | null;
+  /** el día de la semana que nombra (0 = domingo), o null */
+  diaSemana: number | null;
+  /** el primer día desde hoy con ese número (y ese mes), caiga en lo que caiga */
+  primero: string;
+  /**
+   * Nombra un día de la semana que no cae en ese número (y mes) en los
+   * próximos 12 meses: `dia` es el siguiente con ese número.
+   */
+  noCuadra: boolean;
+  /** «el 7» o «the 7th» a secas: con opciones en pantalla puede ser la 7 */
+  soloElNumero: boolean;
+}
+
+/** «7», «7th»: el número de un día (1 a 31), o null. */
+function numeroDeDia(palabra: string | undefined): number | null {
+  const m = /^(\d{1,2})(?:st|nd|rd|th)?$/.exec(palabra ?? '');
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= 31 ? n : null;
+}
+/**
+ * El número del día en `palabras[i]`; también «primero de enero» o
+ * «first of January» (solos, «el primero» es la primera opción).
+ */
+function numeroEn(palabras: string[], i: number): number | null {
+  const n = numeroDeDia(palabras[i]);
+  if (n !== null) return n;
+  return /^(primero|first)$/.test(palabras[i] ?? '') &&
+    /^(de|of)$/.test(palabras[i + 1] ?? '') &&
+    MES_DEL_ANIO.has(palabras[i + 2] ?? '')
+    ? 1
+    : null;
+}
+const conSufijo = (palabra: string | undefined) =>
+  /^\d{1,2}(?:st|nd|rd|th)$/.test(palabra ?? '');
+const anioDe = (palabra: string | undefined) =>
+  /^20\d{2}$/.test(palabra ?? '') ? Number(palabra) : null;
+
+/** Una fecha con número en las palabras de una frase, y dónde acaba. */
+interface FechaConNumero {
+  numero: number;
+  mes: number | null;
+  anio: number | null;
+  /** índice de su última palabra */
+  fin: number;
+}
+
+/**
+ * La fecha con número que empieza en `i`: «7», «7 de enero», «7th of
+ * January», «7 January», «January 7th», con su año si lo lleva. 'no' si
+ * ese número no es un día («el 2 de la lista»).
+ */
+function fechaConNumeroDesde(
+  palabras: string[],
+  i: number,
+): FechaConNumero | 'no' | null {
+  const mesDelante = MES_DEL_ANIO.get(palabras[i] ?? '');
+  if (mesDelante !== undefined) {
+    const j = palabras[i + 1] === 'the' ? i + 2 : i + 1;
+    const numero = numeroDeDia(palabras[j]);
+    if (numero === null) return null;
+    const anio = anioDe(palabras[j + 1]);
+    return { numero, mes: mesDelante, anio, fin: anio ? j + 1 : j };
+  }
+  const numero = numeroEn(palabras, i);
+  if (numero === null) return null;
+  let mes: number | null = null;
+  let fin = i;
+  if (palabras[i + 1] === 'de' || palabras[i + 1] === 'of') {
+    const m = MES_DEL_ANIO.get(palabras[i + 2] ?? '');
+    if (m === undefined) return 'no';
+    mes = m;
+    fin = i + 2;
+  } else if (MES_DEL_ANIO.has(palabras[i + 1] ?? '')) {
+    mes = MES_DEL_ANIO.get(palabras[i + 1])!;
+    fin = i + 1;
+  }
+  let anio: number | null = null;
+  if (mes !== null) {
+    const k = /^(de|del|of)$/.test(palabras[fin + 1] ?? '') ? fin + 2 : fin + 1;
+    anio = anioDe(palabras[k]);
+    if (anio) fin = k;
+  }
+  return { numero, mes, anio, fin };
+}
+
+/** Un día con número de una frase: dónde está y cómo se dijo. */
+interface ConNumeroDeLaFrase extends FechaConNumero {
+  /** índice de su primera palabra que no es artículo (para los límites) */
+  pos: number;
+  diaSemana: number | null;
+  soloElNumero: boolean;
+}
+
+/**
+ * Los días con número de una frase (sin signos): «el jueves 7», «jueves
+ * día 7», «el día 7», «el 7», «el 4 de enero», «Thursday the 7th», «on
+ * the 7th», «January 7th», «7th of January». Null si alguno no está claro
+ * («last Thursday the 7th», «el jueves 7 pasado»).
+ */
+function conNumeroDeLaFrase(palabras: string[]): ConNumeroDeLaFrase[] | null {
+  const encontrados: ConNumeroDeLaFrase[] = [];
+  for (let i = 0; i < palabras.length; i++) {
+    const p = palabras[i];
+    let desde: number | null = null;
+    let pos = i;
+    let diaSemana: number | null = null;
+    let suelto = false;
+    if (DIA_DE_LA_SEMANA.has(p)) {
+      diaSemana = DIA_DE_LA_SEMANA.get(p)!;
+      desde = i + 1;
+      while (/^(el|the|dia)$/.test(palabras[desde] ?? '')) desde++;
+    } else if (p === 'dia') {
+      desde = i + 1;
+    } else if (p === 'el' && numeroEn(palabras, i + 1) !== null) {
+      desde = i + 1;
+      pos = i + 1;
+      suelto = true;
+    } else if (
+      (p === 'the' || p === 'on') &&
+      numeroEn(palabras, i + 1) !== null
+    ) {
+      /* «the 7th», «on the 7th», «on 7th»; «the 7» a secas no */
+      desde = i + 1;
+      pos = i + 1;
+      suelto = p === 'the' && palabras[i - 1] !== 'on';
+      if (!conSufijo(palabras[i + 1]) && palabras[i - 1] !== 'on') {
+        const f = fechaConNumeroDesde(palabras, i + 1);
+        if (!f || f === 'no' || f.mes === null) continue;
+      }
+    } else if (
+      MES_DEL_ANIO.has(p) ||
+      (numeroEn(palabras, i) !== null && palabras[i - 1] !== 'el')
+    ) {
+      /* «4 de enero», «January 7th», «7 January»: con el mes */
+      const f = fechaConNumeroDesde(palabras, i);
+      if (!f || f === 'no' || f.mes === null) continue;
+      desde = i;
+    }
+    if (desde === null) continue;
+    const f = fechaConNumeroDesde(palabras, desde);
+    if (!f || f === 'no') continue;
+    if (OPCION.has(palabras[f.fin + 1] ?? '')) continue;
+    if (palabras[i - 1] === 'last' || palabras[f.fin + 1] === 'pasado') {
+      return null;
+    }
+    encontrados.push({
+      ...f,
+      pos,
+      diaSemana,
+      soloElNumero: suelto && f.mes === null,
+    });
+    i = f.fin;
+  }
+  return encontrados;
+}
+
+/**
+ * El día de un número (y su mes, su año y su día de la semana si los
+ * nombra), desde hoy y en los próximos 12 meses. Si el día de la semana
+ * no cuadra en ninguno, el primero con ese número (noCuadra).
+ */
+function resolverConNumero(
+  f: ConNumeroDeLaFrase,
+  hoy: string,
+): Pick<DiaConNumero, 'dia' | 'primero' | 'noCuadra'> | null {
+  let primero: string | null = null;
+  for (let n = 0; n <= 366; n++) {
+    const dia = sumarDias(hoy, n);
+    if (Number(dia.slice(8)) !== f.numero) continue;
+    if (f.mes !== null && Number(dia.slice(5, 7)) !== f.mes) continue;
+    if (f.anio !== null && Number(dia.slice(0, 4)) !== f.anio) continue;
+    primero ??= dia;
+    if (f.diaSemana === null || diaSemanaDeDia(dia) === f.diaSemana) {
+      return { dia, primero, noCuadra: false };
+    }
+  }
+  return primero ? { dia: primero, primero, noCuadra: true } : null;
+}
+
+/**
+ * El único día con número que la persona nombra en su mensaje, contando
+ * desde `hoy`: «el jueves 7 por la mañana», «viernes 8», «el día 7», «el
+ * 7», «el 4 de enero», «lunes, 4 de enero», «Thursday 7th», «on the 7th».
+ * Es el siguiente día (hoy incluido) con ese número, en su mes si lo
+ * nombra y en su día de la semana si lo nombra; si ese día de la semana
+ * no cae en ese número en los próximos 12 meses, el siguiente con ese
+ * número (noCuadra). Con diaNombrado comparte lo que no cuenta: un día
+ * negado o que no le va, un límite («antes del 7», «hasta el jueves 7»),
+ * algo que ya tiene, un evento o una cita suya («mi cita del jueves 7»).
+ * Null si no nombra ninguno, si nombra dos días distintos (también uno
+ * sin número: «mañana o el jueves 7»), una semana, «18/12», dos números
+ * («del 7 al 9») o un límite sin día que pide otro hueco. Un día de la
+ * semana sin número (o con «por la mañana») es cosa de diaNombrado.
+ */
+export function diaConNumero(
+  texto: string | null | undefined,
+  hoy: string,
+): DiaConNumero | null {
+  /* lo mismo que quita diaNombrado, y además lo que lleva un número que
+     no es un día */
+  const t = (texto ?? '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[’'`´]/g, '')
+    .replace(NO_ES_LIMITE, ' ')
+    .replace(LIMITE_DE_HORA, ' ')
+    .replace(/\b\d{1,2}[:.h]\d{2}\b/g, ' ')
+    .replace(
+      /\b(?:a las?|sobre las?|hacia las?|at|around|by)\s+\d{1,2}\b/g,
+      ' ',
+    )
+    .replace(/\b\d{1,2}\s*(?:am|pm|h)\b/g, ' ')
+    .replace(RANGO_DE_HORAS, ' ')
+    .replace(NUMERO_CON_UNIDAD, ' ')
+    /* «el lunes, 4 de enero»: la coma no parte la fecha */
+    .replace(
+      new RegExp(
+        String.raw`\b(${[...DIA_DE_LA_SEMANA.keys()].join('|')})\s*,\s*(?=(?:\d|el\b|the\b|(?:${[...MES_DEL_ANIO.keys()].join('|')})\b))`,
+        'g',
+      ),
+      '$1 ',
+    );
+  if (!/\d|\b(?:primero|first)\s+(?:de|of)\b/.test(t)) return null;
+  if (NUMERO_DUDOSO.test(t) || MAS_TARDE.test(t)) return null;
+  const conNumero = new Map<string, DiaConNumero>();
+  const otros: Array<{ dia: string; diaSemana: number | null }> = [];
+  for (const frase of t.split(
+    /[.,;:!?¿¡()\n]+|\s(?:pero|but|aunque|although|sino|porque|because|ya que)\s/,
+  )) {
+    const palabras = frase.split(/[^a-z0-9]+/).filter(Boolean);
+    const numerados = conNumeroDeLaFrase(palabras);
+    if (numerados === null) return null;
+    /* los demás días de la frase, sin los que llevan número */
+    const resto = [...palabras];
+    for (const f of numerados) {
+      for (let k = f.pos; k <= f.fin; k++) resto[k] = '_';
+    }
+    const sinNumero = diasDeLaFrase(resto, hoy);
+    if (sinNumero === null) return null;
+    const resueltos = numerados.map((f) => ({ f, r: resolverConNumero(f, hoy) }));
+    const dias: DiaDeLaFrase[] = [
+      ...resueltos.flatMap(({ f, r }) => (r ? [{ dia: r.dia, pos: f.pos }] : [])),
+      ...sinNumero,
+    ];
+    const limite = limiteDeLaFrase(palabras, dias);
+    if (limite === 'sin-dia') return null;
+    if (dias.length === 0 || limite === 'del-dia') continue;
+    if (fraseQueNoBusca(palabras, dias)) continue;
+    const ocupados = diasOcupados(palabras, dias);
+    const cambia = CAMBIA.test(palabras.join(' '));
+    const fuera = (pos: number) =>
+      ocupados.has(pos) || esDeOtraCita(palabras, pos, cambia);
+    for (const { f, r } of resueltos) {
+      if (!r || fuera(f.pos)) continue;
+      const antes = conNumero.get(r.dia);
+      conNumero.set(r.dia, {
+        ...r,
+        numero: f.numero,
+        mes: f.mes ?? antes?.mes ?? null,
+        diaSemana: f.diaSemana ?? antes?.diaSemana ?? null,
+        /* dicho una vez con algo más, ya no es solo el número */
+        soloElNumero: f.soloElNumero && (antes?.soloElNumero ?? true),
+      });
+    }
+    for (const d of sinNumero) {
+      if (fuera(d.pos)) continue;
+      otros.push({ dia: d.dia, diaSemana: DIA_DE_LA_SEMANA.get(palabras[d.pos]) ?? null });
+    }
+  }
+  if (conNumero.size !== 1) return null;
+  const [elDia] = [...conNumero.values()];
+  /* Otro día sin número es otro día, salvo que sea el mismo o su mismo
+     día de la semana («el jueves… el 7 de enero»). */
+  const otroDia = otros.some(
+    (o) =>
+      o.dia !== elDia.dia &&
+      (o.diaSemana === null || o.diaSemana !== diaSemanaDeDia(elDia.dia)),
+  );
+  return otroDia ? null : elDia;
+}
+
+/** ¿Es un día de la semana sin número («jueves», «el próximo jueves», «Thursday morning»)? */
+function esSoloUnDiaDeLaSemana(fecha: string): boolean {
+  let frase = fecha
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  for (let i = 0; i < 3 && FRANJA_DETRAS.test(frase); i++) {
+    frase = frase.replace(FRANJA_DETRAS, '');
+  }
+  const palabras = frase.split(' ').filter(Boolean);
+  return (
+    palabras.some((p) => DIA_DE_LA_SEMANA.has(p)) &&
+    palabras.every(
+      (p) =>
+        DIA_DE_LA_SEMANA.has(p) ||
+        RELLENO_FECHA.has(p) ||
+        /^(proximo|proxima|next)$/.test(p),
+    )
+  );
+}
+
+/**
+ * ¿La fecha que mandó el modelo (`fechaDada`, tal cual) no es el día con
+ * número de su mensaje? Sí si no manda ninguna (se buscaría hoy), si no se
+ * entiende, si ya ha pasado, si es un día de la semana sin número
+ * («jueves»: lo calculó él) o si no cae en su número, en su mes (si lo
+ * nombra) o en su día de la semana (si lo nombra y alguno cuadra). Una
+ * fecha que cae en todo eso, aunque sea otro mes, la eligió él: no.
+ */
+export function fechaFueraDelNumero(
+  fechaDada: string | null,
+  n: DiaConNumero,
+  hoy: string,
+): boolean {
+  const pedida = fechaDada ? resolverFecha(fechaDada, hoy) : hoy;
+  if (pedida === n.dia) return false;
+  if (!fechaDada || !pedida || pedida < hoy) return true;
+  if (esSoloUnDiaDeLaSemana(fechaDada)) return true;
+  if (Number(pedida.slice(8)) !== n.numero) return true;
+  if (n.mes !== null && Number(pedida.slice(5, 7)) !== n.mes) return true;
+  return (
+    n.diaSemana !== null &&
+    !n.noCuadra &&
+    diaSemanaDeDia(pedida) !== n.diaSemana
+  );
+}

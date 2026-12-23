@@ -1,8 +1,10 @@
 import {
+  diaConNumero,
   diaEnZona,
   diaNombrado,
   diaSemanaDeDia,
   esDiaValido,
+  fechaFueraDelNumero,
   horaLocalAInstante,
   minutosEnZona,
   resolverFecha,
@@ -430,5 +432,168 @@ describe('diaNombrado', () => {
     'Necesito un peinado para la boda de mi hermana del sábado',
   ])('ronda 8: «%s» → ninguno (es el día del evento)', (texto) => {
     expect(diaNombrado(texto, hoy)).toBeNull();
+  });
+});
+
+/* APP-2: «el jueves 7 por la mañana» se buscaba el jueves de esta semana
+   («jueves» → 24/12) o el 7 ya pasado («2026-12-07»), y «el lunes 4 de
+   enero» como «2026-01-04». Mensajes 3242-3243 y 3276-3279. */
+describe('diaConNumero', () => {
+  /* Miércoles 23 de diciembre de 2026. */
+  const HOY = '2026-12-23';
+  const dia = (texto: string) => diaConNumero(texto, HOY)?.dia ?? null;
+
+  it.each([
+    /* los de la ronda de la app */
+    ['Quiero corte y manicura el jueves 7 por la mañana en Demo Playa', '2027-01-07'],
+    ['¿Y el jueves 7 a la misma hora?', '2027-01-07'],
+    ['¿Tenéis hueco en Glow Fuengirola el viernes 8 por la tarde?', '2027-01-08'],
+    [
+      'Quiero reservar una manicura semipermanente en Glow Benalmádena con Katy Alvarez el lunes 4 de enero a las 12:30',
+      '2027-01-04',
+    ],
+    [
+      'Resérvame una manicura semipermanente en Glow Marbella con Andrea Lozano el martes 5 de enero a las 16:00',
+      '2027-01-05',
+    ],
+    [
+      '¿Me reservas un masaje relajante en Demo Centro el miércoles 6 de enero a las 17:00?',
+      '2027-01-06',
+    ],
+    /* el año que viene, sin decirlo */
+    ['¿Tienes algo el 4 de enero?', '2027-01-04'],
+    ['el lunes, 4 de enero', '2027-01-04'],
+    ['el jueves día 7', '2027-01-07'],
+    ['el día 7 por la tarde', '2027-01-07'],
+    ['el 7', '2027-01-07'],
+    ['Para el 22, si puede ser', '2027-01-22'],
+    /* hoy cuenta */
+    ['¿Queda algo el 23?', '2026-12-23'],
+    ['el jueves 7 de enero de 2027', '2027-01-07'],
+    ['el jueves 7 de 10 a 12', '2027-01-07'],
+    /* el mismo día dicho dos veces, o con su día de la semana aparte */
+    ['El jueves 7, el 7 por la mañana', '2027-01-07'],
+    ['El jueves. El 7 de enero', '2027-01-07'],
+    /* en inglés */
+    ['Do you have anything on Thursday 7th?', '2027-01-07'],
+    ['Thursday the 7th in the morning', '2027-01-07'],
+    ['Can I come on the 7th?', '2027-01-07'],
+    ['January 7th at 10am', '2027-01-07'],
+    ['the 7th of January', '2027-01-07'],
+    ['Monday, January 4th', '2027-01-04'],
+    ['7 January', '2027-01-07'],
+    ['Thursday, Jan 7th', '2027-01-07'],
+    ['el primero de enero', '2027-01-01'],
+  ])('«%s» → %s', (texto, esperado) => {
+    expect(dia(texto)).toBe(esperado);
+  });
+
+  it('dice el número, el mes y el día de la semana que nombra', () => {
+    expect(diaConNumero('el lunes 4 de enero a las 12:30', HOY)).toEqual({
+      dia: '2027-01-04',
+      numero: 4,
+      mes: 1,
+      diaSemana: 1,
+      primero: '2027-01-04',
+      noCuadra: false,
+      soloElNumero: false,
+    });
+    expect(diaConNumero('el 7', HOY)).toMatchObject({
+      numero: 7,
+      mes: null,
+      diaSemana: null,
+      soloElNumero: true,
+    });
+    expect(diaConNumero('the 7th', HOY)?.soloElNumero).toBe(true);
+    for (const texto of ['el día 7', 'el jueves 7', 'on the 7th', 'el 7 de enero']) {
+      expect(diaConNumero(texto, HOY)?.soloElNumero).toBe(false);
+    }
+  });
+
+  it('un día de la semana que no cuadra: el siguiente que sí, o el número si ninguno cuadra', () => {
+    /* el próximo miércoles 7 es en abril; el 7 de enero es jueves */
+    expect(diaConNumero('el miércoles 7', HOY)).toMatchObject({
+      dia: '2027-04-07',
+      primero: '2027-01-07',
+      noCuadra: false,
+    });
+    /* ningún 7 de enero es miércoles en los próximos 12 meses */
+    expect(diaConNumero('el miércoles 7 de enero', HOY)).toMatchObject({
+      dia: '2027-01-07',
+      primero: '2027-01-07',
+      diaSemana: 3,
+      noCuadra: true,
+    });
+  });
+
+  it.each([
+    /* sin número: es cosa de diaNombrado */
+    'el jueves',
+    'Quiero cita el lunes por la mañana',
+    'Quiero cortarme el pelo',
+    /* dos días, o dos números */
+    'el 7 o el 8',
+    'el jueves 7 o el viernes 8',
+    'del 7 al 9 de enero',
+    'el jueves 7 y 8 de enero',
+    'mañana o el jueves 7',
+    /* lo que no busca */
+    'el jueves 7 no puedo',
+    'Mi cita del jueves 7, ¿la puedes mover?',
+    'Mi boda es el sábado 9, ¿me haces las uñas antes?',
+    '¿Tienes algo antes del 7?',
+    '¿Qué tienes hasta el jueves 7?',
+    'last Thursday the 7th',
+    /* números que no son días */
+    'a las 7',
+    'el de las 7',
+    'el 2 de la lista',
+    'la opción 2',
+    'the 2nd option',
+    'el primero',
+    'Tengo 30 años',
+    '¿Hay el 15% de descuento?',
+    'una semana del 7',
+    'el 18/12',
+  ])('«%s» → null', (texto) => {
+    expect(diaConNumero(texto, HOY)).toBeNull();
+  });
+});
+
+describe('fechaFueraDelNumero', () => {
+  const HOY = '2026-12-23';
+  const jueves7 = diaConNumero('el jueves 7 por la mañana', HOY)!;
+  const cuatroDeEnero = diaConNumero('el 4 de enero', HOY)!;
+
+  it.each([
+    /* la de luna (3243) y la de gpt-4o-mini (3277), y sin fecha */
+    ['jueves', true],
+    ['2026-12-07', true],
+    [null, true],
+    ['2027-01-08', true],
+    ['jueves 7 de enero', true],
+    /* la buena, dicha de cualquier forma */
+    ['2027-01-07', false],
+    ['jueves 7', false],
+    /* otro jueves 7 que eligió él */
+    ['2027-10-07', false],
+  ])('«el jueves 7» con «%s» del modelo → %s', (fecha, esperado) => {
+    expect(fechaFueraDelNumero(fecha, jueves7, HOY)).toBe(esperado);
+  });
+
+  it.each([
+    /* gpt-4o-mini (3257): el año pasado */
+    ['2026-01-04', true],
+    ['2027-02-04', true],
+    ['lunes', true],
+    ['2027-01-04', false],
+  ])('«el 4 de enero» con «%s» del modelo → %s', (fecha, esperado) => {
+    expect(fechaFueraDelNumero(fecha, cuatroDeEnero, HOY)).toBe(esperado);
+  });
+
+  it('el día de la semana que no cuadra en ningún caso no se comprueba', () => {
+    const n = diaConNumero('el miércoles 7 de enero', HOY)!;
+    expect(fechaFueraDelNumero('2027-01-07', n, HOY)).toBe(false);
+    expect(fechaFueraDelNumero('miércoles', n, HOY)).toBe(true);
   });
 });

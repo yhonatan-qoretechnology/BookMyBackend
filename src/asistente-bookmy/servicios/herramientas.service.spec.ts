@@ -2063,6 +2063,228 @@ describe('HerramientasService · buscar_huecos busca el día que nombró', () =>
   });
 });
 
+/* APP-2: el día con su número («el jueves 7», «el 4 de enero»). En
+   directo luna mandó «jueves» (el 24/12) y gpt-4o-mini «2026-12-07» (ya
+   pasado) para «el jueves 7 por la mañana», y «2026-01-04» para «el
+   lunes 4 de enero». Mensajes 3242-3243, 3256-3257 y 3276-3279. */
+describe('HerramientasService · buscar_huecos busca el día con número que nombra', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    /* Miércoles 23 de diciembre de 2026, 12:40 en Madrid. */
+    jest.setSystemTime(new Date('2026-12-23T11:40:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const HOY = '2026-12-23';
+  const DEMO_PLAYA = 'Quiero corte y manicura el jueves 7 por la mañana en Demo Playa';
+  const CON_KATY =
+    'Quiero reservar una manicura semipermanente en Glow Benalmádena con Katy Alvarez el lunes 4 de enero a las 12:30';
+
+  /** La agenda contesta con el día que le llega y, como la de verdad, no mira el pasado. */
+  function conAgenda() {
+    const m = montar();
+    m.agenda.buscarHuecos.mockImplementation((p: { fecha: string | null }) => {
+      const dia = p.fecha ? resolverFecha(p.fecha, HOY) : HOY;
+      if (!dia) {
+        return Promise.resolve({
+          ok: false,
+          motivo: `No entiendo la fecha «${p.fecha}».`,
+        });
+      }
+      if (dia < HOY) {
+        return Promise.resolve({
+          ok: false,
+          motivo: `La fecha ${dia} ya ha pasado: hoy es ${HOY}. Busca desde hoy o un día posterior.`,
+        });
+      }
+      const base = agendaOk(false);
+      return Promise.resolve({
+        ...base,
+        diaPedido: dia,
+        dia,
+        huecos: [{ ...base.huecos[0], dia }],
+      });
+    });
+    return m;
+  }
+  const buscar = (
+    m: ReturnType<typeof conAgenda>,
+    fecha: string | null,
+    mensaje: string | null,
+    t = m.turno(1, { mensaje }),
+    servicio_id = 191,
+  ) =>
+    m.servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 6, servicio_id, ...(fecha ? { fecha } : {}) },
+      t,
+    );
+  const fechaBuscada = (m: ReturnType<typeof conAgenda>) =>
+    (m.agenda.buscarHuecos.mock.lastCall as [{ fecha: string | null }])[0]
+      .fecha;
+
+  it('«el jueves 7» leído como «jueves» (luna, 3243): busca el 7 de enero y lo dice', async () => {
+    const m = conAgenda();
+    const r = await buscar(m, 'jueves', DEMO_PLAYA);
+    expect(fechaBuscada(m)).toBe('2027-01-07');
+    expect(r.datos.dia_pedido).toBe('2027-01-07');
+    expect(r.datos.fecha_corregida).toBe(
+      'Pediste «jueves» (2026-12-24), pero su mensaje nombra el jueves 7 de enero (2027-01-07): se ha buscado ese día. Contesta con este día.',
+    );
+    expect(r.resumen).toBe(
+      'huecos Manicura semipermanente en Estudio Aura 2027-01-07: 16:30 · fecha «jueves» → 2027-01-07 (el día de su mensaje), sede 6, servicio 191, profesional —',
+    );
+  });
+
+  it('«el jueves 7» leído como el 7 ya pasado (gpt-4o-mini, 3277): busca el 7 de enero', async () => {
+    const m = conAgenda();
+    const r = await buscar(m, '2026-12-07', DEMO_PLAYA);
+    expect(fechaBuscada(m)).toBe('2027-01-07');
+    expect(r.datos.error).toBeUndefined();
+    expect(r.datos.fecha_corregida).toBe(
+      'Pediste «2026-12-07», que ya ha pasado, pero su mensaje nombra el jueves 7 de enero (2027-01-07): se ha buscado ese día. Contesta con este día.',
+    );
+  });
+
+  it('«el lunes 4 de enero» con el año pasado (gpt-4o-mini, 3257): busca el 4 de enero de 2027', async () => {
+    const m = conAgenda();
+    const r = await buscar(m, '2026-01-04', CON_KATY);
+    expect(fechaBuscada(m)).toBe('2027-01-04');
+    expect(r.datos.fecha_corregida).toMatch(
+      /^Pediste «2026-01-04», que ya ha pasado, pero su mensaje nombra el lunes 4 de enero \(2027-01-04\): se ha buscado ese día\./,
+    );
+  });
+
+  it('el día bueno, dicho como sea, no se toca', async () => {
+    for (const [fecha, mensaje] of [
+      ['2027-01-04', CON_KATY],
+      ['lunes 4', CON_KATY],
+      ['2027-01-07', DEMO_PLAYA],
+      ['jueves 7', DEMO_PLAYA],
+      ['2027-01-07', 'Can I come on the 7th?'],
+    ]) {
+      const m = conAgenda();
+      const r = await buscar(m, fecha, mensaje);
+      expect(fechaBuscada(m)).toBe(fecha);
+      expect(r.datos.fecha_corregida).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['¿Tienes hueco el 7?', '2026-12-24', '2027-01-07'],
+    ['¿Tienes hueco el día 7?', null, '2027-01-07'],
+    ['¿Y el 4 de enero?', '4 de enero', '2027-01-04'],
+    ['¿Hay algo el viernes 8 por la tarde?', 'viernes', '2027-01-08'],
+    ['Do you have anything on Thursday 7th?', 'Thursday', '2027-01-07'],
+    ['Can I come on the 7th?', 'tomorrow', '2027-01-07'],
+    ['Monday, January 4th, please', '2026-01-04', '2027-01-04'],
+    /* también con «mañana» del modelo */
+    [DEMO_PLAYA, 'mañana', '2027-01-07'],
+  ])('«%s» con «%s» del modelo: busca el %s', async (mensaje, fecha, dia) => {
+    const m = conAgenda();
+    const r = await buscar(m, fecha, mensaje);
+    expect(fechaBuscada(m)).toBe(dia);
+    expect(r.datos.fecha_corregida).toMatch(
+      new RegExp(`, pero su mensaje nombra .* \\(${dia}\\): se ha buscado ese día\\.`),
+    );
+  });
+
+  it('con «mañana» del modelo y «por la mañana» en su mensaje, dice además que es la franja', async () => {
+    const m = conAgenda();
+    const r = await buscar(m, 'mañana', DEMO_PLAYA);
+    expect(r.datos.fecha_corregida).toBe(
+      'Pediste «mañana» (2026-12-24), pero su mensaje nombra el jueves 7 de enero (2027-01-07): se ha buscado ese día. «Por la mañana» o «por la tarde» dicen la franja, no el día. Contesta con este día.',
+    );
+  });
+
+  it('un día de la semana que no cae en ese número: lo busca y avisa', async () => {
+    /* ningún 7 de enero es miércoles en los próximos 12 meses */
+    const m = conAgenda();
+    const r = await buscar(m, 'miércoles', '¿Hay hueco el miércoles 7 de enero?');
+    expect(fechaBuscada(m)).toBe('2027-01-07');
+    expect(r.datos.fecha_corregida).toBe(
+      'Pediste «miércoles» (2026-12-23), pero su mensaje nombra el jueves 7 de enero (2027-01-07): se ha buscado ese día. Ojo: su mensaje dice miércoles 7, pero ese día es jueves (en los próximos 12 meses ningún 7 de enero cae en miércoles): contesta con este día diciendo que es jueves y pregúntale si es el que quiere.',
+    );
+
+    /* el próximo miércoles 7 es en abril: el 7 de enero es jueves */
+    const m2 = conAgenda();
+    const r2 = await buscar(m2, 'miércoles', '¿Hay hueco el miércoles 7?');
+    expect(fechaBuscada(m2)).toBe('2027-04-07');
+    expect(r2.datos.fecha_corregida).toBe(
+      'Pediste «miércoles» (2026-12-23), pero su mensaje nombra el miércoles 7 de abril (2027-04-07): se ha buscado ese día. Ojo: el 7 más cercano, el jueves 7 de enero (2027-01-07), es jueves: contesta con este día y pregúntale si es el que quiere o se ha equivocado de día.',
+    );
+  });
+
+  it('dos días, un día negado, un número que es una opción o un día sin número: no se corrige', async () => {
+    for (const [mensaje, fecha] of [
+      ['¿El jueves 7 o el viernes 8?', 'jueves'],
+      ['El jueves 7 no puedo, ¿qué más tienes?', 'viernes'],
+      ['Mi cita del jueves 7, ¿me la puedes mover?', '2026-12-28'],
+      /* con un hueco en pantalla, «el 1» es ese hueco */
+      ['Me quedo con el 1', '2026-12-24'],
+      ['Quiero cita el jueves', 'viernes'],
+      ['Quiero cortarme el pelo', '2026-12-28'],
+    ]) {
+      const m = conAgenda();
+      const r = await buscar(m, fecha, mensaje);
+      expect(fechaBuscada(m)).toBe(fecha);
+      expect(r.datos.fecha_corregida).toBeUndefined();
+    }
+  });
+
+  it('un día sin número con «por la mañana» sigue como siempre', async () => {
+    const m = conAgenda();
+    const r = await buscar(m, 'mañana', 'Quiero cita el viernes por la mañana');
+    expect(fechaBuscada(m)).toBe('2026-12-25');
+    expect(r.datos.fecha_corregida).toMatch(
+      /^Pediste «mañana» \(2026-12-24\), pero su mensaje nombra el viernes 25 .*«Por la mañana» o «por la tarde» dicen la franja, no el día\. Contesta con este día\.$/,
+    );
+  });
+
+  it('los dos servicios de su mensaje se corrigen; mirado ya ese día, puede buscar otros', async () => {
+    const m = conAgenda();
+    const t = m.turno(1, { mensaje: DEMO_PLAYA });
+    for (const servicio of [191, 193]) {
+      await buscar(m, 'jueves', null, t, servicio);
+      expect(fechaBuscada(m)).toBe('2027-01-07');
+    }
+    expect(t.diaDelMensajeBuscadoEn).toEqual(['6:191', '6:193']);
+    const r = await buscar(m, '2027-01-08', null, t);
+    expect(fechaBuscada(m)).toBe('2027-01-08');
+    expect(r.datos.fecha_corregida).toBeUndefined();
+  });
+
+  it('sin día en este mensaje: una fecha ya pasada con el número de su mensaje de antes busca ese día (3279)', async () => {
+    const m = conAgenda();
+    const t = m.turno(1, {
+      mensaje: '¿Qué horas hay para los dos?',
+      mensajesAnteriores: [DEMO_PLAYA],
+    });
+    const r = await buscar(m, '2026-12-07', null, t);
+    expect(fechaBuscada(m)).toBe('2027-01-07');
+    expect(r.datos.fecha_corregida).toBe(
+      'Pediste «2026-12-07», que ya ha pasado, pero su mensaje de antes nombra el jueves 7 de enero (2027-01-07): se ha buscado ese día. Contesta con este día.',
+    );
+    expect(r.resumen).toMatch(
+      /· fecha «2026-12-07» → 2027-01-07 \(el día de su mensaje de antes\), sede 6/,
+    );
+  });
+
+  it('lo de su mensaje de antes solo vale para una fecha pasada con ese número y sin otro día ahora', async () => {
+    for (const [fecha, mensaje] of [
+      ['2026-12-24', '¿Qué horas hay para los dos?'],
+      ['2026-12-08', '¿Qué horas hay para los dos?'],
+      ['2026-12-07', '¿Y el lunes?'],
+    ]) {
+      const m = conAgenda();
+      const t = m.turno(1, { mensaje, mensajesAnteriores: [DEMO_PLAYA] });
+      const r = await buscar(m, fecha, null, t);
+      expect(fechaBuscada(m)).toBe(fecha);
+      expect(r.datos.fecha_corregida).toBeUndefined();
+    }
+  });
+});
+
 /* APP-1: la persona nombra a una profesional que no es su habitual («…en
    Glow Benalmádena con Katy Alvarez…») y el modelo pasa el profesional_id
    de la habitual, que es de otra sede (7, Paula Flecha, de Glow

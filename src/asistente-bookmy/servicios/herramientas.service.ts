@@ -20,6 +20,7 @@ import {
   SenalesExtra,
 } from '../logica/extra';
 import {
+  diaDeLaSemana,
   distanciaLegible,
   duracionLegible,
   estadoDeCita,
@@ -39,9 +40,12 @@ import {
   profesionalNombrado,
 } from '../logica/profesionales';
 import {
+  diaConNumero,
+  DiaConNumero,
   diaEnZona,
   diaNombrado,
   esDiaValido,
+  fechaFueraDelNumero,
   hhmm,
   horaLocalAInstante,
   minutosDeHHmm,
@@ -189,6 +193,45 @@ const diceManana = (fecha: string, pedida: string | null, hoy: string) => {
     /^(?:manana|tomorrow)\b/.test(palabras)
   );
 };
+
+/** El día que nombra su mensaje para buscar_huecos (ver diaDelMensaje). */
+interface DiaDelMensaje {
+  /** hoy en la sede */
+  hoy: string;
+  dia: string;
+  /** lo nombra con su número («el jueves 7», «el 4 de enero») */
+  conNumero?: DiaConNumero;
+  /** lo nombró en un mensaje de antes (solo para una fecha ya pasada) */
+  deAntes?: boolean;
+}
+
+const DIAS_DE_LA_SEMANA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const MESES_DEL_ANIO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/**
+ * Para el modelo, si el día de la semana que nombra no cuadra con su
+ * número: ninguno cuadra (se buscó el día de ese número) o el primero
+ * que cuadra está más lejos que el primer día con ese número. Vacío si
+ * cuadra o no nombra ninguno.
+ */
+function avisoDelNumero(n: DiaConNumero, hoy: string): string {
+  if (n.diaSemana === null) return '';
+  const nombrado = DIAS_DE_LA_SEMANA[n.diaSemana];
+  if (n.noCuadra) {
+    const real = diaDeLaSemana(n.dia);
+    const mes = n.mes ? ` de ${MESES_DEL_ANIO[n.mes - 1]}` : '';
+    return (
+      `Ojo: su mensaje dice ${nombrado} ${n.numero}, pero ese día es ${real} ` +
+      `(en los próximos 12 meses ningún ${n.numero}${mes} cae en ${nombrado}): ` +
+      `contesta con este día diciendo que es ${real} y pregúntale si es el que quiere.`
+    );
+  }
+  if (n.primero === n.dia) return '';
+  return (
+    `Ojo: el ${n.numero} más cercano, ${fechaRelativa(n.primero, hoy, 'es')} (${n.primero}), es ${diaDeLaSemana(n.primero)}: ` +
+    'contesta con este día y pregúntale si es el que quiere o se ha equivocado de día.'
+  );
+}
 
 /** El error de la agenda cuando el profesional_id no hace lo pedido en esa sede. */
 const NO_HACE_LO_PEDIDO = /^El profesional_id \d+ no hace /;
@@ -710,33 +753,53 @@ export class HerramientasService {
         `se ha buscado con ${nombrado.nombre}. Contesta con lo que salga con ${nombrado.nombre}.`;
     }
 
-    /* El día lo pone la persona, pero solo se corrige el error de siempre:
+    /* El día lo pone la persona, pero se corrigen los errores de siempre:
        su mensaje nombra un día «por la mañana» («el lunes por la mañana»,
        «Monday morning») y el modelo pide mañana («mañana», «tomorrow
        morning» o la fecha ISO de mañana, que es como la suele mandar), o
        ningún día. Un día de la semana que cae mañana lo ha calculado él
        («Mi boda es el sábado, ¿me haces las uñas antes?» → «viernes»): se
-       deja. */
+       deja. Con su número («el jueves 7», «el 4 de enero») manda el
+       número: se corrige la fecha que no cae en él, la que ya ha pasado y
+       un día de la semana sin número («jueves» era el 24/12, no el 7). */
     const fechaDada = str(args.fecha, 40);
     let fecha = fechaDada;
     let fechaCorregida: string | null = null;
     const claveDelMensaje = `${sedeId}:${servicioId}`;
-    const delMensaje = await this.diaDelMensaje(sedeId, claveDelMensaje, t);
+    const delMensaje = await this.diaDelMensaje(
+      sedeId,
+      claveDelMensaje,
+      t,
+      fechaDada,
+    );
     if (delMensaje) {
-      const { hoy, dia } = delMensaje;
+      const { hoy, dia, conNumero, deAntes } = delMensaje;
       const pedida = fechaDada ? resolverFecha(fechaDada, hoy) : hoy;
       const leyoManana = !fechaDada || diceManana(fechaDada, pedida, hoy);
-      if (pedida !== dia && leyoManana) {
+      const corrige = conNumero
+        ? fechaFueraDelNumero(fechaDada, conNumero, hoy)
+        : leyoManana;
+      if (pedida !== dia && corrige) {
         fecha = dia;
+        const franja =
+          leyoManana &&
+          fechaDada &&
+          DICE_POR_LA_MANANA.test(normalizarClave(t.mensaje ?? ''));
+        const aviso = conNumero ? avisoDelNumero(conNumero, hoy) : '';
         fechaCorregida =
-          `Pediste ${fechaDada ? `«${fechaDada}»` : 'hoy'}${pedida && pedida !== fechaDada ? ` (${pedida})` : ''}, ` +
-          `pero su mensaje nombra ${fechaRelativa(dia, hoy, 'es')} (${dia}): se ha buscado ese día. ` +
-          '«Por la mañana» o «por la tarde» dicen la franja, no el día. Contesta con este día.';
+          `Pediste ${fechaDada ? `«${fechaDada}»` : 'hoy'}${pedida && pedida !== fechaDada ? ` (${pedida})` : ''}` +
+          `${pedida && pedida < hoy ? ', que ya ha pasado' : ''}, ` +
+          `pero su mensaje${deAntes ? ' de antes' : ''} nombra ${fechaRelativa(dia, hoy, 'es')} (${dia}): se ha buscado ese día. ` +
+          (!conNumero || franja
+            ? '«Por la mañana» o «por la tarde» dicen la franja, no el día. '
+            : '') +
+          (aviso || 'Contesta con este día.');
       }
     }
+    const delMensajeDeAntes = !!(fechaCorregida && delMensaje?.deAntes);
     /* Para la auditoría: lo que pidió el modelo y lo que se buscó. */
     const pedidoTexto = (usada: string | null) =>
-      `fecha «${fechaDada ?? '—'}» → ${usada ?? '?'}${fechaCorregida ? ' (el día de su mensaje)' : ''}, ` +
+      `fecha «${fechaDada ?? '—'}» → ${usada ?? '?'}${fechaCorregida ? (delMensajeDeAntes ? ' (el día de su mensaje de antes)' : ' (el día de su mensaje)') : ''}, ` +
       `sede ${sedeId}, servicio ${servicioId}${extraId ? ` + ${extraId}` : ''}, profesional ${profesionalPedido ?? '—'}` +
       (profesionalCorregido ? ` → ${profesionalId} (el de su mensaje)` : '');
 
@@ -990,24 +1053,64 @@ export class HerramientasService {
   }
 
   /**
-   * El día que nombra lo que escribió en este turno, si dice «por la
-   * mañana» (o «morning»), nombra un solo día que busca y aún no se ha
-   * mirado en esa sede para ese servicio. Con «hoy» de la sede, como la
-   * agenda.
+   * El día que nombra lo que escribió en este turno, si aún no se ha
+   * mirado en esa sede para ese servicio: el día con su número («el
+   * jueves 7», «el 4 de enero»), o, si dice «por la mañana» (o
+   * «morning»), el único día que busca. Si no nombra ninguno y el modelo
+   * pide una fecha ya pasada, el día con ese mismo número de su mensaje
+   * de antes («2026-12-07» por «el jueves 7» del mensaje anterior). Con
+   * «hoy» de la sede, como la agenda.
    */
   private async diaDelMensaje(
     sedeId: number,
     clave: string,
     t: TurnoHerramientas,
-  ): Promise<{ hoy: string; dia: string } | null> {
-    if (!t.mensaje || t.diaDelMensajeBuscadoEn?.includes(clave)) return null;
-    if (!DICE_POR_LA_MANANA.test(normalizarClave(t.mensaje))) return null;
+    fechaDada: string | null,
+  ): Promise<DiaDelMensaje | null> {
+    const mensaje = t.mensaje;
+    if (!mensaje || t.diaDelMensajeBuscadoEn?.includes(clave)) return null;
+    const porLaManana = DICE_POR_LA_MANANA.test(normalizarClave(mensaje));
+    /* «el 2» a secas, con dos opciones o huecos en pantalla, puede ser
+       la opción 2: no es un día. */
+    const enPantalla = Math.max(
+      Array.isArray(t.ctx.huecos) ? t.ctx.huecos.length : 0,
+      Array.isArray(t.ctx.opciones) ? t.ctx.opciones.length : 0,
+    );
+    const conNumero = (texto: string, hoy: string) => {
+      const n = diaConNumero(texto, hoy);
+      return n && !(n.soloElNumero && n.numero <= enPantalla) ? n : null;
+    };
+    const nombra = (hoy: string): DiaDelMensaje | null => {
+      const n = conNumero(mensaje, hoy);
+      if (n) return { hoy, dia: n.dia, conNumero: n };
+      const dia = porLaManana ? diaNombrado(mensaje, hoy) : null;
+      if (dia) return { hoy, dia };
+      /* Lo de antes, solo para una fecha ISO ya pasada con su número. */
+      if (!fechaDada || !esDiaValido(fechaDada) || fechaDada >= hoy) {
+        return null;
+      }
+      if (diaNombrado(mensaje, hoy)) return null;
+      for (const antes of (t.mensajesAnteriores ?? []).slice(0, 3)) {
+        const m = conNumero(antes, hoy);
+        if (m) {
+          const mismoNumero =
+            Number(fechaDada.slice(8)) === m.numero &&
+            (m.mes === null || Number(fechaDada.slice(5, 7)) === m.mes);
+          return mismoNumero
+            ? { hoy, dia: m.dia, conNumero: m, deAntes: true }
+            : null;
+        }
+        /* otro día después: ese ya no es el que busca */
+        if (diaNombrado(antes, hoy)) return null;
+      }
+      return null;
+    };
     /* Primero con la zona del usuario: casi ningún mensaje nombra un día,
        y así no se pregunta la zona de la sede. */
-    if (!diaNombrado(t.mensaje, diaEnZona(new Date(), t.zona))) return null;
-    const hoy = diaEnZona(new Date(), await this.agenda.zonaDeSede(sedeId));
-    const dia = diaNombrado(t.mensaje, hoy);
-    return dia ? { hoy, dia } : null;
+    if (!nombra(diaEnZona(new Date(), t.zona))) return null;
+    return nombra(
+      diaEnZona(new Date(), await this.agenda.zonaDeSede(sedeId)),
+    );
   }
 
   /**
