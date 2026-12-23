@@ -2063,6 +2063,265 @@ describe('HerramientasService · buscar_huecos busca el día que nombró', () =>
   });
 });
 
+/* APP-1: la persona nombra a una profesional que no es su habitual («…en
+   Glow Benalmádena con Katy Alvarez…») y el modelo pasa el profesional_id
+   de la habitual, que es de otra sede (7, Paula Flecha, de Glow
+   Fuengirola). Mensajes 3220-3223, 3256-3259 de la base de pruebas. */
+describe('HerramientasService · buscar_huecos con el profesional que nombra', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    /* Miércoles 23 de diciembre de 2026, 12:40 en Madrid. */
+    jest.setSystemTime(new Date('2026-12-23T11:40:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  /** Glow Benalmádena (sede 1): quién hace la manicura (servicio 1). */
+  const DE_LA_SEDE: Record<number, string> = {
+    1: 'Nayomi Clenshaw',
+    4: 'Katy Alvarez',
+    6: 'Laura Perez',
+  };
+  const NO_LO_HACE = (id: number) =>
+    `El profesional_id ${id} no hace «Manicura Semipermanente SPA» (servicio_id 1) en Glow Benalmádena (sede_id 1). Búscalo sin profesional_id o mira con ver_sede quién lo hace.`;
+  const MENSAJE =
+    'Quiero reservar una manicura semipermanente en Glow Benalmádena con Katy Alvarez el lunes 4 de enero a las 12:30';
+
+  /** Quién hace la manicura allí, como lo lee quienLoHace. */
+  const FILAS_DE_LA_SEDE = Object.entries(DE_LA_SEDE).map(([id, nombre]) => ({
+    serviceId: 1,
+    profesional: { id: Number(id), nombre },
+    sede: { nombre: 'Glow Benalmádena' },
+  }));
+
+  /** La agenda, como la de verdad: con quien no lo hace, el error de siempre. */
+  function conGlow() {
+    const m = montar();
+    m.prisma.serviceSedeProfesional.findMany.mockResolvedValue(FILAS_DE_LA_SEDE);
+    m.prisma.profesional.findUnique.mockResolvedValue({
+      nombre: 'Paula Flecha',
+      sede: { id: 2, nombre: 'Glow Fuengirola' },
+      serviceSedeProfesional: [],
+    });
+    m.agenda.buscarHuecos.mockImplementation(
+      (p: { profesionalId: number | null }) => {
+        if (p.profesionalId && !DE_LA_SEDE[p.profesionalId]) {
+          return Promise.resolve({ ok: false, motivo: NO_LO_HACE(p.profesionalId) });
+        }
+        const id = p.profesionalId ?? 1;
+        const base = agendaOk(false);
+        return Promise.resolve({
+          ...base,
+          sede: { id: 1, nombre: 'Glow Benalmádena', direccion: null },
+          servicio: { ...base.servicio, nombre: 'Manicura Semipermanente SPA' },
+          diaPedido: '2027-01-04',
+          dia: '2027-01-04',
+          huecos: [
+            {
+              ...base.huecos[0],
+              dia: '2027-01-04',
+              inicioMin: 750,
+              profesionalId: id,
+              profesional: DE_LA_SEDE[id],
+            },
+          ],
+        });
+      },
+    );
+    return m;
+  }
+  const buscar = (
+    m: ReturnType<typeof conGlow>,
+    args: Record<string, unknown>,
+    t: TurnoHerramientas,
+  ) =>
+    m.servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 1, servicio_id: 1, fecha: '2027-01-04', ...args },
+      t,
+    );
+
+  it('pasa el profesional_id de la habitual de otra sede: busca con la que nombra y lo dice', async () => {
+    const m = conGlow();
+    const r = await buscar(m, { profesional_id: 7 }, m.turno(1, { mensaje: MENSAJE }));
+
+    expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+    expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({ profesionalId: 4 }),
+    );
+    expect(r.datos.profesional_corregido).toBe(
+      'Pediste profesional_id 7, pero su mensaje nombra a Katy Alvarez (profesional_id 4), que hace este servicio en Glow Benalmádena: se ha buscado con Katy Alvarez. Contesta con lo que salga con Katy Alvarez.',
+    );
+    expect(r.datos.huecos).toEqual([
+      expect.objectContaining({ hora: '12:30', profesional: 'Katy Alvarez', profesional_id: 4 }),
+    ]);
+    expect(r.resumen).toBe(
+      'huecos Manicura Semipermanente SPA en Glow Benalmádena 2027-01-04: 12:30 · fecha «2027-01-04» → 2027-01-04, sede 1, servicio 1, profesional 7 → 4 (el de su mensaje)',
+    );
+    expect(r.profesionales).toEqual({
+      conocidos: ['Katy Alvarez', 'Laura Perez', 'Nayomi Clenshaw'],
+      buscado: 'Katy Alvarez',
+    });
+  });
+
+  it('sin profesional_id (o con 0) y con su nombre en el mensaje: busca con ella', async () => {
+    for (const args of [{}, { profesional_id: 0 }]) {
+      const m = conGlow();
+      const r = await buscar(
+        m,
+        args,
+        m.turno(1, { mensaje: 'Con Katy Alvarez a las 12:30, por favor' }),
+      );
+      expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+        expect.objectContaining({ profesionalId: 4 }),
+      );
+      expect(r.datos.profesional_corregido).toMatch(
+        /^Buscaste sin profesional_id, pero su mensaje nombra a Katy Alvarez \(profesional_id 4\)/,
+      );
+      /* la auditoría, con lo que mandó el modelo (0 tal cual) */
+      expect(r.resumen).toMatch(/, profesional (—|0) → 4 \(el de su mensaje\)$/);
+    }
+  });
+
+  it('si el modelo ya pasa a la que nombra, o el mensaje no nombra a una sola, no se toca', async () => {
+    for (const [args, mensaje, esperado] of [
+      [{ profesional_id: 4 }, MENSAJE, 4],
+      [{}, 'Quiero una manicura el lunes 4 de enero', null],
+      [{}, 'Con Katy o con Laura', null],
+      [{}, 'Con Katy o con quien sea', null],
+      [{}, 'Con cualquiera menos Katy', null],
+      [{ profesional_id: 6 }, null, 6],
+    ] as Array<[Record<string, unknown>, string | null, number | null]>) {
+      const m = conGlow();
+      const r = await buscar(m, args, m.turno(1, { mensaje }));
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ profesionalId: esperado }),
+      );
+      expect(r.datos.profesional_corregido).toBeUndefined();
+    }
+  });
+
+  it('mirada ya la que nombra, puede buscar con otra o sin nadie en la misma respuesta', async () => {
+    const m = conGlow();
+    const t = m.turno(1, { mensaje: MENSAJE });
+    await buscar(m, {}, t);
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ profesionalId: 4 }),
+    );
+    for (const [args, esperado] of [
+      [{}, null],
+      [{ profesional_id: 6 }, 6],
+    ] as Array<[Record<string, unknown>, number | null]>) {
+      const r = await buscar(m, args, t);
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ profesionalId: esperado }),
+      );
+      expect(r.datos.profesional_corregido).toBeUndefined();
+    }
+  });
+
+  it('el profesional_id que no lo hace: dice quién es, quién lo hace allí y a quién nombró', async () => {
+    const m = conGlow();
+    const t = m.turno(1, { mensaje: MENSAJE });
+    /* Ya buscó con Katy y vuelve con la habitual: no se cambia, pero se le dice. */
+    await buscar(m, {}, t);
+    const r = await buscar(m, { profesional_id: 7 }, t);
+
+    expect(r.datos.error).toBe(
+      'El profesional_id 7 no hace «Manicura Semipermanente SPA» (servicio_id 1) en Glow Benalmádena (sede_id 1). ' +
+        'Paula Flecha no trabaja en Glow Benalmádena: trabaja en Glow Fuengirola. ' +
+        'En Glow Benalmádena lo hacen: Katy Alvarez (profesional_id 4), Laura Perez (profesional_id 6), Nayomi Clenshaw (profesional_id 1). ' +
+        'Su mensaje nombra a Katy Alvarez: profesional_id 4. Busca con ese profesional_id.',
+    );
+    expect(r.resumen).toBe(
+      `huecos: ${NO_LO_HACE(7)} · fecha «2027-01-04» → 2027-01-04, sede 1, servicio 1, profesional 7`,
+    );
+    expect(r.profesionales).toEqual({
+      conocidos: ['Katy Alvarez', 'Laura Perez', 'Nayomi Clenshaw', 'Paula Flecha'],
+      noLoHacen: ['Paula Flecha'],
+    });
+  });
+
+  it('con un toque, la que nombró antes; sin nombre, que use uno de la lista o ninguno', async () => {
+    const m = conGlow();
+    const antes = await buscar(
+      m,
+      { profesional_id: 7 },
+      m.turno(2, {
+        mensaje: null,
+        mensajesAnteriores: ['Con Katy Alvarez a las 12:30, por favor', MENSAJE],
+      }),
+    );
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ profesionalId: 7 }),
+    );
+    expect(antes.datos.error).toMatch(
+      /Antes nombró a Katy Alvarez: profesional_id 4\. Busca con ese profesional_id\.$/,
+    );
+
+    const nadie = await buscar(
+      m,
+      { profesional_id: 7 },
+      m.turno(2, { mensaje: 'Quiero una manicura el lunes 4 de enero' }),
+    );
+    expect(nadie.datos.error).toMatch(
+      /lo hacen: Katy Alvarez \(profesional_id 4\), Laura Perez \(profesional_id 6\), Nayomi Clenshaw \(profesional_id 1\)\. Si nombra a alguien de esta lista, usa su profesional_id; si no, busca sin profesional_id\.$/,
+    );
+  });
+
+  it('sin poder leer quién lo hace, el error de la agenda tal cual', async () => {
+    const m = conGlow();
+    m.prisma.serviceSedeProfesional.findMany.mockRejectedValue(new Error('caída'));
+    m.prisma.profesional.findUnique.mockRejectedValue(new Error('caída'));
+    const r = await buscar(m, { profesional_id: 7 }, m.turno(1, { mensaje: MENSAJE }));
+    expect(r.datos.error).toBe(NO_LO_HACE(7));
+  });
+
+  it('sugerir_extra y abrir_en_app sin hueco también dicen quién lo hace en esa sede', async () => {
+    const m = conGlow();
+    m.ctx.huecos = [];
+    const t = m.turno(1, { mensaje: 'Con Katy Alvarez, por favor' });
+    const boton = await m.servicio.ejecutar(
+      'abrir_en_app',
+      { pantalla: 'reserva', sede_id: 1, servicio_id: 1, profesional_id: 7 },
+      t,
+    );
+    expect(boton.datos.descartado).toEqual([
+      'profesional_id 7: Paula Flecha no trabaja en Glow Benalmádena: trabaja en Glow Fuengirola. En Glow Benalmádena lo hacen: Katy Alvarez (profesional_id 4), Laura Perez (profesional_id 6), Nayomi Clenshaw (profesional_id 1). Su mensaje nombra a Katy Alvarez: profesional_id 4.',
+    ]);
+    expect(boton.profesionales).toEqual({
+      conocidos: ['Katy Alvarez', 'Laura Perez', 'Nayomi Clenshaw', 'Paula Flecha'],
+      noLoHacen: ['Paula Flecha'],
+    });
+
+    /* sugerir_extra lee la carta de la sede (con service) y quién lo hace. */
+    const servicioDe = (id: number, nombre: string, importe: number) => ({
+      id,
+      categoryId: 11,
+      translations: [{ language: 'es', name: nombre }],
+      prices: [{ amount: importe, duration: 30, currency: 'EUR' }],
+    });
+    m.prisma.serviceSedeProfesional.findMany.mockImplementation(
+      (q: { select: Record<string, unknown> }) =>
+        Promise.resolve(
+          q.select.service
+            ? [
+                { profesionalId: 4, service: servicioDe(1, 'Manicura Semipermanente SPA', 25) },
+                { profesionalId: 4, service: servicioDe(2, 'Parafina', 8) },
+              ]
+            : FILAS_DE_LA_SEDE,
+        ),
+    );
+    const extra = await m.servicio.ejecutar(
+      'sugerir_extra',
+      { sede_id: 1, servicio_id: 1, profesional_id: 7 },
+      t,
+    );
+    expect(extra.datos.descartado).toEqual([
+      'profesional_id 7: no hace ese servicio en esta sede. En Glow Benalmádena lo hacen: Katy Alvarez (profesional_id 4), Laura Perez (profesional_id 6), Nayomi Clenshaw (profesional_id 1). Su mensaje nombra a Katy Alvarez: profesional_id 4.',
+    ]);
+  });
+});
+
 describe('HerramientasService · cancelar una cita reservada con su extra', () => {
   const corte = {
     id: 44,

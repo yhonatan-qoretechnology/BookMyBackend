@@ -33,6 +33,12 @@ import {
 import { normalizarClave } from '../logica/horario';
 import { siguienteRef } from '../logica/memoria';
 import {
+  leValeOtroProfesional,
+  ProfesionalDeLista,
+  profesionalesNombrados,
+  profesionalNombrado,
+} from '../logica/profesionales';
+import {
   diaEnZona,
   diaNombrado,
   esDiaValido,
@@ -82,11 +88,22 @@ export interface TurnoHerramientas {
    */
   mensaje?: string | null;
   /**
+   * Lo que escribió antes en este chat, del más reciente al más antiguo:
+   * si un profesional_id no hace el servicio, buscar_huecos dice a quién
+   * de los que lo hacen nombró.
+   */
+  mensajesAnteriores?: string[];
+  /**
    * Sede y servicio («5:191») para los que buscar_huecos ya miró en este
    * turno el día que nombró: ahí puede mirar otros. Otra sede u otro
    * servicio en la misma respuesta se corrige igual.
    */
   diaDelMensajeBuscadoEn?: string[];
+  /**
+   * Lo mismo con el profesional que nombra su mensaje: mirado con él en
+   * esa sede y para ese servicio, puede buscar con otro o sin nadie.
+   */
+  profesionalDelMensajeBuscadoEn?: string[];
   /** las categorías que hay hoy en Bookmy (las mismas que lleva el prompt) */
   categorias?: string[];
   /** lo que buscó en este turno sin ningún resultado */
@@ -113,6 +130,22 @@ export interface ResultadoHerramienta {
    * turno lo dice al final del texto y ofrece cancelarla también.
    */
   sigueReservada?: CitaQueSigue | null;
+  /**
+   * Lo que la herramienta sabe de los profesionales: con esto el filtro
+   * mira lo que el texto dice de uno («X no hace ese servicio», «no hay
+   * hueco con X»).
+   */
+  profesionales?: ProfesionalesVistos;
+}
+
+/** Los profesionales que ha visto una herramienta. */
+export interface ProfesionalesVistos {
+  /** sus nombres: los que hacen lo pedido en la sede, los de los huecos… */
+  conocidos: string[];
+  /** con quién buscó huecos (con su profesional_id), si buscó con alguien */
+  buscado?: string | null;
+  /** los que, según la herramienta, no hacen lo pedido en esa sede */
+  noLoHacen?: string[];
 }
 
 /** La otra cita de una reserva con extra, que no se canceló. */
@@ -156,6 +189,60 @@ const diceManana = (fecha: string, pedida: string | null, hoy: string) => {
     /^(?:manana|tomorrow)\b/.test(palabras)
   );
 };
+
+/** El error de la agenda cuando el profesional_id no hace lo pedido en esa sede. */
+const NO_HACE_LO_PEDIDO = /^El profesional_id \d+ no hace /;
+/** …y su consejo, que sobra si se dice quién lo hace. */
+const BUSCALO_SIN_PROFESIONAL =
+  / Búscalo sin profesional_id o mira con \S+ quién lo hace\.$/;
+/** Los que se nombran, como mucho, al decir quién lo hace en una sede. */
+const MAX_EN_LA_PISTA = 8;
+
+/** Quién hace lo pedido en una sede (ver quienLoHace). */
+interface QuienLoHace {
+  lista: ProfesionalDeLista[];
+  sede: string | null;
+  /** lo que no nombra a nadie aunque lo parezca: el nombre de la sede */
+  quitar: string[];
+}
+
+/**
+ * A quién de la lista nombró en sus mensajes de antes: el más reciente
+ * que nombra a alguien de ella, si nombra a uno solo (mira los tres
+ * últimos).
+ */
+function nombradoAntes(
+  mensajes: string[] | undefined,
+  lista: ProfesionalDeLista[],
+  quitar: string[],
+): ProfesionalDeLista | null {
+  for (const mensaje of (mensajes ?? []).slice(0, 3)) {
+    const nombrados = profesionalesNombrados(mensaje, lista, quitar);
+    if (nombrados.length > 0) {
+      return nombrados.length === 1 ? nombrados[0] : null;
+    }
+  }
+  return null;
+}
+
+/** Lo que vio una herramienta de los profesionales, si vio alguno. */
+function vistos(
+  lista: ProfesionalDeLista[],
+  otros: string[],
+  extra: { buscado?: string | null; noLoHacen?: string[] } = {},
+): { profesionales?: ProfesionalesVistos } {
+  const conocidos = [...new Set([...lista.map((p) => p.nombre), ...otros])];
+  if (conocidos.length === 0 && !extra.buscado && !extra.noLoHacen?.length) {
+    return {};
+  }
+  return {
+    profesionales: {
+      conocidos,
+      ...(extra.buscado ? { buscado: extra.buscado } : {}),
+      ...(extra.noLoHacen?.length ? { noLoHacen: extra.noLoHacen } : {}),
+    },
+  };
+}
 
 const PANTALLAS: PantallaApp[] = ['reserva', 'sede', 'mis_reservas', 'perfil', 'notificaciones', 'metodos_pago'];
 const TEXTO_BOTON: Record<Idioma, Record<PantallaApp, string>> = {
@@ -594,8 +681,34 @@ export class HerramientasService {
     const servicioId = num(args.servicio_id);
     if (!sedeId || !servicioId) return error('Faltan sede_id y servicio_id.');
     const extraId = num(args.extra_servicio_id);
-    const profesionalId = num(args.profesional_id);
+    const profesionalPedido = num(args.profesional_id);
     const habitual = t.ctx.perfil?.profesionalHabitual;
+
+    /* Quién hace aquí lo pedido. Si su mensaje nombra a uno solo de ellos
+       («con Katy Alvarez») y el modelo pasa otro profesional_id (el de la
+       habitual, que es de otra sede) o ninguno, se busca con ese y se le
+       dice, como con el día. Mirado ya con él en esta sede y para este
+       servicio, puede buscar con otro o sin nadie en la misma respuesta. */
+    const quienes = await this.quienLoHace(
+      sedeId,
+      extraId && extraId !== servicioId ? [servicioId, extraId] : [servicioId],
+    );
+    const claveDelProfesional = `${sedeId}:${servicioId}`;
+    const nombrado =
+      t.mensaje &&
+      !t.profesionalDelMensajeBuscadoEn?.includes(claveDelProfesional) &&
+      !leValeOtroProfesional(t.mensaje)
+        ? profesionalNombrado(t.mensaje, quienes.lista, quienes.quitar)
+        : null;
+    let profesionalId = profesionalPedido;
+    let profesionalCorregido: string | null = null;
+    if (nombrado && nombrado.id !== profesionalPedido) {
+      profesionalId = nombrado.id;
+      profesionalCorregido =
+        `${profesionalPedido ? `Pediste profesional_id ${profesionalPedido}` : 'Buscaste sin profesional_id'}, ` +
+        `pero su mensaje nombra a ${nombrado.nombre} (profesional_id ${nombrado.id}), que hace este servicio en ${quienes.sede ?? 'esta sede'}: ` +
+        `se ha buscado con ${nombrado.nombre}. Contesta con lo que salga con ${nombrado.nombre}.`;
+    }
 
     /* El día lo pone la persona, pero solo se corrige el error de siempre:
        su mensaje nombra un día «por la mañana» («el lunes por la mañana»,
@@ -624,7 +737,8 @@ export class HerramientasService {
     /* Para la auditoría: lo que pidió el modelo y lo que se buscó. */
     const pedidoTexto = (usada: string | null) =>
       `fecha «${fechaDada ?? '—'}» → ${usada ?? '?'}${fechaCorregida ? ' (el día de su mensaje)' : ''}, ` +
-      `sede ${sedeId}, servicio ${servicioId}${extraId ? ` + ${extraId}` : ''}, profesional ${profesionalId ?? '—'}`;
+      `sede ${sedeId}, servicio ${servicioId}${extraId ? ` + ${extraId}` : ''}, profesional ${profesionalPedido ?? '—'}` +
+      (profesionalCorregido ? ` → ${profesionalId} (el de su mensaje)` : '');
 
     const r = await this.agenda.buscarHuecos({
       sedeId,
@@ -640,23 +754,64 @@ export class HerramientasService {
       idioma: t.idioma,
       maximo: 4,
     });
-    if (!r.ok)
-      return error(r.motivo, `huecos: ${r.motivo} · ${pedidoTexto(fecha)}`);
+    if (!r.ok) {
+      const resumen = `huecos: ${r.motivo} · ${pedidoTexto(fecha)}`;
+      if (!profesionalId || !NO_HACE_LO_PEDIDO.test(r.motivo)) {
+        return error(r.motivo, resumen);
+      }
+      /* Ese profesional_id no lo hace aquí: quién es, quién lo hace y a
+         quién de ellos nombra la persona (en directo, el modelo pasaba el
+         de la habitual y luego decía «Katy no realiza ese servicio»). */
+      const noVa = await this.profesionalQueNoVa(profesionalId, {
+        sedeId,
+        sede: quienes.sede ?? undefined,
+        servicioId,
+      });
+      const pista = this.pistaDeQuienLoHace(quienes, t, true);
+      const motivo = [
+        pista ? r.motivo.replace(BUSCALO_SIN_PROFESIONAL, '') : r.motivo,
+        noVa.texto,
+        pista,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return {
+        ...error(motivo, resumen),
+        ...vistos(quienes.lista, noVa.nombre ? [noVa.nombre] : [], {
+          noLoHacen: noVa.nombre ? [noVa.nombre] : [],
+        }),
+      };
+    }
 
     /* El día de su mensaje ya está mirado en esta sede y para este
-       servicio: aquí puede buscar otros. */
+       servicio: aquí puede buscar otros. Lo mismo con quien nombra. */
     if (delMensaje && r.diaPedido === delMensaje.dia) {
       t.diaDelMensajeBuscadoEn = [
         ...(t.diaDelMensajeBuscadoEn ?? []),
         claveDelMensaje,
       ];
     }
+    if (nombrado && profesionalId === nombrado.id) {
+      t.profesionalDelMensajeBuscadoEn = [
+        ...(t.profesionalDelMensajeBuscadoEn ?? []),
+        claveDelProfesional,
+      ];
+    }
+    /* Con quién buscó, para el filtro de lo que diga de él. */
+    const buscado = profesionalId
+      ? (quienes.lista.find((p) => p.id === profesionalId)?.nombre ??
+        r.huecos.find((h) => h.profesionalId === profesionalId)?.profesional ??
+        null)
+      : null;
     t.ctx.ultimaSede = { id: r.sede.id, nombre: r.sede.nombre };
     t.ctx.ultimoServicio = { id: r.servicio.id, nombre: r.servicio.nombre };
     const hoy = diaEnZona(new Date(), r.zona);
-    const correccion = fechaCorregida
-      ? { fecha_corregida: fechaCorregida }
-      : {};
+    const correccion = {
+      ...(fechaCorregida ? { fecha_corregida: fechaCorregida } : {}),
+      ...(profesionalCorregido
+        ? { profesional_corregido: profesionalCorregido }
+        : {}),
+    };
 
     if (!r.dia || r.huecos.length === 0) {
       t.ctx.huecos = [];
@@ -673,6 +828,7 @@ export class HerramientasService {
         },
         tarjetas: [],
         resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre}: ninguno · ${pedidoTexto(r.diaPedido)}`,
+        ...vistos(quienes.lista, [], { buscado }),
       };
     }
 
@@ -738,7 +894,99 @@ export class HerramientasService {
         },
       ],
       resumen: `huecos ${servicioTexto} en ${r.sede.nombre} ${r.dia}: ${guardados.map((h) => h.hora).join(', ')} · ${pedidoTexto(r.diaPedido)}`,
+      ...vistos(
+        quienes.lista,
+        guardados.map((h) => h.profesional),
+        { buscado },
+      ),
     };
+  }
+
+  /**
+   * Quién hace en la sede todo lo pedido (el servicio y, si va, el extra),
+   * con su nombre y por orden, y el nombre de la sede (no nombra a nadie:
+   * «Peluquería Lucía»). Si no se puede leer, nadie: solo sirve para ver
+   * a quién nombra su mensaje y para decírselo al modelo.
+   */
+  private async quienLoHace(
+    sedeId: number,
+    servicioIds: number[],
+  ): Promise<QuienLoHace> {
+    try {
+      const filas = await this.prisma.serviceSedeProfesional.findMany({
+        where: {
+          ...RELACION_RESERVABLE,
+          sedeId,
+          serviceId: { in: servicioIds },
+        },
+        select: {
+          serviceId: true,
+          profesional: { select: { id: true, nombre: true } },
+          sede: { select: { nombre: true } },
+        },
+      });
+      const suyos = new Map<number, { p: ProfesionalDeLista; s: Set<number> }>();
+      let sede: string | null = null;
+      for (const f of filas ?? []) {
+        sede ??= f.sede?.nombre ?? null;
+        if (!f.profesional) continue;
+        const uno = suyos.get(f.profesional.id) ?? {
+          p: { id: f.profesional.id, nombre: f.profesional.nombre },
+          s: new Set<number>(),
+        };
+        uno.s.add(f.serviceId);
+        suyos.set(f.profesional.id, uno);
+      }
+      const lista = [...suyos.values()]
+        .filter((x) => servicioIds.every((id) => x.s.has(id)))
+        .map((x) => x.p)
+        .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+      return { lista, sede, quitar: sede ? [sede] : [] };
+    } catch (e) {
+      this.logger.warn(
+        `Asistente Bookmy: no se pudo leer quién hace el servicio en la sede ${sedeId}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return { lista: [], sede: null, quitar: [] };
+    }
+  }
+
+  /**
+   * Para el modelo: quién hace lo pedido en la sede, con su profesional_id,
+   * y a cuál de ellos nombra la persona (en este mensaje o, si no, en uno
+   * de antes). Con `paraBuscar`, qué hacer con eso. Vacío si no se sabe
+   * quién lo hace.
+   */
+  private pistaDeQuienLoHace(
+    q: QuienLoHace,
+    t: TurnoHerramientas,
+    paraBuscar: boolean,
+  ): string {
+    if (q.lista.length === 0) return '';
+    const lista = q.lista
+      .slice(0, MAX_EN_LA_PISTA)
+      .map((p) => `${p.nombre} (profesional_id ${p.id})`)
+      .join(', ');
+    const mas =
+      q.lista.length > MAX_EN_LA_PISTA
+        ? ` y ${q.lista.length - MAX_EN_LA_PISTA} más`
+        : '';
+    const partes = [`En ${q.sede ?? 'esta sede'} lo hacen: ${lista}${mas}.`];
+    const ahora = profesionalNombrado(t.mensaje, q.lista, q.quitar);
+    const antes = ahora
+      ? null
+      : nombradoAntes(t.mensajesAnteriores, q.lista, q.quitar);
+    const nombrado = ahora ?? antes;
+    if (nombrado) {
+      partes.push(
+        `${ahora ? 'Su mensaje nombra' : 'Antes nombró'} a ${nombrado.nombre}: profesional_id ${nombrado.id}.` +
+          (paraBuscar ? ' Busca con ese profesional_id.' : ''),
+      );
+    } else if (paraBuscar) {
+      partes.push(
+        'Si nombra a alguien de esta lista, usa su profesional_id; si no, busca sin profesional_id.',
+      );
+    }
+    return partes.join(' ');
   }
 
   /**
@@ -865,8 +1113,14 @@ export class HerramientasService {
       !base.dia &&
       !porProfesional.get(base.profesionalId)?.has(servicioId)
     ) {
+      /* Con quién lo hace allí y a quién de ellos nombró. */
+      const pista = this.pistaDeQuienLoHace(
+        await this.quienLoHace(sedeId, [servicioId]),
+        t,
+        false,
+      );
       descartado.push(
-        `profesional_id ${base.profesionalId}: no hace ese servicio en esta sede`,
+        `profesional_id ${base.profesionalId}: no hace ese servicio en esta sede${pista ? `. ${pista}` : ''}`,
       );
       base.profesionalId = null;
     }
@@ -1801,18 +2055,25 @@ export class HerramientasService {
 
     const params: Record<string, string | number> = { sedeId, servicioId };
     const descartado: string[] = [];
+    let vistosAqui: { profesionales?: ProfesionalesVistos } = {};
     const profesionalId = num(args.profesional_id);
     if (profesionalId) {
       if (relaciones.some((r) => r.profesionalId === profesionalId))
         params.profesionalId = profesionalId;
       else {
-        const porQue = await this.porQueNoProfesional(profesionalId, {
+        /* Por qué, quién lo hace allí y a quién de ellos nombró. */
+        const quienes = await this.quienLoHace(sedeId, [servicioId]);
+        const noVa = await this.profesionalQueNoVa(profesionalId, {
           sedeId,
+          sede: quienes.sede ?? undefined,
           servicioId,
         });
+        const pista = this.pistaDeQuienLoHace(quienes, t, false);
         descartado.push(
-          `profesional_id ${profesionalId}: ${porQue ?? 'no hace ese servicio en esa sede.'}`,
+          `profesional_id ${profesionalId}: ${noVa.texto ?? 'no hace ese servicio en esa sede.'}${pista ? ` ${pista}` : ''}`,
         );
+        const fuera = noVa.nombre ? [noVa.nombre] : [];
+        vistosAqui = vistos(quienes.lista, fuera, { noLoHacen: fuera });
       }
     }
     if (fecha) {
@@ -1835,13 +2096,16 @@ export class HerramientasService {
     } else if (hora) {
       descartado.push('hora: sin fecha no se puede usar');
     }
-    return this.boton({
-      pantalla: 'reserva',
-      params,
-      textoBoton,
-      idioma: t.idioma,
-      descartado,
-    });
+    return {
+      ...this.boton({
+        pantalla: 'reserva',
+        params,
+        textoBoton,
+        idioma: t.idioma,
+        descartado,
+      }),
+      ...vistosAqui,
+    };
   }
 
   /**
@@ -2037,6 +2301,20 @@ export class HerramientasService {
     },
     horaCon?: string,
   ): Promise<string | null> {
+    return (await this.profesionalQueNoVa(profesionalId, d, horaCon)).texto;
+  }
+
+  /** Lo mismo, con su nombre (null lo que no se sabe). */
+  private async profesionalQueNoVa(
+    profesionalId: number,
+    d: {
+      sedeId: number;
+      sede?: string;
+      servicioId: number;
+      servicio?: string;
+    },
+    horaCon?: string,
+  ): Promise<{ nombre: string | null; texto: string | null }> {
     const servicio = d.servicio ?? 'ese servicio';
     try {
       const sede =
@@ -2059,21 +2337,24 @@ export class HerramientasService {
           },
         },
       });
-      if (!pro) return 'ese profesional no existe.';
+      if (!pro) return { nombre: null, texto: 'ese profesional no existe.' };
+      const de = (texto: string | null) => ({ nombre: pro.nombre, texto });
       if (pro.serviceSedeProfesional.length === 0 && pro.sede.id !== d.sedeId) {
-        return `${pro.nombre} no trabaja en ${sede}: trabaja en ${pro.sede.nombre}.`;
+        return de(`${pro.nombre} no trabaja en ${sede}: trabaja en ${pro.sede.nombre}.`);
       }
       if (!pro.serviceSedeProfesional.some((r) => r.serviceId === d.servicioId)) {
-        return `${pro.nombre} no hace ${servicio} en ${sede}.`;
+        return de(`${pro.nombre} no hace ${servicio} en ${sede}.`);
       }
-      return horaCon
-        ? `${pro.nombre} sí hace ${servicio} en ${sede}, pero la hora elegida es con ${horaCon}: para ir con ${pro.nombre}, busca sus huecos (buscar_huecos con profesional_id ${profesionalId}).`
-        : null;
+      return de(
+        horaCon
+          ? `${pro.nombre} sí hace ${servicio} en ${sede}, pero la hora elegida es con ${horaCon}: para ir con ${pro.nombre}, busca sus huecos (buscar_huecos con profesional_id ${profesionalId}).`
+          : null,
+      );
     } catch (e) {
       this.logger.warn(
         `Asistente Bookmy: no se pudo leer el profesional ${profesionalId}: ${e instanceof Error ? e.message : String(e)}`,
       );
-      return null;
+      return { nombre: null, texto: null };
     }
   }
 

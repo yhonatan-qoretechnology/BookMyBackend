@@ -7423,3 +7423,87 @@ describe('diceQueNoSalio', () => {
     }
   });
 });
+
+/* APP-1: el profesional habitual es de una sede (Paula Flecha, de Glow
+   Fuengirola) y la persona pide en otra a otra persona. */
+describe('AsistenteBookmyService · el profesional que nombra', () => {
+  const dice = (content: string): LlmChatResult => ({
+    content,
+    finishReason: 'stop',
+    model: 'claude',
+  });
+  const conHabitualDeOtraSede = () => {
+    const m = montar();
+    m.perfilService.calcularPerfil.mockResolvedValue({
+      ...perfil,
+      profesionalHabitual: { id: 7, nombre: 'Paula Flecha', sedeId: 2 },
+    });
+    return m;
+  };
+
+  it('la nota dice la sede del profesional habitual y que su profesional_id solo vale allí', async () => {
+    const m = conHabitualDeOtraSede();
+    const sede = {
+      findUnique: jest.fn().mockResolvedValue({ nombre: 'Glow Fuengirola' }),
+    };
+    Object.assign(m.prisma, { sede });
+    m.anthropic.chat.mockResolvedValue(dice('¿Qué día te va bien?'));
+    await m.servicio.chat(CLIENTE, { texto: 'Quiero una manicura con Katy Alvarez' });
+
+    const nota = llamadaAlModelo(m.anthropic.chat, 0).mensajes[1].content;
+    expect(nota).toContain(
+      '- Profesional habitual: Paula Flecha (profesional_id 7), en Glow Fuengirola (sede_id 2). Ese profesional_id solo vale en esa sede: en otra sede, o si nombra a otra persona, no lo pases (busca sin profesional_id o con el de quien nombra).',
+    );
+    expect(sede.findUnique).toHaveBeenCalledWith({
+      where: { id: 2 },
+      select: { nombre: true },
+    });
+  });
+
+  it('si no se puede leer la sede, la nota da su sede_id', async () => {
+    const m = conHabitualDeOtraSede();
+    m.anthropic.chat.mockResolvedValue(dice('¿Qué día te va bien?'));
+    await m.servicio.chat(CLIENTE, { texto: 'Quiero una manicura' });
+    expect(llamadaAlModelo(m.anthropic.chat, 0).mensajes[1].content).toContain(
+      '- Profesional habitual: Paula Flecha (profesional_id 7), en la sede_id 2. Ese profesional_id solo vale en esa sede',
+    );
+  });
+
+  it('las herramientas reciben lo que escribió antes, del más reciente al más antiguo', async () => {
+    const m = montar();
+    /* Como lo pide el servicio: del más reciente al más antiguo. */
+    m.prisma.asistenteMensaje.findMany.mockResolvedValue([
+      { rol: 'assistant', texto: '¿A qué hora?', tarjetas: null },
+      { rol: 'user', texto: 'Con Katy Alvarez, por favor', tarjetas: null },
+      { rol: 'assistant', texto: '¿Con quién?', tarjetas: null },
+      { rol: 'user', texto: 'Quiero una manicura en Glow Benalmádena', tarjetas: null },
+    ]);
+    m.herramientas.ejecutar.mockResolvedValue({
+      datos: { huecos: [] },
+      tarjetas: [],
+      resumen: 'huecos: ninguno',
+    });
+    m.anthropic.chat
+      .mockResolvedValueOnce({
+        content: null,
+        toolCalls: [
+          {
+            id: 't1',
+            type: 'function',
+            function: { name: 'buscar_huecos', arguments: '{"sede_id":1,"servicio_id":1}' },
+          },
+        ],
+        finishReason: 'tool_calls',
+        model: 'claude',
+      })
+      .mockResolvedValue(dice('Lo miro.'));
+    await m.servicio.chat(CLIENTE, { texto: 'A las 12:30' });
+
+    const t = (m.herramientas.ejecutar.mock.calls as unknown[][])[0][2] as TurnoHerramientas;
+    expect(t.mensaje).toBe('A las 12:30');
+    expect(t.mensajesAnteriores).toEqual([
+      'Con Katy Alvarez, por favor',
+      'Quiero una manicura en Glow Benalmádena',
+    ]);
+  });
+});

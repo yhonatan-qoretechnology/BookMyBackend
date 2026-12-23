@@ -108,6 +108,11 @@ export interface DatosTurno {
   zona: string;
   modoPrueba: boolean;
   indicaciones: string | null;
+  /**
+   * El nombre de la sede del profesional habitual, si se sabe: su
+   * profesional_id solo vale allí (el modelo lo pasaba en otra sede).
+   */
+  sedeDelHabitual?: string | null;
 }
 
 /**
@@ -123,7 +128,11 @@ function proximosDias(hoy: string): string {
   }).join('; ');
 }
 
-function lineaPerfil(p: PerfilCliente, hoy: string): string[] {
+function lineaPerfil(
+  p: PerfilCliente,
+  hoy: string,
+  sedeDelHabitual?: string | null,
+): string[] {
   const lineas: string[] = [];
   lineas.push(
     p.idioma === 'en'
@@ -143,8 +152,10 @@ function lineaPerfil(p: PerfilCliente, hoy: string): string[] {
       );
     }
     if (p.servicioHabitual) partes.push(`suele pedir ${p.servicioHabitual.nombre}`);
-    if (p.profesionalHabitual) partes.push(`profesional habitual: ${p.profesionalHabitual.nombre} (profesional_id ${p.profesionalHabitual.id})`);
     lineas.push(`- Visitas pasadas: ${partes.join('; ')}.`);
+    if (p.profesionalHabitual) {
+      lineas.push(lineaHabitual(p, sedeDelHabitual));
+    }
   } else {
     lineas.push(
       '- Visitas pasadas: ninguna todavía (eso no dice nada de sus citas futuras).',
@@ -153,6 +164,27 @@ function lineaPerfil(p: PerfilCliente, hoy: string): string[] {
   lineas.push(lineaProximas(p.proximas));
   lineas.push(lineaUbicacion(p));
   return lineas;
+}
+
+/**
+ * El profesional habitual, con su sede: su profesional_id solo vale allí.
+ * En otra sede, o si nombra a otra persona, el modelo no lo pasa (en
+ * directo pasaba el de la habitual de Glow Fuengirola al pedir en Glow
+ * Benalmádena con otra persona). El nombre de la sede, el que lleve el
+ * turno o, si su última visita fue allí, el de esa visita.
+ */
+function lineaHabitual(
+  p: PerfilCliente,
+  sedeDelHabitual?: string | null,
+): string {
+  const h = p.profesionalHabitual!;
+  const nombre =
+    sedeDelHabitual ??
+    (p.ultimaVisita?.sedeId === h.sedeId ? p.ultimaVisita.sede : null);
+  const sede = nombre
+    ? `${nombre} (sede_id ${h.sedeId})`
+    : `la sede_id ${h.sedeId}`;
+  return `- Profesional habitual: ${h.nombre} (profesional_id ${h.id}), en ${sede}. Ese profesional_id solo vale en esa sede: en otra sede, o si nombra a otra persona, no lo pases (busca sin profesional_id o con el de quien nombra).`;
 }
 
 function lineaProximas(proximas: number | null | undefined): string {
@@ -192,7 +224,9 @@ export function notaDeContexto(ctx: ContextoConversacion, t: DatosTurno): string
     `- Ahora: ${ahoraLegible(hoy, minutosEnZona(t.ahora, t.zona))}, hora del usuario (huso horario ${t.zona}: es una zona horaria, no su ciudad). Hoy es ${hoy}.`,
     `- Próximos días: ${proximosDias(hoy)}. Para «el viernes», «mañana» o «tomorrow» usa estas fechas.`,
   );
-  if (ctx.perfil) lineas.push(...lineaPerfil(ctx.perfil, hoy));
+  if (ctx.perfil) {
+    lineas.push(...lineaPerfil(ctx.perfil, hoy, t.sedeDelHabitual));
+  }
   lineas.push(
     t.modoPrueba
       ? '- MODO PRUEBA: quien escribe es del equipo de Bookmy probando desde el panel. Las reservas y cancelaciones no se crean de verdad; dilo al confirmar.'

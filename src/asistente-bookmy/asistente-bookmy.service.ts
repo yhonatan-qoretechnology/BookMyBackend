@@ -33,6 +33,7 @@ import {
   ContextoConversacion,
   EstadoAsistente,
   MensajeVisible,
+  PerfilCliente,
   PropuestaGuardada,
   RespuestaChat,
   Tarjeta,
@@ -56,6 +57,7 @@ import {
   normalizarTexto,
   notaDeRevision,
   precioDeTotal,
+  ProfesionalesDelTurno,
   Respaldo,
   respuestaSinRespaldo,
   serviciosEn,
@@ -287,6 +289,15 @@ export function respaldoDelTurno(
      * memoria las guarda con «hoy» o «mañana» de ese día
      */
     diaDeSusCitas?: string | null;
+    /**
+     * lo que vieron las herramientas de esta respuesta de los
+     * profesionales: con esto se mira lo que el texto dice de uno
+     */
+    profesionales?: {
+      conocidos: string[];
+      buscados: string[];
+      noLoHacen: string[];
+    };
   } = {},
   ahora = Date.now(),
 ): Respaldo {
@@ -413,6 +424,7 @@ export function respaldoDelTurno(
     opcionesAntes:
       (Array.isArray(ctx.opciones) && ctx.opciones.length > 0) ||
       (Array.isArray(ctx.huecos) && ctx.huecos.length > 0),
+    profesionales: profesionalesDelTurno(tarjetas, ctx, turno.profesionales),
     /* La propuesta viva y nada más en pantalla: con su tarjeta, un «Sí» a
        una pregunta que solo pide confirmarla la confirma. */
     soloLaPropuesta:
@@ -423,6 +435,36 @@ export function respaldoDelTurno(
           t.tipo === 'cliente' ||
           (t.tipo === suTarjeta(p.tipo) && t.propuesta === p.ref),
       ),
+  };
+}
+
+/**
+ * Los profesionales de esta respuesta para el filtro: los que vieron las
+ * herramientas, más los de los huecos (de esta respuesta y de la memoria),
+ * la propuesta y la habitual, que el chat también conoce por su nombre.
+ * Sin lo de las herramientas, nada: no se mira.
+ */
+function profesionalesDelTurno(
+  tarjetas: Tarjeta[],
+  ctx: ContextoConversacion,
+  vistos?: { conocidos: string[]; buscados: string[]; noLoHacen: string[] },
+): ProfesionalesDelTurno | null {
+  if (!vistos) return null;
+  const conocidos = [
+    ...vistos.conocidos,
+    ...tarjetas.flatMap((t) =>
+      t.tipo === 'huecos' ? t.huecos.map((h) => h.profesional) : [],
+    ),
+    ...(Array.isArray(ctx.huecos) ? ctx.huecos.map((h) => h.profesional) : []),
+    ...(ctx.propuesta?.tramos ?? []).map((tr) => tr.profesional),
+    ...(ctx.perfil?.profesionalHabitual
+      ? [ctx.perfil.profesionalHabitual.nombre]
+      : []),
+  ].filter((n): n is string => typeof n === 'string' && !!n.trim());
+  return {
+    conocidos: [...new Set(conocidos)],
+    buscados: [...new Set(vistos.buscados)],
+    noLoHacen: [...new Set(vistos.noLoHacen)],
   };
 }
 
@@ -1257,6 +1299,29 @@ export class AsistenteBookmyService {
     }
   }
 
+  /**
+   * El nombre de la sede de su profesional habitual, para la nota del
+   * turno (su profesional_id solo vale allí). Si su última visita fue en
+   * esa sede, la nota ya lo sabe; si no se puede leer, va su sede_id.
+   */
+  private async sedeDelHabitual(perfil: PerfilCliente): Promise<string | null> {
+    const h = perfil.profesionalHabitual;
+    if (!h) return null;
+    if (perfil.ultimaVisita?.sedeId === h.sedeId) return perfil.ultimaVisita.sede;
+    try {
+      const sede = await this.prisma.sede.findUnique({
+        where: { id: h.sedeId },
+        select: { nombre: true },
+      });
+      return sede?.nombre ?? null;
+    } catch (e) {
+      this.logger.warn(
+        `Asistente Bookmy: no se pudo leer la sede ${h.sedeId} del profesional habitual: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return null;
+    }
+  }
+
   private proveedor(): LlmProvider {
     return this.config.proveedor().nombre === 'anthropic' ? this.anthropic : this.openai;
   }
@@ -1676,7 +1741,13 @@ export class AsistenteBookmyService {
       },
       {
         role: 'system',
-        content: notaDeContexto(ctx, { ahora: new Date(), zona: perfil.zona, modoPrueba, indicaciones: config.indicaciones }),
+        content: notaDeContexto(ctx, {
+          ahora: new Date(),
+          zona: perfil.zona,
+          modoPrueba,
+          indicaciones: config.indicaciones,
+          sedeDelHabitual: await this.sedeDelHabitual(perfil),
+        }),
       },
       ...historial.map<AssistantMessageDto>((m) => ({
         role: m.rol,
@@ -1698,6 +1769,12 @@ export class AsistenteBookmyService {
         dto.accion?.tipo === 'elegir_hueco' ? (dto.accion.ref ?? null) : null,
       /* buscar_huecos mira el día que nombra lo que escribió (no un toque) */
       mensaje: dto.accion ? null : texto,
+      /* y, si un profesional_id no lo hace, a quién nombró antes */
+      mensajesAnteriores: anteriores
+        .filter((m) => m.rol === 'user' && m.texto?.trim())
+        .map((m) => m.texto!)
+        .reverse()
+        .slice(0, 3),
       categorias,
       busquedasVacias: [],
       guardarContexto: () => this.guardarContexto(conv.id, turno, ctx),
@@ -1799,6 +1876,12 @@ export class AsistenteBookmyService {
       hechasAntes: hechasEnMensajes(anteriores),
       /* el día en que se miraron sus citas: la memoria dice «mañana» desde ese día */
       diaDeSusCitas: diaDeSusCitas(anteriores, perfil.zona),
+      /* de quién buscó huecos y quién no lo hace: lo que diga de ellos */
+      profesionales: {
+        conocidos: [] as string[],
+        buscados: [] as string[],
+        noLoHacen: [] as string[],
+      },
     };
 
     try {
@@ -1900,6 +1983,14 @@ export class AsistenteBookmyService {
           if (res.sigueReservada) {
             sigueReservada = res.sigueReservada;
             enEsteTurno.sigueReservada = res.sigueReservada;
+          }
+          if (res.profesionales) {
+            const vistos = enEsteTurno.profesionales;
+            vistos.conocidos.push(...res.profesionales.conocidos);
+            if (res.profesionales.buscado) {
+              vistos.buscados.push(res.profesionales.buscado);
+            }
+            vistos.noLoHacen.push(...(res.profesionales.noLoHacen ?? []));
           }
           if (
             llamada.function.name === 'confirmar' &&

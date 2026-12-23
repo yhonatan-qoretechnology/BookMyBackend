@@ -16,7 +16,10 @@ const perfil: PerfilCliente = {
   calculadoEn: '2099-11-26T10:00:00.000Z',
 };
 
-const nota = (cambios: Partial<PerfilCliente> = {}) => {
+const nota = (
+  cambios: Partial<PerfilCliente> = {},
+  sedeDelHabitual?: string | null,
+) => {
   const ctx = contextoVacio();
   ctx.perfil = { ...perfil, ...cambios };
   return notaDeContexto(ctx, {
@@ -24,6 +27,7 @@ const nota = (cambios: Partial<PerfilCliente> = {}) => {
     zona: 'Europe/Madrid',
     modoPrueba: false,
     indicaciones: null,
+    sedeDelHabitual,
   });
 };
 
@@ -54,6 +58,37 @@ describe('notaDeContexto', () => {
     expect(nota({ ciudad: null })).toContain(
       '- Ubicación: no la sabemos. Si busca un negocio y no dice dónde, pregúntale la ciudad.',
     );
+  });
+
+  /* APP-1: la habitual es de Glow Fuengirola y pide en Glow Benalmádena a
+     otra persona; el modelo pasaba el profesional_id de la habitual. */
+  it('el profesional habitual va con su sede: su profesional_id solo vale allí', () => {
+    const habitual = {
+      visitas: 3,
+      profesionalHabitual: { id: 7, nombre: 'Paula Flecha', sedeId: 2 },
+    };
+    const conSede = nota(habitual, 'Glow Fuengirola');
+    expect(conSede).toContain(
+      '- Profesional habitual: Paula Flecha (profesional_id 7), en Glow Fuengirola (sede_id 2). Ese profesional_id solo vale en esa sede: en otra sede, o si nombra a otra persona, no lo pases (busca sin profesional_id o con el de quien nombra).',
+    );
+    expect(conSede).not.toMatch(/; profesional habitual/);
+    /* Sin el nombre, su sede_id; con la última visita en esa sede, su nombre. */
+    expect(nota(habitual)).toContain(
+      '- Profesional habitual: Paula Flecha (profesional_id 7), en la sede_id 2. Ese profesional_id solo vale en esa sede',
+    );
+    expect(
+      nota({
+        ...habitual,
+        ultimaVisita: {
+          servicioId: 1,
+          servicio: 'Manicura Semipermanente SPA',
+          sedeId: 2,
+          sede: 'Glow Fuengirola',
+          profesional: 'Paula Flecha',
+          dia: '2099-11-20',
+        },
+      }),
+    ).toContain('Paula Flecha (profesional_id 7), en Glow Fuengirola (sede_id 2).');
   });
 
   it('el huso horario no se lee como su ciudad', () => {

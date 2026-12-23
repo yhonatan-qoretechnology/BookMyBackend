@@ -45,8 +45,11 @@
     · Ofrecer añadir un servicio que ninguna herramienta ha ofrecido
       (un extra inventado), o con un precio que nadie ha dado.
     · «Te dejo un botón» sin ese botón en la respuesta.
+    · «Katy no hace ese servicio» o «no hay hueco con Katy» sin haber
+      buscado con ella ni que una herramienta diga que no lo hace.
 ============================================================ */
 import { fechaLarga, formatearPrecio, Idioma } from './formato';
+import { formasDeLosNombres } from './profesionales';
 import { DIA_DE_LA_SEMANA, diaSemanaDeDia, sumarDias } from './tiempo';
 
 export type TipoAfirmacion =
@@ -71,7 +74,9 @@ export type TipoAfirmacion =
   /** «¿quieres añadir una manicura?» sin un extra que lo respalde */
   | 'extra_inventado'
   /** «te dejo un botón» sin ese botón en la respuesta */
-  | 'boton_sin_tarjeta';
+  | 'boton_sin_tarjeta'
+  /** «Katy no hace ese servicio», «no hay hueco con Katy», sin buscar con ella */
+  | 'profesional_sin_buscar';
 
 export type Sobre = 'RESERVA' | 'CANCELACION';
 
@@ -113,6 +118,8 @@ export interface Afirmacion {
   dia?: string;
   /** dia_sin_buscar: la hora (HH:mm) que dijo sin hueco sin haber buscado, si la dijo */
   hora?: string;
+  /** profesional_sin_buscar: de quién lo dice (su nombre entero) */
+  profesional?: string;
   /**
    * reserva_cambiada: de los dos pasos de un cambio (reservar la nueva y
    * cancelar la de antes), el único que se ha hecho en este chat.
@@ -230,6 +237,11 @@ export interface Respaldo {
   /** Unas opciones o unos huecos de un turno anterior siguen en la memoria. */
   opcionesAntes?: boolean;
   /**
+   * Los profesionales de esta respuesta (ver profesionalSinBuscar). Sin
+   * esto no se mira lo que el texto dice de un profesional.
+   */
+  profesionales?: ProfesionalesDelTurno | null;
+  /**
    * La propuesta guardada sigue viva y esta respuesta no enseña ninguna
    * otra tarjeta que la suya («Cliente habitual» solo informa). Con su
    * tarjeta, que el texto fijo lleva siempre, un «Sí» a una pregunta que
@@ -248,6 +260,16 @@ export interface Respaldo {
 export interface TextoFijo {
   texto: string;
   tarjeta: Sobre | null;
+}
+
+/** Lo que se sabe en esta respuesta de los profesionales, por su nombre entero. */
+export interface ProfesionalesDelTurno {
+  /** los que conoce el chat: los de las herramientas, los huecos y la habitual */
+  conocidos: string[];
+  /** con quién buscó huecos buscar_huecos (con su profesional_id) */
+  buscados: string[];
+  /** los que, según una herramienta, no hacen lo pedido en esa sede */
+  noLoHacen: string[];
 }
 
 export interface HuecosEnsenados {
@@ -3754,6 +3776,91 @@ function huecoSinBuscar(
   return undefined;
 }
 
+/* ── Lo que dice de un profesional, ¿lo ha mirado? ───────────
+   «Katy Alvarez no realiza ese servicio», «no lo hace Katy», «no hay
+   hueco con Andrea Lozano», «Katy no tiene disponibilidad», «no aparece
+   con Katy»: en directo lo decía tras buscar con el profesional_id de
+   otra (la habitual, de otra sede) o sin nadie. Que no lo hace solo lo
+   respalda una herramienta que lo diga (el error de buscar_huecos con
+   su profesional_id, el descartado de abrir_en_app) o la ficha de la
+   sede de esta respuesta (ver_sede, que dice quién hace cada servicio);
+   que no tiene hueco, haber buscado con su profesional_id en esta
+   respuesta (o que no lo haga). Solo se miran los nombres que conoce el
+   chat. Lo preguntado o lo condicional («si Katy no tiene hueco…») no
+   afirma nada. N es el sitio del nombre. */
+
+/** Que no hace lo que pide. */
+const NO_LO_HACE = [
+  String.raw`\b(?<n>N)\s+no\s+((lo|la|los|las|le|les)\s+)?(hace|hacen|realiza|realizan|ofrece|ofrecen|presta|prestan|lleva|llevan)\b`,
+  String.raw`\bno\s+(lo|la|los|las)\s+(hace|realiza|ofrece|presta|lleva)\s+(?<n>N)\b`,
+  String.raw`\b(?<n>N)\s+(doesnt|does not|dont|do not|wont|will not)\s+(do|offer|perform|provide)\b`,
+];
+/** Que no tiene hueco o no está. */
+const SIN_HUECO_CON = [
+  String.raw`\bno\s+((me|nos|le|les|te)\s+)?(hay|tengo|tenemos|veo|vemos|encuentro|encontramos|queda|quedan|sale|salen|dispongo|disponemos)\b[^,;.!?]{0,40}?\b(huecos?|disponibilidad|horas?|citas?|sitio|plazas?|nada|turnos?|horarios?)\b[^,;.!?]{0,40}?\bcon\s+(?<n>N)\b`,
+  String.raw`\bno\s+(aparece|aparecen|sale|salen)\s+(\w+\s+){0,2}?con\s+(?<n>N)\b`,
+  String.raw`\bcon\s+(?<n>N)\s+no\s+(hay|queda|quedan|tengo|tenemos|veo|sale|salen|aparece)\b`,
+  String.raw`\b(?<n>N)\s+no\s+(tiene|tendra|tenia)\s+((ningun|ninguna|mas|nada de)\s+)?(huecos?|disponibilidad|horas?|sitio|agenda|citas?|nada|tiempo)\b`,
+  String.raw`\b(?<n>N)\s+no\s+(esta|estara|estaba)\s+(libre|disponible)\b`,
+  String.raw`\b(?<n>N)\s+(esta|tiene\s+la\s+agenda)\s+(completa|completo|llena|lleno|ocupada|ocupado|a tope)\b`,
+  String.raw`\b(?<n>N)\s+no\s+(puede|podra|trabaja|trabajara|atiende|atendera)\b`,
+  String.raw`\bsin\s+(huecos?|disponibilidad)\s+con\s+(?<n>N)\b`,
+  String.raw`\bno\s+(availability|slots?|openings?|free\s+slots?|free\s+times?|times?|appointments?|spots?)\b[^,;.!?]{0,40}?\bwith\s+(?<n>N)\b`,
+  String.raw`\b(arent|are not|isnt|is not)\s+any\s+(\w+\s+){0,2}?(slots?|availability|openings?|times?|spots?)\b[^,;.!?]{0,40}?\bwith\s+(?<n>N)\b`,
+  String.raw`\bnothing\s+(available|free|open|left)\s+with\s+(?<n>N)\b`,
+  String.raw`\b(?<n>N)\s+(has\s+no|doesnt\s+have|does\s+not\s+have|has\s+nothing)\b`,
+  String.raw`\b(?<n>N)\s+(isnt|is\s+not|wont\s+be|will\s+not\s+be|is\s+no\s+longer)\s+(available|free)\b`,
+  String.raw`\b(?<n>N)\s+is\s+(fully\s+booked|booked\s+up|unavailable)\b`,
+  String.raw`\b(?<n>N)\s+(doesnt|does\s+not|cant|cannot)\s+(work|make\s+it|see\s+you)\b`,
+];
+
+/**
+ * El profesional (su nombre entero) del que el texto dice que no hace lo
+ * que pide o que no tiene hueco sin que nada lo respalde, o undefined.
+ */
+function profesionalSinBuscar(t: string, r: Respaldo): string | undefined {
+  const p = r.profesionales;
+  if (!p) return undefined;
+  const formas = formasDeLosNombres([
+    ...p.conocidos,
+    ...p.buscados,
+    ...p.noLoHacen,
+  ]);
+  if (formas.size === 0) return undefined;
+  /* Las formas largas primero: «katy alvarez» antes que «katy». */
+  const nombres = [...formas.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map(escapar)
+    .join('|');
+  const con = (fuente: string) =>
+    new RegExp(fuente.replace('N', () => nombres), 'g');
+  const patrones = [
+    ...NO_LO_HACE.map((f) => ({ patron: con(f), deServicio: true })),
+    ...SIN_HUECO_CON.map((f) => ({ patron: con(f), deServicio: false })),
+  ];
+  const ficha = r.tarjetas.has('sede');
+  for (const frase of frasesDe(t)) {
+    for (const { patron, deServicio } of patrones) {
+      for (const m of frase.texto.matchAll(patron)) {
+        const indice = m.index ?? 0;
+        if (
+          enPregunta(t, frase, frase.inicio + indice) ||
+          SI_O_CUANDO.test(antesEnLaFrase(frase.texto, indice))
+        ) {
+          continue;
+        }
+        const quienes = formas.get(m.groups?.n ?? '') ?? [];
+        const loDice = (lista: string[]) => quienes.some((q) => lista.includes(q));
+        const respaldado = deServicio
+          ? ficha || loDice(p.noLoHacen)
+          : loDice(p.buscados) || loDice(p.noLoHacen);
+        if (!respaldado && quienes.length > 0) return quienes[0];
+      }
+    }
+  }
+  return undefined;
+}
+
 /* ── Un extra que nadie ha ofrecido ───────────────────────────
    Ofrecer añadir un servicio («¿te añado una manicura justo después?»,
    «¿te reservo también…?», «would you also like…») solo vale si una
@@ -4101,6 +4208,10 @@ export function afirmacionSinRespaldo(
       return { tipo: 'dia_sin_buscar', sobre: null, ...(hora ? { hora } : {}) };
     }
   }
+  const profesional = profesionalSinBuscar(t, r);
+  if (profesional) {
+    return { tipo: 'profesional_sin_buscar', sobre: null, profesional };
+  }
   if (extraSinOfrecer(t, r)) {
     return { tipo: 'extra_inventado', sobre: null };
   }
@@ -4376,6 +4487,10 @@ export function notaDeRevision(
     const dia = a.dia ? `el ${fechaLarga(a.dia, 'es')} (${a.dia})` : 'ese día';
     const fecha = a.dia ?? 'la fecha de ese día (YYYY-MM-DD)';
     return `${inicio} decía que ${dia} no hay huecos, pero en esta respuesta no has buscado ese día. Llama a buscar_huecos con fecha ${fecha} y di solo lo que salga; si no lo buscas, no digas que no hay. ${sinConfirmar}`;
+  }
+  if (a.tipo === 'profesional_sin_buscar') {
+    const quien = a.profesional ?? 'ese profesional';
+    return `${inicio} decía que ${quien} no hace lo que pide o no tiene hueco, pero en esta respuesta no has buscado con ${quien} y ninguna herramienta dice que no lo haga. Si la persona lo pidió, llama a buscar_huecos con el profesional_id de ${quien} (sale en los datos de buscar_huecos) y di solo lo que salga; si no lo buscas, no digas que no lo hace ni que no tiene hueco. ${sinConfirmar}`;
   }
   if (a.tipo === 'boton_sin_tarjeta') {
     return `${inicio} decía que le dejas un botón que esta respuesta no enseña. Quita solo esa frase y deja el resto igual (los botones de las tarjetas que sí hay valen). Si hace falta un botón para la app, llama a abrir_en_app con la pantalla que toca; si no, no lo prometas. ${sinConfirmar}`;
@@ -4811,6 +4926,12 @@ function textoSinTarjeta(
     return en
       ? `So I don't tell you anything wrong, I'd rather check first. Shall I look at ${dia ?? 'that day'} for you?`
       : `Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que lo compruebe para ${dia ? `el ${dia}` : 'ese día'}?`;
+  }
+  /* Sin negar ni afirmar nada de esa persona: se ofrece mirarlo. */
+  if (a.tipo === 'profesional_sin_buscar') {
+    return en
+      ? `So I don't tell you anything wrong, I'd rather check first. Shall I look at ${a.profesional ? `${a.profesional}'s` : 'their'} free times?`
+      : `Para no decirte nada equivocado, prefiero mirarlo antes. ¿Quieres que mire los huecos de ${a.profesional ?? 'esa persona'}?`;
   }
   if (a.tipo === 'boton_sin_tarjeta') {
     const resto = original ? sinLosBotonesQueNoEstan(original, r) : null;
