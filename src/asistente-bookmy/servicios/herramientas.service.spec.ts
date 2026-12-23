@@ -2285,6 +2285,90 @@ describe('HerramientasService · buscar_huecos busca el día con número que nom
   });
 });
 
+/* APP-4 (A12, mensajes 3246-3249): el 6 de enero es festivo y buscar_huecos
+   solo decía «ninguno»; el modelo contestó que no había hueco, sin decir
+   que ese día cierra ni ofrecer el siguiente con hueco. */
+describe('HerramientasService · buscar_huecos dice que la sede cierra el día pedido', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    /* Miércoles 23 de diciembre de 2026, 12:40 en Madrid. */
+    jest.setSystemTime(new Date('2026-12-23T11:40:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const MIE_6 = '2027-01-06';
+  const JUE_7 = '2027-01-07';
+  /** La agenda del 6 de enero: cerrado; sin solo_ese_dia, el primer hueco es el 7. */
+  function conFestivo(cerrados: string[] = [MIE_6]) {
+    const m = montar();
+    const base = agendaOk(false);
+    m.agenda.buscarHuecos.mockImplementation((p: { soloEseDia?: boolean }) =>
+      Promise.resolve(
+        p.soloEseDia
+          ? { ...base, diaPedido: MIE_6, dia: null, huecos: [], libresEseDia: 0, cerrados }
+          : {
+              ...base,
+              diaPedido: MIE_6,
+              dia: JUE_7,
+              huecos: [{ ...base.huecos[0], dia: JUE_7 }],
+              cerrados,
+            },
+      ),
+    );
+    return m;
+  }
+  const buscar = (m: ReturnType<typeof conFestivo>, soloEseDia: boolean) =>
+    m.servicio.ejecutar(
+      'buscar_huecos',
+      {
+        sede_id: 3,
+        servicio_id: 1,
+        fecha: MIE_6,
+        hora_preferida: '17:00',
+        ...(soloEseDia ? { solo_ese_dia: true } : {}),
+      },
+      m.turno(1),
+    );
+
+  it('solo ese día y cierra: lo dice y pide buscar el siguiente día con hueco', async () => {
+    const r = await buscar(conFestivo(), true);
+    expect(r.datos.dia_pedido_cerrado).toBe(true);
+    expect(r.datos.nota).toBe(
+      'Estudio Aura cierra el miércoles 6 de enero (2027-01-06): es festivo o no abre ese día. Dile que ese día cierra (no que no queda hueco) y busca el siguiente día con hueco: llama a buscar_huecos con fecha 2027-01-07, sin solo_ese_dia, y ofrécele lo que salga.',
+    );
+    expect(r.resumen).toBe(
+      'huecos Manicura semipermanente en Estudio Aura: ninguno · fecha «2027-01-06» → 2027-01-06, sede 3, servicio 1, profesional — · el 2027-01-06 cierra',
+    );
+  });
+
+  it('sin solo ese día: los huecos del siguiente día, diciendo que el pedido cierra', async () => {
+    const r = await buscar(conFestivo(), false);
+    expect(r.datos.dia).toBe(JUE_7);
+    expect(r.datos.dia_pedido_sin_hueco).toBe(MIE_6);
+    expect(r.datos.dia_pedido_cerrado).toBe(true);
+    expect(r.datos.nota).toBe(
+      'Estudio Aura cierra el miércoles 6 de enero (2027-01-06): es festivo o no abre ese día. Dile que ese día cierra (no que no queda hueco) y ofrécele estas horas: el jueves 7 de enero es el primer día con hueco. Enseñados en una tarjeta. Menciona una o dos horas y pregunta cuál prefiere.',
+    );
+    expect(r.resumen).toBe(
+      'huecos Manicura semipermanente en Estudio Aura 2027-01-07: 16:30 · fecha «2027-01-06» → 2027-01-06, sede 3, servicio 1, profesional — · el 2027-01-06 cierra',
+    );
+  });
+
+  it('si cierra otro día, o ninguno, todo sigue igual', async () => {
+    for (const cerrados of [['2027-01-10'], []]) {
+      const sinHueco = await buscar(conFestivo(cerrados), true);
+      expect(sinHueco.datos.dia_pedido_cerrado).toBeUndefined();
+      expect(sinHueco.datos.nota).toMatch(/^No queda ningún hueco el miércoles 6 de enero/);
+      expect(sinHueco.resumen).not.toMatch(/cierra/);
+      const conHueco = await buscar(conFestivo(cerrados), false);
+      expect(conHueco.datos.dia_pedido_cerrado).toBeUndefined();
+      expect(conHueco.datos.nota).toBe(
+        'Enseñados en una tarjeta. Menciona una o dos horas y pregunta cuál prefiere.',
+      );
+    }
+  });
+});
+
 /* APP-1: la persona nombra a una profesional que no es su habitual («…en
    Glow Benalmádena con Katy Alvarez…») y el modelo pasa el profesional_id
    de la habitual, que es de otra sede (7, Paula Flecha, de Glow

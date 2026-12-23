@@ -876,21 +876,36 @@ export class HerramientasService {
         : {}),
     };
 
+    /* La sede cierra el día pedido (festivo, sin horario o cerrado todo
+       el día, según la agenda): es «ese día cierra», no «no queda hueco»
+       (A12: del festivo del 6 de enero decía que no había hueco, sin más). */
+    const cierraEseDia = r.cerrados?.includes(r.diaPedido) === true;
+    const cierra = cierraEseDia
+      ? `${r.sede.nombre} cierra ${fechaRelativa(r.diaPedido, hoy, t.idioma)} (${r.diaPedido}): es festivo o no abre ese día. ` +
+        'Dile que ese día cierra (no que no queda hueco) y '
+      : '';
+    const cierraResumen = cierraEseDia ? ` · el ${r.diaPedido} cierra` : '';
+    const cerrado = cierraEseDia ? { dia_pedido_cerrado: true } : {};
+
     if (!r.dia || r.huecos.length === 0) {
       t.ctx.huecos = [];
       const hasta = sumarDias(r.diaPedido, args.solo_ese_dia === true ? 0 : 13);
+      const sinHueco =
+        args.solo_ese_dia === true
+          ? cierraEseDia
+            ? `${cierra}busca el siguiente día con hueco: llama a buscar_huecos con fecha ${sumarDias(r.diaPedido, 1)}, sin solo_ese_dia, y ofrécele lo que salga.`
+            : `No queda ningún hueco ${fechaRelativa(r.diaPedido, hoy, t.idioma)} para ${r.servicio.nombre} en ${r.sede.nombre}. Ofrece mirar otro día.`
+          : `${cierra}No hay huecos para ${r.servicio.nombre} en ${r.sede.nombre} entre ${r.diaPedido} y ${hasta}${args.franja ? ' en esa franja' : ''}. Ofrece otra franja, otro profesional u otro negocio.`;
       return {
         datos: {
           huecos: [],
           dia_pedido: r.diaPedido,
+          ...cerrado,
           ...correccion,
-          nota:
-            args.solo_ese_dia === true
-              ? `No queda ningún hueco ${fechaRelativa(r.diaPedido, hoy, t.idioma)} para ${r.servicio.nombre} en ${r.sede.nombre}. Ofrece mirar otro día.`
-              : `No hay huecos para ${r.servicio.nombre} en ${r.sede.nombre} entre ${r.diaPedido} y ${hasta}${args.franja ? ' en esa franja' : ''}. Ofrece otra franja, otro profesional u otro negocio.`,
+          nota: sinHueco,
         },
         tarjetas: [],
-        resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre}: ninguno · ${pedidoTexto(r.diaPedido)}`,
+        resumen: `huecos ${r.servicio.nombre} en ${r.sede.nombre}: ninguno · ${pedidoTexto(r.diaPedido)}${cierraResumen}`,
         ...vistos(quienes.lista, [], { buscado }),
       };
     }
@@ -934,12 +949,17 @@ export class HerramientasService {
         dia_pedido: r.diaPedido,
         ...correccion,
         dia_pedido_sin_hueco: r.dia !== r.diaPedido ? r.diaPedido : null,
+        ...cerrado,
         huecos: guardados.map((h) => ({ ref: h.ref, hora: h.hora, profesional: h.profesional, profesional_id: h.profesionalId })),
         mas_huecos_ese_dia: Math.max(0, r.libresEseDia - guardados.length),
         otros_dias_con_hueco: r.otrosDias.map((d) => fechaRelativa(d, hoy, t.idioma)),
         precio: formatearPrecio(total, moneda, t.idioma),
         duracion: duracionLegible(guardados[0].tramos.reduce((s, x) => s + x.duracion, 0)),
-        nota: 'Enseñados en una tarjeta. Menciona una o dos horas y pregunta cuál prefiere.',
+        nota:
+          (cierraEseDia
+            ? `${cierra}ofrécele estas horas: ${diaTexto} es el primer día con hueco. `
+            : '') +
+          'Enseñados en una tarjeta. Menciona una o dos horas y pregunta cuál prefiere.',
       },
       tarjetas: [
         {
@@ -956,7 +976,7 @@ export class HerramientasService {
           })),
         },
       ],
-      resumen: `huecos ${servicioTexto} en ${r.sede.nombre} ${r.dia}: ${guardados.map((h) => h.hora).join(', ')} · ${pedidoTexto(r.diaPedido)}`,
+      resumen: `huecos ${servicioTexto} en ${r.sede.nombre} ${r.dia}: ${guardados.map((h) => h.hora).join(', ')} · ${pedidoTexto(r.diaPedido)}${cierraResumen}`,
       ...vistos(
         quienes.lista,
         guardados.map((h) => h.profesional),
