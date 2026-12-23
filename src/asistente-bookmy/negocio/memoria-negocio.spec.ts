@@ -34,6 +34,7 @@ import {
   olvidarCitaAMover,
   olvidarMoverPedido,
   personasDelMensaje,
+  personasNombradas,
   paraNadieEnConcreto,
   pideLaMismaHora,
   pideMoverCita,
@@ -1860,5 +1861,69 @@ describe('R5M-09 y R5M-10: el día de la cita y el día nuevo, sin los de otras 
     expect(cita).not.toBeNull();
     expect(cuadraConElDia(cita!, '2026-12-28', '16:00', MARTES_22)).toBe(true);
     expect(cuadraConElDia(cita!, '2027-01-04', '16:00', MARTES_22)).toBe(false);
+  });
+});
+
+/* ── Octava ronda (23/12): el nombre de la persona nueva (L13) ── */
+
+describe('memoria del negocio · el nombre tras «se llama», el alta, «es para» y «de parte de» (L13)', () => {
+  /* El mensaje 3479 de la prueba en vivo: Clara Nunez (la madre, en foco)
+     llamó para su hija; en la 3485 la reserva salió a nombre de Clara. */
+  const LOLA =
+    'se llama Lola, no tiene cuenta. dala de alta: Lola Nunez, tel 622 413 908, lola.nunez.libre@example.com y le pones el corte a las 17';
+  const conClara = (): MemoriaNegocio => {
+    const ctx = memoriaNegocioVacia();
+    ctx.clientes = [
+      {
+        ref: 'k1',
+        id: 44,
+        nombre: 'Clara Nunez',
+        contacto: '…555',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      },
+    ];
+    ctx.clienteFoco = 44;
+    return ctx;
+  };
+
+  it('ve el nombre tras «se llama», «dala/dale de alta (a)», «el alta de», «para su hija, X» y «de parte de»', () => {
+    const vistos = (texto: string) =>
+      personasNombradas(texto, { conocidos: ['Clara Nunez'] }).map(
+        (p) => `${p.texto}:${p.papel}`,
+      );
+    expect(vistos(LOLA)).toEqual(['Lola:sujeto', 'Lola Nunez:sujeto']);
+    expect(vistos('dala de alta a Lola')).toEqual(['Lola:sujeto']);
+    expect(vistos('el alta de Lola Nunez')).toEqual(['Lola Nunez:sujeto']);
+    expect(vistos('es para Lola')).toEqual(['Lola:sujeto']);
+    expect(vistos('es para su hija, Lola')).toEqual(['Lola:sujeto']);
+    expect(vistos('de parte de Lola')).toEqual(['Lola:llama']);
+    expect(vistos('Her name is Lola')).toEqual(['Lola:sujeto']);
+  });
+
+  it('«Lola Nunez» no es Clara Nunez: el mismo apellido con otro nombre delante es otra persona', () => {
+    const ctx = conClara();
+    expect(personasDelMensaje(ctx, LOLA)).toEqual({
+      clientes: [],
+      otraPersona: true,
+    });
+    expect(
+      clienteQueNoCuadra(ctx, LOLA, { id: 44, nombre: 'Clara Nunez' }),
+    ).toEqual(expect.objectContaining({ tipo: 'otra' }));
+    /* ella misma, sí */
+    for (const suyo of [
+      'Clara Nunez quiere un corte',
+      'Resérvale a Clara Nunez',
+      'Nunez quiere un corte',
+    ]) {
+      expect([suyo, personasDelMensaje(ctx, suyo).clientes]).toEqual([
+        suyo,
+        [44],
+      ]);
+      expect(
+        clienteQueNoCuadra(ctx, suyo, { id: 44, nombre: 'Clara Nunez' }),
+      ).toBeNull();
+    }
   });
 });

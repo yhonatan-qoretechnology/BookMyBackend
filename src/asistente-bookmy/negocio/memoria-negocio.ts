@@ -1060,18 +1060,34 @@ function esTocayoAMedias(
   if (palabrasUtiles(c.nombre, new Set()).length < 2) return false;
   const [palabra] = [...c.palabras];
   const lista = palabrasConPosicion(texto);
+  /* Otra palabra pegada, con mayúscula, que no es de nadie conocido. */
+  const deOtro = (
+    x: (typeof lista)[number] | undefined,
+  ): x is (typeof lista)[number] =>
+    !!x &&
+    /^\p{Lu}\p{Ll}/u.test(x.cruda) &&
+    x.clave.length >= 3 &&
+    !suyas.has(x.clave) &&
+    !NO_ES_PERSONA.has(x.clave) &&
+    !NO_ES_NOMBRE.has(x.clave) &&
+    !conocidas.has(x.clave);
+  /* Si lo que sale es su apellido, el nombre de delante es el de otra:
+     «Lola Nunez» cuando el chat solo conoce a Clara Nunez (L13). No al
+     empezar el mensaje o la frase, donde la mayúscula no dice nada. */
+  const esSuApellido = palabrasUtiles(c.nombre, new Set())[0] !== palabra;
   return lista.some((p, i) => {
+    if (p.clave !== palabra) return false;
     const sig = lista[i + 1];
+    if (deOtro(sig) && /^\s+$/.test(texto.slice(p.hasta, sig.desde))) {
+      return true;
+    }
+    const ant = lista[i - 1];
     return (
-      p.clave === palabra &&
-      !!sig &&
-      /^\s+$/.test(texto.slice(p.hasta, sig.desde)) &&
-      /^\p{Lu}\p{Ll}/u.test(sig.cruda) &&
-      sig.clave.length >= 3 &&
-      !suyas.has(sig.clave) &&
-      !NO_ES_PERSONA.has(sig.clave) &&
-      !NO_ES_NOMBRE.has(sig.clave) &&
-      !conocidas.has(sig.clave)
+      esSuApellido &&
+      deOtro(ant) &&
+      /^\s+$/.test(texto.slice(ant.hasta, p.desde)) &&
+      i - 1 > 0 &&
+      !/[.!?¿¡]\s*$/.test(texto.slice(0, ant.desde))
     );
   });
 }
@@ -1689,6 +1705,41 @@ export function personasNombradas(
         }
         halladas.push(n.persona);
       }
+      continue;
+    }
+    /* «para su hija, Lola», «la cita de su madre, Clara»: como sin la
+       coma, si el nombre va firme (L13) */
+    if (
+      PARIENTE_SUELTO.test(a1) &&
+      POSESIVOS.includes(a2) &&
+      /^(?:de|del|para|por|a|al|for|of)$/.test(a3) &&
+      /^\s*,\s*$/.test(entre(i)) &&
+      nombreFirme(i)
+    ) {
+      apuntar(i, 'sujeto');
+      continue;
+    }
+    /* «se llama Lola», «her name is Lola», «she's called Lola» (L13) */
+    if (
+      (a1 === 'llama' && a2 === 'se') ||
+      (a1 === 'is' && a2 === 'name') ||
+      (a1 === 'called' && /^(?:she's|he's|is|was)$/.test(a2))
+    ) {
+      apuntar(i, 'sujeto');
+      continue;
+    }
+    /* El alta: «dala de alta: Lola Nunez», «dale de alta a Lola», «el alta
+       de Lola», «alta: Lola Nunez», «add Lola as a client» (L13) */
+    const DAR =
+      /^(?:da|dar|dala|dale|dalo|dalos|dalas|darla|darle|darlo|dame|dad|demos)$/;
+    if (
+      (a1 === 'alta' && a2 === 'de' && DAR.test(a3)) ||
+      (a1 === 'a' && a2 === 'alta' && a3 === 'de') ||
+      ((a1 === 'de' || a1 === 'a' || a1 === 'para') && a2 === 'alta') ||
+      (a1 === 'alta' && /^\s*:\s*$/.test(entre(i))) ||
+      (/^(?:add|register|sign)$/.test(a1) && nombreFirme(i))
+    ) {
+      apuntar(i, 'sujeto');
       continue;
     }
     /* «para X», «for X» */

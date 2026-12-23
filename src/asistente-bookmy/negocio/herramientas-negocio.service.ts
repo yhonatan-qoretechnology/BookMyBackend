@@ -3877,6 +3877,17 @@ export class HerramientasNegocioService {
         'preparar_reserva: hueco de reserva nueva cuando pedía mover una cita',
       );
     }
+    /* Con el alta de alguien pendiente, ninguna reserva escrita: la suya va
+       cuando la confirme (aún no es cliente) y la de otro haría perder el
+       alta (L13). Tocar un hueco sí: eso lo elige él. */
+    const altaPendiente = propuestaVigente(t.ctx);
+    if (altaPendiente?.tipo === 'ALTA_CLIENTE' && t.mensaje) {
+      const quien = altaPendiente.alta?.nombre ?? altaPendiente.clienteNombre;
+      return error(
+        `Hay un alta pendiente${quien ? ` de ${nombreEntreComillas(quien)}` : ''} (${altaPendiente.ref}): no prepares ninguna reserva ahora, tampoco para otro cliente (el alta se perdería). Su reserva va después de confirmar el alta: dile solo que, cuando la confirme, sigues con lo demás que te pidió.`,
+        `preparar_reserva: alta ${altaPendiente.ref} pendiente, la reserva va después`,
+      );
+    }
     const cliente = t.ctx.clientes.find(
       (c) => c.ref === str(args.cliente_ref, 8),
     );

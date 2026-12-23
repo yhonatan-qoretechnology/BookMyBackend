@@ -125,6 +125,7 @@ import {
 } from './saneado-negocio';
 import {
   ParaLosHuecos,
+  pideAlgoMasQueElAlta,
   sinLosHuecosDeLaPropuesta,
   soloInformaJuntoA,
   textoDeOtraHoraNegocio,
@@ -277,6 +278,29 @@ export function ordenarTarjetasNegocio(
   return [...ultimas.values()].sort(
     (a, b) => posicion(a.tipo) - posicion(b.tipo),
   );
+}
+
+/**
+ * Junto a la tarjeta del alta pendiente, si el mensaje pedía algo más (una
+ * reserva, huecos, una hora…), los huecos no se enseñan: eso va después
+ * de confirmar el alta, y el texto fijo lo dice («Cuando confirmes el
+ * alta, sigo con lo demás que me pediste.») (L13).
+ */
+export function sinHuecosJuntoAlAltaNegocio(
+  tarjetas: TarjetaNegocio[],
+  pendiente: PropuestaNegocio | null,
+  mensaje: string | null,
+): TarjetaNegocio[] {
+  if (pendiente?.tipo !== 'ALTA_CLIENTE' || !pideAlgoMasQueElAlta(mensaje)) {
+    return tarjetas;
+  }
+  const suya = TARJETA_DE_PROPUESTA[pendiente.tipo];
+  const conElAlta = tarjetas.some(
+    (t) =>
+      t.tipo === suya &&
+      (t as { propuesta?: unknown }).propuesta === pendiente.ref,
+  );
+  return conElAlta ? tarjetas.filter((t) => t.tipo !== 'huecos') : tarjetas;
 }
 
 /** Una tarjeta guardada, leída sin fiarse de su forma. */
@@ -1426,9 +1450,13 @@ export class TurnoNegocioService {
       const pendiente = propuestaVigente(ctx);
       const zonaFija = zonaDeLaPropuestaNegocio(pendiente, ctx, sesion);
       return textoFijoNegocio({
-        tarjetas: sinLosHuecosDeLaPropuesta(
-          ordenarTarjetasNegocio(tarjetas, pendiente?.ref ?? null),
+        tarjetas: sinHuecosJuntoAlAltaNegocio(
+          sinLosHuecosDeLaPropuesta(
+            ordenarTarjetasNegocio(tarjetas, pendiente?.ref ?? null),
+            pendiente,
+          ),
           pendiente,
+          mensaje,
         ),
         pendiente,
         idioma: idiomaDelTurno,
@@ -1693,13 +1721,17 @@ export class TurnoNegocioService {
     const pendiente = propuestaVigente(ctx);
     /* Sin la tarjeta de los huecos de la que sale la propuesta: ya está
        elegido, y con ella al lado un «sí» escrito no valdría (R4M-02). */
-    let mostradas = sinLosHuecosDeLaPropuesta(
-      ordenarTarjetasNegocio(
-        [...yaHechas, ...tarjetas],
-        pendiente?.ref ?? null,
-        (ref) => ctx.citas.find((c) => c.ref === ref)?.inicio ?? null,
+    let mostradas = sinHuecosJuntoAlAltaNegocio(
+      sinLosHuecosDeLaPropuesta(
+        ordenarTarjetasNegocio(
+          [...yaHechas, ...tarjetas],
+          pendiente?.ref ?? null,
+          (ref) => ctx.citas.find((c) => c.ref === ref)?.inicio ?? null,
+        ),
+        pendiente,
       ),
       pendiente,
+      mensaje,
     );
 
     /* Volvía a pedir el «sí» de la propuesta sin su tarjeta: el siguiente

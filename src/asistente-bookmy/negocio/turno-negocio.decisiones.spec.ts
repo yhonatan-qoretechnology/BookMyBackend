@@ -1009,3 +1009,91 @@ describe('D2 · «Sí, pero a las 11» con el «Ojo» de otra cita', () => {
     expect(r.mensaje.texto).not.toContain('Movida');
   });
 });
+
+/* ── Octava ronda (23/12): el alta de la persona nueva no se pierde (L13) ── */
+
+describe('L13 · el alta de la hija no la pisa una reserva para la madre', () => {
+  /* Los mensajes 3479-3485 de la prueba en vivo: Clara Nunez (en foco) llamó
+     para su hija; el alta de Lola se descartó al preparar la reserva de
+     Clara. */
+  const CLARA = { id: 44, nombre: 'Clara Nunez', contacto: '…555' };
+  const LOLA =
+    'se llama Lola, no tiene cuenta. dala de alta: Lola Nunez, tel 622 413 908, lola.nunez.libre@example.com y le pones el corte a las 17';
+
+  it('con el alta preparada, la reserva para Clara no se hace: el alta sigue y el texto dice que luego sigue con lo demás', async () => {
+    const datos = datosBase();
+    Object.assign(datos, { $queryRaw: jest.fn().mockResolvedValue([]) });
+    const agenda = {
+      buscarHuecos: jest
+        .fn()
+        .mockResolvedValue(agendaCon('2026-12-23', [1020])),
+    };
+    const m = montar({ datos, agenda });
+    const ctx = memoriaNegocioVacia();
+    ctx.contador = 1;
+    ctx.clientes = [cliente('k1', CLARA)];
+    ctx.clienteFoco = 44;
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 3,
+          servicio_id: 11,
+          fecha: '2026-12-23',
+          hora_preferida: '17:00',
+        }),
+      )
+      .mockResolvedValueOnce(
+        pide('preparar_alta_cliente', {
+          nombre: 'Lola Nunez',
+          telefono: '622 413 908',
+          email: 'lola.nunez.libre@example.com',
+        }),
+      )
+      .mockResolvedValueOnce(
+        pide('preparar_reserva', { hueco_ref: 'h2', cliente_ref: 'k1' }),
+      )
+      .mockResolvedValueOnce(texto('He preparado la reserva para Clara.'));
+
+    const r = await escribe(m, LOLA, ctx);
+
+    const final = memoriaFinal(m);
+    expect(final.propuesta?.tipo).toBe('ALTA_CLIENTE');
+    expect(final.propuesta?.alta?.nombre).toBe('Lola Nunez');
+    expect(auditoria(m).map((u) => u.resumen)).toContain(
+      `preparar_reserva: alta ${final.propuesta?.ref} pendiente, la reserva va después`,
+    );
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['alta_cliente']);
+    expect(r.mensaje.texto).toContain(
+      'Cuando confirmes el alta, sigo con lo demás que me pediste.',
+    );
+    expect(r.mensaje.texto).not.toContain('Clara');
+    /* los huecos de las 17 no eran de Clara */
+    expect(final.huecos.every((h) => h.clienteId == null)).toBe(true);
+  });
+
+  it('sin el alta preparada, tampoco a nombre de Clara: el mensaje habla de Lola (E1)', async () => {
+    const agenda = {
+      buscarHuecos: jest
+        .fn()
+        .mockResolvedValue(agendaCon('2026-12-23', [1020])),
+    };
+    const m = montar({ agenda });
+    const ctx = memoriaNegocioVacia();
+    ctx.contador = 1;
+    ctx.clientes = [cliente('k1', CLARA)];
+    ctx.clienteFoco = 44;
+    ctx.huecos = [hueco('h2', '2026-12-23', '17:00')];
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('preparar_reserva', { hueco_ref: 'h2', cliente_ref: 'k1' }),
+      )
+      .mockResolvedValueOnce(texto('¿Cómo se llama?'));
+
+    await escribe(m, LOLA, ctx);
+
+    expect(memoriaFinal(m).propuesta).toBeNull();
+    expect(auditoria(m).map((u) => u.resumen)).toContain(
+      'preparar_reserva: el cliente 44 no es la persona del mensaje (otra)',
+    );
+  });
+});
