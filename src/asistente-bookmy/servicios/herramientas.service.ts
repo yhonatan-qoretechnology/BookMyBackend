@@ -34,6 +34,7 @@ import {
 import { normalizarClave } from '../logica/horario';
 import { siguienteRef } from '../logica/memoria';
 import {
+  DelChat,
   leValeOtroProfesional,
   ProfesionalDeLista,
   profesionalesNombrados,
@@ -258,14 +259,28 @@ function nombradoAntes(
   mensajes: string[] | undefined,
   lista: ProfesionalDeLista[],
   quitar: string[],
+  delChat: DelChat,
 ): ProfesionalDeLista | null {
   for (const mensaje of (mensajes ?? []).slice(0, 3)) {
-    const nombrados = profesionalesNombrados(mensaje, lista, quitar);
+    const nombrados = profesionalesNombrados(mensaje, lista, quitar, delChat);
     if (nombrados.length > 0) {
       return nombrados.length === 1 ? nombrados[0] : null;
     }
   }
   return null;
+}
+
+/**
+ * Lo que el chat sabe de los nombres además de la lista de la sede: su
+ * profesional habitual (puede ser de otra sede) y el nombre de quien
+ * escribe (ver profesionalesNombrados).
+ */
+function delChat(t: TurnoHerramientas): DelChat {
+  const habitual = t.ctx.perfil?.profesionalHabitual;
+  return {
+    otros: habitual ? [{ id: habitual.id, nombre: habitual.nombre }] : [],
+    suNombre: t.ctx.perfil?.nombre ?? null,
+  };
 }
 
 /** Lo que vio una herramienta de los profesionales, si vio alguno. */
@@ -731,7 +746,10 @@ export class HerramientasService {
        («con Katy Alvarez») y el modelo pasa otro profesional_id (el de la
        habitual, que es de otra sede) o ninguno, se busca con ese y se le
        dice, como con el día. Mirado ya con él en esta sede y para este
-       servicio, puede buscar con otro o sin nadie en la misma respuesta. */
+       servicio, puede buscar con otro o sin nadie en la misma respuesta.
+       En la duda no se toca: un nombre de pila que comparte con la
+       habitual, el de otra persona o el suyo propio no nombran a nadie
+       (ver profesionalesNombrados). */
     const quienes = await this.quienLoHace(
       sedeId,
       extraId && extraId !== servicioId ? [servicioId, extraId] : [servicioId],
@@ -741,7 +759,7 @@ export class HerramientasService {
       t.mensaje &&
       !t.profesionalDelMensajeBuscadoEn?.includes(claveDelProfesional) &&
       !leValeOtroProfesional(t.mensaje)
-        ? profesionalNombrado(t.mensaje, quienes.lista, quienes.quitar)
+        ? profesionalNombrado(t.mensaje, quienes.lista, quienes.quitar, delChat(t))
         : null;
     let profesionalId = profesionalPedido;
     let profesionalCorregido: string | null = null;
@@ -1054,10 +1072,16 @@ export class HerramientasService {
         ? ` y ${q.lista.length - MAX_EN_LA_PISTA} más`
         : '';
     const partes = [`En ${q.sede ?? 'esta sede'} lo hacen: ${lista}${mas}.`];
-    const ahora = profesionalNombrado(t.mensaje, q.lista, q.quitar);
-    const antes = ahora
+    /* «Katy está de vacaciones, ¿quién más…?»: no se le manda con Katy. */
+    const conocidos = delChat(t);
+    const leVale = leValeOtroProfesional(t.mensaje);
+    const ahora = leVale
       ? null
-      : nombradoAntes(t.mensajesAnteriores, q.lista, q.quitar);
+      : profesionalNombrado(t.mensaje, q.lista, q.quitar, conocidos);
+    const antes =
+      ahora || leVale
+        ? null
+        : nombradoAntes(t.mensajesAnteriores, q.lista, q.quitar, conocidos);
     const nombrado = ahora ?? antes;
     if (nombrado) {
       partes.push(

@@ -2506,6 +2506,102 @@ describe('HerramientasService · buscar_huecos con el profesional que nombra', (
     }
   });
 
+  it('en la duda no se toca: otro apellido, otra persona, lo que ya pasó o una firma', async () => {
+    for (const [args, mensaje, esperado] of [
+      [{}, 'Quiero una manicura con Laura Galvis en Glow Benalmádena el lunes 4 de enero', null],
+      [{}, 'Hola, soy Laura. Quiero una manicura en Glow Benalmádena el lunes 4 de enero', null],
+      [{}, 'Quiero reservar para mi hija Laura una manicura el lunes 4 de enero', null],
+      [
+        {},
+        'La última vez fui con Katy. No me gustó cómo me dejó las uñas. Quiero una manicura el lunes 4 de enero',
+        null,
+      ],
+      [{}, 'Katy está de vacaciones, ¿quién más hace manicura el lunes 4 de enero?', null],
+      [{ profesional_id: 1 }, 'Una manicura el lunes 4 de enero a las 12:30. Gracias, Laura', 1],
+    ] as Array<[Record<string, unknown>, string, number | null]>) {
+      const m = conGlow();
+      const r = await buscar(m, args, m.turno(1, { mensaje }));
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ profesionalId: esperado }),
+      );
+      expect(r.datos.profesional_corregido).toBeUndefined();
+    }
+  });
+
+  it('el nombre de pila de la habitual de otra sede no basta para cambiar de profesional', async () => {
+    /* Demo Playa: Paula Gomez e Ivan Torres; su habitual, Paula Flecha,
+       es de Glow Fuengirola (en directo se buscaba con Paula Gomez). */
+    const PLAYA: Record<number, string> = { 27: 'Paula Gomez', 28: 'Ivan Torres' };
+    const m = conGlow();
+    m.ctx.perfil = {
+      nombre: 'Lucía Martín',
+      idioma: 'es',
+      visitas: 3,
+      ultimaVisita: null,
+      servicioHabitual: null,
+      profesionalHabitual: { id: 7, nombre: 'Paula Flecha', sedeId: 2 },
+      serviciosQueLeEncantaron: [],
+      ciudad: null,
+      lat: null,
+      lng: null,
+      zona: 'Europe/Madrid',
+      calculadoEn: '2026-12-23T11:00:00Z',
+    };
+    m.prisma.serviceSedeProfesional.findMany.mockResolvedValue(
+      Object.entries(PLAYA).map(([id, nombre]) => ({
+        serviceId: 1,
+        profesional: { id: Number(id), nombre },
+        sede: { nombre: 'Demo Playa' },
+      })),
+    );
+    m.agenda.buscarHuecos.mockImplementation((p: { profesionalId: number | null }) => {
+      if (p.profesionalId && !PLAYA[p.profesionalId]) {
+        return Promise.resolve({
+          ok: false,
+          motivo: `El profesional_id ${p.profesionalId} no hace «Corte» (servicio_id 1) en Demo Playa (sede_id 6). Búscalo sin profesional_id o mira con ver_sede quién lo hace.`,
+        });
+      }
+      const id = p.profesionalId ?? 27;
+      const base = agendaOk(false);
+      return Promise.resolve({
+        ...base,
+        sede: { id: 6, nombre: 'Demo Playa', direccion: null },
+        huecos: [{ ...base.huecos[0], profesionalId: id, profesional: PLAYA[id] }],
+      });
+    });
+
+    for (const mensaje of [
+      'Quiero un corte con Paula en Demo Playa',
+      'Quiero un corte con Paula Flecha en Demo Playa',
+      'quiero un corte con paula flecha en demo playa',
+    ]) {
+      const r = await buscar(m, { sede_id: 6, profesional_id: 7 }, m.turno(1, { mensaje }));
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ profesionalId: 7 }),
+      );
+      expect(r.datos.profesional_corregido).toBeUndefined();
+      expect(r.datos.error).toBe(
+        'El profesional_id 7 no hace «Corte» (servicio_id 1) en Demo Playa (sede_id 6). ' +
+          'Paula Flecha no trabaja en Demo Playa: trabaja en Glow Fuengirola. ' +
+          'En Demo Playa lo hacen: Ivan Torres (profesional_id 28), Paula Gomez (profesional_id 27). ' +
+          'Si nombra a alguien de esta lista, usa su profesional_id; si no, busca sin profesional_id.',
+      );
+    }
+
+    /* Con su apellido sí es ella. */
+    const r = await buscar(
+      m,
+      { sede_id: 6, profesional_id: 7 },
+      m.turno(1, { mensaje: 'Quiero un corte con Paula Gomez en Demo Playa' }),
+    );
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ profesionalId: 27 }),
+    );
+    expect(r.datos.profesional_corregido).toMatch(
+      /^Pediste profesional_id 7, pero su mensaje nombra a Paula Gomez \(profesional_id 27\)/,
+    );
+  });
+
   it('mirada ya la que nombra, puede buscar con otra o sin nadie en la misma respuesta', async () => {
     const m = conGlow();
     const t = m.turno(1, { mensaje: MENSAJE });
@@ -2571,6 +2667,24 @@ describe('HerramientasService · buscar_huecos con el profesional que nombra', (
     );
     expect(nadie.datos.error).toMatch(
       /lo hacen: Katy Alvarez \(profesional_id 4\), Laura Perez \(profesional_id 6\), Nayomi Clenshaw \(profesional_id 1\)\. Si nombra a alguien de esta lista, usa su profesional_id; si no, busca sin profesional_id\.$/,
+    );
+  });
+
+  it('si le vale otra («Katy está de vacaciones, ¿quién más…?»), la pista no le manda con ella', async () => {
+    const m = conGlow();
+    const r = await buscar(
+      m,
+      { profesional_id: 7 },
+      m.turno(1, {
+        mensaje: 'Katy está de vacaciones, ¿quién más hace manicura el lunes 4 de enero?',
+        mensajesAnteriores: ['Con Katy Alvarez a las 12:30, por favor'],
+      }),
+    );
+    expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+      expect.objectContaining({ profesionalId: 7 }),
+    );
+    expect(r.datos.error).toMatch(
+      /Nayomi Clenshaw \(profesional_id 1\)\. Si nombra a alguien de esta lista, usa su profesional_id; si no, busca sin profesional_id\.$/,
     );
   });
 
