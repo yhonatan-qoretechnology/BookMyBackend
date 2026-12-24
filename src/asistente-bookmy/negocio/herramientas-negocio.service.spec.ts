@@ -6282,14 +6282,42 @@ describe('HerramientasNegocioService · los huecos solo son del cliente si el me
     );
     expect(r1.datos.para_cliente).toBe('k1');
 
+    /* sus huecos, buscados en el turno anterior (R6A-4: los de hace rato,
+       o sin turno, ya no cuentan) */
     const trasSusHuecos = conAnaDeAntes();
-    trasSusHuecos.huecos = [{ ...hueco('h2', '10:00'), clienteId: 40 }];
+    trasSusHuecos.huecos = [
+      { ...hueco('h2', '10:00'), clienteId: 40, turno: 1 },
+    ];
     const r2 = await servicio.ejecutar(
       'buscar_huecos',
       { sede_id: 3, servicio_id: 11 },
       turnoDe(trasSusHuecos, { turno: 2, mensaje: '¿y el jueves?' }),
     );
     expect(r2.datos.para_cliente).toBe('k1');
+  });
+
+  it('revisión R6A-4 · los huecos de Ana de hace varios turnos (o sin turno) no hacen suyos los de ahora', async () => {
+    const { servicio } = montar();
+    for (const turno of [undefined, 1, 2]) {
+      const ctx = conAnaDeAntes();
+      ctx.huecos = [
+        {
+          ...hueco('h2', '10:00'),
+          clienteId: 40,
+          ...(turno != null ? { turno } : {}),
+        },
+      ];
+      const r = await servicio.ejecutar(
+        'buscar_huecos',
+        { ...buscarALas10 },
+        turnoDe(ctx, {
+          turno: 5,
+          mensaje: '¿Quién está libre mañana a las 10 para un corte?',
+        }),
+      );
+      expect([turno, r.datos.para_cliente]).toEqual([turno, null]);
+      expect(ctx.huecos.every((h) => h.clienteId == null)).toBe(true);
+    }
   });
 
   it('preparar_reserva con un hueco sin cliente para quien el mensaje no dice: no, pregunta para quién es', async () => {

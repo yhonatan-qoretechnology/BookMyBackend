@@ -1957,7 +1957,8 @@ export class HerramientasNegocioService {
    * ¿Lo que pide este mensaje es para ese cliente? Sí si lo nombra o lo
    * señala («búscale», «resérvale», «para ella»), si se buscó, se eligió o
    * se usó en este mismo turno, si sigue con lo suyo (su reserva o su
-   * cambio pendientes, o los huecos que se le acaban de buscar), o si el
+   * cambio pendientes, o los huecos que se le buscaron en este turno o en
+   * el anterior, no los de hace rato: R6A-4), o si el
    * mensaje anterior le pedía una reserva o huecos, o solo lo nombraba
    * (su botón, «para Ana»): «mañana a las 10» contesta a eso. Un cliente
    * de hace rato no se da por hecho: «¿quién está libre el martes a las
@@ -1982,7 +1983,17 @@ export class HerramientasNegocioService {
     ) {
       return true;
     }
-    if (t.ctx.huecos.some((h) => h.citaId == null && h.clienteId === c.id)) {
+    /* sus huecos, si se le buscaron en este turno o en el anterior: los
+       de una búsqueda de hace rato no dicen nada de ahora (R6A-4) */
+    if (
+      t.ctx.huecos.some(
+        (h) =>
+          h.citaId == null &&
+          h.clienteId === c.id &&
+          h.turno != null &&
+          h.turno >= t.turno - 1,
+      )
+    ) {
       return true;
     }
     const anterior = t.mensajeAnterior;
@@ -2581,6 +2592,7 @@ export class HerramientasNegocioService {
           },
           citaId: null,
           clienteId: p.paraCliente?.id ?? null,
+          turno: t.turno,
         };
       });
       guardados.push(...deEsta);
@@ -3247,6 +3259,7 @@ export class HerramientasNegocioService {
         clienteId: paraCliente?.id ?? null,
         ...(pidioMover && !cita ? { pidioMover } : {}),
         ...(pideOtra && !cita ? { otraCita: true as const } : {}),
+        turno: t.turno,
       };
     });
     t.ctx.huecos = guardados;

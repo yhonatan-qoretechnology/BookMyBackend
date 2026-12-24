@@ -115,6 +115,12 @@ export interface HuecoNegocio {
    * pendiente del mismo cliente, es una reserva (no se pregunta).
    */
   otraCita?: true;
+  /**
+   * El turno en que se buscó: los huecos de un cliente solo dicen que
+   * «sigue con lo suyo» si son de este turno o del anterior (R6A-4). Los
+   * guardados antes de existir el campo no lo traen (de hace rato).
+   */
+  turno?: number;
 }
 
 /** Un servicio ya visto en el chat, con su id: así no hay que inventarlo. */

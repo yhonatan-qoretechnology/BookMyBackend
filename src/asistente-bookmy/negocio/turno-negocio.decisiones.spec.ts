@@ -1817,6 +1817,153 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     expect(m2.acciones.reservar).not.toHaveBeenCalled();
   });
 
+  /* Revisión de la octava ronda (R6A-4): el L32 por otro camino. Quedan
+     en la memoria huecos de Ana de una búsqueda de hace varios turnos (sin
+     turno, como los guardados antes, o del turno 1): no hacen suyos los
+     de ahora. */
+  it.each([
+    ['sin turno', undefined],
+    ['del turno 1', 1],
+  ])(
+    'revisión R6A-4 · con huecos de Ana de hace rato (%s), «¿quién está libre el martes 12 a las 10…?» no es para Ana: tocar el de Paula pregunta para quién es',
+    async (_cual, turnoDelHueco) => {
+      const datos = datosDemo();
+      const agenda = agendaDemo('2027-01-12', [
+        [600, 25],
+        [600, 26],
+        [600, 27],
+        [600, 28],
+      ]);
+      const deHaceRato = {
+        ...hueco('h1', '2026-12-28', '16:00', { clienteId: 36 }),
+        ...(turnoDelHueco != null ? { turno: turnoDelHueco } : {}),
+      } as HuecoNegocio;
+      const conAna: MemoriaNegocio = {
+        ...memoriaNegocioVacia(),
+        contador: 2,
+        clientes: [{ ...cliente('k1', ANA_MOLINA), turno: 1 }],
+        clienteFoco: 36,
+        huecos: [deHaceRato],
+      };
+      const DIJO = '¿Quién está libre el martes 12 a las 10 para un corte?';
+      const m1 = montar({
+        datos,
+        agenda,
+        historial: [
+          {
+            rol: 'assistant',
+            texto: 'Mañana hay tres citas en Demo Centro.',
+            tarjetas: [],
+          },
+          { rol: 'user', texto: '¿Qué citas hay mañana?', tarjetas: null },
+        ],
+      });
+      m1.openai.chat
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2027-01-12',
+            hora_preferida: '10:00',
+          }),
+        )
+        .mockResolvedValue(
+          texto(
+            'El martes 12 de enero a las 10:00 están libres los cuatro. ¿Para quién es?',
+          ),
+        );
+
+      const r1 = await escribe(m1, DIJO, conAna, undefined, {
+        sesion: DUENO,
+        turnos: 4,
+      });
+
+      const vio = loQueVioElModelo(m1)[0];
+      expect(vio.para_cliente).toBeNull();
+      const tras1 = memoriaFinal(m1);
+      expect(tras1.huecos.length).toBeGreaterThan(0);
+      expect(tras1.huecos.every((h) => h.clienteId == null)).toBe(true);
+
+      const dePaula = tras1.huecos.find((h) => h.profesional === 'Paula Gomez');
+      expect(dePaula).toBeDefined();
+      const m2 = montar({
+        datos,
+        agenda,
+        historial: [
+          {
+            rol: 'assistant',
+            texto: r1.mensaje.texto ?? '',
+            tarjetas: r1.mensaje.tarjetas,
+          },
+          { rol: 'user', texto: DIJO, tarjetas: null },
+        ],
+      });
+
+      const r2 = await escribe(
+        m2,
+        'A las 10:00 con Paula Gomez',
+        tras1 as unknown as Prisma.JsonValue,
+        { tipo: 'elegir_hueco', ref: dePaula!.ref },
+        { sesion: DUENO, turnos: 5 },
+      );
+
+      expect(r2.mensaje.texto).toBe(
+        '¿Para quién es? Es el hueco del martes 12 de enero a las 10:00 con Paula Gomez en Demo Playa: dime su nombre o su teléfono y te preparo la reserva.',
+      );
+      expect(m2.openai.chat).not.toHaveBeenCalled();
+      expect(memoriaFinal(m2).propuesta).toBeNull();
+    },
+  );
+
+  it('revisión R6A-4 · los huecos que se le buscaron en el turno anterior siguen siendo suyos («¿y a las 11?»)', async () => {
+    const agenda = agendaDemo('2027-01-12', [
+      [660, 25],
+      [660, 26],
+    ]);
+    const m = montar({
+      datos: datosDemo(),
+      agenda,
+      historial: [
+        {
+          rol: 'assistant',
+          texto: 'A las 10:00 no queda nada; ¿te miro otra hora?',
+          tarjetas: [],
+        },
+        { rol: 'user', texto: 'oye, ¿y el martes 12?', tarjetas: null },
+      ],
+    });
+    const ctx: MemoriaNegocio = {
+      ...memoriaNegocioVacia(),
+      contador: 3,
+      clientes: [{ ...cliente('k1', ANA_MOLINA), turno: 1 }],
+      clienteFoco: 36,
+      /* buscados para Ana en el turno anterior (el 4; este es el 5) */
+      huecos: [
+        {
+          ...hueco('h2', '2027-01-12', '12:00', { clienteId: 36 }),
+          turno: 4,
+        } as HuecoNegocio,
+      ],
+    };
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 5,
+          servicio_id: 191,
+          fecha: '2027-01-12',
+          hora_preferida: '11:00',
+        }),
+      )
+      .mockResolvedValue(texto('A las 11:00 está libre Lucia Fernandez.'));
+
+    await escribe(m, '¿y a las 11?', ctx, undefined, {
+      sesion: DUENO,
+      turnos: 4,
+    });
+
+    expect(loQueVioElModelo(m)[0].para_cliente).toBe('k1');
+  });
+
   it.each([
     [
       'Resérvale a Elena Soto un masaje relajante en Demo Playa el viernes 15 de enero a las 12',
