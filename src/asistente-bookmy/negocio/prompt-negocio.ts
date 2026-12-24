@@ -14,6 +14,7 @@ import {
   pareceDeOtroIdioma,
   pareceEnPortugues,
 } from '../logica/formato';
+import { botonDelPanelNegocio } from '../logica/negocio/botones-negocio';
 import { TipoPropuestaNegocio } from '../logica/negocio/consentimiento-negocio';
 import { TarjetaNegocio } from './asistente-negocio.tipos';
 import { PropuestaNegocio } from './memoria-negocio';
@@ -377,10 +378,13 @@ export function textoDeRespaldoNegocio(
  *  · `fijo`: el texto fijo de las tarjetas del turno (D2), si lo hay: la
  *    propuesta pendiente o lo hecho, con lo que se elige al lado.
  *  · `paraLosHuecos`: para quién son los huecos de una tarjeta.
+ *  · `panel`: el idioma del panel (el de la cuenta), el de los nombres
+ *    de los botones (V10); por defecto, el de la conversación.
  */
 export interface PantallaDelCorteNegocio {
   fijo?: string | null;
   paraLosHuecos?: (refs: string[]) => ParaLosHuecos | null;
+  panel?: Idioma;
 }
 
 /** El cierre de un turno cortado con tarjetas: lo que falta, lo pide. */
@@ -418,7 +422,12 @@ export function textoDeCorteNegocio(
   const fijo = pantalla.fijo?.trim() || null;
   const queHay = fijo
     ? [fijo]
-    : frasesDeLasTarjetasNegocio(tarjetas, idioma, pantalla.paraLosHuecos);
+    : frasesDeLasTarjetasNegocio(
+        tarjetas,
+        idioma,
+        pantalla.paraLosHuecos,
+        pantalla.panel,
+      );
   const conTarjetas = queHay.length > 0;
   /* Sin propuesta ni nada hecho en pantalla, lo que falta: no hay nada
      que confirmar todavía. */
@@ -469,8 +478,14 @@ export function textoNegocioRepregunta(
   p: PropuestaNegocio,
   idioma: Idioma,
   hoy: string,
-  extra: { tarjeta?: TarjetaNegocio | null; zona?: string | null } = {},
+  extra: {
+    tarjeta?: TarjetaNegocio | null;
+    zona?: string | null;
+    /** el idioma del panel (el de la cuenta): el de los botones (V10) */
+    panel?: Idioma;
+  } = {},
 ): string {
+  const confirmar = botonDelPanelNegocio('confirmar', idioma, extra.panel);
   return (
     textoDePropuestaNegocio({
       tarjeta: extra.tarjeta ?? null,
@@ -479,10 +494,11 @@ export function textoNegocioRepregunta(
       hoy,
       zona: extra.zona ?? null,
       modo: 'otra_vez',
+      panel: extra.panel,
     }) ??
     (idioma === 'en'
-      ? "Here's the proposal again. Shall I confirm it? (or press Confirm)"
-      : 'Aquí tienes otra vez la propuesta. ¿La confirmo? (o pulsa Confirmar)')
+      ? `Here's the proposal again. Shall I confirm it? (or press ${confirmar})`
+      : `Aquí tienes otra vez la propuesta. ¿La confirmo? (o pulsa ${confirmar})`)
   );
 }
 

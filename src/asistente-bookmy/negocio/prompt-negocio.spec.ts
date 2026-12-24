@@ -434,6 +434,21 @@ describe('textoDeCorteNegocio: qué es cada tarjeta que se queda y qué falta', 
       'No he podido hacer la reserva. Escríbeme y busco otra hora. Te dejo huecos de Corte de pelo el lunes 28: elige uno en su tarjeta.',
     );
   });
+
+  it('V10 (3492): los botones de las citas, como los enseña el panel (en inglés con el panel en español)', () => {
+    const citas = tarjeta({
+      tipo: 'citas',
+      citas: [{ id: 917, ref: 'c8', modificable: true }],
+    });
+
+    expect(
+      textoDeCorteNegocio([clientes(['Nuria Lopez']), citas], 'en', null, [], {
+        panel: 'es',
+      }),
+    ).toBe(
+      'This is taking me too long, so I\'m stopping here. I found Nuria Lopez. I\'ve left the appointments I found on their card; the ones that can still be changed have "Mover" and "Cancelar". There\'s nothing ready to confirm yet. If anything you asked for is missing, write to me and I\'ll carry on.',
+    );
+  });
 });
 
 describe('textoNegocioRepregunta', () => {
@@ -584,6 +599,33 @@ describe('textoNegocioRepregunta', () => {
       ),
     ).toBe(
       'Aquí tienes otra vez el alta del cliente. ¿La confirmo? (o pulsa Confirmar)',
+    );
+  });
+
+  it('V10 (3492): el botón, como lo enseña el panel (el idioma de la cuenta), también sin los datos', () => {
+    expect(
+      textoNegocioRepregunta(reserva('2026-12-23'), 'en', HOY, { panel: 'es' }),
+    ).toBe(
+      'Here\'s Ana López\'s booking again, for tomorrow at 10:00 at Centro. Shall I confirm it? (or press "Confirmar")',
+    );
+    expect(
+      textoNegocioRepregunta(cancelacion, 'es', HOY, { panel: 'en' }),
+    ).toBe(
+      'Aquí tienes otra vez la cancelación de la cita de Corte de Ana López de mañana a las 10:00. ¿La cancelo? (o pulsa «Yes, cancel»)',
+    );
+    /* Una propuesta que no se sabe leer: la pregunta de siempre, con su botón. */
+    const rara = {
+      ...reserva('2026-12-23'),
+      tipo: 'OTRA',
+    } as unknown as PropuestaNegocio;
+    expect(textoNegocioRepregunta(rara, 'en', HOY, { panel: 'es' })).toBe(
+      'Here\'s the proposal again. Shall I confirm it? (or press "Confirmar")',
+    );
+    expect(textoNegocioRepregunta(rara, 'en', HOY)).toBe(
+      "Here's the proposal again. Shall I confirm it? (or press Confirm)",
+    );
+    expect(textoNegocioRepregunta(rara, 'es', HOY, { panel: 'en' })).toBe(
+      'Aquí tienes otra vez la propuesta. ¿La confirmo? (o pulsa «Confirm»)',
     );
   });
 

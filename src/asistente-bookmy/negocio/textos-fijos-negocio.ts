@@ -12,6 +12,7 @@
    En español, de tú; en inglés, llano.
 ============================================================ */
 import { fechaRelativa, Idioma } from '../logica/formato';
+import { botonDelPanelNegocio } from '../logica/negocio/botones-negocio';
 import { esNombreDeMujerNegocio } from '../logica/negocio/consentimiento-negocio';
 import {
   DIA_DE_LA_SEMANA,
@@ -770,6 +771,11 @@ interface ComoPreguntar {
    * El sexo, si se sabe.
    */
   parecido?: { sexo: 'mujer' | 'hombre' | null } | null;
+  /**
+   * El idioma del panel (el de la cuenta): el de los nombres de los
+   * botones, como los enseña (V10). Por defecto, el del texto.
+   */
+  panel?: Idioma;
 }
 
 /** «antes de elegir un hueco: al elegirlo, esta se descarta» / «before picking a slot…». */
@@ -808,11 +814,14 @@ function pregunta(
 ): string {
   const en = idioma === 'en';
   const parecido = tipo === 'ALTA_CLIENTE' ? (como.parecido ?? null) : null;
+  /* Los botones, con el nombre que les pone el panel (V10, msg 3492). */
+  const confirmar = botonDelPanelNegocio('confirmar', idioma, como.panel);
+  const siCancelar = botonDelPanelNegocio('siCancelar', idioma, como.panel);
   if (como.soloBoton) {
     const antes = como.antesDeUnHueco ? antesDeElegir(tipo, idioma) : '';
     if (en) {
       if (tipo === 'CANCELACION') {
-        return `To cancel it, press "Yes, cancel" on its card${antes}.`;
+        return `To cancel it, press ${siCancelar} on its card${antes}.`;
       }
       const que =
         tipo === 'CAMBIO'
@@ -821,21 +830,21 @@ function pregunta(
             ? 'the sign-up'
             : 'the booking';
       if (parecido) {
-        return `If it's someone else and ${que} looks right, press Confirm on its card${antes}.`;
+        return `If it's someone else and ${que} looks right, press ${confirmar} on its card${antes}.`;
       }
-      return `If ${que} looks right, press Confirm on its card${antes}.`;
+      return `If ${que} looks right, press ${confirmar} on its card${antes}.`;
     }
     if (tipo === 'CANCELACION') {
-      return `Para cancelarla, pulsa «Sí, cancelar» en su tarjeta${antes}.`;
+      return `Para cancelarla, pulsa ${siCancelar} en su tarjeta${antes}.`;
     }
     if (parecido) {
-      return `Si es otra persona y el alta está bien, pulsa Confirmar en su tarjeta${antes}.`;
+      return `Si es otra persona y el alta está bien, pulsa ${confirmar} en su tarjeta${antes}.`;
     }
     return tipo === 'CAMBIO'
-      ? `Si el cambio está bien, pulsa Confirmar en su tarjeta${antes}.`
+      ? `Si el cambio está bien, pulsa ${confirmar} en su tarjeta${antes}.`
       : tipo === 'ALTA_CLIENTE'
-        ? `Si el alta está bien, pulsa Confirmar en su tarjeta${antes}.`
-        : `Si la reserva está bien, pulsa Confirmar en su tarjeta${antes}.`;
+        ? `Si el alta está bien, pulsa ${confirmar} en su tarjeta${antes}.`
+        : `Si la reserva está bien, pulsa ${confirmar} en su tarjeta${antes}.`;
   }
   if (parecido) {
     if (en) {
@@ -846,24 +855,24 @@ function pregunta(
             ? ['him', 'him']
             : null;
       return quien
-        ? `If it's not ${quien[0]}, shall I add ${quien[1]} anyway? (or press Confirm)`
-        : "If it's someone else, shall I add them anyway? (or press Confirm)";
+        ? `If it's not ${quien[0]}, shall I add ${quien[1]} anyway? (or press ${confirmar})`
+        : `If it's someone else, shall I add them anyway? (or press ${confirmar})`;
     }
     return parecido.sexo === 'mujer'
-      ? 'Si no es ella, ¿la doy de alta igualmente? (o pulsa Confirmar)'
+      ? `Si no es ella, ¿la doy de alta igualmente? (o pulsa ${confirmar})`
       : parecido.sexo === 'hombre'
-        ? 'Si no es él, ¿lo doy de alta igualmente? (o pulsa Confirmar)'
-        : 'Si es otra persona, ¿hago el alta igualmente? (o pulsa Confirmar)';
+        ? `Si no es él, ¿lo doy de alta igualmente? (o pulsa ${confirmar})`
+        : `Si es otra persona, ¿hago el alta igualmente? (o pulsa ${confirmar})`;
   }
   if (en) {
     return tipo === 'CANCELACION'
-      ? 'Shall I cancel it? (or press "Yes, cancel")'
-      : 'Shall I confirm it? (or press Confirm)';
+      ? `Shall I cancel it? (or press ${siCancelar})`
+      : `Shall I confirm it? (or press ${confirmar})`;
   }
-  if (tipo === 'CANCELACION') return '¿La cancelo? (o pulsa «Sí, cancelar»)';
+  if (tipo === 'CANCELACION') return `¿La cancelo? (o pulsa ${siCancelar})`;
   return tipo === 'CAMBIO'
-    ? '¿Lo confirmo? (o pulsa Confirmar)'
-    : '¿La confirmo? (o pulsa Confirmar)';
+    ? `¿Lo confirmo? (o pulsa ${confirmar})`
+    : `¿La confirmo? (o pulsa ${confirmar})`;
 }
 
 /** «con el teléfono …222 y el email l***@x.es» / «with phone …222 and email l***@x.es». */
@@ -994,6 +1003,11 @@ export function textoDePropuestaNegocio(p: {
    * cliente que se da de alta): se dice que se sigue con ello (FL-13).
    */
   restoDelPedido?: boolean;
+  /**
+   * El idioma del panel (el de la cuenta): el de los nombres de los
+   * botones, como los enseña (V10). Por defecto, el del texto.
+   */
+  panel?: Idioma;
 }): string | null {
   const datos = datosDePropuesta(
     p.tarjeta,
@@ -1045,6 +1059,7 @@ export function textoDePropuestaNegocio(p: {
       soloBoton: alLado.length > 0,
       antesDeUnHueco: alLado.length > 0 && p.antesDeUnHueco === true,
       parecido,
+      panel: p.panel,
     }),
   ]
     .filter(Boolean)
@@ -1272,6 +1287,8 @@ export function frasesDeLasTarjetasNegocio(
   tarjetas: readonly TarjetaNegocio[],
   idioma: Idioma,
   paraLosHuecos: (refs: string[]) => ParaLosHuecos | null = () => null,
+  /** el idioma del panel (el de la cuenta): el de los botones (V10) */
+  panel: Idioma = idioma,
 ): string[] {
   const en = idioma === 'en';
   const frases: string[] = [];
@@ -1295,15 +1312,17 @@ export function frasesDeLasTarjetasNegocio(
     } else if (t?.tipo === 'citas') {
       const citas: unknown[] = Array.isArray(t.citas) ? t.citas : [];
       /* Como el panel (sePuedeCambiar): Mover y Cancelar, salvo en las que
-         no se pueden cambiar. */
+         no se pueden cambiar, con el nombre que les pone (V10). */
       const conBotones = citas.some(
         (c) => (c as { modificable?: unknown } | null)?.modificable !== false,
       );
+      const mover = botonDelPanelNegocio('mover', idioma, panel);
+      const cancelar = botonDelPanelNegocio('cancelar', idioma, panel);
       if (citas.length) {
         frases.push(
           en
-            ? `I've left the appointments I found on their card${conBotones ? '; the ones that can still be changed have Move and Cancel' : ''}.`
-            : `Te dejo las citas que he encontrado en su tarjeta${conBotones ? '; las que se pueden cambiar llevan Mover y Cancelar' : ''}.`,
+            ? `I've left the appointments I found on their card${conBotones ? `; the ones that can still be changed have ${mover} and ${cancelar}` : ''}.`
+            : `Te dejo las citas que he encontrado en su tarjeta${conBotones ? `; las que se pueden cambiar llevan ${mover} y ${cancelar}` : ''}.`,
         );
       }
     } else if (t?.tipo === 'huecos' && refsDeLosHuecos(t).length) {
@@ -1593,6 +1612,11 @@ export function textoFijoNegocio(e: {
   /** la que rechazó por escrito en este mensaje (R5M-03) */
   rechazada?: unknown;
   mensaje?: string | null;
+  /**
+   * El idioma del panel (el de la cuenta): el de los nombres de los
+   * botones, como los enseña (V10). Por defecto, el del texto.
+   */
+  panel?: Idioma;
 }): string | null {
   const partes: string[] = [];
   const hechas = e.tarjetas.filter((t) => DE_LO_HECHO.has(t.tipo));
@@ -1671,6 +1695,7 @@ export function textoFijoNegocio(e: {
       pistaDeMover: !rehecha && !yaContestoALaPista(e.mensaje),
       restoDelPedido:
         p.tipo === 'ALTA_CLIENTE' && pideAlgoMasQueElAlta(e.mensaje),
+      panel: e.panel,
     });
     if (propuesta) partes.push(propuesta);
   } else if (hechas.length) {

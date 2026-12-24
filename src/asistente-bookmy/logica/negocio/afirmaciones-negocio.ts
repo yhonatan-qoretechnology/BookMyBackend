@@ -51,6 +51,7 @@ import { ventanaDeFranja } from '../huecos';
 import { DIA_DE_LA_SEMANA, diaSemanaDeDia, sumarDias } from '../tiempo';
 import { TarjetaNegocio } from '../../negocio/asistente-negocio.tipos';
 import { textoDeOtraHoraNegocio } from './otra-hora-negocio';
+import { botonDelPanelNegocio } from './botones-negocio';
 import {
   esNombreDeMujerNegocio,
   TipoPropuestaNegocio,
@@ -59,6 +60,11 @@ import {
 /** Lo que de verdad pasó en el turno: lo único que el texto puede contar. */
 export interface RespaldoNegocio {
   idioma: 'es' | 'en';
+  /**
+   * Opcional: el idioma del panel (el de la cuenta), el de los nombres de
+   * los botones, como los enseña (V10). Sin él, el del texto.
+   */
+  panel?: 'es' | 'en';
   /** hoy en la zona de la sede, AAAA-MM-DD */
   hoy: string;
   /**
@@ -8126,14 +8132,16 @@ export function textoNegocioSinRespaldo(
     /* Contaba cómo está una cita o un cliente: mejor mirarlo. */
     partes.push(COMPROBAR[a.tipo][en ? 'en' : 'es']);
   } else if (a.accion) {
-    /* Solo se habla del botón si su tarjeta va en esta respuesta (la única con botones activos). */
+    /* Solo se habla del botón si su tarjeta va en esta respuesta (la única
+       con botones activos), con el nombre que le pone el panel (V10). */
     const propuesta = r.tarjetas.some((t) => DE_PROPUESTA.has(t.tipo));
+    const confirmar = botonDelPanelNegocio('confirmar', r.idioma, r.panel);
     partes.push(NADA_HECHO[a.accion][en ? 'en' : 'es']);
     partes.push(
       propuesta
         ? en
-          ? "Check the proposal and tap Confirm if it's right."
-          : 'Revisa la propuesta y pulsa Confirmar si está bien.'
+          ? `Check the proposal and tap ${confirmar} if it's right.`
+          : `Revisa la propuesta y pulsa ${confirmar} si está bien.`
         : en
           ? "Tell me what you need and I'll set it up."
           : 'Dime qué necesitas y lo preparo.',

@@ -4,9 +4,11 @@ import {
 } from '../logica/negocio/afirmaciones-negocio';
 import { TarjetaNegocio } from './asistente-negocio.tipos';
 import { PropuestaNegocio } from './memoria-negocio';
+import { botonDelPanelNegocio } from '../logica/negocio/botones-negocio';
 import {
   diaDeLaFechaNegocio,
   fechaDeLaCitaAlDia,
+  frasesDeLasTarjetasNegocio,
   pideAlgoMasQueElAlta,
   sinLosHuecosDeLaPropuesta,
   soloInformaJuntoA,
@@ -1484,5 +1486,234 @@ describe('R5M-05: todas las propuestas que se pierden en un turno se dicen', () 
     expect(texto).toMatch(
       /^La reserva de Ana López que preparé queda descartada; si la quieres, dímelo\. La reserva de Luis Gil que preparé queda descartada; si la quieres, dímelo\. He preparado la reserva de Corte de pelo para Marta Reyes/,
     );
+  });
+});
+
+/* Prueba en vivo del 23/12, V10 (msg 3492): en inglés, con el panel en
+   español (el idioma de la cuenta), el texto decía «(or press Confirm)»
+   y el botón pone «Confirmar». Los botones se nombran como los enseña el
+   panel, en el idioma de la cuenta; lo demás, en el de la conversación. */
+describe('V10: los botones, como los enseña el panel (el idioma de la cuenta)', () => {
+  const HOY_3492 = '2026-12-23';
+  const ELENA_3492 = {
+    id: 42,
+    nombre: 'Elena Soto',
+    contacto: '…006 · e***@bookmydemo.es',
+  };
+  const P26 = reserva({
+    ref: 'p26',
+    turno: 1,
+    clienteId: 42,
+    clienteNombre: 'Elena Soto',
+    cliente: ELENA_3492,
+    reserva: {
+      sedeId: 5,
+      sede: 'Demo Centro',
+      direccion: 'Calle Larios 5, Malaga',
+      dia: '2027-01-15',
+      hora: '13:00',
+      tramo: {
+        ...TRAMO,
+        servicio: 'Tratamiento facial',
+        inicio: '2027-01-15T12:00:00.000Z',
+        fin: '2027-01-15T12:45:00.000Z',
+        duracion: 45,
+        importe: 40,
+      },
+      notas: null,
+    },
+  });
+  /* Las dos tarjetas de 3492: el cliente que encontró y la reserva. */
+  const enPantalla = (en: boolean) => [
+    tarjeta({
+      tipo: 'clientes',
+      titulo: en ? 'Clients found' : 'Clientes encontrados',
+      clientes: [
+        {
+          id: 42,
+          ref: 'k5',
+          nombre: 'Elena Soto',
+          deFuera: false,
+          visitas: 14,
+          contacto: '…006 · e***@bookmydemo.es',
+        },
+      ],
+    }),
+    tarjeta({
+      tipo: 'resumen',
+      propuesta: 'p26',
+      sede: 'Demo Centro',
+      direccion: 'Calle Larios 5, Malaga',
+      fecha: en ? 'Friday 15 January' : 'viernes 15 de enero',
+      lineas: [
+        {
+          hora: '13:00',
+          precio: en ? '€40' : '40 €',
+          servicio: en ? 'Facial treatment' : 'Tratamiento facial',
+          profesional: 'Lucia Fernandez',
+        },
+      ],
+      total: en ? '€40' : '40 €',
+      pago: en ? 'At the venue' : 'En el local',
+      prueba: false,
+      cliente: ELENA_3492,
+    }),
+  ];
+  const de3492 = (idioma: 'es' | 'en', panel?: 'es' | 'en') =>
+    textoFijoNegocio({
+      tarjetas: enPantalla(idioma === 'en'),
+      pendiente: P26,
+      idioma,
+      hoy: HOY_3492,
+      zona: ZONA,
+      panel,
+    });
+  /* El final del texto, para ver solo la pregunta con su botón. */
+  const final = (texto: string | null, n: number) => (texto ?? '').slice(-n);
+  const termina = (texto: string | null, fin: string) =>
+    expect(final(texto, fin.length)).toBe(fin);
+
+  it('3492: en inglés con el panel en español, «(or press "Confirmar")», como pone su botón', () => {
+    expect(de3492('en', 'es')).toBe(
+      'I\'ve prepared Elena Soto\'s Facial treatment booking for Friday 15 January at 13:00 with Lucia Fernandez at Demo Centro. Shall I confirm it? (or press "Confirmar")',
+    );
+  });
+
+  it('con el panel en el idioma de la conversación, como siempre (y sin decir el panel, también)', () => {
+    const en =
+      "I've prepared Elena Soto's Facial treatment booking for Friday 15 January at 13:00 with Lucia Fernandez at Demo Centro. Shall I confirm it? (or press Confirm)";
+    expect(de3492('en', 'en')).toBe(en);
+    expect(de3492('en')).toBe(en);
+    termina(de3492('es', 'es'), '¿La confirmo? (o pulsa Confirmar)');
+    termina(de3492('es'), '¿La confirmo? (o pulsa Confirmar)');
+  });
+
+  it('en español con el panel en inglés, al revés: «(o pulsa «Confirm»)»', () => {
+    termina(de3492('es', 'en'), '¿La confirmo? (o pulsa «Confirm»)');
+  });
+
+  it('cada pregunta con su botón: la cancelación, el cambio, el alta y solo el botón (algo que elegir al lado)', () => {
+    const dice = (
+      t: TarjetaNegocio,
+      p: PropuestaNegocio,
+      idioma: 'es' | 'en',
+      panel: 'es' | 'en',
+      alLado: string[] = [],
+    ) =>
+      textoDePropuestaNegocio({
+        tarjeta: t,
+        propuesta: p,
+        idioma,
+        hoy: HOY,
+        zona: ZONA,
+        modo: 'nueva',
+        alLado,
+        panel,
+      });
+
+    termina(
+      dice(CANCELACION, cancelacion(), 'en', 'es'),
+      'Shall I cancel it? (or press "Sí, cancelar")',
+    );
+    termina(
+      dice(CANCELACION, cancelacion(), 'es', 'en'),
+      '¿La cancelo? (o pulsa «Yes, cancel»)',
+    );
+    termina(
+      dice(CAMBIO, cambio(), 'en', 'es'),
+      'Shall I confirm it? (or press "Confirmar")',
+    );
+    termina(
+      dice(CAMBIO, cambio(), 'es', 'en'),
+      '¿Lo confirmo? (o pulsa «Confirm»)',
+    );
+    termina(
+      dice(ALTA, alta(), 'en', 'es'),
+      'Shall I confirm it? (or press "Confirmar")',
+    );
+    termina(
+      dice(RESUMEN_EN, reserva(), 'en', 'es', ['x']),
+      'If the booking looks right, press "Confirmar" on its card.',
+    );
+    termina(
+      dice(RESUMEN, reserva(), 'es', 'en', ['x']),
+      'Si la reserva está bien, pulsa «Confirm» en su tarjeta.',
+    );
+    termina(
+      dice(CANCELACION, cancelacion(), 'en', 'es', ['x']),
+      'To cancel it, press "Sí, cancelar" on its card.',
+    );
+    termina(
+      dice(CANCELACION, cancelacion(), 'es', 'en', ['x']),
+      'Para cancelarla, pulsa «Yes, cancel» en su tarjeta.',
+    );
+  });
+
+  it('el alta con una clienta parecida: «shall I add her anyway? (or press "Confirmar")»', () => {
+    const marta = {
+      ...alta(),
+      clienteNombre: 'Marta Reyez',
+      alta: { nombre: 'Marta Reyez', telefono: '600111222', email: 'x@x.es' },
+      parecidos: [{ nombre: 'Marta Reyes' }],
+    } as unknown as PropuestaNegocio;
+    const suTarjeta = tarjeta({
+      ...(ALTA as unknown as Record<string, unknown>),
+      nombre: 'Marta Reyez',
+      email: 'x@x.es',
+    });
+    const texto = (idioma: 'es' | 'en', panel: 'es' | 'en') =>
+      textoFijoNegocio({
+        tarjetas: [suTarjeta],
+        pendiente: marta,
+        idioma,
+        hoy: HOY,
+        zona: ZONA,
+        panel,
+      });
+
+    termina(
+      texto('en', 'es'),
+      'If it\'s not her, shall I add her anyway? (or press "Confirmar")',
+    );
+    termina(
+      texto('es', 'en'),
+      'Si no es ella, ¿la doy de alta igualmente? (o pulsa «Confirm»)',
+    );
+  });
+
+  it('las citas que se pueden cambiar llevan «Mover» y «Cancelar», como en el panel (L08, 3439)', () => {
+    const citas = [
+      tarjeta({
+        tipo: 'citas',
+        citas: [{ id: 917, ref: 'c8', modificable: true }],
+      }),
+    ];
+
+    expect(frasesDeLasTarjetasNegocio(citas, 'en', undefined, 'es')).toEqual([
+      'I\'ve left the appointments I found on their card; the ones that can still be changed have "Mover" and "Cancelar".',
+    ]);
+    expect(frasesDeLasTarjetasNegocio(citas, 'es', undefined, 'en')).toEqual([
+      'Te dejo las citas que he encontrado en su tarjeta; las que se pueden cambiar llevan «Move» y «Cancel».',
+    ]);
+    expect(frasesDeLasTarjetasNegocio(citas, 'en')).toEqual([
+      "I've left the appointments I found on their card; the ones that can still be changed have Move and Cancel.",
+    ]);
+  });
+
+  it('el nombre de cada botón: a secas en el mismo idioma (salvo «Sí, cancelar»), entre las comillas del texto en otro', () => {
+    expect(
+      (['es', 'en'] as const).flatMap((idioma) =>
+        (['es', 'en'] as const).map((panel) =>
+          (['confirmar', 'siCancelar', 'mover', 'cancelar'] as const)
+            .map((b) => botonDelPanelNegocio(b, idioma, panel))
+            .join(' | '),
+        ),
+      ),
+    ).toEqual([
+      'Confirmar | «Sí, cancelar» | Mover | Cancelar',
+      '«Confirm» | «Yes, cancel» | «Move» | «Cancel»',
+      '"Confirmar" | "Sí, cancelar" | "Mover" | "Cancelar"',
+      'Confirm | "Yes, cancel" | Move | Cancel',
+    ]);
   });
 });

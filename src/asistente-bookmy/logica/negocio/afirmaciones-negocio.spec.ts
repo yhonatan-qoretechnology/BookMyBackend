@@ -1117,6 +1117,26 @@ describe('textoNegocioSinRespaldo', () => {
     );
   });
 
+  it('V10 (prueba en vivo del 23/12, msg 3492): su Confirmar, como lo enseña el panel (el idioma de la cuenta)', () => {
+    expect(
+      fijo("Done, I've booked Ana for Friday.", {
+        ...PROPONE_RESERVA,
+        idioma: 'en',
+        panel: 'es',
+      }),
+    ).toBe(
+      'I haven\'t booked anything in this message. Check the proposal and tap "Confirmar" if it\'s right.',
+    );
+    expect(
+      fijo('Listo, le he reservado a Ana el viernes.', {
+        ...PROPONE_RESERVA,
+        panel: 'en',
+      }),
+    ).toBe(
+      'En este mensaje no he reservado nada. Revisa la propuesta y pulsa «Confirm» si está bien.',
+    );
+  });
+
   it('sin la tarjeta de la propuesta en esta respuesta, no habla del botón', () => {
     const pendienteDeAntes = escena({
       pendiente: { tipo: 'RESERVA', clienteNombre: ANA },
