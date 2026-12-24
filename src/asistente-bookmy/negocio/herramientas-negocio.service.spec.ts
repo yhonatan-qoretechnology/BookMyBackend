@@ -6418,3 +6418,64 @@ describe('HerramientasNegocioService · mover a un día de la semana que puede s
     sinLlamadas(agenda.buscarHuecos);
   });
 });
+
+describe('HerramientasNegocioService · un hueco_ref de una búsqueda anterior (M7)', () => {
+  /* Los mensajes 3546 y 3551 de la prueba en vivo: tras varias búsquedas
+     el modelo preparó con un hueco_ref de una anterior («hueco_ref
+     desconocido») y tuvo que volver a buscar (en la 3546 se le acabó el
+     tiempo). Cada búsqueda cambia la lista: el error dice cuáles valen. */
+  it('preparar_reserva: el error da los huecos que valen ahora, con para quién son', async () => {
+    const { servicio, agenda } = montar();
+    const ctx = memoriaConAnaYHueco();
+    ctx.huecos = [
+      { ...hueco('h7', '10:00'), clienteId: 40 },
+      { ...hueco('h8', '11:00', 22), clienteId: 40 },
+    ];
+
+    const r = await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h3', cliente_ref: 'k1' },
+      turnoDe(ctx, { mensaje: 'Resérvale a Ana un corte mañana a las 10' }),
+    );
+
+    expect(r.datos.error).toBe(
+      'No conozco ese hueco_ref (h3): cada búsqueda cambia la lista de huecos y solo valen los de la última. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Los que valen ahora: h7 = mañana a las 10:00 con Lucía (2026-12-23; Corte en Centro; reserva nueva para «Ana López» (k1)); h8 = mañana a las 11:00 con Pablo (2026-12-23; Corte en Centro; reserva nueva para «Ana López» (k1)). Si el que quieres está ahí, prepara con su hueco_ref; si no, vuelve a buscar huecos con esa hora (hora_preferida) y prepara con el hueco_ref nuevo.',
+    );
+    expect(r.resumen).toBe('preparar_reserva: hueco_ref desconocido');
+    expect(ctx.propuesta).toBeNull();
+    sinLlamadas(agenda.buscarHuecos);
+  });
+
+  it('sin huecos en la lista, que vuelva a buscar (como antes)', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConAnaYHueco();
+    ctx.huecos = [];
+
+    const r = await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h3', cliente_ref: 'k1' },
+      turnoDe(ctx),
+    );
+
+    expect(r.datos.error).toBe(
+      'No conozco ese hueco_ref (h3): cada búsqueda cambia la lista de huecos y solo valen los de la última. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Vuelve a buscar huecos con esa hora (hora_preferida) y prepara con el hueco_ref nuevo.',
+    );
+  });
+
+  it('preparar_cambio: igual, con la cita que mueve cada uno', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaConCitaAMover();
+    ctx.huecos = [hueco('h6', '12:00', 22, 77)];
+
+    const r = await servicio.ejecutar(
+      'preparar_cambio',
+      { cita_ref: 'c5', hueco_ref: 'h4' },
+      turnoDe(ctx),
+    );
+
+    expect(r.datos.error).toBe(
+      'No conozco ese hueco_ref (h4): cada búsqueda cambia la lista de huecos y solo valen los de la última. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Los que valen ahora: h6 = mañana a las 12:00 con Pablo (2026-12-23; Corte en Centro; para mover la cita c5). Si el que quieres está ahí, prepara con su hueco_ref; si no, vuelve a buscar huecos con el cita_ref de la cita y esa hora (hora_preferida), y prepara con el hueco_ref nuevo.',
+    );
+    expect(r.resumen).toBe('preparar_cambio: hueco_ref desconocido');
+  });
+});

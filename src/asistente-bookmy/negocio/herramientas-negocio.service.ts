@@ -93,6 +93,7 @@ import {
   hablaDeUnTercero,
   hayOtroClienteDespues,
   HuecoNegocio,
+  huecoParaElModelo,
   llamaPorOtro,
   LoQuePidePara,
   loQuePideParaElCliente,
@@ -727,6 +728,32 @@ function diaYHoraDe(
     dia: diaEnZona(inicio, zona),
     hora: hhmm(minutosEnZona(inicio, zona)),
   };
+}
+
+/** Cuántos huecos que valen dice, como mucho, el error de un hueco_ref que ya no vale. */
+const MAX_HUECOS_QUE_VALEN = 12;
+
+/**
+ * Un hueco_ref que no está en la lista (era de una búsqueda anterior: cada
+ * una la cambia): no dice que la hora esté ocupada (FD-08) y da los que
+ * valen ahora, para que no tenga que volver a buscar (M7). `siNo`: qué
+ * hacer si el que quiere no está.
+ */
+function textoHuecoQueNoVale(
+  t: TurnoHerramientasNegocio,
+  pedida: unknown,
+  siNo: string,
+): string {
+  const ref = str(pedida, 8);
+  const hoy = diaEnZona(new Date(), zonaPrincipal(t.sesion));
+  const valen = t.ctx.huecos
+    .slice(0, MAX_HUECOS_QUE_VALEN)
+    .map((h) => huecoParaElModelo(t.ctx, h, hoy));
+  const mas = t.ctx.huecos.length > MAX_HUECOS_QUE_VALEN ? '; …' : '';
+  const empieza = `No conozco ese hueco_ref${ref ? ` (${ref})` : ''}: cada búsqueda cambia la lista de huecos y solo valen los de la última. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada.`;
+  return valen.length
+    ? `${empieza} Los que valen ahora: ${valen.join('; ')}${mas}. Si el que quieres está ahí, prepara con su hueco_ref; si no, ${siNo}`
+    : `${empieza} ${siNo.charAt(0).toUpperCase()}${siNo.slice(1)}`;
 }
 
 /**
@@ -4001,10 +4028,15 @@ export class HerramientasNegocioService {
     const a = t.sesion.alcance;
     const hueco = t.ctx.huecos.find((h) => h.ref === str(args.hueco_ref, 8));
     /* Una ref de hueco que no se conoce no dice que la hora esté ocupada
-       (FD-08): que vuelva a buscar con esa hora. */
+       (FD-08): los que valen ahora o, si no está, que vuelva a buscar con
+       esa hora (M7). */
     if (!hueco) {
       return error(
-        'No conozco ese hueco_ref (la lista de huecos cambió). Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Vuelve a buscar huecos con esa hora (hora_preferida) y prepara con el hueco_ref nuevo.',
+        textoHuecoQueNoVale(
+          t,
+          args.hueco_ref,
+          'vuelve a buscar huecos con esa hora (hora_preferida) y prepara con el hueco_ref nuevo.',
+        ),
         'preparar_reserva: hueco_ref desconocido',
       );
     }
@@ -4349,7 +4381,11 @@ export class HerramientasNegocioService {
     const hueco = t.ctx.huecos.find((h) => h.ref === str(args.hueco_ref, 8));
     if (!hueco) {
       return error(
-        'No conozco ese hueco_ref (la lista de huecos cambió). Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Vuelve a buscar huecos con el cita_ref de la cita y esa hora (hora_preferida), y prepara con el hueco_ref nuevo.',
+        textoHuecoQueNoVale(
+          t,
+          args.hueco_ref,
+          'vuelve a buscar huecos con el cita_ref de la cita y esa hora (hora_preferida), y prepara con el hueco_ref nuevo.',
+        ),
         'preparar_cambio: hueco_ref desconocido',
       );
     }

@@ -3975,6 +3975,34 @@ function lineasDeVistos(
  * enmascarados. Con el turno, el cliente elegido hace varios mensajes
  * sale como lo que es: el último elegido, no el de ahora.
  */
+/**
+ * Un hueco enseñado, como lo lee el modelo (la nota de contexto y el error
+ * de un hueco_ref que ya no vale): «h4 = mañana a las 10:00 con Lucía
+ * (2026-12-23; Corte en Centro; reserva nueva para «Ana López» (k1))».
+ */
+export function huecoParaElModelo(
+  ctx: MemoriaNegocio,
+  h: HuecoNegocio,
+  hoy: string,
+): string {
+  const cita = h.citaId ? ctx.citas.find((c) => c.id === h.citaId) : null;
+  const para =
+    h.citaId == null && h.clienteId != null
+      ? ctx.clientes.find((c) => c.id === h.clienteId)
+      : null;
+  const pidio = h.pidioMover
+    ? ', de una búsqueda sin cita_ref cuando pedía mover una cita: para moverla, busca con cita_ref'
+    : '';
+  const uso = cita
+    ? `; para mover la cita ${cita.ref}`
+    : h.citaId != null
+      ? ''
+      : para
+        ? `; reserva nueva para ${nombreEntreComillas(para.nombre)} (${para.ref})${pidio}`
+        : `; reserva nueva, sin cliente elegido${pidio}`;
+  return `${h.ref} = ${fechaRelativa(h.dia, hoy)} a las ${h.hora} con ${h.profesional} (${h.dia}; ${h.tramo.servicio} en ${h.sede}${uso})`;
+}
+
 export function notaDeContextoNegocio(
   ctx: MemoriaNegocio,
   d: { ahora: Date; sesion: SesionNegocio; turno?: number },
@@ -4034,26 +4062,7 @@ export function notaDeContextoNegocio(
   if (ctx.huecos.length) {
     memoria.push(
       `- Huecos enseñados: ${ctx.huecos
-        .map((h) => {
-          const cita = h.citaId
-            ? ctx.citas.find((c) => c.id === h.citaId)
-            : null;
-          const para =
-            h.citaId == null && h.clienteId != null
-              ? ctx.clientes.find((c) => c.id === h.clienteId)
-              : null;
-          const pidio = h.pidioMover
-            ? ', de una búsqueda sin cita_ref cuando pedía mover una cita: para moverla, busca con cita_ref'
-            : '';
-          const uso = cita
-            ? `; para mover la cita ${cita.ref}`
-            : h.citaId != null
-              ? ''
-              : para
-                ? `; reserva nueva para ${nombreEntreComillas(para.nombre)} (${para.ref})${pidio}`
-                : `; reserva nueva, sin cliente elegido${pidio}`;
-          return `${h.ref} = ${fechaRelativa(h.dia, hoy)} a las ${h.hora} con ${h.profesional} (${h.dia}; ${h.tramo.servicio} en ${h.sede}${uso})`;
-        })
+        .map((h) => huecoParaElModelo(ctx, h, hoy))
         .join('; ')}.`,
     );
   }
