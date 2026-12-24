@@ -968,6 +968,60 @@ describe('turno del chat del negocio · el modelo y las herramientas', () => {
     expect(filtroMock).not.toHaveBeenCalled();
   });
 
+  /* V10 (msg 3492) en un turno cortado: escrito en inglés con la cuenta
+     (y el panel) en español, las citas llevan «Mover» y «Cancelar». */
+  it('V10: cortado por las vueltas en inglés con la cuenta en español, los botones de las citas como los enseña el panel', async () => {
+    const m = montar();
+    const NURIA: ClienteRecordado = {
+      ref: 'k2',
+      id: 40,
+      nombre: 'Nuria Lopez',
+      contacto: '…004',
+      deFuera: false,
+      creadoAqui: false,
+    };
+    const clientes = tarjeta({
+      tipo: 'clientes',
+      titulo: 'Clients found',
+      clientes: [{ ...NURIA, visitas: 6 }],
+    });
+    const citas = tarjeta({
+      tipo: 'citas',
+      citas: [
+        {
+          id: 917,
+          ref: 'c8',
+          hora: '10:00',
+          sede: 'Centro',
+          fecha: 'Thursday 31 December',
+          cliente: { id: 40, nombre: 'Nuria Lopez', contacto: '…004' },
+          servicio: 'Corte de pelo',
+          modificable: true,
+          profesional: 'Paula Gomez',
+        },
+      ],
+    });
+    m.openai.chat.mockResolvedValue(pide(['agenda', {}]));
+    m.herramientas.ejecutar
+      .mockImplementationOnce((_n, _a, t) => {
+        t.ctx.clientes = [NURIA];
+        return Promise.resolve(resultado({ tarjetas: [clientes] }));
+      })
+      .mockResolvedValueOnce(resultado({ tarjetas: [citas] }));
+
+    const r = await m.servicio.responder(
+      entrada({
+        texto: "Move Nuria Lopez's Thursday appointment to Friday at 10",
+      }),
+    );
+
+    expect(SESION.idioma).toBe('es');
+    expect(m.openai.chat).toHaveBeenCalledTimes(8);
+    expect(r.mensaje.texto).toBe(
+      'This is taking me too long, so I\'m stopping here. I found Nuria Lopez. I\'ve left the appointments I found on their card; the ones that can still be changed have "Mover" and "Cancelar". There\'s nothing ready to confirm yet. If anything you asked for is missing, write to me and I\'ll carry on.',
+    );
+  });
+
   it('cortado por las vueltas tras un Confirmar que no salió: lo dice el texto del corte', async () => {
     const m = montar();
     m.herramientas.ejecutar.mockImplementationOnce((_n, _a, t) => {
@@ -1530,6 +1584,8 @@ describe('turno del chat del negocio · filtro de afirmaciones', () => {
     expect(dicho).toBe('Ya está reservada.');
     expect(respaldo).toEqual({
       idioma: 'es',
+      /* el de la cuenta: el de los botones del panel (V10) */
+      panel: 'es',
       hoy: '2026-12-22',
       /* lo que escribió: el texto del filtro ofrece la hora que dio (FS-09) */
       mensaje: 'Reserva a Ana',
@@ -1954,6 +2010,47 @@ describe('turno del chat del negocio · lo hecho en un mensaje anterior (ya_hech
     );
     expect(r.mensaje.texto).toContain('¿La confirmo? (o pulsa Confirmar)');
   });
+
+  /* Prueba en vivo del 23/12, V10 (msg 3492): escrito en inglés con la
+     cuenta (y el panel) en español, el texto fijo decía «(or press
+     Confirm)» y el botón de la tarjeta pone «Confirmar». */
+  it('V10 (3492): en inglés con la cuenta en español, el texto fijo nombra el botón como el panel; con la cuenta en inglés, como siempre', async () => {
+    const responde = async (idiomaDeLaCuenta: 'es' | 'en') => {
+      const m = montar();
+      buscaYPrepara(m);
+      m.openai.chat
+        .mockResolvedValueOnce(
+          pide(
+            ['buscar_huecos', { sede_id: 3, cliente_ref: 'k1' }],
+            ['preparar_reserva', { hueco_ref: 'h3', cliente_ref: 'k1' }],
+          ),
+        )
+        .mockResolvedValueOnce(
+          texto(
+            "I've prepared Ana's booking for tomorrow at 10:00. Shall I confirm it? (or press Confirm)",
+          ),
+        );
+      const r = await m.servicio.responder(
+        entrada({
+          sesion: { ...SESION, idioma: idiomaDeLaCuenta },
+          contexto: memoria({ clientes: [ANA] }),
+          texto: 'Can you book Ana a haircut for tomorrow at 10?',
+        }),
+      );
+      return r.mensaje.texto;
+    };
+
+    const conLaCuentaEnEspanol = await responde('es');
+    expect(conLaCuentaEnEspanol).toMatch(
+      /^I've prepared Ana López's Corte booking for tomorrow at 10:00/,
+    );
+    expect(conLaCuentaEnEspanol).toMatch(
+      /Shall I confirm it\? \(or press "Confirmar"\)$/,
+    );
+    expect(await responde('en')).toMatch(
+      /Shall I confirm it\? \(or press Confirm\)$/,
+    );
+  });
 });
 
 describe('turno del chat del negocio · referencias internas en el texto', () => {
@@ -2225,6 +2322,32 @@ describe('turno del chat del negocio · el «sí» que vuelve a pedir', () => {
     expect(m.herramientas.ejecutar).not.toHaveBeenCalled();
     const guardada = cierre(m).data.contexto as MemoriaNegocio;
     expect(guardada.propuesta?.ref).toBe('p5');
+  });
+
+  it('V10 (3492): en inglés con la cuenta en español, la pregunta fija nombra el botón como el panel', async () => {
+    const m = montar();
+    m.prisma.asistenteMensaje.findMany.mockResolvedValueOnce(
+      historial([RESUMEN_P5]),
+    );
+    m.openai.chat.mockResolvedValueOnce(
+      texto("You're welcome! Shall I confirm Ana López's booking?"),
+    );
+
+    const r = await m.servicio.responder(
+      entrada({
+        contexto: memoria({ propuesta: propuesta(), idiomaEscrito: 'en' }),
+        texto: 'ok, thanks',
+      }),
+    );
+
+    expect(SESION.idioma).toBe('es');
+    expect(r.mensaje.tarjetas).toHaveLength(1);
+    expect(r.mensaje.texto).toBe(
+      textoNegocioRepregunta(propuesta(), 'en', '2026-12-22', {
+        panel: 'es',
+      }),
+    );
+    expect(r.mensaje.texto).toMatch(/\(or press "Confirmar"\)$/);
   });
 
   it('una pregunta abierta, lo dejado para luego, un botón o una respuesta con tarjetas se quedan como están', async () => {

@@ -1541,6 +1541,8 @@ export class TurnoNegocioService {
       const pendiente = propuestaVigente(ctx);
       return {
         idioma: idiomaDelTexto(propio) ?? idioma,
+        /* el de la cuenta: el de los botones del panel (V10) */
+        panel: sesion.idioma,
         hoy: diaEnZona(new Date(), zona),
         mensaje,
         tarjetas: [...tarjetas],
@@ -1598,6 +1600,9 @@ export class TurnoNegocioService {
         /* la que rechazó por escrito en este mensaje (R5M-03) */
         rechazada,
         mensaje,
+        /* los botones, como los enseña el panel: en el idioma de la
+           cuenta, no en el del turno (V10, msg 3492) */
+        panel: sesion.idioma,
       });
     };
 
@@ -1765,6 +1770,7 @@ export class TurnoNegocioService {
       ? textoDeCorteNegocio(tarjetas, idioma, confirmarFallido, yaHechas, {
           fijo: textoFijoDelTurno(idioma),
           paraLosHuecos: (refs) => paraLosHuecosDe(ctx, refs),
+          panel: sesion.idioma,
         })
       : await sinContactos(sinRefs(textoFinal ?? ''));
     /* El del modelo, pulido antes del filtro: sin listas numeradas, sin
@@ -1923,7 +1929,7 @@ export class TurnoNegocioService {
           pendiente,
           idioma,
           diaEnZona(new Date(), zonaDeSuSede),
-          { tarjeta: suya, zona: zonaDeSuSede },
+          { tarjeta: suya, zona: zonaDeSuSede, panel: sesion.idioma },
         );
       }
     }
