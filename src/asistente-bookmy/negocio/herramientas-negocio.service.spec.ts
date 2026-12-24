@@ -5132,7 +5132,7 @@ describe('HerramientasNegocioService · el día y la hora del mensaje al buscar 
     );
   });
 
-  it('«el lunes» con la cita del miércoles 30: el lunes 4, no uno antes de la cita, salvo «adelántala» (E3)', async () => {
+  it('«el lunes» con la cita del miércoles 30: no adivina si es el 28 o el 4, pregunta (con fecha o sin ella), salvo «adelántala» (E3, M5)', async () => {
     const { servicio, agenda, prisma } = montar();
     prisma.appointment.findFirst.mockResolvedValue(
       citaLeidaDe(77, 40, 'Ana López', '2026-12-30T11:00:00.000Z'),
@@ -5141,31 +5141,21 @@ describe('HerramientasNegocioService · el día y la hora del mensaje al buscar 
     const ctx = memoriaConCitaAMover();
     ctx.citas = [citaDeAna('c5', 77, { inicio: '2026-12-30T11:00:00.000Z' })];
 
-    /* sin fecha: busca el lunes 4 y lo dice */
     for (const mensaje of ['Muévela al lunes', 'Move it to Monday']) {
-      agenda.buscarHuecos.mockClear();
-      const r = await servicio.ejecutar(
-        'buscar_huecos',
-        { cita_ref: 'c5' },
-        turnoDe(ctx, { mensaje }),
-      );
+      for (const fecha of [undefined, '2026-12-28', '2027-01-04']) {
+        const r = await servicio.ejecutar(
+          'buscar_huecos',
+          { cita_ref: 'c5', ...(fecha ? { fecha } : {}) },
+          turnoDe(ctx, { mensaje }),
+        );
 
-      expect([mensaje, r.datos.error]).toEqual([mensaje, undefined]);
-      expect(agenda.buscarHuecos).toHaveBeenCalledWith(
-        expect.objectContaining({ fecha: '2027-01-04' }),
-      );
-      expect(r.datos.nota).toContain('No me pasaste fecha: busqué el');
+        expect([mensaje, fecha, String(r.datos.error)]).toEqual([
+          mensaje,
+          fecha,
+          expect.stringContaining('«¿El lunes 28 o el lunes 4 de enero?»'),
+        ]);
+      }
     }
-
-    /* con la fecha del lunes 28 (antes de la cita, sin pedir adelantarla): el error da la buena */
-    agenda.buscarHuecos.mockClear();
-    const antes = await servicio.ejecutar(
-      'buscar_huecos',
-      { cita_ref: 'c5', fecha: '2026-12-28' },
-      turnoDe(ctx, { mensaje: 'Muévela al lunes' }),
-    );
-    expect(antes.datos.error).toContain('2027-01-04');
-    expect(antes.datos.error).toContain('no pide adelantarla');
     sinLlamadas(agenda.buscarHuecos);
 
     /* «adelántala al lunes»: el lunes 28 */
@@ -6306,5 +6296,125 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
     ).resolves.toBeNull();
     await expect(servicio.sedeAjenaDelMensaje(DEMO, null)).resolves.toBeNull();
     sinLlamadas(prisma.sede.findMany);
+  });
+});
+
+describe('HerramientasNegocioService · mover a un día de la semana que puede ser dos (M5)', () => {
+  /* Los mensajes 3350 y 3324 de la prueba en vivo (el miércoles 23): la
+     cita del martes 29 y «Pásaselo al lunes a la misma hora» o «¿La puedes
+     pasar al jueves?». El servidor la pasó al lunes 4 (o al jueves 31) sin
+     preguntar, y el resumen decía «2026-12-28 no es el día del mensaje
+     (lunes)», que sí lo era. */
+  const conLaCitaDelMartes29 = (inicio = '2026-12-29T11:30:00.000Z') => {
+    const m = montar();
+    m.prisma.appointment.findFirst.mockResolvedValue(
+      citaLeidaDe(77, 40, 'Ana López', inicio),
+    );
+    const ctx = memoriaConCitaAMover();
+    ctx.citas = [citaDeAna('c5', 77, { inicio })];
+    return { ...m, ctx };
+  };
+
+  it.each([
+    [
+      'Pásaselo al lunes a la misma hora',
+      '«lunes»',
+      'el lunes 28 (2026-12-28)',
+      'el lunes 4 (2027-01-04)',
+      '«¿El lunes 28 o el lunes 4 de enero?»',
+      'huecos: «lunes» puede ser el 2026-12-28 o el 2027-01-04 (la cita es del 2026-12-29): se pregunta',
+    ],
+    [
+      '¿La puedes pasar al jueves?',
+      '«jueves»',
+      'el jueves 24 (2026-12-24)',
+      'el jueves 31 (2026-12-31)',
+      '«¿El jueves 24 o el jueves 31?»',
+      'huecos: «jueves» puede ser el 2026-12-24 o el 2026-12-31 (la cita es del 2026-12-29): se pregunta',
+    ],
+  ])(
+    '«%s» con la cita del martes 29: pregunta cuál de los dos, sin buscar (3350, 3324)',
+    async (mensaje, dicho, antes, despues, pregunta, resumen) => {
+      jest.setSystemTime(new Date('2026-12-23T14:00:00.000Z'));
+      const { servicio, agenda, ctx } = conLaCitaDelMartes29();
+
+      for (const fecha of [undefined, antes.slice(-11, -1), despues.slice(-11, -1)]) {
+        const r = await servicio.ejecutar(
+          'buscar_huecos',
+          { cita_ref: 'c5', ...(fecha ? { fecha } : {}) },
+          turnoDe(ctx, { mensaje }),
+        );
+
+        expect(r.datos.error).toBe(
+          `El mensaje dice ${dicho} y la cita es del martes 29 (2026-12-29): puede ser ${antes}, antes de la cita, o ${despues}, después. No lo adivines y no busques ni prepares nada: pregúntale de tú ${pregunta} y busca con la fecha que te diga.`,
+        );
+        expect(r.resumen).toBe(resumen);
+      }
+      sinLlamadas(agenda.buscarHuecos);
+      expect(ctx.propuesta).toBeNull();
+    },
+  );
+
+  it('«ponmela el miércoles» con la cita del lunes 11 de enero: el 30 o el 13 de enero (3450)', async () => {
+    jest.setSystemTime(new Date('2026-12-23T14:00:00.000Z'));
+    const { servicio, agenda, ctx } = conLaCitaDelMartes29(
+      '2027-01-11T11:00:00.000Z',
+    );
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { cita_ref: 'c5', fecha: '2026-12-23' },
+      turnoDe(ctx, {
+        mensaje:
+          'y la de ana lopez del lunes 11 ponmela el miercoles a la misma hora',
+      }),
+    );
+
+    expect(String(r.datos.error)).toContain(
+      '«¿El miércoles 30 o el miércoles 13 de enero?»',
+    );
+    sinLlamadas(agenda.buscarHuecos);
+  });
+
+  it('con el número del día («al jueves 31»), con «adelántala» o si el primero cae el día de la cita o después: no pregunta', async () => {
+    jest.setSystemTime(new Date('2026-12-23T14:00:00.000Z'));
+    for (const [mensaje, inicio, dia] of [
+      ['¿La puedes pasar al jueves 31?', '2026-12-29T11:30:00.000Z', '2026-12-31'],
+      ['Adelántala al lunes', '2026-12-29T11:30:00.000Z', '2026-12-28'],
+      ['Pásasela al jueves', '2026-12-24T11:30:00.000Z', '2026-12-24'],
+      ['Pásasela al jueves', '2026-12-23T16:30:00.000Z', '2026-12-24'],
+    ] as const) {
+      const { servicio, agenda, ctx } = conLaCitaDelMartes29(inicio);
+      agenda.buscarHuecos.mockResolvedValue(agendaCon([[600, 21]], dia));
+
+      const r = await servicio.ejecutar(
+        'buscar_huecos',
+        { cita_ref: 'c5' },
+        turnoDe(ctx, { mensaje }),
+      );
+
+      expect([mensaje, r.datos.error]).toEqual([mensaje, undefined]);
+      expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+        expect.objectContaining({ fecha: dia }),
+      );
+    }
+  });
+
+  it('una fecha que sí es ese día de la semana pero antes de la cita: el resumen lo dice así, no «no es el día del mensaje»', async () => {
+    const { servicio, agenda } = montar();
+    const ctx = memoriaConCitaAMover();
+
+    /* el martes 22 es hoy y la cita es el miércoles 23: «al martes» es el 29 */
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { cita_ref: 'c5', fecha: '2026-12-22' },
+      turnoDe(ctx, { mensaje: 'Pásasela al martes' }),
+    );
+
+    expect(String(r.datos.error)).toContain('es el martes 29 (2026-12-29)');
+    expect(r.resumen).toBe(
+      'huecos: la fecha 2026-12-22 es antes de la cita (2026-12-23) y el mensaje no pide adelantarla',
+    );
+    sinLlamadas(agenda.buscarHuecos);
   });
 });

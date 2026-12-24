@@ -671,6 +671,13 @@ function diaConNombre(dia: string): string {
   return `${NOMBRES_DE_DIAS[diaSemanaDeDia(dia)]} ${Number(dia.slice(8, 10))} (${dia})`;
 }
 
+/** Para preguntar: «lunes 28» en el mes de hoy y, si no, «lunes 4 de enero». */
+function diaParaPreguntar(dia: string, hoy: string): string {
+  return dia.slice(0, 7) === hoy.slice(0, 7)
+    ? `${NOMBRES_DE_DIAS[diaSemanaDeDia(dia)]} ${Number(dia.slice(8, 10))}`
+    : fechaLarga(dia, 'es');
+}
+
 /** Cómo dijo el día o la hora: «lunes 28 a las 16:00», «mañana», «las 10:00». */
 function diaDicho(
   d: Pick<DiaDelMensaje, 'diaSemana' | 'numero' | 'relativo' | 'hora'> &
@@ -2088,10 +2095,11 @@ export class HerramientasNegocioService {
    * una reserva, el pedido) frente a la fecha que llegó. Si no cuadran, o
    * el día de la semana y el número no son el mismo día, el error (con la
    * fecha buena). Sin fecha y con un día claro, esa fecha (se dice). Al
-   * mover a un día de la semana (sin número), el primero desde mañana que
-   * no cae antes que la cita, salvo que pida adelantarla (E3): con la
-   * cita el miércoles 30, «al lunes» es el lunes 4, y «adelántala al
-   * lunes», el 28. La hora: «a la misma hora» es la de la cita (o la del
+   * mover a un día de la semana (sin número), el primero desde mañana si
+   * cae el día de la cita o después (E3); si cae antes y no pide
+   * adelantarla, se pregunta cuál (M5): con la cita el miércoles 30, «al
+   * lunes» puede ser el 28 o el 4, y «adelántala al lunes» es el 28. La
+   * hora: «a la misma hora» es la de la cita (o la del
    * cambio pendiente de esa cita) y, si no llegó hora_preferida, la hora
    * clara que dice el mensaje.
    */
@@ -2152,8 +2160,8 @@ export class HerramientasNegocioService {
         d.relativo != null
           ? [sumarDias(hoy, d.relativo)]
           : diasQuePuedeSer(d, hoy, mover && d.numero == null);
-      /* Al mover a «el lunes» (sin número) que cae antes que la cita, sin
-         pedir adelantarla: el primero que no es antes de la cita (E3). */
+      /* Al mover a «el lunes» (sin número ni «que viene»), sin pedir
+         adelantarla. */
       const soloElDiaDeLaSemana =
         mover &&
         d.relativo == null &&
@@ -2166,17 +2174,31 @@ export class HerramientasNegocioService {
         !!p.cita &&
         x < p.cita.dia &&
         !pideAdelantar(t.mensaje);
-      let primero: string | undefined = posibles[0];
+      const primero: string | undefined = posibles[0];
+      /* Si el primero desde mañana cae antes que la cita, puede ser ese o
+         el primero después de ella: con la cita el martes 29, «al lunes»
+         es el 28 o el 4 de enero. No se adivina: se pregunta con los dos,
+         sin buscar ni preparar nada, llegue la fecha que llegue (M5). Si
+         cae el día de la cita o después, ese (E3). */
       if (primero && p.cita && antesDeLaCita(primero)) {
-        while (primero < p.cita.dia) primero = sumarDias(primero, 7);
+        let despues = primero;
+        while (despues <= p.cita.dia) despues = sumarDias(despues, 7);
+        const dicho = diaDicho({ ...d, hora: null });
+        return {
+          error: `El mensaje dice «${dicho}» y la cita es del ${diaConNombre(p.cita.dia)}: puede ser el ${diaConNombre(primero)}, antes de la cita, o el ${diaConNombre(despues)}, después. No lo adivines y no busques ni prepares nada: pregúntale de tú «¿El ${diaParaPreguntar(primero, hoy)} o el ${diaParaPreguntar(despues, hoy)}?» y busca con la fecha que te diga.`,
+          resumen: `huecos: «${dicho}» puede ser el ${primero} o el ${despues} (la cita es del ${p.cita.dia}): se pregunta`,
+        };
       }
       const opciones = primero ? [primero] : [];
       const resuelta = fecha ? resolverFecha(fecha, hoy) : null;
       if (fecha && resuelta) {
-        if (
-          !cuadraConElDia({ ...d, hora: null }, resuelta, null, hoy) ||
-          antesDeLaCita(resuelta)
-        ) {
+        const esEseDia = cuadraConElDia(
+          { ...d, hora: null },
+          resuelta,
+          null,
+          hoy,
+        );
+        if (!esEseDia || antesDeLaCita(resuelta)) {
           const buena = opciones.length
             ? `es el ${diaConNombre(opciones[0])}`
             : 'es otro día';
@@ -2186,7 +2208,11 @@ export class HerramientasNegocioService {
               : '';
           return {
             error: `Buscaste el ${diaConNombre(resuelta)}, pero el mensaje dice «${diaDicho({ ...d, hora: null })}»${porLaCita}: ${buena}. No enseñes huecos de otro día: vuelve a buscar${opciones.length ? ` con fecha ${opciones[0]}` : ' con la fecha de ese día'}.`,
-            resumen: `huecos: la fecha ${resuelta} no es el día del mensaje (${diaDicho({ ...d, hora: null })})`,
+            /* el lunes 28 sí es lunes: si sobra es por ser antes de la cita */
+            resumen:
+              esEseDia && p.cita
+                ? `huecos: la fecha ${resuelta} es antes de la cita (${p.cita.dia}) y el mensaje no pide adelantarla`
+                : `huecos: la fecha ${resuelta} no es el día del mensaje (${diaDicho({ ...d, hora: null })})`,
           };
         }
         delMensaje = resuelta;
