@@ -121,10 +121,12 @@ describe('prepararBoton · elegir un hueco de reserva', () => {
 
     const b = prepararBoton({ tipo: 'elegir_hueco', ref: 'h3' }, ctx);
 
+    /* el turno lo pregunta con un texto fijo, sin el modelo (L32) */
     expect(b).toEqual({
       pista:
         '(En pantalla: eligió el hueco h3. Aún no hay cliente elegido para ese hueco: pregunta para quién es)',
       herramienta: null,
+      paraQuien: ctx.huecos[0],
     });
   });
 

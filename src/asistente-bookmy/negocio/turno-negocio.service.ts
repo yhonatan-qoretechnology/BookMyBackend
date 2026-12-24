@@ -30,6 +30,7 @@ import {
   textoTurnoOcupado,
 } from '../asistente-bookmy.service';
 import {
+  fechaLarga,
   Idioma,
   idiomaClaro,
   idiomaDelTexto,
@@ -73,6 +74,7 @@ import {
   apuntarCitaAMover,
   apuntarDescartada,
   citaAMoverDelTurno,
+  HuecoNegocio,
   leerMemoriaNegocio,
   MemoriaNegocio,
   nombreEntreComillas,
@@ -619,6 +621,23 @@ type Usada = { herramienta: string; resumen: string };
 export interface Boton {
   pista: string;
   herramienta: { nombre: string; args: Record<string, string> } | null;
+  /** Tocó un hueco de reserva sin cliente: el turno pregunta para quién es con un texto fijo, sin el modelo (L32). */
+  paraQuien?: HuecoNegocio;
+}
+
+/**
+ * «¿Para quién es?» tras tocar un hueco que se buscó sin cliente: con el
+ * hueco (día, hora, profesional y sede) para que se vea cuál es, y sin
+ * preparar nada (L32).
+ */
+export function textoNegocioParaQuien(
+  hueco: HuecoNegocio,
+  idioma: Idioma,
+): string {
+  const dia = fechaLarga(hueco.dia, idioma);
+  return idioma === 'en'
+    ? `Who is it for? It's the slot on ${dia} at ${hueco.hora} with ${hueco.profesional} at ${hueco.sede}: tell me their name or phone number and I'll prepare the booking.`
+    : `¿Para quién es? Es el hueco del ${dia} a las ${hueco.hora} con ${hueco.profesional} en ${hueco.sede}: dime su nombre o su teléfono y te preparo la reserva.`;
 }
 
 /**
@@ -765,7 +784,8 @@ export function prepararBoton(
         };
       }
       /* Una reserva: para el cliente para el que se buscó el hueco (nunca
-         un foco de otro momento); si no hay, se le pregunta. */
+         un foco de otro momento); si no hay, se le pregunta con un texto
+         fijo (paraQuien), sin el modelo (L32). */
       const para =
         hueco.clienteId != null
           ? ctx.clientes.find((c) => c.id === hueco.clienteId)
@@ -781,6 +801,7 @@ export function prepararBoton(
         : {
             pista: `(En pantalla: eligió el hueco ${ref}. Aún no hay cliente elegido para ese hueco: pregunta para quién es)`,
             herramienta: null,
+            paraQuien: hueco,
           };
     }
     default:
@@ -1086,6 +1107,27 @@ export class TurnoNegocioService {
     citaAMoverDelTurno(ctx, turno);
     moverPedidoVigente(ctx, turno);
 
+    /* Tocó un hueco que se buscó sin cliente: «¿Para quién es?» con un
+       texto fijo, sin el modelo y sin preparar nada; nunca a nombre del
+       cliente de antes (L32). La propuesta pendiente, si la hay, sigue. */
+    if (boton?.paraQuien) {
+      return this.cerrarTurno({
+        convId,
+        turno,
+        ctx,
+        texto: textoNegocioParaQuien(boton.paraQuien, idioma),
+        tarjetas: [],
+        restantesHoy: topes.restantesHoy,
+        error: false,
+        herramientas: [
+          {
+            herramienta: 'elegir_hueco (botón)',
+            resumen: `${boton.paraQuien.ref}: sin cliente, se pregunta para quién es`,
+          },
+        ],
+      });
+    }
+
     /* Lo que escribió, antes de la nota: si rechaza la propuesta pendiente
        («no, no quiero una reserva nueva»), se descarta. */
     const mensaje = accion ? null : texto;
@@ -1162,6 +1204,9 @@ export class TurnoNegocioService {
       enRevision: false,
       guardarContexto: () => this.guardarContexto(convId, turno, ctx),
       mensaje,
+      /* lo que escribió (o tocó) antes: «mañana a las 10» contesta a eso (L32) */
+      mensajeAnterior:
+        [...anteriores].reverse().find((m) => m.rol === 'user')?.texto ?? null,
       /* el botón que tocó (sin mensaje): elegir_cliente no hereda filtros */
       boton: accion?.tipo ?? null,
       agendaSinFiltro: [],

@@ -19,6 +19,7 @@ import {
   diaNuevoQueDice,
   diasQuePuedeSer,
   fuerzaDeMover,
+  hablaDeAlguienSinNombre,
   hablaDeUnTercero,
   HuecoNegocio,
   leerMemoriaNegocio,
@@ -49,7 +50,9 @@ import {
   recordarCliente,
   recordarProfesional,
   recordarServicio,
+  seRefiereAUnCliente,
   siguienteRefNegocio,
+  soloNombraAlCliente,
   VERSION_MEMORIA_NEGOCIO,
 } from './memoria-negocio';
 
@@ -1925,5 +1928,158 @@ describe('memoria del negocio · el nombre tras «se llama», el alta, «es para
         clienteQueNoCuadra(ctx, suyo, { id: 44, nombre: 'Clara Nunez' }),
       ).toBeNull();
     }
+  });
+});
+
+/* ── Octava ronda (24/12): alguien sin nombre y para quién son los huecos (L32) ── */
+
+describe('memoria del negocio · «me está llamando una señora» es otra persona, sin nombre (L32)', () => {
+  /* Los mensajes 3600 y 3604 de la prueba en vivo: con Ana Molina en foco,
+     el dueño pregunta quién está libre porque le llama una señora; al tocar
+     un hueco salió una reserva para Ana. */
+  const SENORA =
+    'vale. oye y quien esta libre el martes 12 a las 10 para un corte? me esta llamando una señora';
+  const conAna = (): MemoriaNegocio => {
+    const ctx = memoriaNegocioVacia();
+    ctx.clientes = [
+      {
+        ref: 'k1',
+        id: 36,
+        nombre: 'Ana Molina',
+        contacto: '…000',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      },
+    ];
+    ctx.clienteFoco = 36;
+    return ctx;
+  };
+
+  it.each([
+    SENORA,
+    'no!! no es para ana, es para la señora que me llama. olvidalo, ya la llamo luego',
+    'me llama un señor, ¿qué hay mañana a las 10?',
+    'Ha llamado alguien para un corte el jueves',
+    'tengo a una clienta al teléfono, ¿hay hueco el viernes?',
+    'Tengo una señora en la línea que quiere un tinte',
+    'una clienta quiere una manicura mañana',
+    'es para una persona que no viene nunca',
+    'es un cliente nuevo, búscale hueco el lunes',
+    'Una clienta nueva quiere un corte',
+    'A lady is calling, who is free at 5?',
+    'I have a client on the phone, any slots tomorrow?',
+    'It is for a new customer',
+  ])('«%s»: habla de alguien sin nombre', (texto) => {
+    expect(hablaDeAlguienSinNombre(texto)).toBe(true);
+  });
+
+  it.each([
+    'me está llamando Ana Molina',
+    '¿quién está libre el martes a las 10?',
+    '¿Hay alguien libre a las 10?',
+    'la llamo luego',
+    'Resérvale a Ana un corte el martes',
+    'Ana es una clienta de toda la vida',
+    'Who is free at 5?',
+  ])('«%s»: no', (texto) => {
+    expect(hablaDeAlguienSinNombre(texto)).toBe(false);
+  });
+
+  it('cuenta como otra persona que el chat no conoce, salvo que nombre al cliente', () => {
+    const ctx = conAna();
+    expect(personasDelMensaje(ctx, SENORA)).toEqual({
+      clientes: [],
+      otraPersona: true,
+    });
+    /* si la señora es Ana, la nombra */
+    expect(
+      personasDelMensaje(ctx, 'me llama una señora, Ana Molina, para un corte'),
+    ).toEqual({ clientes: [36], otraPersona: false });
+  });
+
+  it('con Ana en foco, lo que pide es para otra persona: no para Ana (E1)', () => {
+    const ctx = conAna();
+    expect(
+      clienteQueNoCuadra(
+        ctx,
+        'me está llamando una señora, ponle el corte del martes a las 10',
+        { id: 36, nombre: 'Ana Molina' },
+      ),
+    ).toEqual({ tipo: 'tercero', quien: null });
+    expect(
+      clienteQueNoCuadra(ctx, 'me llama Ana Molina, ponle el corte', {
+        id: 36,
+        nombre: 'Ana Molina',
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('memoria del negocio · cuándo un mensaje señala al cliente sin nombrarlo (L32)', () => {
+  it.each([
+    'búscale hueco el viernes',
+    'Resérvale el corte a las 10',
+    'ponle la de las 5',
+    'hazle una reserva para el jueves',
+    'dale cita el lunes',
+    '¿quién está libre a las 10 para atenderla?',
+    '¿le busco hueco mañana?',
+    'y otra para ella el jueves',
+    'es para él',
+    'Book her in for Friday',
+    'any slots for him tomorrow?',
+  ])('«%s»: sí', (texto) => {
+    expect(seRefiereAUnCliente(texto)).toBe(true);
+  });
+
+  it.each([
+    '¿quién está libre el martes 12 a las 10 para un corte?',
+    'Busca hueco para manicura mañana',
+    'para el lunes a las 10',
+    'dale, perfecto',
+    'si, muevela al jueves',
+    'cuando viene ana molina?',
+    'mañana a las 10',
+  ])('«%s»: no', (texto) => {
+    expect(seRefiereAUnCliente(texto)).toBe(false);
+  });
+
+  it('el botón de un cliente («Ana Molina (…000)») o «para Ana» solo lo nombran a él; «¿cuándo viene Ana?» pide otra cosa', () => {
+    const ctx = memoriaNegocioVacia();
+    ctx.clientes = [
+      {
+        ref: 'k1',
+        id: 36,
+        nombre: 'Ana Molina',
+        contacto: '…000',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      },
+    ];
+    for (const solo of ['Ana Molina (…000 · a***@bookmydemo.es)', 'para Ana', 'Es para Ana Molina.']) {
+      expect([solo, soloNombraAlCliente(ctx, solo, 36)]).toEqual([solo, true]);
+    }
+    for (const otro of ['cuando viene ana molina?', 'Ana Molina quiere cancelar', 'para Luis']) {
+      expect([otro, soloNombraAlCliente(ctx, otro, 36)]).toEqual([otro, false]);
+    }
+  });
+
+  it('«para atenderla», «para darle cita», «para ponérselo» no nombran a nadie; «para Carla», sí', () => {
+    const ctx = memoriaNegocioVacia();
+    for (const orden of [
+      '¿quién está libre a las 10 para atenderla?',
+      'busca hueco mañana para darle cita',
+      'mira el jueves para ponérselo',
+      'para darla de alta',
+    ]) {
+      expect([orden, nombraAOtraPersona(ctx, orden)]).toEqual([orden, false]);
+      expect([orden, personasDelMensaje(ctx, orden).otraPersona]).toEqual([
+        orden,
+        false,
+      ]);
+    }
+    expect(nombraAOtraPersona(ctx, 'huecos para Carla mañana')).toBe(true);
   });
 });

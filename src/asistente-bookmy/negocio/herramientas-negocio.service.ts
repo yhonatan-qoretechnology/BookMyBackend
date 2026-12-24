@@ -89,6 +89,7 @@ import {
   diaNuevoQueDice,
   diasDelMensaje,
   diasQuePuedeSer,
+  hablaDeAlguienSinNombre,
   hablaDeUnTercero,
   hayOtroClienteDespues,
   HuecoNegocio,
@@ -126,8 +127,10 @@ import {
   recordarCliente,
   recordarProfesional,
   recordarServicio,
+  seRefiereAUnCliente,
   ServicioPorIdioma,
   siguienteRefNegocio,
+  soloNombraAlCliente,
   VIGENCIA_PROPUESTA_NEGOCIO_MIN,
   zonaPrincipal,
 } from './memoria-negocio';
@@ -197,6 +200,12 @@ export interface TurnoHerramientasNegocio {
    * (solo como pista: la cita a mover nunca sale de las palabras).
    */
   mensaje?: string | null;
+  /**
+   * El mensaje anterior que escribió (o el texto del botón que tocó), si
+   * lo hay: lo que este contesta. «Resérvale a Ana un corte» y luego
+   * «mañana a las 10»: esos huecos son de Ana (L32).
+   */
+  mensajeAnterior?: string | null;
   /**
    * Los cliente_ref a los que la agenda ya les quitó el filtro en este
    * turno (el mensaje preguntaba por la agenda en general): si vuelve a
@@ -711,6 +720,17 @@ function diaYHoraDe(
     dia: diaEnZona(inicio, zona),
     hora: hhmm(minutosEnZona(inicio, zona)),
   };
+}
+
+/**
+ * La nota de unos huecos para alguien que el chat no conoce y no da su
+ * nombre («me está llamando una señora»): no son de ningún cliente del
+ * chat y hay que preguntarle quién es (L32).
+ */
+function textoParaAlguienSinNombre(ultimo: ClienteRecordado | null): string {
+  return `Son para una persona que el chat no conoce (te llama o te escribe alguien que no dice su nombre): no son de ${
+    ultimo ? `${nombreEntreComillas(ultimo.nombre)} (${ultimo.ref}) ni de ` : ''
+  }ningún cliente del chat. Pregúntale de tú su nombre o su teléfono y búscala con buscar_cliente (o dala de alta); no prepares nada aún.`;
 }
 
 /** Dónde no cuadra la persona: la agenda de un cliente, una cita o una reserva. */
@@ -1797,16 +1817,20 @@ export class HerramientasNegocioService {
 
   /**
    * Para quién son los huecos de una reserva nueva: el cliente de esta
-   * conversación mientras no salga otro (que el mensaje nombre a otra
-   * persona, o que después se buscara, se eligiera o se usara otro
+   * conversación, solo si este mensaje, o lo que contesta, es para él
+   * (esParaElCliente) y no salió otro después (que el mensaje nombre a
+   * otra persona, o que después se buscara, se eligiera o se usara otro
    * cliente). Si habla de un tercero sin nombrarlo («para su hermana»,
-   * «for her sister»), de nadie, aunque nombre al cliente. Para el
-   * encargado de una sede, nunca uno de fuera de ella que el mensaje no
-   * nombra. ultimo: el elegido que no se usa (para decirlo).
+   * «for her sister»), de nadie, aunque nombre al cliente. Si habla de
+   * alguien sin nombre («me está llamando una señora»), de nadie y
+   * sinNombre. Para el encargado de una sede, nunca uno de fuera de ella
+   * que el mensaje no nombra. ultimo: el elegido que no se usa (para
+   * decirlo).
    */
   private clienteParaHuecos(t: TurnoHerramientasNegocio): {
     cliente: ClienteRecordado | null;
     ultimo: ClienteRecordado | null;
+    sinNombre?: true;
   } {
     const foco = clienteEnFoco(t.ctx);
     if (!foco) return { cliente: null, ultimo: null };
@@ -1819,13 +1843,65 @@ export class HerramientasNegocioService {
         ? { cliente: null, ultimo: foco }
         : { cliente: foco, ultimo: null };
     }
+    /* «Me está llamando una señora», «tengo a una clienta al teléfono»:
+       alguien que el chat no conoce, no el de la conversación (L32). */
+    if (!clientes.length && hablaDeAlguienSinNombre(t.mensaje)) {
+      return { cliente: null, ultimo: foco, sinNombre: true };
+    }
     if (clientes.length || otraPersona) return { cliente: null, ultimo: null };
     if (t.sesion.alcance.sedeFija != null && foco.deFuera) {
       return { cliente: null, ultimo: foco };
     }
-    return hayOtroClienteDespues(t.ctx, foco)
-      ? { cliente: null, ultimo: foco }
-      : { cliente: foco, ultimo: null };
+    return !hayOtroClienteDespues(t.ctx, foco) && this.esParaElCliente(t, foco)
+      ? { cliente: foco, ultimo: null }
+      : { cliente: null, ultimo: foco };
+  }
+
+  /**
+   * ¿Lo que pide este mensaje es para ese cliente? Sí si lo nombra o lo
+   * señala («búscale», «resérvale», «para ella»), si se buscó, se eligió o
+   * se usó en este mismo turno, si sigue con lo suyo (su reserva o su
+   * cambio pendientes, o los huecos que se le acaban de buscar), o si el
+   * mensaje anterior le pedía una reserva o huecos, o solo lo nombraba
+   * (su botón, «para Ana»): «mañana a las 10» contesta a eso. Un cliente
+   * de hace rato no se da por hecho: «¿quién está libre el martes a las
+   * 10?» tras «¿cuándo viene Ana?» no es para Ana (L32, L10). Sin
+   * mensaje (un botón), como siempre: sí.
+   */
+  private esParaElCliente(
+    t: TurnoHerramientasNegocio,
+    c: ClienteRecordado,
+  ): boolean {
+    if (typeof t.mensaje !== 'string') return true;
+    if (personasDelMensaje(t.ctx, t.mensaje).clientes.includes(c.id)) {
+      return true;
+    }
+    if (c.turno === t.turno) return true;
+    const esElFoco = t.ctx.clienteFoco === c.id;
+    if (esElFoco && seRefiereAUnCliente(t.mensaje)) return true;
+    const pendiente = propuestaVigente(t.ctx);
+    if (
+      (pendiente?.tipo === 'RESERVA' || pendiente?.tipo === 'CAMBIO') &&
+      pendiente.clienteId === c.id
+    ) {
+      return true;
+    }
+    if (t.ctx.huecos.some((h) => h.citaId == null && h.clienteId === c.id)) {
+      return true;
+    }
+    const anterior = t.mensajeAnterior;
+    if (!anterior) return false;
+    const pidio = loQuePideParaElCliente(t.ctx, anterior, c.id, false);
+    if (pidio && (pidio.reserva || pidio.soloHuecos)) return true;
+    if (soloNombraAlCliente(t.ctx, anterior, c.id)) return true;
+    /* «Resérvale un corte» y luego «mañana a las 10»: al de entonces */
+    const antes = personasDelMensaje(t.ctx, anterior);
+    return (
+      esElFoco &&
+      seRefiereAUnCliente(anterior) &&
+      !antes.otraPersona &&
+      antes.clientes.every((id) => id === c.id)
+    );
   }
 
   /**
@@ -2324,6 +2400,8 @@ export class HerramientasNegocioService {
       paraCliente: ClienteRecordado | null;
       ultimo: ClienteRecordado | null;
       sinNadie: boolean;
+      /* habla de alguien sin nombre: «me está llamando una señora» (L32) */
+      sinNombre: boolean;
       aviso: string;
       delMensaje: string | null;
       avisoDia: string;
@@ -2432,7 +2510,9 @@ export class HerramientasNegocioService {
       ? `Son para ${nombreEntreComillas(p.paraCliente.nombre)} (${p.paraCliente.ref}), el cliente de esta conversación.`
       : p.sinNadie
         ? 'Son huecos sin cliente (los pide por si llama alguien): cuando elija uno, pregúntale para quién es.'
-        : p.ultimo
+        : p.sinNombre
+          ? textoParaAlguienSinNombre(p.ultimo)
+          : p.ultimo
           ? `Aún no hay cliente elegido para estos huecos: pregunta para quién es. El último elegido fue ${nombreEntreComillas(p.ultimo.nombre)} (${p.ultimo.ref}): no lo des por hecho.`
           : 'Aún no hay cliente elegido: pregunta para quién es.';
     return {
@@ -2464,7 +2544,7 @@ export class HerramientasNegocioService {
           ...new Set(donde.flatMap((g) => [...g.profesionales.values()])),
         ],
         para_cliente: p.paraCliente?.ref ?? null,
-        ...(p.sinNadie ? { sin_cliente: true } : {}),
+        ...(p.sinNadie || p.sinNombre ? { sin_cliente: true } : {}),
         nota: `${p.aviso}A las ${p.hora} ${diaTexto} (${dia}) están libres para ${servicioNombre}: ${lista}. Se miraron todas tus sedes que lo hacen (${sedesMiradas.join(', ')}), solo a esa hora.${p.avisoDia} Nómbralos a todos (no digas que solo hay uno) y pregunta con quién lo quiere; luego preparar_reserva con su hueco. ${para}`,
       },
       tarjetas,
@@ -2812,9 +2892,11 @@ export class HerramientasNegocioService {
        conversación mientras no salga otro, nunca otro que el que nombra
        el mensaje, ni si el mensaje habla de otra persona, de un tercero o
        de quien llama por otro; ni si son «por si llama alguien»). */
-    const huecosPara = cita
-      ? { cliente: null, ultimo: null }
-      : this.clienteParaHuecos(t);
+    const huecosPara: {
+      cliente: ClienteRecordado | null;
+      ultimo: ClienteRecordado | null;
+      sinNombre?: true;
+    } = cita ? { cliente: null, ultimo: null } : this.clienteParaHuecos(t);
     let paraCliente: ClienteRecordado | null = huecosPara.cliente;
     let ultimo: ClienteRecordado | null = huecosPara.ultimo;
     let avisoPara = '';
@@ -2827,6 +2909,15 @@ export class HerramientasNegocioService {
       }
     }
     const sinNadie = !cita && paraNadieEnConcreto(t.mensaje);
+    /* «Me está llamando una señora»: para alguien que el chat no conoce,
+       sin nombre (L32). */
+    const sinNombre =
+      !cita &&
+      !sinNadie &&
+      !paraCliente &&
+      (huecosPara.sinNombre === true ||
+        (hablaDeAlguienSinNombre(t.mensaje) &&
+          !clientesMencionados(t.ctx, t.mensaje).length));
     if (sinNadie && paraCliente) {
       ultimo = paraCliente;
       paraCliente = null;
@@ -2849,6 +2940,7 @@ export class HerramientasNegocioService {
         paraCliente,
         ultimo,
         sinNadie,
+        sinNombre,
         aviso: `${lasDos}${avisoPara}`,
         delMensaje: delMensaje.delMensaje,
         avisoDia: delMensaje.aviso,
@@ -3222,7 +3314,7 @@ export class HerramientasNegocioService {
           ? {}
           : {
               para_cliente: paraCliente?.ref ?? null,
-              ...(sinNadie ? { sin_cliente: true } : {}),
+              ...(sinNadie || sinNombre ? { sin_cliente: true } : {}),
               ...(pidioMover ? { pidio_mover_una_cita: true } : {}),
             }),
         nota: cita
@@ -3239,7 +3331,9 @@ export class HerramientasNegocioService {
                 ? `Son para ${nombreEntreComillas(paraCliente.nombre)} (${paraCliente.ref}), el cliente de esta conversación.`
                 : sinNadie
                   ? 'Son huecos sin cliente (los pide por si llama alguien): no son de nadie todavía. Cuando elija uno, pregúntale para quién es.'
-                  : ultimo
+                  : sinNombre
+                    ? textoParaAlguienSinNombre(ultimo)
+                    : ultimo
                     ? `Aún no hay cliente elegido para estos huecos: pregunta para quién es. El último elegido fue ${nombreEntreComillas(ultimo.nombre)} (${ultimo.ref}): no lo des por hecho.`
                     : 'Aún no hay cliente elegido: pregunta para quién es.'
             }${notaSoloHuecos} ${
@@ -3907,6 +4001,21 @@ export class HerramientasNegocioService {
           ref: cliente.ref,
         }),
         `preparar_reserva: el cliente ${cliente.id} no es la persona del mensaje (${noCuadra.tipo})`,
+      );
+    }
+    /* Un hueco que se buscó sin cliente («¿quién está libre…?», «me está
+       llamando una señora») solo se prepara para quien nombra o señala
+       este mensaje, o lo que contesta; si no, se pregunta para quién es
+       (L32). Al tocar el hueco no se llega aquí: lo pregunta un texto
+       fijo. */
+    if (
+      hueco.clienteId == null &&
+      typeof t.mensaje === 'string' &&
+      !this.esParaElCliente(t, cliente)
+    ) {
+      return error(
+        `El hueco ${hueco.ref} se buscó sin cliente y este mensaje no dice para quién es: no lo prepares a nombre de ${nombreEntreComillas(cliente.nombre)}. Pregúntale de tú «¿Para quién es?» y, cuando te lo diga, búscalo con buscar_cliente (o dalo de alta) y prepara la reserva con ese hueco.`,
+        `preparar_reserva: el hueco ${hueco.ref} es sin cliente y el mensaje no dice para quién`,
       );
     }
     /* Para ese cliente el mensaje solo pide huecos («… y busca huecos para

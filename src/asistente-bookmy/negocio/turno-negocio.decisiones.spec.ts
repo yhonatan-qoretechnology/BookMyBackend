@@ -1097,3 +1097,97 @@ describe('L13 · el alta de la hija no la pisa una reserva para la madre', () =>
     );
   });
 });
+
+describe('L32 · los huecos sin cliente no son de la clienta de antes', () => {
+  /* Los mensajes 3598-3604 de la prueba en vivo: tras «¿cuándo viene Ana
+     Molina?», «¿quién está libre…? me está llamando una señora»; al tocar
+     un hueco salió la reserva de Ana («no!! no es para ana»). */
+  const ctxConUnHuecoSinCliente = (): MemoriaNegocio => ({
+    ...memoriaNegocioVacia(),
+    contador: 4,
+    clientes: [cliente('k1', ANA)],
+    clienteFoco: 40,
+    huecos: [hueco('h4', '2026-12-23', '10:00')],
+  });
+
+  it('tocar un hueco buscado sin cliente: «¿Para quién es?» con un texto fijo, sin el modelo y sin propuesta (3602)', async () => {
+    const m = montar();
+
+    const r = await escribe(m, 'A las 10:00 con Lucía', ctxConUnHuecoSinCliente(), {
+      tipo: 'elegir_hueco',
+      ref: 'h4',
+    });
+
+    expect(r.mensaje.texto).toBe(
+      '¿Para quién es? Es el hueco del miércoles 23 de diciembre a las 10:00 con Lucía en Centro: dime su nombre o su teléfono y te preparo la reserva.',
+    );
+    expect(r.mensaje.tarjetas).toEqual([]);
+    expect(m.openai.chat).not.toHaveBeenCalled();
+    expect(memoriaFinal(m).propuesta).toBeNull();
+    expect(memoriaFinal(m).huecos.map((h) => h.ref)).toEqual(['h4']);
+    expect(auditoria(m)).toEqual([
+      {
+        herramienta: 'elegir_hueco (botón)',
+        resumen: 'h4: sin cliente, se pregunta para quién es',
+      },
+    ]);
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
+
+  it('en inglés, en inglés', async () => {
+    const m = montar();
+    const ctx = { ...ctxConUnHuecoSinCliente(), idiomaEscrito: 'en' as const };
+
+    const r = await escribe(m, 'At 10:00 with Lucía', ctx, {
+      tipo: 'elegir_hueco',
+      ref: 'h4',
+    });
+
+    expect(r.mensaje.texto).toBe(
+      "Who is it for? It's the slot on Wednesday 23 December at 10:00 with Lucía at Centro: tell me their name or phone number and I'll prepare the booking.",
+    );
+    expect(m.openai.chat).not.toHaveBeenCalled();
+  });
+
+  it('lo que contesta: tras «Resérvale a Ana un corte», «mañana a las 10» es para Ana; tras «¿cuándo viene Ana?», no', async () => {
+    for (const [anterior, para] of [
+      ['Resérvale a Ana un corte', 'k1'],
+      ['cuando viene ana lopez?', null],
+    ] as const) {
+      const agenda = {
+        buscarHuecos: jest.fn().mockResolvedValue(agendaCon('2026-12-23', [600])),
+      };
+      const m = montar({
+        agenda,
+        /* del más nuevo al más viejo */
+        historial: [
+          { rol: 'assistant', texto: '¿Qué día y a qué hora?', tarjetas: [] },
+          { rol: 'user', texto: anterior, tarjetas: null },
+        ],
+      });
+      const ctx: MemoriaNegocio = {
+        ...memoriaNegocioVacia(),
+        contador: 1,
+        clientes: [cliente('k1', ANA)],
+        clienteFoco: 40,
+      };
+      m.openai.chat
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 3,
+            servicio_id: 11,
+            fecha: '2026-12-23',
+            hora_preferida: '10:00',
+          }),
+        )
+        .mockResolvedValueOnce(texto('A las 10:00 está libre Lucía.'));
+
+      await escribe(m, 'mañana a las 10', ctx);
+
+      expect([anterior, loQueVioElModelo(m)[0].para_cliente]).toEqual([
+        anterior,
+        para,
+      ]);
+    }
+  });
+});

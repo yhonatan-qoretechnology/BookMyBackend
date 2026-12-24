@@ -2924,9 +2924,9 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
       tras.huecos.every((h) => h.citaId === null && h.clienteId === null),
     ).toBe(true);
 
+    /* al elegirlo, «¿Para quién es?» con un texto fijo, sin el modelo (L32) */
     const segundo = montarDePuntaAPunta([]);
-    segundo.openai.chat.mockResolvedValueOnce(texto('¿Para quién es?'));
-    await segundo.servicio.responder(
+    const r = await segundo.servicio.responder(
       entrada({
         contexto: tras,
         turnos: 10,
@@ -2935,14 +2935,11 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
       }),
     );
 
-    const pista = String(
-      segundo.openai.chat.mock.calls[0][0]
-        .filter((x) => x.role === 'user')
-        .at(-1)?.content,
+    expect(segundo.openai.chat).not.toHaveBeenCalled();
+    expect(r.mensaje.texto).toMatch(
+      /^¿Para quién es\? Es el hueco del martes 29 de diciembre a las 12:00 con Iván en \S/,
     );
-    expect(pista).toContain(
-      'Aún no hay cliente elegido para ese hueco: pregunta para quién es',
-    );
+    expect(r.mensaje.tarjetas).toEqual([]);
     expect(
       (guardada(segundo) as unknown as MemoriaNegocio).propuesta,
     ).toBeNull();

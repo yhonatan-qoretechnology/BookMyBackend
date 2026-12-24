@@ -1117,12 +1117,18 @@ export function personasDelMensaje(
   );
   const conocidas = palabrasConocidas(ctx);
   const aMedias = enteros.filter((p) => esTocayoAMedias(texto, p, conocidas));
+  const clientes = enteros
+    .filter((p) => !aMedias.includes(p))
+    .map((p) => p.id);
   return {
-    clientes: enteros.filter((p) => !aMedias.includes(p)).map((p) => p.id),
+    clientes,
+    /* «me está llamando una señora» sin nombrar a nadie conocido: otra
+       persona (si nombra a un cliente, puede ser ese) (L32) */
     otraPersona:
       aMedias.length > 0 ||
       nombraAOtraPersona(ctx, texto) ||
-      hablaDeUnTercero(texto),
+      hablaDeUnTercero(texto) ||
+      (clientes.length === 0 && hablaDeAlguienSinNombre(texto)),
   };
 }
 
@@ -1154,10 +1160,17 @@ const DE_QUIEN: RegExp[] = [
 ];
 
 /**
+ * Una orden con el pronombre pegado, sin tildes: «para atenderla», «para
+ * darle cita», «para ponérselo». No es el nombre de nadie (L32).
+ */
+const ORDEN_CON_PRONOMBRE =
+  /^(?:atender|citar|apuntar|meter|avisar|llamar|decir|dejar|encontrar|conseguir|sacar|ofrecer|agendar|colar|mover|cambiar|reservar|ver|buscar|hacer|confirmar|cancelar|pasar|poner|dar|anular|reprogramar|mirar|recibir|arreglar|cortar)(?:se)?(?:le|la|lo|les|las|los)$/;
+
+/**
  * ¿Habla de alguien que el chat no conoce («mueve la cita de Bea»,
  * «huecos para Bea», «Bea quiere…», «soy Bea»)? No cuenta lo que es de un
  * cliente conocido, de un profesional o un servicio ya vistos, ni los días
- * o las horas.
+ * o las horas, ni una orden con el pronombre pegado («para atenderla»).
  */
 export function nombraAOtraPersona(
   ctx: MemoriaNegocio,
@@ -1169,7 +1182,12 @@ export function nombraAOtraPersona(
   return DE_QUIEN.some((patron) =>
     [...t.matchAll(patron)].some((m) => {
       const p = m[1] ?? '';
-      return p.length >= 3 && !NO_ES_PERSONA.has(p) && !conocidas.has(p);
+      return (
+        p.length >= 3 &&
+        !NO_ES_PERSONA.has(p) &&
+        !conocidas.has(p) &&
+        !ORDEN_CON_PRONOMBRE.test(p)
+      );
     }),
   );
 }
@@ -1278,6 +1296,125 @@ export function llamaPorOtro(texto: string | null | undefined): boolean {
     /\b(?:ha\s+llamado|han\s+llamado|acaba\s+de\s+llamar|ha\s+escrito|han\s+escrito|me\s+(?:lo\s+|la\s+)?(?:ha\s+pedido|pide|pidio)|de\s+parte\s+de|en\s+nombre\s+de|called|rang|phoned|texted|emailed|asked\s+me|on\s+behalf\s+of)\b/.test(
       t,
     ) || UN_PARIENTE.test(t)
+  );
+}
+
+/* ── Alguien sin nombre: «me está llamando una señora» (L32) ─── */
+
+/** Una persona sin su nombre, sin tildes: «una señora», «un señor», «una clienta», «alguien». */
+const ALGUIEN = String.raw`(?:una\s+(?:senora|senorita|clienta|cliente|chica|mujer|persona|muchacha)|un\s+(?:senor|cliente|chico|hombre|muchacho|caballero)|alguien)`;
+const SOMEONE = String.raw`(?:a\s+(?:lady|woman|man|gentleman|guy|girl|client|customer|person)|someone|somebody)`;
+
+/**
+ * Hablar de alguien que el chat no conoce sin dar su nombre: quien llama
+ * o está al teléfono, una persona cualquiera o un cliente nuevo. «Por si
+ * llama alguien» (paraNadieEnConcreto) también cae aquí.
+ */
+const ALGUIEN_SIN_NOMBRE: RegExp[] = [
+  /* «me está llamando una señora», «llama un señor», «ha llamado alguien», «me escribe una clienta» */
+  new RegExp(
+    String.raw`\b(?:(?:esta|estan|estaba)\s+llamando|llama|llamo|ha\s+llamado|acaba\s+de\s+llamar|(?:esta|estaba)\s+escribiendo|escribe|ha\s+escrito)\s+(?:(?:ahora|ahora\s+mismo|por\s+telefono)\s+)?${ALGUIEN}\b`,
+  ),
+  /* «una señora me llama», «una clienta al teléfono», «un señor quiere un corte» */
+  new RegExp(
+    String.raw`\b${ALGUIEN}\s+(?:(?:que\s+)?me\s+)?(?:esta\s+llamando|llama|ha\s+llamado|al\s+telefono|en\s+(?:el\s+)?telefono|en\s+(?:la\s+)?linea|al\s+aparato|quiere|queria|pide|pregunta|necesita)\b`,
+  ),
+  /* «tengo a una clienta al teléfono», «hay una señora en la línea» */
+  new RegExp(
+    String.raw`\b(?:tengo|hay|esta)\s+(?:aqui\s+)?(?:a\s+)?${ALGUIEN}\s+(?:al|en\s+el|en\s+la|por\s+el)\s+(?:telefono|linea|aparato|movil)\b`,
+  ),
+  /* «un cliente nuevo», «una clienta nueva», «un nuevo cliente» */
+  /\b(?:un|una)\s+(?:client[ea]\s+nuev[oa]|nuev[oa]\s+client[ea])\b/,
+  /* «es para una señora», «para una persona», «para un cliente» */
+  new RegExp(String.raw`\bpara\s+${ALGUIEN}\b`),
+  /* «la señora que me llama», «el señor que ha llamado», «la clienta del teléfono» */
+  /\b(?:la|el|esa|ese|esta|este)\s+(?:senora|senor|clienta|cliente|chica|chico|mujer|hombre|persona|caballero)\s+(?:que\s+(?:me\s+)?(?:llama|ha\s+llamado|esta\s+llamando|esta\s+al\s+telefono|llamo|escribe|ha\s+escrito)|del\s+telefono|de\s+la\s+llamada)\b/,
+  /* «a lady is calling», «someone called», «I have a client on the phone», «a new customer», «for a lady» */
+  new RegExp(
+    String.raw`\b${SOMEONE}\s+(?:is\s+)?(?:calling|on\s+the\s+(?:phone|line)|called|rang|phoned|wants|needs)\b`,
+  ),
+  new RegExp(
+    String.raw`\b(?:have|got)\s+${SOMEONE}\s+on\s+the\s+(?:phone|line)\b`,
+  ),
+  /\b(?:a|an)\s+new\s+(?:client|customer)\b/,
+  new RegExp(String.raw`\bfor\s+${SOMEONE}\b`),
+];
+
+/**
+ * ¿Habla de alguien que el chat no conoce y no da su nombre («me está
+ * llamando una señora», «tengo a una clienta al teléfono», «es para una
+ * persona», «un cliente nuevo», «a lady is calling»)? Entonces lo que
+ * pide no es del cliente de esta conversación (L32). Si además nombra a un
+ * cliente, quien lo mira decide (puede ser ese: «me llama una señora, Ana
+ * Molina»).
+ */
+export function hablaDeAlguienSinNombre(
+  texto: string | null | undefined,
+): boolean {
+  if (!texto) return false;
+  const t = normalizarMensaje(texto);
+  return ALGUIEN_SIN_NOMBRE.some((p) => p.test(t));
+}
+
+/**
+ * Señalar al cliente sin nombrarlo, al pedir una reserva o huecos: con el
+ * pronombre pegado a la orden («búscale», «resérvale», «ponle», «hazle una
+ * reserva», «dale cita», «atenderla», «¿le busco hueco?»), «para ella» o
+ * «para él», «book her», «for him». Sin tildes ni mayúsculas.
+ */
+const SENALA_AL_CLIENTE: RegExp[] = [
+  /\b(?:reserva|busca|pon|apunta|cita|agenda|encuentra|consigue|mete|coge|atiende|saca|mira)(?:le|la|lo|les|las|los|sela|selo|selas|selos|mela|melo)\b/,
+  /\b(?:reservar|buscar|poner|apuntar|citar|agendar|encontrar|conseguir|meter|coger|atender|sacar|mirar)(?:le|la|lo|les|las|los|sela|selo)\b/,
+  /\b(?:dale|darle|dales)\s+(?:una\s+|la\s+|otra\s+)?(?:cita|hora|turno|hueco|reserva)\b/,
+  /\b(?:hazle|hacerle|hazles)\s+(?:una\s+|la\s+|otra\s+|un\s+|el\s+)?(?:reserva|cita|hueco|sitio|turno|hora)\b/,
+  /\b(?:le|la|lo|les)\s+(?:busco|buscas|pongo|pones|reservo|reservas|apunto|apuntas|cito|meto|hago\s+(?:una\s+)?(?:reserva|cita|hueco)|doy\s+(?:una\s+)?(?:cita|hora|hueco))\b/,
+  /\b(?:para|a)\s+ella\b/,
+  /\b(?:book|schedule|fit|squeeze|put|get|find)\s+(?:her|him|them)\b/,
+  /\b(?:for|to)\s+(?:her|him)\b(?!\s+(?:little|older|younger|elder|big|sister|brother|mother|mum|mom|father|dad|daughter|son|wife|husband|partner|friend|kid|child|baby|boss|colleague|cousin|aunt|uncle|niece|nephew|grand\w*|step\w*|family))/,
+];
+
+/**
+ * ¿Señala este mensaje a un cliente sin nombrarlo («búscale hueco el
+ * viernes», «ponle la de las 5», «para ella», «book her in»)? Entonces es
+ * para el de esta conversación (L32).
+ */
+export function seRefiereAUnCliente(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  /* «para él» se ve antes de quitar las tildes: «para el lunes» no es nadie */
+  if (/\b(?:para|a)\s+él(?![\p{L}])/u.test(texto.toLowerCase())) return true;
+  const t = normalizarMensaje(texto);
+  return SENALA_AL_CLIENTE.some((p) => p.test(t));
+}
+
+/** Lo que acompaña a un nombre que se da solo: «para Ana», «Es para Ana Molina.», «sí, Ana». */
+const SOLO_ACOMPANA = new Set(
+  'es era para a la el de del si vale ok okay pues esa ese esta este clienta cliente senora senor la mi for it is its yes the client customer mrs mr ms'.split(
+    ' ',
+  ),
+);
+
+/**
+ * ¿El texto solo da el nombre de ese cliente («Ana Molina (…000)», el
+ * botón de su tarjeta; «para Ana»; «Es para Ana Molina»)? Es la respuesta
+ * a «¿para quién es?»: lo que se pedía antes es para él (L32).
+ */
+export function soloNombraAlCliente(
+  ctx: MemoriaNegocio,
+  texto: string | null | undefined,
+  clienteId: number,
+): boolean {
+  if (!texto) return false;
+  const nombre = clientesConocidos(ctx).get(clienteId);
+  if (!nombre) return false;
+  /* sin el contacto que lleva el botón: «Ana Molina (…000 · a***@…)» */
+  const sinContacto = texto.replace(/\([^)]*\)/g, ' ');
+  const { clientes, otraPersona } = personasDelMensaje(ctx, sinContacto);
+  if (otraPersona || clientes.length !== 1 || clientes[0] !== clienteId) {
+    return false;
+  }
+  const suyas = new Set(palabrasDe(nombre));
+  return palabrasDe(sinContacto).every(
+    (p) => suyas.has(p) || SOLO_ACOMPANA.has(p),
   );
 }
 
@@ -2176,10 +2313,12 @@ export function clienteQueNoCuadra(
      que llama o acompaña («su madre me ha llamado», «viene con su hija»)
      no es un tercero: la cita sigue siendo del cliente. */
   const llamaElCliente = llaman.some((p) => puntosDelCliente(p) != null);
+  /* «me está llamando una señora» sin nombrar a nadie: otra persona (L32) */
   const tercero =
     hablaDeUnTercero(texto) ||
     anclas.length > 0 ||
-    (llamaElCliente && parienteQueNoLlamaNiAcompana(texto));
+    (llamaElCliente && parienteQueNoLlamaNiAcompana(texto)) ||
+    (personas.length === 0 && hablaDeAlguienSinNombre(texto));
   const turnoDe = (id: number): number =>
     Math.max(
       -1,
