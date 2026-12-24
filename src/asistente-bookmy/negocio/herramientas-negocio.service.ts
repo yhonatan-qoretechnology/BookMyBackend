@@ -757,14 +757,14 @@ function textoHuecoQueNoVale(
 }
 
 /**
- * La nota de unos huecos para alguien que el chat no conoce y no da su
- * nombre («me está llamando una señora»): no son de ningún cliente del
- * chat y hay que preguntarle quién es (L32).
+ * La nota de unos huecos para alguien que el chat no conoce («me está
+ * llamando una señora», «un cliente nuevo»): no son de ningún cliente del
+ * chat y, si no dice quién es, hay que preguntárselo (L32).
  */
 function textoParaAlguienSinNombre(ultimo: ClienteRecordado | null): string {
-  return `Son para una persona que el chat no conoce (te llama o te escribe alguien que no dice su nombre): no son de ${
+  return `Son para una persona que el chat no conoce (te llama o te escribe alguien, o es un cliente nuevo): no son de ${
     ultimo ? `${nombreEntreComillas(ultimo.nombre)} (${ultimo.ref}) ni de ` : ''
-  }ningún cliente del chat. Pregúntale de tú su nombre o su teléfono y búscala con buscar_cliente (o dala de alta); no prepares nada aún.`;
+  }ningún cliente del chat. Si el mensaje no dice quién es, pregúntale de tú su nombre o su teléfono; búscala con buscar_cliente (o dala de alta) y no prepares la reserva hasta tenerla.`;
 }
 
 /** Dónde no cuadra la persona: la agenda de un cliente, una cita o una reserva. */

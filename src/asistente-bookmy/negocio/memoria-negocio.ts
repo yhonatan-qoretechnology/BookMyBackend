@@ -1386,17 +1386,22 @@ export function seRefiereAUnCliente(texto: string | null | undefined): boolean {
   return SENALA_AL_CLIENTE.some((p) => p.test(t));
 }
 
-/** Lo que acompaña a un nombre que se da solo: «para Ana», «Es para Ana Molina.», «sí, Ana». */
+/**
+ * Lo que acompaña a un nombre que se da solo («para Ana», «Es para Ana
+ * Molina.», «sí, Ana») o que se busca («Busca a Ana», «Busca al cliente
+ * Ana», «Find Ana»).
+ */
 const SOLO_ACOMPANA = new Set(
-  'es era para a la el de del si vale ok okay pues esa ese esta este clienta cliente senora senor la mi for it is its yes the client customer mrs mr ms'.split(
+  'es era para a al la el de del si vale ok okay pues esa ese esta este clienta cliente senora senor la mi busca buscame encuentra for it is its yes the client customer mrs mr ms find search look up'.split(
     ' ',
   ),
 );
 
 /**
  * ¿El texto solo da el nombre de ese cliente («Ana Molina (…000)», el
- * botón de su tarjeta; «para Ana»; «Es para Ana Molina»)? Es la respuesta
- * a «¿para quién es?»: lo que se pedía antes es para él (L32).
+ * botón de su tarjeta; «para Ana»; «Es para Ana Molina») o lo busca
+ * («Busca a Ana Molina»: buscarlo es elegirlo)? Es la respuesta a «¿para
+ * quién es?» o lo elige: lo que se pide después es para él (L32).
  */
 export function soloNombraAlCliente(
   ctx: MemoriaNegocio,

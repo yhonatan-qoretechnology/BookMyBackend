@@ -2058,7 +2058,15 @@ describe('memoria del negocio · cuándo un mensaje señala al cliente sin nombr
         turno: 1,
       },
     ];
-    for (const solo of ['Ana Molina (…000 · a***@bookmydemo.es)', 'para Ana', 'Es para Ana Molina.']) {
+    for (const solo of [
+      'Ana Molina (…000 · a***@bookmydemo.es)',
+      'para Ana',
+      'Es para Ana Molina.',
+      /* buscarla es elegirla, como su botón */
+      'Busca a Ana Molina',
+      'Busca al cliente Ana Molina',
+      'Find Ana Molina',
+    ]) {
       expect([solo, soloNombraAlCliente(ctx, solo, 36)]).toEqual([solo, true]);
     }
     for (const otro of ['cuando viene ana molina?', 'Ana Molina quiere cancelar', 'para Luis']) {

@@ -6080,7 +6080,7 @@ describe('HerramientasNegocioService · los huecos solo son del cliente si el me
     expect(r.datos.para_cliente).toBeNull();
     expect(r.datos.sin_cliente).toBe(true);
     expect(r.datos.nota).toContain(
-      'Son para una persona que el chat no conoce (te llama o te escribe alguien que no dice su nombre): no son de «Ana López» (k1) ni de ningún cliente del chat. Pregúntale de tú su nombre o su teléfono y búscala con buscar_cliente (o dala de alta); no prepares nada aún.',
+      'Son para una persona que el chat no conoce (te llama o te escribe alguien, o es un cliente nuevo): no son de «Ana López» (k1) ni de ningún cliente del chat. Si el mensaje no dice quién es, pregúntale de tú su nombre o su teléfono; búscala con buscar_cliente (o dala de alta) y no prepares la reserva hasta tenerla.',
     );
   });
 
@@ -6131,6 +6131,7 @@ describe('HerramientasNegocioService · los huecos solo son del cliente si el me
       'Resérvale a Ana un corte',
       '¿Hay hueco esta semana para Ana López?',
       'Ana López (…678 · a***@gmail.com)',
+      'Busca a Ana López',
     ]) {
       const { servicio } = montar();
       const ctx = conAnaDeAntes();
