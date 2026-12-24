@@ -18,6 +18,7 @@ import {
   tipoDeLoHecho,
 } from './prompt-negocio';
 import { TARJETA_DE_PROPUESTA } from './repregunta-negocio';
+import { textoFijoNegocio } from './textos-fijos-negocio';
 
 describe('instruccionesNegocio', () => {
   const texto = instruccionesNegocio('Asistente Bookmy');
@@ -206,6 +207,231 @@ describe('lo hecho en un mensaje anterior, en los textos fijos', () => {
     );
     expect(textoDeCorteNegocio([CLIENTES], 'en', null)).toBe(
       textoNegocioTurnoLargo('en'),
+    );
+  });
+});
+
+/* Prueba en vivo del 23/12 (S4 msgs 3311 y 3546, L08 msg 3439): el turno
+   se cortó por las 8 vueltas con tarjetas en pantalla y el texto solo
+   decía «Esto me está llevando demasiado tiempo, así que paro aquí. Si
+   falta algo, escríbeme y sigo.», sin decir qué era cada una. */
+describe('textoDeCorteNegocio: qué es cada tarjeta que se queda y qué falta', () => {
+  const HOY = '2026-12-23';
+  const ZONA = 'Europe/Madrid';
+  const clientes = (nombres: string[]) =>
+    tarjeta({
+      tipo: 'clientes',
+      titulo: 'Clientes encontrados',
+      clientes: nombres.map((nombre, i) => ({
+        id: 40 + i,
+        ref: `k${i + 2}`,
+        nombre,
+        deFuera: false,
+        visitas: 10,
+        contacto: '…007 · d***@bookmydemo.es',
+      })),
+    });
+  const huecos = (servicio: string, refs: string[], fecha = 'el lunes 28') =>
+    tarjeta({
+      tipo: 'huecos',
+      sede: 'Demo Centro',
+      fecha,
+      titulo: 'lunes 28 de diciembre',
+      servicio,
+      huecos: refs.map((ref, i) => ({
+        ref,
+        hora: `15:${15 + i * 15}`,
+        texto: `15:${15 + i * 15} con Lucia Fernandez`,
+        profesional: 'Lucia Fernandez',
+      })),
+    });
+  /* 3311: la reserva de Ana Molina (p9) y los huecos de David Ortiz. */
+  const RESUMEN_P9 = tarjeta({
+    tipo: 'resumen',
+    propuesta: 'p9',
+    fecha: 'lunes 28 de diciembre',
+    sede: 'Demo Centro',
+    direccion: 'Calle Larios 5, Malaga',
+    lineas: [
+      {
+        hora: '16:00',
+        precio: '18 €',
+        servicio: 'Corte de pelo',
+        profesional: 'Lucia Fernandez',
+      },
+    ],
+    total: '18 €',
+    pago: 'En el local',
+    prueba: false,
+    cliente: {
+      id: 36,
+      nombre: 'Ana Molina',
+      contacto: '…000 · a***@bookmydemo.es',
+    },
+  });
+  const P9 = {
+    ref: 'p9',
+    tipo: 'RESERVA',
+    turno: 1,
+    expiraEn: '2026-12-23T12:00:00.000Z',
+    clienteId: 36,
+    clienteNombre: 'Ana Molina',
+    cliente: null,
+    reserva: {
+      sedeId: 5,
+      sede: 'Demo Centro',
+      direccion: 'Calle Larios 5, Malaga',
+      dia: '2026-12-28',
+      hora: '16:00',
+      tramo: {},
+      notas: null,
+    },
+  } as unknown as PropuestaNegocio;
+  const paraDavid = (refs: string[]) =>
+    refs.includes('h10') ? { cliente: 'David Ortiz', mover: false } : null;
+
+  it('S4 (3311): la reserva pendiente con su botón, los huecos de David para elegir y que falta lo que no salga', () => {
+    const enPantalla = [
+      clientes(['David Ortiz']),
+      huecos('Manicura semipermanente', ['h10', 'h11']),
+      RESUMEN_P9,
+    ];
+    const fijo = textoFijoNegocio({
+      tarjetas: enPantalla,
+      pendiente: P9,
+      idioma: 'es',
+      hoy: HOY,
+      zona: ZONA,
+      paraLosHuecos: paraDavid,
+    });
+
+    expect(
+      textoDeCorteNegocio(enPantalla, 'es', null, [], {
+        fijo,
+        paraLosHuecos: paraDavid,
+      }),
+    ).toBe(
+      'Esto me está llevando demasiado tiempo, así que paro aquí. He preparado la reserva de Corte de pelo para Ana Molina, el lunes 28 a las 16:00 con Lucia Fernandez en Demo Centro. También te dejo huecos de Manicura semipermanente el lunes 28 para David Ortiz: elige uno en su tarjeta. Si la reserva está bien, pulsa Confirmar en su tarjeta antes de elegir un hueco: al elegirlo, esta reserva se descarta. Si falta algo de lo que me pediste, escríbeme y sigo.',
+    );
+  });
+
+  it('S4 (3546): sin propuesta, el cliente que encontró, los huecos para elegir y que aún no hay nada que confirmar', () => {
+    expect(
+      textoDeCorteNegocio(
+        [clientes(['David Ortiz']), huecos('Corte de pelo', ['h21', 'h22'])],
+        'es',
+        null,
+      ),
+    ).toBe(
+      'Esto me está llevando demasiado tiempo, así que paro aquí. He encontrado a David Ortiz. Te dejo huecos de Corte de pelo el lunes 28: elige uno en su tarjeta. Todavía no hay nada preparado para confirmar. Si falta algo de lo que me pediste, escríbeme y sigo.',
+    );
+  });
+
+  it('L08 (3439): las citas que encontró, con sus botones, y nada movido aún', () => {
+    const citas = tarjeta({
+      tipo: 'citas',
+      citas: [
+        {
+          id: 917,
+          ref: 'c8',
+          hora: '10:00',
+          sede: 'Demo Playa',
+          fecha: 'el jueves 31 de diciembre',
+          estado: 'Pendiente',
+          cliente: { id: 40, nombre: 'Nuria Lopez', contacto: '…004' },
+          servicio: 'Corte de pelo',
+          modificable: true,
+          profesional: 'Paula Gomez',
+        },
+      ],
+    });
+
+    expect(
+      textoDeCorteNegocio([clientes(['Nuria Lopez']), citas], 'es', null),
+    ).toBe(
+      'Esto me está llevando demasiado tiempo, así que paro aquí. He encontrado a Nuria Lopez. Te dejo las citas que he encontrado en su tarjeta; las que se pueden cambiar llevan Mover y Cancelar. Todavía no hay nada preparado para confirmar. Si falta algo de lo que me pediste, escríbeme y sigo.',
+    );
+  });
+
+  it('en el idioma de la conversación, con varios clientes y sin citas que cambiar', () => {
+    const citas = tarjeta({
+      tipo: 'citas',
+      citas: [{ ref: 'c1', modificable: false }],
+    });
+
+    expect(
+      textoDeCorteNegocio(
+        [
+          clientes(['Ana Molina', 'Ana Ruiz']),
+          citas,
+          huecos('Haircut', ['h10'], 'Monday 28'),
+        ],
+        'en',
+        null,
+        [],
+        { paraLosHuecos: paraDavid },
+      ),
+    ).toBe(
+      "This is taking me too long, so I'm stopping here. I found several clients: pick one on their card. I've left the appointments I found on their card. I've left Haircut slots on Monday 28 for David Ortiz: pick one on their card. There's nothing ready to confirm yet. If anything you asked for is missing, write to me and I'll carry on.",
+    );
+  });
+
+  it('de cada tipo, la última tarjeta (como las enseña el chat); sin nada que elegir, el cierre de siempre', () => {
+    expect(
+      textoDeCorteNegocio(
+        [huecos('Corte de pelo', ['h1']), huecos('Manicura', ['h2'])],
+        'es',
+        null,
+      ),
+    ).toContain('Te dejo huecos de Manicura el lunes 28: elige uno');
+    expect(
+      textoDeCorteNegocio(
+        [huecos('Corte de pelo', ['h1']), huecos('Manicura', ['h2'])],
+        'es',
+        null,
+      ),
+    ).not.toContain('Corte de pelo');
+    expect(
+      textoDeCorteNegocio([tarjeta({ tipo: 'aviso', texto: 'x' })], 'es', null),
+    ).toBe(textoNegocioTurnoLargo('es'));
+  });
+
+  it('lo hecho en el turno, con su texto fijo y lo de al lado; el Confirmar que no salió, delante de lo que hay', () => {
+    const HECHA_ANA = tarjeta({
+      tipo: 'confirmada',
+      fecha: 'lunes 28 de diciembre',
+      sede: 'Demo Centro',
+      cliente: { nombre: 'Ana Molina' },
+      citas: [
+        {
+          hora: '16:00',
+          servicio: 'Corte de pelo',
+          profesional: 'Lucia Fernandez',
+        },
+      ],
+    });
+    const enPantalla = [HECHA_ANA, huecos('Corte de pelo', ['h10'])];
+    const fijo = textoFijoNegocio({
+      tarjetas: enPantalla,
+      pendiente: null,
+      idioma: 'es',
+      hoy: HOY,
+      zona: ZONA,
+      paraLosHuecos: paraDavid,
+    });
+
+    expect(
+      textoDeCorteNegocio(enPantalla, 'es', null, [], {
+        fijo,
+        paraLosHuecos: paraDavid,
+      }),
+    ).toBe(
+      'Hecho: he reservado la cita de Corte de pelo de Ana Molina para el lunes 28 a las 16:00 con Lucia Fernandez en Demo Centro. También te dejo huecos de Corte de pelo el lunes 28 para David Ortiz: elige uno en su tarjeta. Si falta algo de lo que me pediste, escríbeme y sigo.',
+    );
+    expect(
+      textoDeCorteNegocio([huecos('Corte de pelo', ['h21'])], 'es', 'RESERVA'),
+    ).toBe(
+      'No he podido hacer la reserva. Escríbeme y busco otra hora. Te dejo huecos de Corte de pelo el lunes 28: elige uno en su tarjeta.',
     );
   });
 });

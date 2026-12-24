@@ -17,7 +17,12 @@ import {
 import { TipoPropuestaNegocio } from '../logica/negocio/consentimiento-negocio';
 import { TarjetaNegocio } from './asistente-negocio.tipos';
 import { PropuestaNegocio } from './memoria-negocio';
-import { textoDePropuestaNegocio } from './textos-fijos-negocio';
+import {
+  esTarjetaDePropuestaNegocio,
+  frasesDeLasTarjetasNegocio,
+  ParaLosHuecos,
+  textoDePropuestaNegocio,
+} from './textos-fijos-negocio';
 
 export function instruccionesNegocio(nombre: string): string {
   return `Eres ${nombre}, el asistente de Bookmy en el panel del negocio. Hablas con el dueño del negocio o con el administrador de una sede (la nota de contexto dice quién es), no con un cliente. Le ayudas a llevar las citas de SUS clientes: ver la agenda, buscar huecos, reservar para un cliente, cancelar o mover citas y dar de alta clientes nuevos.
@@ -367,26 +372,87 @@ export function textoDeRespaldoNegocio(
 }
 
 /**
- * Texto de un turno cortado (por tiempo o por vueltas): si algo se hizo,
- * primero eso; si el Confirmar no salió, se dice; si solo volvió algo
- * hecho en un mensaje anterior, que ya estaba hecho; si no, el cierre fijo.
+ * Lo que se sabe de lo que queda en pantalla al cortar un turno (todo
+ * opcional):
+ *  · `fijo`: el texto fijo de las tarjetas del turno (D2), si lo hay: la
+ *    propuesta pendiente o lo hecho, con lo que se elige al lado.
+ *  · `paraLosHuecos`: para quién son los huecos de una tarjeta.
+ */
+export interface PantallaDelCorteNegocio {
+  fijo?: string | null;
+  paraLosHuecos?: (refs: string[]) => ParaLosHuecos | null;
+}
+
+/** El cierre de un turno cortado con tarjetas: lo que falta, lo pide. */
+function textoNegocioFaltaDelPedido(idioma: Idioma): string {
+  return idioma === 'en'
+    ? "If anything you asked for is missing, write to me and I'll carry on."
+    : 'Si falta algo de lo que me pediste, escríbeme y sigo.';
+}
+
+/** Sin propuesta en pantalla: aún no hay nada que confirmar. */
+function textoNegocioNadaQueConfirmar(idioma: Idioma): string {
+  return idioma === 'en'
+    ? "There's nothing ready to confirm yet."
+    : 'Todavía no hay nada preparado para confirmar.';
+}
+
+/**
+ * Texto de un turno cortado (por tiempo o por vueltas), en el idioma de
+ * la conversación: qué es cada tarjeta que se queda en pantalla y qué
+ * falta (prueba en vivo del 23/12, S4 y L08). Lo hecho o la propuesta
+ * pendiente, con el texto fijo de su tarjeta y lo que se elige al lado
+ * (`pantalla.fijo`); sin eso, una frase por cada cosa que se elige o se
+ * mira (clientes, citas, huecos) y que aún no hay nada que confirmar. Si
+ * algo se hizo, primero eso; si el Confirmar no salió, se dice; si solo
+ * volvió algo hecho en un mensaje anterior, que ya estaba hecho; sin
+ * tarjetas, el cierre fijo.
  */
 export function textoDeCorteNegocio(
   tarjetas: TarjetaNegocio[],
   idioma: Idioma,
   confirmarFallido: TipoPropuestaNegocio | null,
   antes: TarjetaNegocio[] = [],
+  pantalla: PantallaDelCorteNegocio = {},
 ): string {
+  const fijo = pantalla.fijo?.trim() || null;
+  const queHay = fijo
+    ? [fijo]
+    : frasesDeLasTarjetasNegocio(tarjetas, idioma, pantalla.paraLosHuecos);
+  const conTarjetas = queHay.length > 0;
+  /* Sin propuesta ni nada hecho en pantalla, lo que falta: no hay nada
+     que confirmar todavía. */
+  const nada =
+    fijo || tarjetas.some(esTarjetaDePropuestaNegocio)
+      ? []
+      : [textoNegocioNadaQueConfirmar(idioma)];
+  const falta = conTarjetas
+    ? textoNegocioFaltaDelPedido(idioma)
+    : textoNegocioSiFaltaAlgo(idioma);
   if (tarjetas.some((t) => !!HECHO[t.tipo])) {
-    return `${textoDeRespaldoNegocio(tarjetas, idioma)} ${textoNegocioSiFaltaAlgo(idioma)}`;
+    const hecho = fijo ?? textoDeRespaldoNegocio(tarjetas, idioma);
+    const alLado = fijo ? [] : queHay;
+    return [hecho, ...alLado, falta].join(' ');
   }
-  if (confirmarFallido)
-    return textoNegocioConfirmarFallido(confirmarFallido, idioma);
+  if (confirmarFallido) {
+    return [
+      textoNegocioConfirmarFallido(confirmarFallido, idioma),
+      ...queHay,
+    ].join(' ');
+  }
   const yaHecha = antes.map(tipoDeLoHecho).find((t) => t !== null);
   if (yaHecha) {
-    return `${textoNegocioYaHecha(yaHecha, idioma)} ${textoNegocioSiFaltaAlgo(idioma)}`;
+    return [textoNegocioYaHecha(yaHecha, idioma), ...queHay, falta].join(' ');
   }
-  return textoNegocioTurnoLargo(idioma);
+  if (!conTarjetas) return textoNegocioTurnoLargo(idioma);
+  return [
+    idioma === 'en'
+      ? "This is taking me too long, so I'm stopping here."
+      : 'Esto me está llevando demasiado tiempo, así que paro aquí.',
+    ...queHay,
+    ...nada,
+    falta,
+  ].join(' ');
 }
 
 /**

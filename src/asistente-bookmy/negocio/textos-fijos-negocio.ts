@@ -1180,6 +1180,8 @@ function fraseAlLado(
   t: TarjetaNegocio,
   idioma: Idioma,
   paraLosHuecos: (refs: string[]) => ParaLosHuecos | null,
+  /** false: sin «también» (no hay propuesta al lado) */
+  tambien = true,
 ): string | null {
   const en = idioma === 'en';
   if (t.tipo === 'huecos') {
@@ -1195,14 +1197,14 @@ function fraseAlLado(
           ? ` to move ${de(para.cliente)} appointment`
           : ` for ${para.cliente}`
         : '';
-      return `I've also left${servicio ? ` ${servicio}` : ''} slots${fecha ? ` ${enLaFecha(fecha)}` : ''}${quien}: pick one on their card.`;
+      return `I've ${tambien ? 'also ' : ''}left${servicio ? ` ${servicio}` : ''} slots${fecha ? ` ${enLaFecha(fecha)}` : ''}${quien}: pick one on their card.`;
     }
     const quien = para
       ? para.mover
         ? ` para mover la cita de ${para.cliente}`
         : ` para ${para.cliente}`
       : '';
-    return `También te dejo huecos${servicio ? ` de ${servicio}` : ''}${fecha ? ` ${fecha}` : ''}${quien}: elige uno en su tarjeta.`;
+    return `${tambien ? 'También te dejo' : 'Te dejo'} huecos${servicio ? ` de ${servicio}` : ''}${fecha ? ` ${fecha}` : ''}${quien}: elige uno en su tarjeta.`;
   }
   if (t.tipo === 'clientes') {
     return en
@@ -1236,6 +1238,10 @@ const TIPO_DE_LO_HECHO: Record<string, PropuestaNegocio['tipo']> = {
 /** Las tarjetas que llevan Confirmar (las de una propuesta). */
 const DE_PROPUESTA = new Set<string>(Object.values(TARJETA_DE));
 
+/** ¿Es la tarjeta de una propuesta (la que lleva Confirmar)? */
+export const esTarjetaDePropuestaNegocio = (t: TarjetaNegocio): boolean =>
+  DE_PROPUESTA.has(t.tipo);
+
 /** La frase de una tarjeta que se puede elegir al lado (o la genérica). */
 function fraseDeLoDeAlLado(
   t: TarjetaNegocio,
@@ -1248,6 +1254,65 @@ function fraseDeLoDeAlLado(
       ? "I've also left another card to choose from."
       : 'También te dejo otra tarjeta para elegir.')
   );
+}
+
+/** Las tarjetas que se eligen o se miran, en el orden en que salen. */
+const LO_QUE_SE_ELIGE = ['clientes', 'citas', 'huecos'] as const;
+
+/**
+ * Qué es cada tarjeta que se puede elegir o mirar en una respuesta sin
+ * propuesta ni nada hecho (la de un turno cortado: prueba en vivo del
+ * 23/12, S4 y L08). Una frase por tipo, de su última tarjeta, como las
+ * enseña el chat (ordenarTarjetasNegocio): el cliente que encontró (o
+ * que elija uno), las citas con sus botones y los huecos con su
+ * servicio, su día y para quién («Te dejo huecos de Corte el lunes 28
+ * para David Ortiz: elige uno en su tarjeta.»). Vacío si no hay nada.
+ */
+export function frasesDeLasTarjetasNegocio(
+  tarjetas: readonly TarjetaNegocio[],
+  idioma: Idioma,
+  paraLosHuecos: (refs: string[]) => ParaLosHuecos | null = () => null,
+): string[] {
+  const en = idioma === 'en';
+  const frases: string[] = [];
+  for (const tipo of LO_QUE_SE_ELIGE) {
+    const t = [...tarjetas].reverse().find((x) => x.tipo === tipo);
+    if (t?.tipo === 'clientes') {
+      const nombres = (Array.isArray(t.clientes) ? t.clientes : [])
+        .map((c) => texto(c?.nombre))
+        .filter((n): n is string => !!n);
+      if (nombres.length === 1) {
+        frases.push(
+          en ? `I found ${nombres[0]}.` : `He encontrado a ${nombres[0]}.`,
+        );
+      } else if (nombres.length > 1) {
+        frases.push(
+          en
+            ? 'I found several clients: pick one on their card.'
+            : 'He encontrado varios clientes: elige uno en su tarjeta.',
+        );
+      }
+    } else if (t?.tipo === 'citas') {
+      const citas: unknown[] = Array.isArray(t.citas) ? t.citas : [];
+      /* Como el panel (sePuedeCambiar): Mover y Cancelar, salvo en las que
+         no se pueden cambiar. */
+      const conBotones = citas.some(
+        (c) => (c as { modificable?: unknown } | null)?.modificable !== false,
+      );
+      if (citas.length) {
+        frases.push(
+          en
+            ? `I've left the appointments I found on their card${conBotones ? '; the ones that can still be changed have Move and Cancel' : ''}.`
+            : `Te dejo las citas que he encontrado en su tarjeta${conBotones ? '; las que se pueden cambiar llevan Mover y Cancelar' : ''}.`,
+        );
+      }
+    } else if (t?.tipo === 'huecos' && refsDeLosHuecos(t).length) {
+      /* La misma de al lado de una propuesta, sin «también». */
+      const frase = fraseAlLado(t, idioma, paraLosHuecos, false);
+      if (frase) frases.push(frase);
+    }
+  }
+  return frases;
 }
 
 /* ── La propuesta que se descarta al preparar otra (E6) ──────── */
