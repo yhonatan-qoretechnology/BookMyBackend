@@ -2855,3 +2855,88 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     },
   );
 });
+
+/* Revisión de la octava ronda (R6B-4): la reserva de Ana López (p5) sigue
+   pendiente, con su tarjeta en la respuesta anterior, y el modelo busca a
+   Marta Reyes una y otra vez hasta el corte de las vueltas. */
+describe('revisión R6B-4 · el turno cortado con una propuesta de antes todavía pendiente', () => {
+  const MARTA_EN_LA_BASE = {
+    id: 38,
+    email: 'marta.reyes@example.com',
+    UserData: { name: 'Marta Reyes', phone: '+34 600 000 338' },
+    _count: { Appointment: 2 },
+  };
+  const RESUMEN_P5 = {
+    tipo: 'resumen',
+    propuesta: 'p5',
+    fecha: 'miércoles, 23 de diciembre',
+    sede: 'Centro',
+    direccion: 'Calle Mayor 1',
+    lineas: [
+      {
+        hora: '10:00',
+        servicio: 'Corte',
+        profesional: 'Lucía',
+        precio: '25 €',
+      },
+    ],
+    total: '25 €',
+    pago: 'En el local',
+    prueba: false,
+    cliente: ANA,
+  };
+
+  it.each([
+    [
+      'es',
+      'y busca a Marta Reyes',
+      'Esto me está llevando demasiado tiempo, así que paro aquí. He encontrado a Marta Reyes. La reserva de Ana López sigue pendiente de tu confirmación. Si falta algo de lo que me pediste, escríbeme y sigo.',
+    ],
+    [
+      'en',
+      'and look up Marta Reyes',
+      "This is taking me too long, so I'm stopping here. I found Marta Reyes. The booking for Ana López is still waiting for your confirmation. If anything you asked for is missing, write to me and I'll carry on.",
+    ],
+  ])(
+    '(%s) «%s» hasta el corte: no dice que no hay nada que confirmar, nombra la reserva de Ana y la deja pendiente',
+    async (_idioma, dijo, esperado) => {
+      const h2 = hueco('h2', '2026-12-23', '10:00', { clienteId: 40 });
+      const ctx: MemoriaNegocio = {
+        ...memoriaNegocioVacia(),
+        contador: 5,
+        clientes: [cliente('k1', ANA)],
+        clienteFoco: 40,
+        huecos: [h2],
+        propuesta: reserva('p5', ANA, h2),
+      };
+      const datos = datosBase();
+      datos.users.findMany.mockResolvedValue([MARTA_EN_LA_BASE]);
+      const m = montar({
+        datos,
+        historial: [
+          {
+            rol: 'assistant',
+            texto:
+              'He preparado la reserva de Corte para Ana López, mañana a las 10:00 con Lucía en Centro. ¿La confirmo? (o pulsa Confirmar)',
+            tarjetas: [RESUMEN_P5],
+          },
+          {
+            rol: 'user',
+            texto: 'Reserva a Ana un corte mañana a las 10 con Lucía',
+            tarjetas: null,
+          },
+        ],
+      });
+      m.openai.chat.mockResolvedValue(
+        pide('buscar_cliente', { texto: 'Marta Reyes' }),
+      );
+
+      const r = await escribe(m, dijo, ctx);
+
+      expect(m.openai.chat).toHaveBeenCalledTimes(8);
+      expect(r.mensaje.texto).toBe(esperado);
+      expect(memoriaFinal(m).propuesta?.ref).toBe('p5');
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+    },
+  );
+});

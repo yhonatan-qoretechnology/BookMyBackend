@@ -23,6 +23,7 @@ import {
   frasesDeLasTarjetasNegocio,
   ParaLosHuecos,
   textoDePropuestaNegocio,
+  textoNegocioSiguePendiente,
 } from './textos-fijos-negocio';
 
 export function instruccionesNegocio(nombre: string): string {
@@ -380,11 +381,15 @@ export function textoDeRespaldoNegocio(
  *  · `paraLosHuecos`: para quién son los huecos de una tarjeta.
  *  · `panel`: el idioma del panel (el de la cuenta), el de los nombres
  *    de los botones (V10); por defecto, el de la conversación.
+ *  · `pendiente`: la propuesta que sigue pendiente en la memoria (de un
+ *    turno anterior, aunque su tarjeta no vuelva): con ella no hay «nada
+ *    preparado para confirmar» (R6B-4).
  */
 export interface PantallaDelCorteNegocio {
   fijo?: string | null;
   paraLosHuecos?: (refs: string[]) => ParaLosHuecos | null;
   panel?: Idioma;
+  pendiente?: PropuestaNegocio | null;
 }
 
 /** El cierre de un turno cortado con tarjetas: lo que falta, lo pide. */
@@ -430,11 +435,20 @@ export function textoDeCorteNegocio(
       );
   const conTarjetas = queHay.length > 0;
   /* Sin propuesta ni nada hecho en pantalla, lo que falta: no hay nada
-     que confirmar todavía. */
+     que confirmar todavía. Si una de antes sigue pendiente, se nombra:
+     «La reserva de Ana López sigue pendiente de tu confirmación.»
+     (R6B-4). */
+  const siguePendiente = pantalla.pendiente
+    ? textoNegocioSiguePendiente(pantalla.pendiente, idioma)
+    : null;
   const nada =
     fijo || tarjetas.some(esTarjetaDePropuestaNegocio)
       ? []
-      : [textoNegocioNadaQueConfirmar(idioma)];
+      : siguePendiente
+        ? [siguePendiente]
+        : pantalla.pendiente
+          ? []
+          : [textoNegocioNadaQueConfirmar(idioma)];
   const falta = conTarjetas
     ? textoNegocioFaltaDelPedido(idioma)
     : textoNegocioSiFaltaAlgo(idioma);

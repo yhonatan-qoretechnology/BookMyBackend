@@ -1528,6 +1528,23 @@ export function textoNegocioRechazada(
     : `${que} queda descartada, como me dijiste.`;
 }
 
+/**
+ * La propuesta de un turno anterior que sigue pendiente, sin su tarjeta
+ * en este turno: «La reserva de Ana López sigue pendiente de tu
+ * confirmación.» (R6B-4). Null si no se sabe qué propuesta es.
+ */
+export function textoNegocioSiguePendiente(
+  propuesta: unknown,
+  idioma: Idioma,
+): string | null {
+  const v = leerPropuesta(propuesta);
+  if (!v) return null;
+  const que = conMayuscula(queEsLaPropuesta(v, idioma));
+  return idioma === 'en'
+    ? `${que} is still waiting for your confirmation.`
+    : `${que} sigue pendiente de tu confirmación.`;
+}
+
 /** Un texto sin tildes, en minúsculas. */
 const plano = (t: string): string =>
   t

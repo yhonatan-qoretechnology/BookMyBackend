@@ -449,6 +449,28 @@ describe('textoDeCorteNegocio: qué es cada tarjeta que se queda y qué falta', 
       'This is taking me too long, so I\'m stopping here. I found Nuria Lopez. I\'ve left the appointments I found on their card; the ones that can still be changed have "Mover" and "Cancelar". There\'s nothing ready to confirm yet. If anything you asked for is missing, write to me and I\'ll carry on.',
     );
   });
+
+  /* Revisión de la octava ronda (R6B-4): con una propuesta de un turno
+     anterior todavía pendiente, no hay «nada preparado para confirmar»: se
+     nombra la que sigue pendiente. */
+  it('revisión R6B-4 · una propuesta de antes sigue pendiente: la nombra en vez de decir que no hay nada que confirmar', () => {
+    const enPantalla = [clientes(['Marta Reyes'])];
+
+    expect(
+      textoDeCorteNegocio(enPantalla, 'es', null, [], { pendiente: P9 }),
+    ).toBe(
+      'Esto me está llevando demasiado tiempo, así que paro aquí. He encontrado a Marta Reyes. La reserva de Ana Molina sigue pendiente de tu confirmación. Si falta algo de lo que me pediste, escríbeme y sigo.',
+    );
+    expect(
+      textoDeCorteNegocio(enPantalla, 'en', null, [], { pendiente: P9 }),
+    ).toBe(
+      "This is taking me too long, so I'm stopping here. I found Marta Reyes. The booking for Ana Molina is still waiting for your confirmation. If anything you asked for is missing, write to me and I'll carry on.",
+    );
+    /* sin propuesta pendiente, como siempre */
+    expect(
+      textoDeCorteNegocio(enPantalla, 'es', null, [], { pendiente: null }),
+    ).toContain('Todavía no hay nada preparado para confirmar.');
+  });
 });
 
 describe('textoNegocioRepregunta', () => {

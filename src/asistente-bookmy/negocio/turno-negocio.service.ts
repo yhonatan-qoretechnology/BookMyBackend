@@ -1787,6 +1787,8 @@ export class TurnoNegocioService {
           fijo: textoFijoDelTurno(idioma),
           paraLosHuecos: (refs) => paraLosHuecosDe(ctx, refs),
           panel: sesion.idioma,
+          /* la de antes que sigue pendiente: no «nada que confirmar» (R6B-4) */
+          pendiente: propuestaVigente(ctx),
         })
       : await sinContactos(sinRefs(textoFinal ?? ''));
     /* El del modelo, pulido antes del filtro: sin listas numeradas, sin
