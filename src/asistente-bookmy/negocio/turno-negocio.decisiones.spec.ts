@@ -1610,6 +1610,134 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     expect(m.acciones.reservar).not.toHaveBeenCalled();
   });
 
+  /* Revisión de la octava ronda (R6A-6): la reserva de Ana del lunes 28 a
+     las 16:00 con Lucia está pendiente (p4) y el dueño pide la misma hora
+     con Marco. Con otro profesional ya no es la misma reserva: la búsqueda
+     empuja a prepararla, como antes de M1, y el modelo hace lo que le diga
+     su nota. */
+  it('revisión R6A-6 · con la reserva de Ana de las 16:00 con Lucia pendiente, «Mejor con Marco, a la misma hora» empuja a preparar la de Marco', async () => {
+    const deLucia: HuecoNegocio = {
+      ref: 'h3',
+      sedeId: 5,
+      sede: 'Demo Centro',
+      dia: '2026-12-28',
+      hora: '16:00',
+      profesionalId: 25,
+      profesional: 'Lucia Fernandez',
+      citaId: null,
+      clienteId: 36,
+      turno: 2,
+      tramo: {
+        servicioId: 191,
+        servicio: 'Corte de pelo',
+        profesionalId: 25,
+        profesional: 'Lucia Fernandez',
+        inicio: enMadrid('2026-12-28', 960).toISOString(),
+        fin: enMadrid('2026-12-28', 990).toISOString(),
+        duracion: 30,
+        importe: 18,
+        moneda: 'EUR',
+      },
+    };
+    const p4 = reserva('p4', ANA_MOLINA, deLucia, {
+      reserva: {
+        sedeId: 5,
+        sede: 'Demo Centro',
+        direccion: null,
+        dia: '2026-12-28',
+        hora: '16:00',
+        tramo: deLucia.tramo,
+        notas: null,
+      },
+    });
+    const ctx: MemoriaNegocio = {
+      ...memoriaNegocioVacia(),
+      contador: 4,
+      clientes: [{ ...cliente('k1', ANA_MOLINA), turno: 2 }],
+      clienteFoco: 36,
+      huecos: [deLucia],
+      propuesta: p4,
+    };
+    const m = montar({
+      datos: datosDemo(),
+      agenda: agendaDemo('2026-12-28', [
+        [960, 25],
+        [960, 26],
+        [990, 25],
+      ]),
+      historial: [
+        {
+          rol: 'assistant',
+          texto:
+            'He preparado la reserva de Corte de pelo para Ana Molina, el lunes 28 a las 16:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+          tarjetas: [],
+        },
+        {
+          rol: 'user',
+          texto:
+            'Resérvale a Ana Molina un corte el lunes 28 a las 16:00 en Demo Centro',
+          tarjetas: null,
+        },
+      ],
+    });
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 5,
+          servicio_id: 191,
+          fecha: '2026-12-28',
+          hora_preferida: '16:00',
+          profesional_id: 26,
+        }),
+      )
+      /* lo que pida la nota de esa búsqueda */
+      .mockImplementationOnce(() => {
+        const vistos = loQueVioElModelo(m);
+        return Promise.resolve(
+          String(vistos[vistos.length - 1].nota).includes(
+            'prepara ya la reserva',
+          )
+            ? pide('preparar_reserva', {
+                hueco_ref: refDelHueco(vistos, '16:00', 'Marco Ruiz'),
+                cliente_ref: 'k1',
+              })
+            : texto(
+                'A las 16:00 también está libre Marco Ruiz. ¿Cuál prefieres?',
+              ),
+        );
+      })
+      .mockResolvedValue(texto('He preparado la reserva de Ana con Marco.'));
+
+    const r = await escribe(
+      m,
+      'Mejor con Marco, a la misma hora',
+      ctx,
+      undefined,
+      { sesion: DUENO },
+    );
+
+    const busqueda = loQueVioElModelo(m)[0];
+    expect(busqueda.para_cliente).toBe('k1');
+    expect(busqueda.hora_pedida_libre).toEqual(
+      expect.objectContaining({ hora: '16:00', profesional: 'Marco Ruiz' }),
+    );
+    expect(String(busqueda.nota)).toContain(
+      'prepara ya la reserva con preparar_reserva, ese hueco y k1',
+    );
+    expect(String(busqueda.nota)).not.toContain('Menciona una o dos horas');
+    /* queda la de Marco a la misma hora, y nada se hizo */
+    const final = memoriaFinal(m);
+    expect(final.propuesta).toEqual(
+      expect.objectContaining({ tipo: 'RESERVA', clienteId: 36 }),
+    );
+    expect(final.propuesta?.reserva).toEqual(
+      expect.objectContaining({ dia: '2026-12-28', hora: '16:00' }),
+    );
+    expect(final.propuesta?.reserva?.tramo.profesionalId).toBe(26);
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).toContain('resumen');
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
+
   /* Revisión de la octava ronda (R6A-1): huecos y la reserva en el mismo
      trozo con «y se lo reservas», «y le haces la reserva» o «, se lo
      apuntas». Antes de M1 se preparaba; con M1 salía «solo te pidió

@@ -3411,6 +3411,19 @@ export class HerramientasNegocioService {
       pendiente.clienteId === c.id &&
       pendiente.reserva?.dia === libreALaHora.dia &&
       pendiente.reserva?.hora === libreALaHora.hora;
+    /* Buscados para él, su reserva ya preparada es la misma solo en la
+       misma sede, del mismo servicio y, si se pidió un profesional, con
+       ese: «Mejor con Marco, a la misma hora» ya es otra reserva y se
+       empuja a prepararla, como antes de M1 (R6A-6). Para el que pide esa
+       hora sin ser el de la búsqueda (deOtro), basta el día y la hora: la
+       sede, el servicio y el profesional son los de la búsqueda de otro. */
+    const yaPreparadaLaMisma = (c: ClienteRecordado) =>
+      yaPreparada(c) &&
+      pendiente?.reserva?.sedeId === libreALaHora?.sedeId &&
+      pendiente?.reserva?.tramo.servicioId === libreALaHora?.tramo.servicioId &&
+      (profesionalId == null ||
+        pendiente?.reserva?.tramo.profesionalId ===
+          libreALaHora?.profesionalId);
     const empuja =
       !!libreALaHora &&
       (cita != null ||
@@ -3418,7 +3431,7 @@ export class HerramientasNegocioService {
           ? !delCliente?.soloHuecos &&
             (!delCliente?.horas.length ||
               this.esLaReservaQuePide(t, delCliente, libreALaHora, hoy)) &&
-            !yaPreparada(paraCliente)
+            !yaPreparadaLaMisma(paraCliente)
           : deOtro
             ? !yaPreparada(deOtro)
             : soloHuecos.length === 0));

@@ -6152,6 +6152,103 @@ describe('HerramientasNegocioService · reservar a uno y huecos para otro en el 
     expect(r.datos.nota).toContain('Menciona una o dos horas');
     expect(r.datos.para_cliente).toBe('k1');
   });
+
+  /* Revisión de la octava ronda (R6A-6): con su reserva de mañana a las
+     10:00 con Lucía en Centro pendiente, la misma hora con otro
+     profesional o en otra sede ya es otra reserva y se empuja a
+     prepararla; con Lucía, o sin pedir a nadie, es la que ya está
+     preparada. */
+  it.each([
+    ['con otro profesional', 'Mejor con Pablo, a la misma hora', 3, 22, true],
+    ['en otra sede', 'Mejor en Norte, a la misma hora', 4, null, true],
+    ['con el mismo', 'Con Lucía, a la misma hora', 3, 21, false],
+    ['sin pedir a nadie', 'Mira otra vez a la misma hora', 3, null, false],
+  ])(
+    'revisión R6A-6 · su reserva de las 10:00 con Lucía pendiente y la misma hora %s («%s»)',
+    async (_cual, mensaje, sedeId, profesionalId, empuja) => {
+      const { servicio, agenda, prisma } = montar();
+      prisma.serviceSedeProfesional.findMany.mockResolvedValue([
+        relacion(21, 11, [['es', 'Corte']], sedeId),
+        relacion(22, 11, [['es', 'Corte']], sedeId),
+      ]);
+      const libres: Array<[number, number]> =
+        profesionalId != null
+          ? [[600, profesionalId]]
+          : [
+              [600, 21],
+              [600, 22],
+            ];
+      agenda.buscarHuecos.mockResolvedValue({
+        ...agendaCon(libres),
+        sede: {
+          id: sedeId,
+          nombre: sedeId === 3 ? 'Centro' : 'Norte',
+          direccion: null,
+        },
+      });
+      const ctx = memoriaConAnaYHueco();
+      ctx.propuesta = propuestaDeReserva(3);
+
+      const r = await servicio.ejecutar(
+        'buscar_huecos',
+        {
+          sede_id: sedeId,
+          servicio_id: 11,
+          fecha: '2026-12-23',
+          hora_preferida: '10:00',
+          ...(profesionalId != null ? { profesional_id: profesionalId } : {}),
+        },
+        turnoDe(ctx, { mensaje }),
+      );
+
+      expect(r.datos.error).toBeUndefined();
+      expect(r.datos.para_cliente).toBe('k1');
+      if (empuja) {
+        expect(r.datos.hora_pedida_libre).toEqual(
+          expect.objectContaining({ hora: '10:00' }),
+        );
+        expect(r.datos.nota).toContain(
+          'prepara ya la reserva con preparar_reserva, ese hueco y k1',
+        );
+      } else {
+        expect(r.datos.hora_pedida_libre).toBeUndefined();
+        expect(r.datos.nota).not.toContain('prepara ya');
+      }
+      expect(ctx.propuesta?.ref).toBe('p3');
+    },
+  );
+
+  it('revisión R6A-6 · los huecos de David en otra sede a la hora de la reserva preparada de Ana no empujan a rehacerla allí (S4)', async () => {
+    const { servicio, agenda, prisma } = montar();
+    prisma.serviceSedeProfesional.findMany.mockResolvedValue([
+      relacion(22, 11, [['es', 'Corte']], 4),
+    ]);
+    agenda.buscarHuecos.mockResolvedValue({
+      ...agendaCon([[960, 22]], '2026-12-28'),
+      sede: { id: 4, nombre: 'Norte', direccion: null },
+    });
+    const ctx = memoriaConLosDos();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      {
+        sede_id: 4,
+        servicio_id: 11,
+        fecha: '2026-12-28',
+        hora_preferida: '16:00',
+      },
+      turnoDe(ctx, {
+        mensaje:
+          'Resérvale a Ana Molina un corte el lunes 28 a las 16:00 y busca huecos para David Ortiz ese día en Norte',
+      }),
+    );
+
+    expect(r.datos.error).toBeUndefined();
+    expect(r.datos.para_cliente).toBeNull();
+    expect(r.datos.hora_pedida_libre).toBeUndefined();
+    expect(r.datos.nota).not.toContain('prepara ya');
+    expect(ctx.propuesta?.ref).toBe('p3');
+  });
 });
 
 /* ── Octava ronda (24/12): los huecos son de quien dice el mensaje (L32, L10) ── */
