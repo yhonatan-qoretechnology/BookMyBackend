@@ -2805,6 +2805,8 @@ export interface PedidoDelMensaje {
   huecos: boolean;
   /** la hora que dice ese trozo */
   hora: string | null;
+  /** el día que dice ese trozo, si dice uno («el lunes 28») */
+  dia: DiaDelMensaje | null;
 }
 
 /**
@@ -2841,12 +2843,14 @@ export function pedidosDelMensaje(
     const nombrados = clientesMencionados(ctx, crudo);
     const reserva = PIDE_RESERVA.test(normal);
     const clientes = nombrados.length ? nombrados : anteriores;
+    const dicho = diaNuevoQueDice(crudo);
     pedidos.push({
       texto: crudo,
       clientes,
       reserva,
       huecos: !reserva && PIDE_HUECOS.test(normal),
-      hora: diaNuevoQueDice(crudo).hora,
+      hora: dicho.hora,
+      dia: dicho.dia,
     });
     anteriores = clientes;
   }
@@ -2860,6 +2864,11 @@ export interface LoQuePidePara {
   soloHuecos: boolean;
   /** las horas de los trozos en que pide reservarle */
   horas: string[];
+  /**
+   * los trozos en que pide reservarle, con su texto, su hora y su día:
+   * dicen qué reserva es la suya (R6A-5)
+   */
+  reservas: Array<Pick<PedidoDelMensaje, 'texto' | 'hora' | 'dia'>>;
 }
 
 /**
@@ -2879,17 +2888,18 @@ export function loQuePideParaElCliente(
   );
   if (!suyos.length) return null;
   const reserva = suyos.some((p) => p.reserva);
+  const reservas = suyos.filter((p) => p.reserva);
   return {
     reserva,
     soloHuecos: !reserva && suyos.some((p) => p.huecos),
     horas: [
-      ...new Set(
-        suyos
-          .filter((p) => p.reserva)
-          .map((p) => p.hora)
-          .filter((h): h is string => !!h),
-      ),
+      ...new Set(reservas.map((p) => p.hora).filter((h): h is string => !!h)),
     ],
+    reservas: reservas.map(({ texto: trozo, hora, dia }) => ({
+      texto: trozo,
+      hora,
+      dia,
+    })),
   };
 }
 

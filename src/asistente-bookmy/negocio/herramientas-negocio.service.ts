@@ -1880,6 +1880,38 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * ¿Es ese hueco la reserva que el mensaje pide para ese cliente (S4)?
+   * Uno de los trozos en que pide reservarle lleva su hora y, si los dice,
+   * su día, su sede y su servicio. Lo que se busca para otro a la hora de
+   * este, pero otro día, en otra sede o de otro servicio, no es su
+   * reserva: no se empuja a rehacerla ahí (R6A-5).
+   */
+  private esLaReservaQuePide(
+    t: TurnoHerramientasNegocio,
+    pide: LoQuePidePara,
+    h: HuecoNegocio,
+    hoy: string,
+  ): boolean {
+    const sedes = t.sesion.alcance.sedes;
+    /* el trozo nombra ese servicio: «un corte» con «Corte de pelo» */
+    const nombraElServicio = (trozo: string, servicio: string) =>
+      encajaServicio(servicio, trozo, true);
+    return pide.reservas.some((r) => {
+      if (r.hora !== h.hora) return false;
+      if (r.dia && !cuadraConElDia(r.dia, h.dia, null, hoy)) return false;
+      const nombradas = sedes.filter((s) => nombraLaSede(r.texto, s, sedes));
+      if (nombradas.length && !nombradas.some((s) => s.id === h.sedeId)) {
+        return false;
+      }
+      const otros = t.ctx.servicios.filter(
+        (s) =>
+          s.id !== h.tramo.servicioId && nombraElServicio(r.texto, s.nombre),
+      );
+      return !otros.length || nombraElServicio(r.texto, h.tramo.servicio);
+    });
+  }
+
+  /**
    * Para quién son los huecos de una reserva nueva: el cliente de esta
    * conversación, solo si este mensaje, o lo que contesta, es para él
    * (esParaElCliente) y no salió otro después (que el mensaje nombre a
@@ -3289,7 +3321,7 @@ export class HerramientasNegocioService {
         : null;
     const aEsaHoraPara = libreALaHora
       ? pidePara
-          .filter((x) => x.pide.horas.includes(libreALaHora.hora))
+          .filter((x) => this.esLaReservaQuePide(t, x.pide, libreALaHora, hoy))
           .map((x) => x.cliente)
       : [];
     const deOtro =
@@ -3308,7 +3340,7 @@ export class HerramientasNegocioService {
         (paraCliente
           ? !delCliente?.soloHuecos &&
             (!delCliente?.horas.length ||
-              delCliente.horas.includes(libreALaHora.hora)) &&
+              this.esLaReservaQuePide(t, delCliente, libreALaHora, hoy)) &&
             !yaPreparada(paraCliente)
           : deOtro
             ? !yaPreparada(deOtro)
