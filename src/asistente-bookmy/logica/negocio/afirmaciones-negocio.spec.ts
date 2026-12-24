@@ -5514,9 +5514,11 @@ describe('cuarta ronda de arreglos del filtro (23/12)', () => {
             Number(process.hrtime.bigint() - inicio) / 1e6,
           );
         }
-        /* Sin carga va por debajo de 20 ms; aquí, con margen para la
-           máquina ocupada (antes, «viene el lunes» con la agenda: 930 ms). */
-        expect([trozo, mejor < 60]).toEqual([trozo, true]);
+        /* Sin carga va por debajo de 20 ms. El tope de 250 ms deja margen
+           para jest en paralelo con la máquina ocupada (con 60 ms fallaba
+           así) y sigue cazando lo de antes («viene el lunes» con la
+           agenda: 930 ms). */
+        expect([trozo, mejor < 250]).toEqual([trozo, true]);
       }
     });
   });
@@ -5677,8 +5679,10 @@ describe('séptima ronda de arreglos del filtro (23/12)', () => {
         }
         mejor = Math.min(mejor, Number(process.hrtime.bigint() - inicio) / 1e6);
       }
-      /* Sin carga, por debajo de 15 ms; con margen para la máquina ocupada. */
-      expect([trozo, mejor < 60]).toEqual([trozo, true]);
+      /* Sin carga, por debajo de 15 ms. El tope de 250 ms deja margen para
+         jest en paralelo con la máquina ocupada; un regex que se dispara
+         tarda segundos. */
+      expect([trozo, mejor < 250]).toEqual([trozo, true]);
     }
   });
 });
