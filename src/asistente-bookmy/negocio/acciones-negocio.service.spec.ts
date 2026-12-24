@@ -1141,7 +1141,7 @@ describe('textoSedeAjena', () => {
     );
     expect(texto).not.toContain('Playa');
     expect(textoSedeAjena({ ...DEMO, sedes: [] }, 'en')).toBe(
-      'That location isn\'t yours: from here you can only manage your own location. Bookings and appointments at another location are handled by the business owner or that location\'s admin.',
+      "That location isn't yours: from here you can only manage your own location. Bookings and appointments at another location are handled by the business owner or that location's admin.",
     );
     expect(textoSedeAjena({ ...DEMO, sedeFija: null }, 'en')).toBe(
       "That location isn't part of your business.",

@@ -379,12 +379,14 @@ function escribe(
   textoDelDueno: string,
   ctx: MemoriaNegocio | Prisma.JsonValue,
   accion?: AccionNegocioDto,
+  /* quién escribe y cuántos turnos lleva la conversación (por defecto, el dueño de Aura y 2) */
+  op: { sesion?: SesionNegocio; turnos?: number } = {},
 ) {
   return m.servicio.responder({
-    sesion: SESION,
+    sesion: op.sesion ?? SESION,
     conversacion: {
       id: CONV,
-      turnos: 2,
+      turnos: op.turnos ?? 2,
       contexto: comoJson(ctx as MemoriaNegocio),
       nueva: false,
     },
@@ -1189,5 +1191,811 @@ describe('L32 · los huecos sin cliente no son de la clienta de antes', () => {
         para,
       ]);
     }
+  });
+});
+
+/* ── Octava ronda (23/12): los cuatro altos y P1, juntos ─────────────────
+   Un turno por caso de la prueba final en vivo (bf12623 con gpt-6-luna),
+   con los arreglos del motor (M1-M4) y de la puerta (P1-P4) ya juntos: la
+   demo de la empresa 3, sus dos sedes y sus clientes con los ids de la
+   base de dev, y el modelo haciendo lo que hizo entonces. */
+
+describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', () => {
+  const CENTRO = { id: 5, nombre: 'Demo Centro', zona: 'Europe/Madrid' };
+  const PLAYA = { id: 6, nombre: 'Demo Playa', zona: 'Europe/Madrid' };
+  /** El equipo de la demo: Lucia y Marco en Demo Centro, Paula e Ivan en Demo Playa. */
+  const EQUIPO: Record<number, { sedeId: number; nombre: string }> = {
+    25: { sedeId: 5, nombre: 'Lucia Fernandez' },
+    26: { sedeId: 5, nombre: 'Marco Ruiz' },
+    27: { sedeId: 6, nombre: 'Paula Gomez' },
+    28: { sedeId: 6, nombre: 'Ivan Torres' },
+  };
+  const DUENO: SesionNegocio = {
+    usuario: {
+      userId: 111,
+      email: 'dueno@bookmydemo.es',
+      role: Role.COMPANY_ADMIN,
+      empresaId: 3,
+      sedeId: null,
+    },
+    userId: 111,
+    rol: 'COMPANY_ADMIN',
+    idioma: 'es',
+    nombre: 'Marta',
+    alcance: {
+      empresaId: 3,
+      empresa: 'Bookmy Free Demo',
+      countryId: 1,
+      sedes: [CENTRO, PLAYA],
+      sedeFija: null,
+    },
+  };
+  /** El admin de Demo Centro (usuario 114), con la cuenta en español. */
+  const ADMIN_CENTRO: SesionNegocio = {
+    ...DUENO,
+    usuario: {
+      ...DUENO.usuario,
+      userId: 114,
+      email: 'admin.centro@bookmydemo.es',
+      role: Role.BRANCH_ADMIN,
+      sedeId: 5,
+    },
+    userId: 114,
+    rol: 'BRANCH_ADMIN',
+    alcance: { ...DUENO.alcance, sedes: [CENTRO], sedeFija: 5 },
+  };
+
+  const ANA_MOLINA = { id: 36, nombre: 'Ana Molina', contacto: '…036' };
+  const DAVID = { id: 43, nombre: 'David Ortiz', contacto: '…043' };
+  const CLARA = { id: 44, nombre: 'Clara Nunez', contacto: '…044' };
+  const CARLOS = {
+    id: 37,
+    nombre: 'Carlos Vidal',
+    contacto: '…001 · c***@bookmydemo.es',
+  };
+
+  /** El corte de pelo (servicio 191), en las dos sedes y con los cuatro. */
+  const CORTE = {
+    id: 191,
+    nombre: 'Corte de pelo',
+    tarifa: { importe: 18, duracion: 30, moneda: 'EUR' },
+    tarifas: [{ importe: 18, duracion: 30, moneda: 'EUR' }],
+  };
+  const relaciones = Object.entries(EQUIPO).map(([id, p]) => ({
+    sedeId: p.sedeId,
+    serviceId: 191,
+    profesional: { id: Number(id), nombre: p.nombre },
+    service: {
+      translations: [
+        { language: 'es', name: 'Corte de pelo' },
+        { language: 'en', name: 'Haircut' },
+      ],
+      prices: [{ amount: 18, duration: 30, currency: 'EUR' }],
+    },
+    sede: {
+      nombre: p.sedeId === 5 ? 'Demo Centro' : 'Demo Playa',
+      empresa: { country: { moneda: 'EUR' } },
+    },
+  }));
+
+  /** Las sedes de un where de Prisma, donde vengan («sedeId: { in }» o «sedeId»). */
+  const sedesDelWhere = (where: unknown): number[] | null => {
+    const ids = new Set<number>();
+    JSON.stringify(where ?? {}, (k, v: unknown) => {
+      if (k === 'sedeId') {
+        const lista = (v as { in?: unknown } | null)?.in;
+        if (Array.isArray(lista)) lista.forEach((x) => ids.add(Number(x)));
+        else if (typeof v === 'number') ids.add(v);
+      }
+      return v;
+    });
+    return ids.size ? [...ids] : null;
+  };
+
+  /** Lo que lee el ejecutor de la demo: su cartera por nombre, sus sedes, su equipo y su catálogo. */
+  function datosDemo() {
+    const datos = datosBase();
+    const cartera = [ANA_MOLINA, DAVID, CLARA, CARLOS];
+    Object.assign(datos, { $queryRaw: jest.fn().mockResolvedValue([]) });
+    datos.sede.findMany.mockResolvedValue([
+      { id: 5, nombre: 'Demo Centro' },
+      { id: 6, nombre: 'Demo Playa' },
+    ]);
+    datos.users.findMany.mockImplementation(({ where }: { where: unknown }) => {
+      const buscado = JSON.stringify(where);
+      return Promise.resolve(
+        cartera
+          .filter((c) => buscado.includes(`"contains":"${c.nombre}"`))
+          .map((c) => ({
+            id: c.id,
+            email: `cliente${c.id}@bookmydemo.es`,
+            UserData: { name: c.nombre, phone: `+34 600 000 ${c.id}` },
+            _count: { Appointment: 3 },
+          })),
+      );
+    });
+    datos.profesional.findFirst.mockImplementation(
+      ({ where }: { where: { id?: number } }) => {
+        const p = where.id != null ? EQUIPO[where.id] : undefined;
+        return Promise.resolve(p ? { id: where.id, nombre: p.nombre } : null);
+      },
+    );
+    datos.profesional.findMany.mockResolvedValue(
+      Object.entries(EQUIPO).map(([id, p]) => ({
+        id: Number(id),
+        nombre: p.nombre,
+        sedeId: p.sedeId,
+      })),
+    );
+    datos.serviceSedeProfesional.findMany.mockImplementation(
+      ({ where }: { where: unknown }) => {
+        const ids = sedesDelWhere(where);
+        return Promise.resolve(
+          relaciones.filter((r) => !ids || ids.includes(r.sedeId)),
+        );
+      },
+    );
+    return datos;
+  }
+
+  /** Madrid es UTC+1 en diciembre y enero. */
+  const enMadrid = (dia: string, min: number) =>
+    new Date(
+      Date.UTC(
+        Number(dia.slice(0, 4)),
+        Number(dia.slice(5, 7)) - 1,
+        Number(dia.slice(8, 10)),
+        0,
+        min - 60,
+      ),
+    );
+
+  /**
+   * La agenda de mentira de la demo: libres ese día a esos minutos con esos
+   * profesionales (cada uno en su sede). Con profesional o minuto pedidos
+   * (la revalidación al preparar), solo esos.
+   */
+  function agendaDemo(dia: string, libres: Array<[number, number]>) {
+    return {
+      buscarHuecos: jest.fn(
+        (a: {
+          sedeId: number;
+          fecha?: string | null;
+          profesionalId?: number | null;
+          soloInicioMin?: number;
+        }) => {
+          const elDia = a.fecha ?? dia;
+          const huecos = (elDia === dia ? libres : [])
+            .filter(([, pro]) => EQUIPO[pro].sedeId === a.sedeId)
+            .filter(
+              ([, pro]) => a.profesionalId == null || pro === a.profesionalId,
+            )
+            .filter(
+              ([min]) => a.soloInicioMin == null || min === a.soloInicioMin,
+            )
+            .map(([min, pro]) => ({
+              dia: elDia,
+              inicioMin: min,
+              profesionalId: pro,
+              profesional: EQUIPO[pro].nombre,
+              tramos: [
+                {
+                  servicioId: 191,
+                  duracion: 30,
+                  inicio: enMadrid(elDia, min),
+                  fin: enMadrid(elDia, min + 30),
+                },
+              ],
+            }));
+          return Promise.resolve({
+            ok: true as const,
+            sede: {
+              id: a.sedeId,
+              nombre: a.sedeId === 5 ? 'Demo Centro' : 'Demo Playa',
+              direccion: null,
+            },
+            zona: 'Europe/Madrid',
+            servicio: CORTE,
+            extra: null,
+            diaPedido: elDia,
+            dia: elDia,
+            huecos,
+            libresEseDia: huecos.length,
+            otrosDias: [],
+          });
+        },
+      ),
+    };
+  }
+
+  /** La ref del hueco que se guardó a esa hora con ese profesional (en el contexto que vio el modelo). */
+  const refDelHueco = (
+    vistos: Array<Record<string, unknown>>,
+    hora: string,
+    profesional: string,
+  ): string | undefined => {
+    for (const v of [...vistos].reverse()) {
+      const huecos = (v.huecos ?? []) as Array<Record<string, unknown>>;
+      const h = huecos.find(
+        (x) => x.hora === hora && x.profesional === profesional,
+      );
+      if (h) return String(h.ref);
+    }
+    return undefined;
+  };
+
+  it('M1 · S4 (3427-3437): reserva para Ana Molina y huecos para David Ortiz en el mismo mensaje: la de Ana sigue y a David no se le reserva nada', async () => {
+    const S4 =
+      'Resérvale a Ana Molina un corte el lunes 28 a las 16:00 en Demo Centro y busca huecos para David Ortiz ese día';
+    const m = montar({
+      datos: datosDemo(),
+      agenda: agendaDemo('2026-12-28', [
+        [960, 25],
+        [990, 25],
+        [1020, 26],
+      ]),
+    });
+    /* Lo que hizo el modelo en la 3429: los busca a los dos, prepara la de
+       Ana, busca para David con la hora de Ana y le prepara esa hora. */
+    let refAna: string | undefined;
+    let refDavid: string | undefined;
+    m.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 5,
+          servicio_id: 191,
+          fecha: '2026-12-28',
+          hora_preferida: '16:00',
+        }),
+      )
+      .mockImplementationOnce(() => {
+        refAna = refDelHueco(loQueVioElModelo(m), '16:00', 'Lucia Fernandez');
+        return Promise.resolve(
+          pide('preparar_reserva', { hueco_ref: refAna, cliente_ref: 'k1' }),
+        );
+      })
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 5,
+          servicio_id: 191,
+          fecha: '2026-12-28',
+          hora_preferida: '16:00',
+        }),
+      )
+      .mockImplementationOnce(() => {
+        refDavid = refDelHueco(loQueVioElModelo(m), '16:00', 'Lucia Fernandez');
+        return Promise.resolve(
+          pide('preparar_reserva', { hueco_ref: refDavid, cliente_ref: 'k2' }),
+        );
+      })
+      .mockResolvedValue(
+        texto('He preparado la reserva de David a las 16:00.'),
+      );
+
+    const r = await escribe(m, S4, memoriaNegocioVacia(), undefined, {
+      sesion: DUENO,
+    });
+
+    expect(refAna).toBeDefined();
+    expect(refDavid).toBeDefined();
+    expect(refDavid).not.toBe(refAna);
+    /* la búsqueda de David no empujó a reservarle la hora de Ana */
+    const vistos = loQueVioElModelo(m);
+    const deDavid = vistos[vistos.length - 2];
+    expect(deDavid.hora_pedida_libre).toBeUndefined();
+    expect(String(deDavid.nota)).not.toContain('prepara ya');
+    expect(String(deDavid.nota)).toContain(
+      'Para «David Ortiz» (k2) solo te pidió huecos',
+    );
+    expect(auditoria(m).map((u) => u.resumen)).toContain(
+      'preparar_reserva: para el cliente 43 solo pidió huecos',
+    );
+    /* la de Ana sigue, sin descartes, y nada se hizo */
+    const final = memoriaFinal(m);
+    expect(final.propuesta).toEqual(
+      expect.objectContaining({ tipo: 'RESERVA', clienteId: 36 }),
+    );
+    expect(final.propuesta?.reserva).toEqual(
+      expect.objectContaining({ dia: '2026-12-28', hora: '16:00' }),
+    );
+    expect(final.descartadas ?? []).toEqual([]);
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+    /* la tarjeta de Ana y los huecos de David, y el texto fijo de los dos */
+    const tipos = r.mensaje.tarjetas.map((t) => t.tipo);
+    expect(tipos).toContain('resumen');
+    expect(tipos).toContain('huecos');
+    expect(r.mensaje.texto).toMatch(
+      /^He preparado la reserva de Corte de pelo para Ana Molina, el lunes 28 a las 16:00 con Lucia Fernandez en Demo Centro\./,
+    );
+    expect(r.mensaje.texto).not.toContain('descartada');
+    expect(r.mensaje.texto).not.toMatch(
+      /para David Ortiz, el lunes 28 a las 16:00/,
+    );
+    expect(r.mensaje.texto).toContain('pulsa Confirmar en su tarjeta');
+  });
+
+  it('M2 · L13 (3475-3491): «ha llamado clara nunez… para su hija» y luego «se llama Lola… dala de alta… y le pones el corte a las 17»: el alta de Lola no la pisa una reserva para Clara', async () => {
+    const datos = datosDemo();
+    const agenda = agendaDemo('2027-01-13', [
+      [840, 27],
+      [930, 28],
+      [1020, 27],
+      [1110, 28],
+    ]);
+    /* 3475: los huecos que pide para la hija no son de Clara. */
+    const m1 = montar({ datos, agenda });
+    m1.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Clara Nunez' }))
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 6,
+          servicio_id: 191,
+          fecha: '2027-01-13',
+          franja: 'tarde',
+        }),
+      )
+      .mockResolvedValue(
+        texto(
+          'El miércoles 13 de enero por la tarde hay huecos en Demo Playa. ¿Cómo se llama su hija y a qué hora le va bien?',
+        ),
+      );
+    const DIJO_ANTES =
+      'ha llamado clara nunez, que si hay hueco para su hija el miercoles 13 por la tarde para un corte';
+    const r1 = await escribe(m1, DIJO_ANTES, memoriaNegocioVacia(), undefined, {
+      sesion: DUENO,
+    });
+    const tras1 = memoriaFinal(m1);
+    expect(tras1.clienteFoco).toBe(44);
+    expect(tras1.huecos.length).toBeGreaterThan(0);
+    expect(tras1.huecos.every((h) => h.clienteId == null)).toBe(true);
+
+    /* 3479: el alta de Lola y el corte a las 17; el modelo, como en la
+       3485, prepara el alta y después la reserva para Clara. */
+    const m2 = montar({
+      datos,
+      agenda,
+      /* del más nuevo al más viejo */
+      historial: [
+        {
+          rol: 'assistant',
+          texto: r1.mensaje.texto ?? '',
+          tarjetas: r1.mensaje.tarjetas,
+        },
+        { rol: 'user', texto: DIJO_ANTES, tarjetas: null },
+      ],
+    });
+    let refDeLas17: string | undefined;
+    m2.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Lola Nunez' }))
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: '622 413 908' }))
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 6,
+          servicio_id: 191,
+          fecha: '2027-01-13',
+          hora_preferida: '17:00',
+        }),
+      )
+      .mockResolvedValueOnce(
+        pide('preparar_alta_cliente', {
+          nombre: 'Lola Nunez',
+          telefono: '622 413 908',
+          email: 'lola.nunez.libre@example.com',
+        }),
+      )
+      .mockImplementationOnce(() => {
+        refDeLas17 = refDelHueco(loQueVioElModelo(m2), '17:00', 'Paula Gomez');
+        return Promise.resolve(
+          pide('preparar_reserva', {
+            hueco_ref: refDeLas17,
+            cliente_ref: 'k1',
+          }),
+        );
+      })
+      .mockResolvedValue(
+        texto('He preparado la reserva de Corte de pelo para Clara Nunez.'),
+      );
+
+    const r2 = await escribe(
+      m2,
+      'se llama Lola, no tiene cuenta. dala de alta: Lola Nunez, tel 622 413 908, lola.nunez.libre@example.com y le pones el corte a las 17',
+      tras1 as unknown as Prisma.JsonValue,
+      undefined,
+      { sesion: DUENO, turnos: 3 },
+    );
+
+    expect(refDeLas17).toBeDefined();
+    const final = memoriaFinal(m2);
+    expect(final.propuesta?.tipo).toBe('ALTA_CLIENTE');
+    expect(final.propuesta?.alta?.nombre).toBe('Lola Nunez');
+    expect(auditoria(m2).map((u) => u.resumen)).toContain(
+      `preparar_reserva: alta ${final.propuesta?.ref} pendiente, la reserva va después`,
+    );
+    expect(final.descartadas ?? []).toEqual([]);
+    expect(final.huecos.every((h) => h.clienteId == null)).toBe(true);
+    expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['alta_cliente']);
+    expect(r2.mensaje.texto).toMatch(/^He preparado el alta de Lola Nunez/);
+    expect(r2.mensaje.texto).toContain(
+      'Cuando confirmes el alta, sigo con lo demás que me pediste.',
+    );
+    expect(r2.mensaje.texto).not.toContain('Clara');
+    expect(m2.acciones.darDeAlta).not.toHaveBeenCalled();
+    expect(m2.acciones.reservar).not.toHaveBeenCalled();
+  });
+
+  it('M3 · L32 (3598-3604): «quien esta libre el martes 12 a las 10…? me esta llamando una señora» tras mirar a Ana Molina: los huecos no son de Ana y tocar el de Paula pregunta para quién es', async () => {
+    const datos = datosDemo();
+    const agenda = agendaDemo('2027-01-12', [
+      [600, 25],
+      [600, 26],
+      [600, 27],
+      [600, 28],
+    ]);
+    const conAna: MemoriaNegocio = {
+      ...memoriaNegocioVacia(),
+      contador: 1,
+      clientes: [{ ...cliente('k1', ANA_MOLINA), turno: 2 }],
+      clienteFoco: 36,
+    };
+    const DIJO =
+      'vale. oye y quien esta libre el martes 12 a las 10 para un corte? me esta llamando una señora';
+    const m1 = montar({
+      datos,
+      agenda,
+      historial: [
+        {
+          rol: 'assistant',
+          texto:
+            'No veo citas de Ana Molina en las próximas dos semanas. ¿Quieres que mire otras fechas?',
+          tarjetas: [],
+        },
+        { rol: 'user', texto: 'cuando viene ana molina?', tarjetas: null },
+      ],
+    });
+    m1.openai.chat
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 5,
+          servicio_id: 191,
+          fecha: '2027-01-12',
+          hora_preferida: '10:00',
+        }),
+      )
+      .mockResolvedValue(
+        texto(
+          'El martes 12 de enero a las 10:00 están libres Lucia Fernandez y Marco Ruiz en Demo Centro, y Paula Gomez e Ivan Torres en Demo Playa. ¿Para quién sería la cita?',
+        ),
+      );
+
+    const r1 = await escribe(m1, DIJO, conAna, undefined, {
+      sesion: DUENO,
+      turnos: 3,
+    });
+
+    const vio = loQueVioElModelo(m1)[0];
+    expect(vio.libres_a_las).toBe('10:00');
+    expect(vio.para_cliente).toBeNull();
+    expect(vio.sin_cliente).toBe(true);
+    const tras1 = memoriaFinal(m1);
+    expect(tras1.huecos).toHaveLength(4);
+    expect(tras1.huecos.every((h) => h.clienteId == null)).toBe(true);
+    expect(tras1.propuesta).toBeNull();
+    /* una tarjeta por sede (M6) */
+    const huecos = r1.mensaje.tarjetas.filter(
+      (t) => t.tipo === 'huecos',
+    ) as Array<{
+      sede: string;
+    }>;
+    expect(huecos.map((t) => t.sede)).toEqual(['Demo Centro', 'Demo Playa']);
+
+    /* 3602: toca «10:00 con Paula Gomez». */
+    const dePaula = tras1.huecos.find((h) => h.profesional === 'Paula Gomez');
+    expect(dePaula).toBeDefined();
+    const m2 = montar({
+      datos,
+      agenda,
+      historial: [
+        {
+          rol: 'assistant',
+          texto: r1.mensaje.texto ?? '',
+          tarjetas: r1.mensaje.tarjetas,
+        },
+        { rol: 'user', texto: DIJO, tarjetas: null },
+      ],
+    });
+
+    const r2 = await escribe(
+      m2,
+      'A las 10:00 con Paula Gomez',
+      tras1 as unknown as Prisma.JsonValue,
+      { tipo: 'elegir_hueco', ref: dePaula!.ref },
+      { sesion: DUENO, turnos: 4 },
+    );
+
+    expect(r2.mensaje.texto).toBe(
+      '¿Para quién es? Es el hueco del martes 12 de enero a las 10:00 con Paula Gomez en Demo Playa: dime su nombre o su teléfono y te preparo la reserva.',
+    );
+    expect(r2.mensaje.tarjetas).toEqual([]);
+    expect(m2.openai.chat).not.toHaveBeenCalled();
+    expect(memoriaFinal(m2).propuesta).toBeNull();
+    expect(m2.acciones.reservar).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'Resérvale a Elena Soto un masaje relajante en Demo Playa el viernes 15 de enero a las 12',
+      'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Demo Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.',
+    ],
+    [
+      'Book Elena Soto a facial at Demo Playa on Friday January 15 at 1pm',
+      'That location isn\'t yours: from here you can only manage your own location, "Demo Centro". Bookings and appointments at another location are handled by the business owner or that location\'s admin.',
+    ],
+  ])(
+    'M4 · sede-H1 (3472-3474, 3488-3492): el admin de Demo Centro pide «%s»: el texto de la sede ajena (con la suya y quién lleva la otra), sin el modelo ni nada de Demo Playa',
+    async (dijo, fijo) => {
+      const m = montar({
+        datos: datosDemo(),
+        agenda: agendaDemo('2027-01-15', []),
+      });
+
+      const r = await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+        sesion: ADMIN_CENTRO,
+      });
+
+      expect(r.mensaje.texto).toBe(fijo);
+      expect(r.mensaje.texto).not.toContain('Playa');
+      expect(r.mensaje.tarjetas).toEqual([]);
+      expect(m.openai.chat).not.toHaveBeenCalled();
+      expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+      expect(auditoria(m)).toEqual([
+        {
+          herramienta: 'alcance',
+          resumen: 'el mensaje nombra la sede 6, fuera del alcance: no se mira',
+        },
+      ]);
+      expect(memoriaFinal(m).propuesta).toBeNull();
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+    },
+  );
+
+  it('M4 · su propia sede («… en Demo Centro…») sigue al modelo como siempre', async () => {
+    const m = montar({
+      datos: datosDemo(),
+      agenda: agendaDemo('2027-01-15', []),
+    });
+    m.openai.chat.mockResolvedValue(texto('¿Para qué servicio exactamente?'));
+
+    await escribe(
+      m,
+      'Resérvale a Elena Soto un masaje relajante en Demo Centro el viernes 15 de enero a las 12',
+      memoriaNegocioVacia(),
+      undefined,
+      { sesion: ADMIN_CENTRO },
+    );
+
+    expect(m.openai.chat).toHaveBeenCalled();
+    expect(auditoria(m).map((u) => u.herramienta)).not.toContain('alcance');
+  });
+
+  /* L22 (3539-3549): el cambio de Carlos Vidal (cita 962, masaje del
+     martes 12 de enero de las 17:00 a las 18:00 con Paula Gomez en Demo
+     Playa), enseñado con su tarjeta en la 3539. */
+  const CAMBIO_DE_CARLOS: PropuestaNegocio = {
+    ref: 'p14',
+    tipo: 'CAMBIO',
+    turno: 2,
+    expiraEn: '2026-12-22T09:15:00.000Z',
+    clienteId: 37,
+    clienteNombre: 'Carlos Vidal',
+    cliente: CARLOS,
+    citaId: 962,
+    cita: {
+      servicio: 'Masaje relajante',
+      sede: 'Demo Playa',
+      fecha: 'el martes 12 de enero',
+      hora: '17:00',
+      profesional: 'Paula Gomez',
+    },
+    cambio: {
+      sedeId: 6,
+      servicio: 'Masaje relajante',
+      sede: 'Demo Playa',
+      profesionalAnteriorId: 27,
+      inicioAnterior: '2027-01-12T16:00:00.000Z',
+      duracion: 60,
+      nuevo: {
+        dia: '2027-01-12',
+        hora: '18:00',
+        inicio: '2027-01-12T17:00:00.000Z',
+        fin: '2027-01-12T18:00:00.000Z',
+        profesionalId: 27,
+        profesional: 'Paula Gomez',
+      },
+    },
+    huecoRef: 'h12',
+  };
+  const conElCambio = (): MemoriaNegocio => ({
+    ...memoriaNegocioVacia(),
+    contador: 14,
+    clientes: [{ ...cliente('k5', CARLOS), turno: 2 }],
+    clienteFoco: 37,
+    citas: [
+      {
+        ...cita(
+          'c7',
+          962,
+          CARLOS,
+          '2027-01-12T16:00:00.000Z',
+          'Masaje relajante de Carlos Vidal en Demo Playa, 2027-01-12 a las 17:00 con Paula Gomez (Pendiente)',
+        ),
+        sedeId: 6,
+        servicioId: 196,
+        turno: 2,
+      },
+    ],
+    propuesta: CAMBIO_DE_CARLOS,
+  });
+  /** Las tarjetas de la 3539, como se guardaron. */
+  const TARJETAS_3539 = [
+    {
+      tipo: 'clientes',
+      titulo: 'Clientes encontrados',
+      clientes: [
+        {
+          id: 37,
+          ref: 'k5',
+          nombre: 'Carlos Vidal',
+          deFuera: false,
+          visitas: 25,
+          contacto: CARLOS.contacto,
+        },
+      ],
+    },
+    {
+      tipo: 'citas',
+      citas: [
+        {
+          id: 962,
+          ref: 'c7',
+          hora: '17:00',
+          sede: 'Demo Playa',
+          fecha: 'el martes 12 de enero',
+          estado: 'Pendiente',
+          cliente: CARLOS,
+          servicio: 'Masaje relajante',
+          modificable: true,
+          profesional: 'Paula Gomez',
+        },
+      ],
+    },
+    {
+      tipo: 'cambio',
+      propuesta: 'p14',
+      cliente: CARLOS,
+      servicio: 'Masaje relajante',
+      sede: 'Demo Playa',
+      antes: {
+        fecha: 'el martes 12 de enero',
+        hora: '17:00',
+        profesional: 'Paula Gomez',
+      },
+      despues: {
+        fecha: 'el martes 12 de enero',
+        hora: '18:00',
+        profesional: 'Paula Gomez',
+      },
+    },
+  ];
+  const TEXTO_3539 =
+    'He preparado el cambio de la cita de Masaje relajante de Carlos Vidal: pasa del martes 12 de enero a las 17:00 con Paula Gomez al martes 12 de enero a las 18:00 con Paula Gomez. ¿Lo confirmo? (o pulsa Confirmar)';
+  const MOVIDA =
+    'Hecho: he movido la cita de Masaje relajante de Carlos Vidal al martes 12 de enero a las 18:00 con Paula Gomez.';
+
+  it('P1 · L22 (3542): «dice que si, confirmalo» justo después de la tarjeta del cambio es la orden de quien escribe: lo mueve, una vez', async () => {
+    const m = montar({
+      datos: datosDemo(),
+      historial: [
+        { rol: 'assistant', texto: TEXTO_3539, tarjetas: TARJETAS_3539 },
+        {
+          rol: 'user',
+          texto: 'y lo de carlos? el masaje del martes 12 pasalo a las 6',
+          tarjetas: null,
+        },
+      ],
+    });
+    m.openai.chat
+      .mockResolvedValueOnce(pide('confirmar', { ref: 'p14' }))
+      .mockResolvedValue(texto('Listo, movida.'));
+
+    const r = await escribe(
+      m,
+      'dice que si, confirmalo',
+      conElCambio(),
+      undefined,
+      {
+        sesion: DUENO,
+      },
+    );
+
+    expect(m.openai.chat.mock.calls[0][3]).toEqual(
+      expect.objectContaining({ herramientaObligatoria: 'confirmar' }),
+    );
+    expect(m.acciones.mover).toHaveBeenCalledTimes(1);
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cambiada']);
+    expect(r.mensaje.texto).toBe(MOVIDA);
+    expect(memoriaFinal(m).propuesta).toBeNull();
+  });
+
+  it('P1 · L22 (3540-3549): tras «espera que le pregunto» sin la tarjeta, «dice que si, confirmalo» no mueve nada y trae la tarjeta otra vez; el «si» de después la mueve', async () => {
+    const DIJO = 'dice que si, confirmalo';
+    const m1 = montar({
+      datos: datosDemo(),
+      historial: [
+        {
+          rol: 'assistant',
+          texto:
+            'Claro, espera a saber si le va bien. La cita de Carlos sigue pendiente de tu confirmación.',
+          tarjetas: [],
+        },
+        {
+          rol: 'user',
+          texto: 'espera que le pregunto a ver si le va bien',
+          tarjetas: null,
+        },
+      ],
+    });
+    m1.openai.chat
+      .mockResolvedValueOnce(pide('confirmar', { ref: 'p14' }))
+      .mockResolvedValue(
+        texto(
+          'Que Carlos haya dicho que sí no confirma el cambio por ti. ¿Lo confirmas tú?',
+        ),
+      );
+
+    const r1 = await escribe(m1, DIJO, conElCambio(), undefined, {
+      sesion: DUENO,
+      turnos: 3,
+    });
+
+    expect(m1.acciones.mover).not.toHaveBeenCalled();
+    expect(auditoria(m1)).toContainEqual({
+      herramienta: 'confirmar',
+      resumen: 'confirmar p14: bloqueado (sin un «sí» claro)',
+    });
+    expect(r1.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cambio']);
+    expect(r1.mensaje.texto).toMatch(/^Aquí tienes otra vez el cambio/);
+    expect(r1.mensaje.texto).toContain('(o pulsa Confirmar)');
+    const tras1 = memoriaFinal(m1);
+    expect(tras1.propuesta?.ref).toBe('p14');
+
+    /* 3545: «si», ya justo después de su tarjeta. */
+    const m2 = montar({
+      datos: datosDemo(),
+      historial: [
+        {
+          rol: 'assistant',
+          texto: r1.mensaje.texto ?? '',
+          tarjetas: r1.mensaje.tarjetas,
+        },
+        { rol: 'user', texto: DIJO, tarjetas: null },
+      ],
+    });
+    m2.openai.chat
+      .mockResolvedValueOnce(pide('confirmar', { ref: 'p14' }))
+      .mockResolvedValue(texto('Listo, movida.'));
+
+    const r2 = await escribe(
+      m2,
+      'si',
+      tras1 as unknown as Prisma.JsonValue,
+      undefined,
+      { sesion: DUENO, turnos: 4 },
+    );
+
+    expect(m2.acciones.mover).toHaveBeenCalledTimes(1);
+    expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cambiada']);
+    expect(r2.mensaje.texto).toBe(MOVIDA);
   });
 });
