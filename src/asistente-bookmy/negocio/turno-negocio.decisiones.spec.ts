@@ -2319,6 +2319,61 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     expect(auditoria(m).map((u) => u.herramienta)).not.toContain('alcance');
   });
 
+  /* Revisión de la octava ronda (R6A-8): «la playa» como palabra común no
+     es la sede Demo Playa: el turno del admin de Demo Centro sigue con el
+     modelo y la reserva de Ana sale en su sede. */
+  it('revisión R6A-8 · «Resérvale a Ana Molina un corte mañana a las 10, que luego se va a la playa»: sigue al modelo y prepara la reserva en Demo Centro', async () => {
+    const m = montar({
+      datos: datosDemo(),
+      agenda: agendaDemo('2026-12-23', [
+        [600, 25],
+        [600, 26],
+      ]),
+    });
+    m.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 5,
+          servicio_id: 191,
+          fecha: '2026-12-23',
+          hora_preferida: '10:00',
+        }),
+      )
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          pide('preparar_reserva', {
+            hueco_ref: refDelHueco(
+              loQueVioElModelo(m),
+              '10:00',
+              'Lucia Fernandez',
+            ),
+            cliente_ref: 'k1',
+          }),
+        ),
+      )
+      .mockResolvedValue(texto('He preparado la reserva de Ana.'));
+
+    const r = await escribe(
+      m,
+      'Resérvale a Ana Molina un corte mañana a las 10, que luego se va a la playa',
+      memoriaNegocioVacia(),
+      undefined,
+      { sesion: ADMIN_CENTRO },
+    );
+
+    expect(auditoria(m).map((u) => u.herramienta)).not.toContain('alcance');
+    expect(r.mensaje.texto).not.toContain('Esa sede no es la tuya');
+    const final = memoriaFinal(m);
+    expect(final.propuesta).toEqual(
+      expect.objectContaining({ tipo: 'RESERVA', clienteId: 36 }),
+    );
+    expect(final.propuesta?.reserva).toEqual(
+      expect.objectContaining({ dia: '2026-12-23', hora: '10:00', sedeId: 5 }),
+    );
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
+
   /* L22 (3539-3549): el cambio de Carlos Vidal (cita 962, masaje del
      martes 12 de enero de las 17:00 a las 18:00 con Paula Gomez en Demo
      Playa), enseñado con su tarjeta en la 3539. */

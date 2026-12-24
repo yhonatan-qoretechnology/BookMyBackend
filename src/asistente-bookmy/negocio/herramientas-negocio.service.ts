@@ -458,6 +458,23 @@ export function encajaServicio(
 }
 
 /**
+ * Lo que va justo antes del nombre de un sitio: «en Playa», «la agenda de
+ * Playa», «pásala a Playa», «at Playa» (R6A-8).
+ */
+const ANTES_DE_UNA_SEDE = new Set([
+  'en',
+  'de',
+  'del',
+  'desde',
+  'a',
+  'sede',
+  'in',
+  'at',
+  'from',
+  'to',
+]);
+
+/**
  * ¿Nombra el mensaje esta sede? Su nombre entero o una palabra suya de 4
  * letras o más que no esté en el nombre de las otras («Playa» en «Demo
  * Playa» frente a «Demo Centro»). Sin tildes ni mayúsculas.
@@ -1164,10 +1181,44 @@ export class HerramientasNegocioService {
         texto = texto.split(` ${suyas.join(' ')} `).join(' ');
       }
     }
+    /* Su nombre entero cuenta siempre. Una palabra suelta suya («playa»
+       de «Demo Playa»), solo escrita como el nombre de un sitio: tras
+       «en», «de», «a», «in», «at»…, o con mayúscula y no pegada a otra
+       con mayúscula («Ana Playa»). «Que luego se va a la playa» no
+       nombra ninguna sede (R6A-8). */
+    const escritas = [...mensaje.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({
+      clave: normalizarClave(m[0]),
+      mayuscula: /^\p{Lu}/u.test(m[0]),
+    }));
+    const comoUnSitio = (p: string) =>
+      escritas.some((w, i) => {
+        const antes = escritas[i - 1];
+        return (
+          w.clave === p &&
+          ((!!antes && ANTES_DE_UNA_SEDE.has(antes.clave)) ||
+            (w.mayuscula && !antes?.mayuscula))
+        );
+      });
     return (
-      todas.find(
-        (s) => !sedeDelAlcance(a, s.id) && nombraLaSede(texto, s, todas),
-      ) ?? null
+      todas.find((s) => {
+        if (sedeDelAlcance(a, s.id) || !nombraLaSede(texto, s, todas)) {
+          return false;
+        }
+        const suyas = palabrasDe(s.nombre);
+        if (texto.includes(` ${suyas.join(' ')} `)) return true;
+        const deOtras = new Set(
+          todas
+            .filter((o) => o.id !== s.id)
+            .flatMap((o) => palabrasDe(o.nombre)),
+        );
+        return suyas.some(
+          (p) =>
+            p.length >= 4 &&
+            !deOtras.has(p) &&
+            texto.includes(` ${p} `) &&
+            comoUnSitio(p),
+        );
+      }) ?? null
     );
   }
 

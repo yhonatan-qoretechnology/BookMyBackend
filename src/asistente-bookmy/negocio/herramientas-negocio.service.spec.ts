@@ -6399,6 +6399,36 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
     await expect(servicio.sedeAjenaDelMensaje(DEMO, mensaje)).resolves.toBeNull();
   });
 
+  /* Revisión de la octava ronda (R6A-8): una palabra suelta del nombre de
+     otra sede, usada como palabra común, no es esa sede. */
+  it.each([
+    'Resérvale a Ana Molina un corte mañana a las 10, que luego se va a la playa',
+    'que luego se va al playa, no sé',
+    'ponle a las 10 que viene de la playa con prisa',
+  ])('revisión R6A-8 · «%s»: ninguna', async (mensaje) => {
+    const { servicio } = montarDemo();
+
+    await expect(
+      servicio.sedeAjenaDelMensaje(DEMO, mensaje),
+    ).resolves.toBeNull();
+  });
+
+  it.each([
+    '¿qué citas hay mañana en playa?',
+    'Playa, ¿qué hay mañana?',
+    'pásala a Playa',
+    'muévela a la Playa',
+  ])(
+    'revisión R6A-8 · «%s»: escrita como un sitio (tras «en», «de», «a»… o con mayúscula), Demo Playa',
+    async (mensaje) => {
+      const { servicio } = montarDemo();
+
+      await expect(
+        servicio.sedeAjenaDelMensaje(DEMO, mensaje),
+      ).resolves.toEqual({ id: 4, nombre: 'Demo Playa' });
+    },
+  );
+
   it('la suya contiene el nombre de otra («Centro Norte» frente a «Centro»): no es la otra', async () => {
     const { servicio, prisma } = montar();
     prisma.sede.findMany.mockResolvedValue([
