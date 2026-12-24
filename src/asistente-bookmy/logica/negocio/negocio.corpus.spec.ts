@@ -661,6 +661,31 @@ const SI_CORPUS: FilaSi[] = [
     ['Dice que sí, cancélala', false],
     ['Carlos dice que sí', false],
   ]),
+  /* Revisión de la octava ronda (R6B-1): tras lo contado, «confirma»,
+     «reserva», «cancela» o «anula» sueltos son lo que hace el cliente
+     («Carlos dice que sí y confirma»), como «Ana cancela» sola. */
+  ...si('ronda8-revision-y-confirma', 'CAMBIO', 'Carlos Vidal', [
+    ['Carlos dice que sí y confirma', false],
+    ['Carlos acepta y confirma', false],
+    ['dice que si y confirma', false],
+    ['Carlos está de acuerdo y confirma', false],
+    ['Carlos ya lo confirmó y confirma', false],
+    ['Carlos dice que sí y muévela', true],
+  ]),
+  ...si('ronda8-revision-y-cancela', 'CANCELACION', ANA, [
+    ['Ana acepta y cancela', false],
+    ['dice que sí y cancela', false],
+    ['ella está de acuerdo y cancela', false],
+    ['la clienta acepta y cancela', false],
+    ['Ana acepta y cancélala', true],
+  ]),
+  ...si('ronda8-revision-y-reserva', 'RESERVA', ANA, [
+    ['Ana confirma y reserva', false],
+    ['Ana lo confirma y reserva', false],
+    ['Ana dice que sí y reserva', false],
+    ['Ana dice que le va bien y reserva', false],
+    ['Ana dice que sí y resérvala', true],
+  ]),
   /* Prueba en vivo del 23/12, L15 (msg 3509): «si, para lola» tras la
      tarjeta de la reserva de Lola Nunez (su madre, Clara Nunez, era la
      clienta de antes). Su «sí» vale aunque el modelo copie mal la ref (el

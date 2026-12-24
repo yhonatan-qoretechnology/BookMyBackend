@@ -219,7 +219,8 @@ const SI_DEL_DUENO = String.raw`(?:si|ok|okay|okey|vale|yes|yep|yeah|sure|dale|v
  * «ya lo ha confirmado», «dice que sí», «está de acuerdo», «dio el visto
  * bueno», «confirmed», «says yes»; con su objeto («la cita»), por dónde
  * («por WhatsApp») y un «gracias», si los lleva, y un «sí» o una orden de
- * quien escribe detrás (octava ronda).
+ * quien escribe detrás (octava ronda), también tras un «y» («Carlos dice
+ * que sí y confirma»: la puerta no lo toma por un «sí», R6B-1).
  */
 const LO_QUE_HIZO_OTRO =
   String.raw`(?:ya\s+)?(?:(?:me|nos|te|lo|la|le|les)\s+){0,2}(?:(?:ha|han|habia|habian)\s+)?(?:(?:me|nos|lo|la)\s+)?` +
@@ -231,7 +232,7 @@ const LO_QUE_HIZO_OTRO =
   String.raw`(?:\s+(?:(?:la|el|lo|the)\s+(?:cita|reserva|cambio|cancelacion|alta|hora|appointment|booking|reservation|change|cancellation|time)|it|to\s+it))?` +
   String.raw`(?:\s+(?:por|by|via|over|on)\s+(?:whatsapp|telefono|email|mail|correo|sms|mensaje|instagram|phone|text|message))?` +
   String.raw`(?:\s+(?:muchas\s+)?(?:gracias|thanks|thank\s+you))?` +
-  String.raw`(?:\s+${SI_DEL_DUENO}){0,2}$`;
+  String.raw`(?:\s+(?:y|e|and))?(?:\s+${SI_DEL_DUENO}){0,2}$`;
 
 /** …con quién lo hizo delante («Ana confirmó», «Marta dice que sí»)… */
 const CONFIRMO_OTRO = new RegExp(String.raw`^(.+?)\s+` + LO_QUE_HIZO_OTRO);

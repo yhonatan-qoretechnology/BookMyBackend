@@ -1674,13 +1674,14 @@ function loDiceSuCliente(
 
 /**
  * Lo que queda al quitar lo que el cliente dijo, contado, si es de la
- * lista cerrada y lo dice su cliente (o nadie). null si no lo hay: el
- * mensaje se lee entero, como siempre.
+ * lista cerrada y lo dice su cliente (o nadie), y si lo contado iba
+ * delante («Ana dice que sí, …»). null si no lo hay: el mensaje se lee
+ * entero, como siempre.
  */
 function sinLoQueDijoElCliente(
   limpio: string,
   p: PropuestaParaConsentimiento,
-): string | null {
+): { resto: string; delante: boolean } | null {
   if (limpio.length > MAX_LARGO_CONTADO) return null;
   const texto = limpio.toLowerCase();
   const nombre = p.clienteNombre ? palabrasDelNombre(p.clienteNombre) : [];
@@ -1693,7 +1694,7 @@ function sinLoQueDijoElCliente(
       !!delante.groups?.contado,
     )
   ) {
-    return texto.slice(delante[0].length);
+    return { resto: texto.slice(delante[0].length), delante: true };
   }
   const detras = CONTADO_DETRAS.exec(texto);
   if (
@@ -1704,10 +1705,46 @@ function sinLoQueDijoElCliente(
       !!detras.groups?.contado,
     )
   ) {
-    return texto.slice(0, detras.index);
+    return { resto: texto.slice(0, detras.index), delante: false };
   }
   return null;
 }
+
+/**
+ * Las órdenes que, sueltas, se escriben igual que lo que hace otro: «él
+ * confirma», «ella reserva», «Ana cancela». Detrás de lo contado («Carlos
+ * dice que sí y confirma», «Ana acepta, cancela») pueden seguir contando
+ * lo que hizo el cliente: no son la orden de quien escribe (revisión de la
+ * octava ronda, R6B-1). Con su pronombre («confírmalo», «y cancélala»),
+ * «hazlo», «adelante» o «dale», sí lo son.
+ */
+const ORDENES_QUE_TAMBIEN_CUENTA_OTRO = new Set([
+  'confirma',
+  'reserva',
+  'cancela',
+  'anula',
+  'mueve',
+  'pasa',
+  'cambia',
+  'adelanta',
+  'retrasa',
+  'borra',
+  'elimina',
+  'quita',
+  'apunta',
+  'anade',
+  'agrega',
+]);
+
+/** El texto sin esas órdenes sueltas (cada una, por un espacio). */
+const sinLasQueTambienCuentaOtro = (texto: string): string =>
+  texto.replace(/[\p{L}\p{M}]+/gu, (w) =>
+    ORDENES_QUE_TAMBIEN_CUENTA_OTRO.has(
+      w.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(),
+    )
+      ? ' '
+      : w,
+  );
 
 /**
  * Las órdenes de quien escribe: confirmar, reservar, cancelar (mover se
@@ -1806,7 +1843,9 @@ function palabrasDelSi(
  * nueva da false: entonces no se ejecuta nada. Con lo que dijo el
  * cliente, contado, solo vale si lo demás es una orden suya (octava
  * ronda): «dice que sí, confírmalo» sí; «dice que sí» o «dice que sí,
- * vale», no.
+ * vale», no. Detrás de lo contado, «confirma» o «cancela» sueltos siguen
+ * contando lo que hizo el cliente («Carlos dice que sí y confirma»): no
+ * valen (R6B-1).
  */
 export function esSoloUnSiNegocio(
   texto: string,
@@ -1814,8 +1853,11 @@ export function esSoloUnSiNegocio(
 ): boolean {
   const limpio = textoDelSi(texto);
   if (limpio === null) return false;
-  const resto = sinLoQueDijoElCliente(limpio, p);
-  if (resto !== null) {
+  const contado = sinLoQueDijoElCliente(limpio, p);
+  if (contado !== null) {
+    const resto = contado.delante
+      ? sinLasQueTambienCuentaOtro(contado.resto)
+      : contado.resto;
     const palabras = palabrasDelSi(resto, p);
     return !!palabras && esUnaOrden(palabras);
   }

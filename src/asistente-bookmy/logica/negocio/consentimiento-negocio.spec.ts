@@ -746,4 +746,48 @@ describe('el «sí» del cliente, contado, con la orden de quien escribe (octava
       false,
     ]);
   });
+
+  /* Revisión de la octava ronda (R6B-1, con las tarjetas de L22, msg
+     3539): «confirma», «reserva», «cancela» o «anula» sueltos se escriben
+     igual que «él confirma»: tras lo contado («Carlos dice que sí y
+     confirma», «Ana acepta y cancela») siguen contando lo que hizo el
+     cliente. Antes de esta ronda no confirmaban, y «Ana cancela» sola
+     tampoco. Con su pronombre («y resérvala») sí es la orden de quien
+     escribe. */
+  it.each([
+    ['Carlos dice que sí y confirma', 'CAMBIO', CARLOS],
+    ['Carlos acepta y confirma', 'CAMBIO', CARLOS],
+    ['dice que si y confirma', 'CAMBIO', CARLOS],
+    ['Carlos está de acuerdo y confirma', 'CAMBIO', CARLOS],
+    ['Carlos ya lo confirmó y confirma', 'CAMBIO', CARLOS],
+    ['Carlos dice que sí y lo confirma', 'CAMBIO', CARLOS],
+    ['Carlos dice que sí, confirma', 'CAMBIO', CARLOS],
+    ['Ana acepta y cancela', 'CANCELACION', ANA],
+    ['dice que sí y cancela', 'CANCELACION', ANA],
+    ['ella está de acuerdo y cancela', 'CANCELACION', ANA],
+    ['la clienta acepta y cancela', 'CANCELACION', ANA],
+    ['Ana dice que sí y anula', 'CANCELACION', ANA],
+    ['Ana confirma y reserva', 'RESERVA', ANA],
+    ['Ana lo confirma y reserva', 'RESERVA', ANA],
+    ['Ana dice que sí y reserva', 'RESERVA', ANA],
+    ['Ana dice que le va bien y reserva', 'RESERVA', ANA],
+    ['Ana dice que sí, reserva', 'RESERVA', ANA],
+  ] as const)(
+    '«%s» (%s de %s): el verbo suelto sigue siendo lo que cuenta del cliente, no confirma (R6B-1)',
+    (texto, tipo, cliente) => {
+      expect(esSoloUnSiNegocio(texto, para(tipo, cliente))).toBe(false);
+    },
+  );
+
+  it.each([
+    ['Ana dice que sí y resérvala', 'RESERVA', ANA],
+    ['Carlos dice que sí y muévela', 'CAMBIO', CARLOS],
+    ['Ana acepta y cancélala', 'CANCELACION', ANA],
+    ['Carlos dice que sí y hazlo', 'CAMBIO', CARLOS],
+  ] as const)(
+    '«%s» (%s de %s): con su pronombre es la orden de quien escribe (R6B-1)',
+    (texto, tipo, cliente) => {
+      expect(esSoloUnSiNegocio(texto, para(tipo, cliente))).toBe(true);
+    },
+  );
 });

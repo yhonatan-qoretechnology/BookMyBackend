@@ -617,6 +617,12 @@ describe('lo contado del cliente en la lista cerrada (octava ronda)', () => {
       'dice que sí, vale',
       'Confírmalo, que Marta dice que sí',
       'Sí, confírmalo, Pedro ya lo confirmó',
+      /* revisión de la octava ronda (R6B-1): «y confirma» sigue contando */
+      'Carlos dice que sí y confirma',
+      'Carlos acepta y confirma',
+      'dice que si y confirma',
+      'Carlos está de acuerdo y confirma',
+      'Carlos ya lo confirmó y confirma',
     ]) {
       expect([
         mensaje,

@@ -1998,4 +1998,156 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cambiada']);
     expect(r2.mensaje.texto).toBe(MOVIDA);
   });
+
+  /* Revisión de la octava ronda (R6B-1): con las tarjetas de la 3539, «y
+     confirma» detrás de lo contado de Carlos es lo que hace él, no la
+     orden de quien escribe: la puerta lo bloquea, la tarjeta vuelve (D3)
+     y el «sí» de después la mueve, una vez. */
+  it.each([
+    'Carlos dice que sí y confirma',
+    'Carlos acepta y confirma',
+    'dice que si y confirma',
+    'Carlos está de acuerdo y confirma',
+    'Carlos ya lo confirmó y confirma',
+  ])(
+    'revisión R6B-1 · «%s» justo tras la tarjeta del cambio (3539): no mueve nada y la tarjeta vuelve',
+    async (dijo) => {
+      const m1 = montar({
+        datos: datosDemo(),
+        historial: [
+          { rol: 'assistant', texto: TEXTO_3539, tarjetas: TARJETAS_3539 },
+          {
+            rol: 'user',
+            texto: 'y lo de carlos? el masaje del martes 12 pasalo a las 6',
+            tarjetas: null,
+          },
+        ],
+      });
+      m1.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', { ref: 'p14' }))
+        .mockResolvedValue(
+          texto(
+            'Que Carlos lo acepte no confirma el cambio por ti. ¿Lo confirmas tú?',
+          ),
+        );
+
+      const r1 = await escribe(m1, dijo, conElCambio(), undefined, {
+        sesion: DUENO,
+        turnos: 3,
+      });
+
+      expect(m1.openai.chat.mock.calls[0][3]).not.toEqual(
+        expect.objectContaining({ herramientaObligatoria: 'confirmar' }),
+      );
+      expect(m1.acciones.mover).not.toHaveBeenCalled();
+      expect(auditoria(m1)).toContainEqual({
+        herramienta: 'confirmar',
+        resumen: 'confirmar p14: bloqueado (sin un «sí» claro)',
+      });
+      expect(r1.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cambio']);
+      expect(r1.mensaje.texto).toMatch(/^Aquí tienes otra vez el cambio/);
+      const tras1 = memoriaFinal(m1);
+      expect(tras1.propuesta?.ref).toBe('p14');
+
+      /* el «sí» de quien escribe, justo después de su tarjeta */
+      const m2 = montar({
+        datos: datosDemo(),
+        historial: [
+          {
+            rol: 'assistant',
+            texto: r1.mensaje.texto ?? '',
+            tarjetas: r1.mensaje.tarjetas,
+          },
+          { rol: 'user', texto: dijo, tarjetas: null },
+        ],
+      });
+      m2.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', { ref: 'p14' }))
+        .mockResolvedValue(texto('Listo, movida.'));
+
+      const r2 = await escribe(
+        m2,
+        'sí',
+        tras1 as unknown as Prisma.JsonValue,
+        undefined,
+        { sesion: DUENO, turnos: 4 },
+      );
+
+      expect(m2.acciones.mover).toHaveBeenCalledTimes(1);
+      expect(r2.mensaje.texto).toBe(MOVIDA);
+    },
+  );
+
+  /* R6B-1 al cancelar: la cancelación de la cita de Ana Molina del lunes
+     28, con su tarjeta en la última respuesta. */
+  const CANCELACION_DE_ANA: PropuestaNegocio = {
+    ref: 'p5',
+    tipo: 'CANCELACION',
+    turno: 2,
+    expiraEn: '2026-12-22T09:15:00.000Z',
+    clienteId: 36,
+    clienteNombre: 'Ana Molina',
+    cliente: ANA_MOLINA,
+    citaId: 950,
+    cita: {
+      servicio: 'Corte de pelo',
+      sede: 'Demo Centro',
+      fecha: 'el lunes 28 de diciembre',
+      hora: '16:00',
+      profesional: 'Lucia Fernandez',
+    },
+  };
+  const TARJETA_CANCELACION_DE_ANA = {
+    tipo: 'cancelacion',
+    propuesta: 'p5',
+    cita: CANCELACION_DE_ANA.cita,
+    prueba: false,
+    cliente: ANA_MOLINA,
+  };
+
+  it.each([
+    'Ana acepta y cancela',
+    'dice que sí y cancela',
+    'ella está de acuerdo y cancela',
+    'la clienta acepta y cancela',
+  ])(
+    'revisión R6B-1 · «%s» justo tras la tarjeta de la cancelación: es lo que cuenta de Ana, no cancela nada',
+    async (dijo) => {
+      const m = montar({
+        datos: datosDemo(),
+        historial: [
+          {
+            rol: 'assistant',
+            texto:
+              'He preparado la cancelación de la cita de Corte de pelo de Ana Molina del lunes 28 de diciembre a las 16:00. ¿La cancelo? (o pulsa Sí, cancelar)',
+            tarjetas: [TARJETA_CANCELACION_DE_ANA],
+          },
+          {
+            rol: 'user',
+            texto: 'cancela la cita de ana molina del lunes 28',
+            tarjetas: null,
+          },
+        ],
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', { ref: 'p5' }))
+        .mockResolvedValue(texto('¿La cancelo?'));
+      const ctx: MemoriaNegocio = {
+        ...memoriaNegocioVacia(),
+        contador: 5,
+        clientes: [{ ...cliente('k1', ANA_MOLINA), turno: 2 }],
+        clienteFoco: 36,
+        propuesta: CANCELACION_DE_ANA,
+      };
+
+      await escribe(m, dijo, ctx, undefined, { sesion: DUENO, turnos: 3 });
+
+      expect(m.acciones.cancelar).not.toHaveBeenCalled();
+      expect(auditoria(m)).toContainEqual({
+        herramienta: 'confirmar',
+        resumen: 'confirmar p5: bloqueado (sin un «sí» claro)',
+      });
+      expect(memoriaFinal(m).propuesta?.ref).toBe('p5');
+    },
+  );
 });
