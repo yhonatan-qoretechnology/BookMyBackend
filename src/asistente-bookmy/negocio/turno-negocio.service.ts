@@ -219,6 +219,32 @@ const ORDEN_TARJETAS: string[] = [
 ];
 
 type TarjetaDeCitas = Extract<TarjetaNegocio, { tipo: 'citas' }>;
+type TarjetaDeHuecos = Extract<TarjetaNegocio, { tipo: 'huecos' }>;
+
+/** Qué huecos valen al acabar el turno, para enseñar sus tarjetas (M6). */
+export interface HuecosDelTurno {
+  /** las refs de ctx.huecos: los de la última búsqueda */
+  huecosVigentes?: ReadonlySet<string>;
+  /** el hueco del que sale la propuesta pendiente */
+  huecoDeLaPropuesta?: string | null;
+}
+
+/** Los huecos que valen al acabar el turno (M6). */
+function huecosDelTurno(
+  ctx: MemoriaNegocio,
+  pendiente: PropuestaNegocio | null,
+): HuecosDelTurno {
+  return {
+    huecosVigentes: new Set(ctx.huecos.map((h) => h.ref)),
+    huecoDeLaPropuesta: pendiente?.huecoRef ?? null,
+  };
+}
+
+/** Para el texto fijo, una sola tarjeta de huecos: su frase es la misma para todas (M6). */
+function conUnaDeHuecos(tarjetas: TarjetaNegocio[]): TarjetaNegocio[] {
+  const primera = tarjetas.find((t) => t.tipo === 'huecos');
+  return tarjetas.filter((t) => t.tipo !== 'huecos' || t === primera);
+}
 
 /**
  * Las tarjetas de citas del turno (una por cada agenda) en una sola: sus
@@ -254,15 +280,21 @@ function juntarCitas(
  * Una tarjeta por tipo (la última) y en orden fijo; las de citas de
  * varias agendas del turno se juntan en una. De las propuestas solo se
  * enseña la que sigue pendiente al acabar el turno: una ya ejecutada o
- * sustituida no lleva un Confirmar que ya no vale.
+ * sustituida no lleva un Confirmar que ya no vale. Los libres a una hora
+ * en varias sedes («¿quién está libre…?») son una tarjeta por sede de la
+ * misma búsqueda (la última: sus refs son las de ctx.huecos, en
+ * `huecos.huecosVigentes`): van todas; si la propuesta pendiente sale de
+ * una de ellas, ninguna, que ya está elegido (M6).
  */
 export function ordenarTarjetasNegocio(
   tarjetas: TarjetaNegocio[],
   pendiente: string | null,
   inicioDeCita: (ref: string) => string | null = () => null,
+  huecos: HuecosDelTurno = {},
 ): TarjetaNegocio[] {
   const ultimas = new Map<string, TarjetaNegocio>();
   const deCitas: TarjetaDeCitas[] = [];
+  const deHuecos: TarjetaDeHuecos[] = [];
   for (const t of tarjetas) {
     if (
       TIPOS_DE_PROPUESTA.has(t.tipo) &&
@@ -271,6 +303,7 @@ export function ordenarTarjetasNegocio(
       continue;
     }
     if (t.tipo === 'citas') deCitas.push(t);
+    if (t.tipo === 'huecos') deHuecos.push(t);
     ultimas.set(t.tipo, t);
   }
   if (deCitas.length) ultimas.set('citas', juntarCitas(deCitas, inicioDeCita));
@@ -278,8 +311,24 @@ export function ordenarTarjetasNegocio(
     const i = ORDEN_TARJETAS.indexOf(tipo);
     return i < 0 ? ORDEN_TARJETAS.length : i;
   };
-  return [...ultimas.values()].sort(
+  const ordenadas = [...ultimas.values()].sort(
     (a, b) => posicion(a.tipo) - posicion(b.tipo),
+  );
+  const vigentes = huecos.huecosVigentes;
+  const grupo = vigentes
+    ? deHuecos.filter(
+        (t) =>
+          Array.isArray(t.huecos) &&
+          t.huecos.length > 0 &&
+          t.huecos.every((h) => vigentes.has(h.ref)),
+      )
+    : [];
+  if (grupo.length < 2) return ordenadas;
+  const elegido = huecos.huecoDeLaPropuesta;
+  const yaElegido =
+    !!elegido && grupo.some((t) => t.huecos.some((h) => h.ref === elegido));
+  return ordenadas.flatMap((t): TarjetaNegocio[] =>
+    t.tipo !== 'huecos' ? [t] : yaElegido ? [] : grupo,
   );
 }
 
@@ -1522,13 +1571,20 @@ export class TurnoNegocioService {
       const pendiente = propuestaVigente(ctx);
       const zonaFija = zonaDeLaPropuestaNegocio(pendiente, ctx, sesion);
       return textoFijoNegocio({
-        tarjetas: sinHuecosJuntoAlAltaNegocio(
-          sinLosHuecosDeLaPropuesta(
-            ordenarTarjetasNegocio(tarjetas, pendiente?.ref ?? null),
+        tarjetas: conUnaDeHuecos(
+          sinHuecosJuntoAlAltaNegocio(
+            sinLosHuecosDeLaPropuesta(
+              ordenarTarjetasNegocio(
+                tarjetas,
+                pendiente?.ref ?? null,
+                undefined,
+                huecosDelTurno(ctx, pendiente),
+              ),
+              pendiente,
+            ),
             pendiente,
+            mensaje,
           ),
-          pendiente,
-          mensaje,
         ),
         pendiente,
         idioma: idiomaDelTurno,
@@ -1799,6 +1855,7 @@ export class TurnoNegocioService {
           [...yaHechas, ...tarjetas],
           pendiente?.ref ?? null,
           (ref) => ctx.citas.find((c) => c.ref === ref)?.inicio ?? null,
+          huecosDelTurno(ctx, pendiente),
         ),
         pendiente,
       ),

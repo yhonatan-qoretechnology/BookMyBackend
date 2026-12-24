@@ -2265,6 +2265,63 @@ describe('ordenarTarjetasNegocio · las citas de varias agendas del turno', () =
   });
 });
 
+describe('ordenarTarjetasNegocio · los libres a una hora en varias sedes (M6)', () => {
+  /* Los mensajes 3356-3360, 3459 y 3601 de la prueba en vivo: «¿quién está
+     libre…?» encontró gente en Demo Centro y en Demo Playa, una tarjeta por
+     sede, y solo se vio la última (la de Demo Playa). */
+  const deHuecos = (sede: string, refs: string[]) =>
+    tarjeta({
+      tipo: 'huecos',
+      titulo: 'jueves 31 de diciembre',
+      fecha: 'el jueves 31',
+      sede,
+      servicio: 'Corte',
+      huecos: refs.map((ref) => ({
+        ref,
+        hora: '12:00',
+        profesional: `Pro ${ref}`,
+        texto: `12:00 con Pro ${ref}`,
+      })),
+    });
+  const vieja = deHuecos('Centro', ['h1']);
+  const centro = deHuecos('Demo Centro', ['h4']);
+  const playa = deHuecos('Demo Playa', ['h5', 'h6']);
+  const CLIENTES = tarjeta({ tipo: 'clientes', clientes: [] });
+
+  it('las de la última búsqueda (las de ctx.huecos) salen todas, en su orden y en el sitio de los huecos', () => {
+    const r = ordenarTarjetasNegocio(
+      [vieja, centro, playa, CLIENTES],
+      null,
+      () => null,
+      { huecosVigentes: new Set(['h4', 'h5', 'h6']) },
+    );
+
+    expect(r).toEqual([CLIENTES, centro, playa]);
+  });
+
+  it('sin saber cuáles son las vigentes, o si solo hay una, la última, como siempre', () => {
+    expect(ordenarTarjetasNegocio([vieja, centro, playa], null)).toEqual([
+      playa,
+    ]);
+    expect(
+      ordenarTarjetasNegocio([vieja, playa], null, () => null, {
+        huecosVigentes: new Set(['h5', 'h6']),
+      }),
+    ).toEqual([playa]);
+  });
+
+  it('si la propuesta pendiente sale de uno de ellos, no va ninguno (ya está elegido)', () => {
+    const r = ordenarTarjetasNegocio(
+      [centro, playa, RESUMEN_P5],
+      'p5',
+      () => null,
+      { huecosVigentes: new Set(['h4', 'h5', 'h6']), huecoDeLaPropuesta: 'h5' },
+    );
+
+    expect(r).toEqual([RESUMEN_P5]);
+  });
+});
+
 describe('turno del chat del negocio · lo que escribe antes de la nota', () => {
   it('«No, no quiero una reserva nueva»: la reserva pendiente se descarta (y queda apuntado)', async () => {
     const m = montar();
@@ -3080,6 +3137,86 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
       sinLlamar(m.acciones.reservar, m.acciones.mover, m.acciones.cancelar);
     },
   );
+
+  it('«¿Quién está libre el jueves 31 a las 12:00 para un corte?» con gente libre en las dos sedes: las dos tarjetas (3356-3360, M6)', async () => {
+    const m = montarDePuntaAPunta([]);
+    const enSede = (sedeId: number, nombre: string, profesional: number) => ({
+      sedeId,
+      serviceId: 11,
+      profesional: { id: profesional, nombre: `Pro ${profesional}` },
+      service: {
+        translations: [{ language: 'es', name: 'Corte' }],
+        prices: [{ amount: 25, duration: 45, currency: 'EUR' }],
+      },
+      sede: { nombre, empresa: { country: { moneda: 'EUR' } } },
+    });
+    m.datos.serviceSedeProfesional.findMany.mockResolvedValue([
+      enSede(3, 'Centro', 25),
+      enSede(4, 'Norte', 28),
+    ]);
+    const libreA = (sedeId: number, nombre: string, profesional: number) => ({
+      ...huecosDelMartes,
+      sede: { id: sedeId, nombre, direccion: null },
+      diaPedido: '2026-12-31',
+      dia: '2026-12-31',
+      huecos: [
+        {
+          ...huecosDelMartes.huecos[0],
+          dia: '2026-12-31',
+          profesionalId: profesional,
+          profesional: `Pro ${profesional}`,
+          tramos: [
+            {
+              servicioId: 11,
+              duracion: 45,
+              inicio: new Date('2026-12-31T11:00:00.000Z'),
+              fin: new Date('2026-12-31T11:45:00.000Z'),
+            },
+          ],
+        },
+      ],
+    });
+    m.agenda.buscarHuecos.mockImplementation(({ sedeId }: { sedeId: number }) =>
+      Promise.resolve(
+        sedeId === 3 ? libreA(3, 'Centro', 25) : libreA(4, 'Norte', 28),
+      ),
+    );
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide([
+          'buscar_huecos',
+          {
+            sede_id: 3,
+            servicio_id: 11,
+            fecha: '2026-12-31',
+            hora_preferida: '12:00',
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        texto(
+          'El jueves 31 a las 12:00 están libres Pro 25 en Centro y Pro 28 en Norte. ¿Con quién lo quieres?',
+        ),
+      );
+
+    const r = await m.servicio.responder(
+      entrada({
+        contexto: deAntes(),
+        turnos: 9,
+        texto: '¿Quién está libre el jueves 31 a las 12:00 para un corte?',
+      }),
+    );
+
+    const huecos = r.mensaje.tarjetas.filter((t) => t.tipo === 'huecos') as Array<{
+      sede: string;
+      huecos: Array<{ profesional: string }>;
+    }>;
+    expect(huecos.map((t) => t.sede)).toEqual(['Centro', 'Norte']);
+    expect(huecos.map((t) => t.huecos.map((h) => h.profesional))).toEqual([
+      ['Pro 25'],
+      ['Pro 28'],
+    ]);
+  });
 
   it('el dueño sí puede pedir en cualquiera de sus sedes: no se mira (ni se lee) la lista de sedes', async () => {
     const m = montarDePuntaAPunta([]);
