@@ -1757,11 +1757,15 @@ export class TurnoNegocioService {
     }
 
     /* Cortado (por tiempo o por vueltas): un texto fijo que encaje con lo
-       que pasó y todas las tarjetas que ya hay (lo hecho nunca se pierde).
+       que pasó y todas las tarjetas que ya hay (lo hecho nunca se pierde),
+       con qué es cada una (S4, L08).
        Las referencias internas que se le escapen al modelo no salen, ni
        los contactos completos de los clientes. */
     let textoLimpio = cortado
-      ? textoDeCorteNegocio(tarjetas, idioma, confirmarFallido, yaHechas)
+      ? textoDeCorteNegocio(tarjetas, idioma, confirmarFallido, yaHechas, {
+          fijo: textoFijoDelTurno(idioma),
+          paraLosHuecos: (refs) => paraLosHuecosDe(ctx, refs),
+        })
       : await sinContactos(sinRefs(textoFinal ?? ''));
     /* El del modelo, pulido antes del filtro: sin listas numeradas, sin
        comillas en los nombres y con los nombres como en las tarjetas

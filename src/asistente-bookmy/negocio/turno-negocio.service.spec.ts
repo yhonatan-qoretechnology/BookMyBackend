@@ -877,6 +877,97 @@ describe('turno del chat del negocio · el modelo y las herramientas', () => {
     expect(filtroMock).not.toHaveBeenCalled();
   });
 
+  /* Prueba en vivo del 23/12, S4 (msg 3311): «Resérvale a Ana Molina un
+     corte el lunes 28 a las 16:00 … y busca huecos para David Ortiz ese
+     día» se cortó por las 8 vueltas con la reserva de Ana (p9), los huecos
+     de David y su cliente en pantalla, y el texto solo decía «paro aquí». */
+  it('S4: cortado por las vueltas con la reserva pendiente y unos huecos: el texto dice qué es cada tarjeta y qué falta', async () => {
+    const m = montar();
+    const DAVID: ClienteRecordado = {
+      ref: 'k2',
+      id: 43,
+      nombre: 'David Ortiz',
+      contacto: '…007',
+      deFuera: false,
+      creadoAqui: false,
+    };
+    const clientes = tarjeta({
+      tipo: 'clientes',
+      titulo: 'Clientes encontrados',
+      clientes: [{ ...DAVID, visitas: 10 }],
+    });
+    const huecos = tarjeta({
+      tipo: 'huecos',
+      sede: 'Centro',
+      fecha: 'el lunes 28',
+      titulo: 'lunes 28 de diciembre',
+      servicio: 'Manicura semipermanente',
+      huecos: [
+        { ref: 'h10', hora: '15:15', profesional: 'Lucia Fernandez' },
+        { ref: 'h11', hora: '15:30', profesional: 'Lucia Fernandez' },
+      ],
+    });
+    const resumen = tarjeta({
+      tipo: 'resumen',
+      propuesta: 'p9',
+      fecha: 'lunes 28 de diciembre',
+      sede: 'Centro',
+      lineas: [
+        {
+          hora: '16:00',
+          servicio: 'Corte de pelo',
+          profesional: 'Lucia Fernandez',
+        },
+      ],
+      cliente: { id: 36, nombre: 'Ana Molina' },
+    });
+    m.openai.chat.mockResolvedValue(pide(['buscar_huecos', {}]));
+    m.herramientas.ejecutar
+      .mockImplementationOnce((_n, _a, t) => {
+        t.ctx.clientes = [DAVID];
+        return Promise.resolve(resultado({ tarjetas: [clientes] }));
+      })
+      .mockImplementationOnce((_n, _a, t) => {
+        t.ctx.huecos = [
+          { ...hueco('h10'), clienteId: 43 },
+          { ...hueco('h11'), clienteId: 43 },
+        ];
+        return Promise.resolve(resultado({ tarjetas: [huecos] }));
+      })
+      .mockImplementationOnce((_n, _a, t) => {
+        t.ctx.propuesta = propuesta({
+          ref: 'p9',
+          turno: 3,
+          clienteId: 36,
+          clienteNombre: 'Ana Molina',
+          reserva: {
+            sedeId: 3,
+            sede: 'Centro',
+            direccion: null,
+            dia: '2026-12-28',
+            hora: '16:00',
+            tramo: {} as HuecoNegocio['tramo'],
+            notas: null,
+          },
+        });
+        return Promise.resolve(resultado({ tarjetas: [resumen] }));
+      });
+
+    const r = await m.servicio.responder(
+      entrada({
+        texto:
+          'Resérvale a Ana Molina un corte el lunes 28 a las 16:00 en Centro y busca huecos para David Ortiz ese día',
+      }),
+    );
+
+    expect(m.openai.chat).toHaveBeenCalledTimes(8);
+    expect(r.mensaje.tarjetas).toEqual([clientes, huecos, resumen]);
+    expect(r.mensaje.texto).toBe(
+      'Esto me está llevando demasiado tiempo, así que paro aquí. He preparado la reserva de Corte de pelo para Ana Molina, el lunes 28 a las 16:00 con Lucia Fernandez en Centro. También te dejo huecos de Manicura semipermanente el lunes 28 para David Ortiz: elige uno en su tarjeta. Si la reserva está bien, pulsa Confirmar en su tarjeta antes de elegir un hueco: al elegirlo, esta reserva se descarta. Si falta algo de lo que me pediste, escríbeme y sigo.',
+    );
+    expect(filtroMock).not.toHaveBeenCalled();
+  });
+
   it('cortado por las vueltas tras un Confirmar que no salió: lo dice el texto del corte', async () => {
     const m = montar();
     m.herramientas.ejecutar.mockImplementationOnce((_n, _a, t) => {
@@ -1599,7 +1690,10 @@ describe('turno del chat del negocio · tiempo', () => {
     );
 
     expect(m.openai.chat).toHaveBeenCalledTimes(1);
-    expect(r.mensaje.texto).toBe(textoDeCorteNegocio([HECHA], 'es', null));
+    /* Lo hecho, con el texto fijo de su tarjeta (S4, L08). */
+    expect(r.mensaje.texto).toBe(
+      'Hecho: he reservado la cita. Si falta algo de lo que me pediste, escríbeme y sigo.',
+    );
     expect(r.mensaje.tarjetas).toEqual([HECHA]);
     expect(mensajeGuardado(m).error).toBe(false);
     expect(filtroMock).not.toHaveBeenCalled();
