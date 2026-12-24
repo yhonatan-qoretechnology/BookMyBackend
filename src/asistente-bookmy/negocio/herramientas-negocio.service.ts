@@ -1096,6 +1096,36 @@ export class HerramientasNegocioService {
 
   /* ── Negocio y servicios ──────────────────────────────────── */
 
+  /**
+   * La sede de su empresa que nombra el mensaje y no es de su alcance: el
+   * admin de Demo Centro que pide una reserva «en Demo Playa». Su nombre
+   * entero o una palabra suya que no esté en las otras (nombraLaSede), sin
+   * tildes ni mayúsculas; lo que es el nombre de una sede suya no cuenta
+   * («Centro» dentro de «Centro Norte»). Para el dueño (todas sus sedes) o
+   * sin mensaje, null y sin leer nada (sede-H1).
+   */
+  async sedeAjenaDelMensaje(
+    sesion: SesionNegocio,
+    mensaje: string | null | undefined,
+  ): Promise<{ id: number; nombre: string } | null> {
+    const a = sesion.alcance;
+    if (a.sedeFija == null || !mensaje?.trim()) return null;
+    const todas = await this.prisma.sede.findMany({
+      where: { empresaId: a.empresaId },
+      select: { id: true, nombre: true },
+    });
+    let texto = ` ${palabrasDe(mensaje).join(' ')} `;
+    for (const suya of a.sedes) {
+      const nombre = palabrasDe(suya.nombre).join(' ');
+      if (nombre) texto = texto.split(` ${nombre} `).join(' ');
+    }
+    return (
+      todas.find(
+        (s) => !sedeDelAlcance(a, s.id) && nombraLaSede(texto, s, todas),
+      ) ?? null
+    );
+  }
+
   private async verNegocio(
     args: Record<string, unknown>,
     t: TurnoHerramientasNegocio,

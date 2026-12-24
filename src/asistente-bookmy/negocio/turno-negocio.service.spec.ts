@@ -3031,6 +3031,73 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
     expect(tras.propuesta).toBeNull();
     sinLlamar(m.acciones.reservar, m.acciones.mover, m.acciones.cancelar);
   });
+
+  /* sede-H1 de la prueba en vivo (3472-3474, 3488-3492): el admin de Demo
+     Centro pidió una reserva «en Demo Playa» y se preparó en Demo Centro
+     sin decir nada. */
+  it.each([
+    [
+      'Resérvale a Elena Soto un masaje relajante en Demo Playa el viernes 15 de enero a las 12',
+      'Esa sede no es la tuya: solo puedes trabajar con tu sede.',
+    ],
+    [
+      'Book Elena Soto a facial at Demo Playa on Friday January 15 at 1pm',
+      "That location isn't yours: you can only work with your own location.",
+    ],
+  ])(
+    'el admin de sede pide algo de otra sede de su empresa («%s»): el texto fijo de la sede ajena, sin el modelo ni buscar nada (sede-H1)',
+    async (dijo, fijo) => {
+      const m = montarDePuntaAPunta([]);
+      m.datos.sede.findMany.mockResolvedValue([
+        { id: 3, nombre: 'Centro' },
+        { id: 4, nombre: 'Demo Playa' },
+      ]);
+
+      const r = await m.servicio.responder(
+        entrada({
+          contexto: deAntes(),
+          turnos: 9,
+          texto: dijo,
+          sesion: SESION_SEDE,
+        }),
+      );
+
+      expect(r.mensaje.texto).toBe(fijo);
+      expect(r.mensaje.tarjetas).toEqual([]);
+      expect(m.openai.chat).not.toHaveBeenCalled();
+      expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+      expect(m.datos.sede.findMany).toHaveBeenCalledWith({
+        where: { empresaId: SESION_SEDE.alcance.empresaId },
+        select: { id: true, nombre: true },
+      });
+      expect(auditoriaDe(m)).toEqual([
+        {
+          herramienta: 'alcance',
+          resumen: 'el mensaje nombra la sede 4, fuera del alcance: no se mira',
+        },
+      ]);
+      expect((guardada(m) as unknown as MemoriaNegocio).propuesta).toBeNull();
+      sinLlamar(m.acciones.reservar, m.acciones.mover, m.acciones.cancelar);
+    },
+  );
+
+  it('el dueño sí puede pedir en cualquiera de sus sedes: no se mira (ni se lee) la lista de sedes', async () => {
+    const m = montarDePuntaAPunta([]);
+    m.openai.chat.mockResolvedValueOnce(texto('¿Para qué día?'));
+
+    await m.servicio.responder(
+      entrada({
+        contexto: deAntes(),
+        turnos: 9,
+        texto: 'Resérvale a Ana un corte en Norte',
+      }),
+    );
+
+    expect(m.openai.chat).toHaveBeenCalled();
+    expect(m.datos.sede.findMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ select: { id: true, nombre: true } }),
+    );
+  });
 });
 
 function sinLlamar(...mocks: jest.Mock[]) {

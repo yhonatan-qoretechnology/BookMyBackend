@@ -55,6 +55,7 @@ import {
 } from '../logica/negocio/consentimiento-negocio';
 import { diaEnZona } from '../logica/tiempo';
 import { AsistenteConfigService } from '../servicios/config.service';
+import { textoSedeAjena } from './alcance-negocio';
 import {
   MensajeVisibleNegocio,
   RespuestaChatNegocio,
@@ -1123,6 +1124,32 @@ export class TurnoNegocioService {
           {
             herramienta: 'elegir_hueco (botón)',
             resumen: `${boton.paraQuien.ref}: sin cliente, se pregunta para quién es`,
+          },
+        ],
+      });
+    }
+
+    /* El admin de una sede pide algo de otra sede de su empresa («en Demo
+       Playa»): el texto fijo de la sede ajena, sin el modelo, sin buscar ni
+       preparar nada y sin datos de esa sede; nunca en la suya sin decirlo
+       (sede-H1). */
+    const ajena =
+      accion || sesion.alcance.sedeFija == null
+        ? null
+        : await this.herramientas.sedeAjenaDelMensaje(sesion, texto);
+    if (ajena) {
+      return this.cerrarTurno({
+        convId,
+        turno,
+        ctx,
+        texto: textoSedeAjena(sesion.alcance, idioma),
+        tarjetas: [],
+        restantesHoy: topes.restantesHoy,
+        error: false,
+        herramientas: [
+          {
+            herramienta: 'alcance',
+            resumen: `el mensaje nombra la sede ${ajena.id}, fuera del alcance: no se mira`,
           },
         ],
       });

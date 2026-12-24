@@ -12,6 +12,7 @@
       sede: los de su sede).
 ============================================================ */
 import { Prisma, Role } from '@prisma/client';
+import { Idioma } from '../logica/formato';
 import { AlcanceNegocio, SedeDelAlcance } from './asistente-negocio.tipos';
 
 /** La sede si es de su alcance; si no, null. */
@@ -64,8 +65,16 @@ export function profesionalesDelAlcance(
     : { sede: { empresaId: alcance.empresaId } };
 }
 
-/** El texto para una sede que no es suya. */
-export function textoSedeAjena(alcance: AlcanceNegocio): string {
+/** El texto para una sede que no es suya (en inglés, para el texto fijo de una conversación en inglés). */
+export function textoSedeAjena(
+  alcance: AlcanceNegocio,
+  idioma: Idioma = 'es',
+): string {
+  if (idioma === 'en') {
+    return alcance.sedeFija != null
+      ? "That location isn't yours: you can only work with your own location."
+      : "That location isn't part of your business.";
+  }
   return alcance.sedeFija != null
     ? 'Esa sede no es la tuya: solo puedes trabajar con tu sede.'
     : 'Esa sede no es de tu negocio.';

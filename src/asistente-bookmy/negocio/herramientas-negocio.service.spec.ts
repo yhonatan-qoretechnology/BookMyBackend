@@ -6227,3 +6227,84 @@ describe('HerramientasNegocioService · los huecos solo son del cliente si el me
     expect(ctx.propuesta?.clienteId).toBe(40);
   });
 });
+
+describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede nombra otra sede de su empresa (sede-H1)', () => {
+  /* Los mensajes 3472 y 3488 de la prueba en vivo: el admin de Demo Centro
+     pidió reservas «en Demo Playa» y salieron en Demo Centro. */
+  const DEMO: SesionNegocio = {
+    ...SESION_SEDE,
+    alcance: {
+      ...SESION_SEDE.alcance,
+      sedes: [{ id: 3, nombre: 'Demo Centro', zona: 'Europe/Madrid' }],
+    },
+  };
+  const montarDemo = () => {
+    const m = montar();
+    m.prisma.sede.findMany.mockResolvedValue([
+      { id: 3, nombre: 'Demo Centro' },
+      { id: 4, nombre: 'Demo Playa' },
+    ]);
+    return m;
+  };
+
+  it.each([
+    'Resérvale a Elena Soto un masaje relajante en Demo Playa el viernes 15 de enero a las 12',
+    'Book Elena Soto a facial at Demo Playa on Friday January 15 at 1pm',
+    '¿qué citas hay mañana en demo PLAYA?',
+    'y en Démo Pláya?',
+    'mira la agenda de Playa',
+  ])('«%s»: Demo Playa', async (mensaje) => {
+    const { servicio, prisma } = montarDemo();
+
+    await expect(servicio.sedeAjenaDelMensaje(DEMO, mensaje)).resolves.toEqual({
+      id: 4,
+      nombre: 'Demo Playa',
+    });
+    expect(prisma.sede.findMany).toHaveBeenCalledWith({
+      where: { empresaId: 5 },
+      select: { id: true, nombre: true },
+    });
+  });
+
+  it.each([
+    'Resérvale a Elena Soto un masaje en Demo Centro el viernes',
+    'mira la agenda de mañana',
+    '¿qué citas hay en demo?',
+  ])('«%s»: ninguna (la suya, o ninguna en concreto)', async (mensaje) => {
+    const { servicio } = montarDemo();
+
+    await expect(servicio.sedeAjenaDelMensaje(DEMO, mensaje)).resolves.toBeNull();
+  });
+
+  it('la suya contiene el nombre de otra («Centro Norte» frente a «Centro»): no es la otra', async () => {
+    const { servicio, prisma } = montar();
+    prisma.sede.findMany.mockResolvedValue([
+      { id: 3, nombre: 'Centro Norte' },
+      { id: 4, nombre: 'Centro' },
+    ]);
+    const suya: SesionNegocio = {
+      ...SESION_SEDE,
+      alcance: {
+        ...SESION_SEDE.alcance,
+        sedes: [{ id: 3, nombre: 'Centro Norte', zona: 'Europe/Madrid' }],
+      },
+    };
+
+    await expect(
+      servicio.sedeAjenaDelMensaje(suya, 'Resérvale un corte en Centro Norte'),
+    ).resolves.toBeNull();
+    await expect(
+      servicio.sedeAjenaDelMensaje(suya, 'Resérvale un corte en Centro'),
+    ).resolves.toEqual({ id: 4, nombre: 'Centro' });
+  });
+
+  it('el dueño (todas sus sedes) o sin mensaje: ninguna, sin leer las sedes', async () => {
+    const { servicio, prisma } = montarDemo();
+
+    await expect(
+      servicio.sedeAjenaDelMensaje(SESION, 'Resérvale un corte en Demo Playa'),
+    ).resolves.toBeNull();
+    await expect(servicio.sedeAjenaDelMensaje(DEMO, null)).resolves.toBeNull();
+    sinLlamadas(prisma.sede.findMany);
+  });
+});
