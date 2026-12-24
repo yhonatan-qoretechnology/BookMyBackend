@@ -237,6 +237,8 @@ export interface TurnoHerramientasNegocio {
 export interface EjecutadaEnElTurno {
   tipo: TipoPropuestaNegocio;
   clienteNombre: string | null;
+  /** un alta: lo demás que pedía su mensaje, con lo que se sigue (R6B-3) */
+  loDemas?: string;
 }
 
 export interface ResultadoNegocio {
@@ -5127,15 +5129,25 @@ export class HerramientasNegocioService {
       { ...p, clienteId: c.id, cliente: enTarjeta },
       creado,
     );
+    /* Lo demás que pedía con el alta («y le pones el corte el miércoles
+       13 a las 17»): el texto del alta prometió seguir con ello al
+       confirmarla, así que la nota lo pide, no «qué le reservas» (R6B-3). */
+    const loDemas = alta.loDemas?.trim() || null;
     return {
       datos: {
         ok: true,
         cliente: { ref: c.ref, nombre: c.nombre, contacto: c.contacto },
-        nota: 'Cliente dado de alta: ya es el cliente de esta conversación. Díselo en una frase y pregunta qué le reservas. No hables de contraseñas: entrará con «¿Olvidaste tu contraseña?».',
+        nota: loDemas
+          ? `Cliente dado de alta: ya es el cliente de esta conversación (${c.ref}). Con el alta te pidió además esto (su mensaje, sin los contactos): ${nombreEntreComillas(loDemas, 400)}. Sigue ahora con eso para ${c.ref} con tus herramientas, en esta misma respuesta (por ejemplo, busca con buscar_huecos y prepara la reserva con preparar_reserva y su tarjeta): no le preguntes lo que ya te dijo. No hables de contraseñas: entrará con «¿Olvidaste tu contraseña?».`
+          : 'Cliente dado de alta: ya es el cliente de esta conversación. Díselo en una frase y pregunta qué le reservas. No hables de contraseñas: entrará con «¿Olvidaste tu contraseña?».',
       },
       tarjetas: [creado],
       resumen: `cliente ${c.id} dado de alta`,
-      ejecutada: { tipo: 'ALTA_CLIENTE', clienteNombre: c.nombre },
+      ejecutada: {
+        tipo: 'ALTA_CLIENTE',
+        clienteNombre: c.nombre,
+        ...(loDemas ? { loDemas } : {}),
+      },
     };
   }
 }

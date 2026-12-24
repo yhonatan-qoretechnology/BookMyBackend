@@ -263,12 +263,16 @@ export interface PropuestaNegocio {
    * ALTA_CLIENTE: lo que escribió quien da el alta. Nunca una contraseña.
    * parecidos: los nombres de clientes de su cartera que se parecen al del
    * alta (puede ser una errata): el texto fijo los nombra antes del «sí».
+   * loDemas: lo que su mensaje pedía además del alta («y le pones el corte
+   * el miércoles 13 a las 17»), sin emails ni teléfonos: al confirmar el
+   * alta, se sigue con ello (R6B-3).
    */
   alta?: {
     nombre: string;
     telefono: string;
     email: string;
     parecidos?: string[];
+    loDemas?: string;
   };
   /**
    * La propuesta pendiente que esta reemplazó (de otro cliente o de otro
@@ -681,6 +685,35 @@ export function propuestaDescartada(
 ): PropuestaDescartada | null {
   if (!ref) return null;
   return ctx.descartadas?.find((d) => d.ref === ref) ?? null;
+}
+
+/** Lo que se guarda, como mucho, de lo demás que pedía el mensaje de un alta. */
+const MAX_LO_DEMAS = 400;
+
+/**
+ * Apunta en el alta pendiente lo que su mensaje pedía además del alta
+ * (quien llama ya sabe que pide algo más): el mensaje sin emails ni
+ * teléfonos, junto a lo de antes si es otro mensaje. Al confirmar el
+ * alta, la nota pide seguir con ello (R6B-3).
+ */
+export function apuntarLoDemasDelAlta(
+  p: PropuestaNegocio,
+  mensaje: string,
+): void {
+  if (p.tipo !== 'ALTA_CLIENTE' || !p.alta) return;
+  const limpio = mensaje
+    .replace(/\S+@\S+/g, ' ')
+    .replace(/\+?\d[\d\s.-]{5,}\d/g, ' ')
+    .replace(/\s+([,.;:])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!limpio) return;
+  const antes = p.alta.loDemas;
+  if (antes?.includes(limpio)) return;
+  p.alta.loDemas = (antes ? `${antes} / ${limpio}` : limpio).slice(
+    0,
+    MAX_LO_DEMAS,
+  );
 }
 
 /**

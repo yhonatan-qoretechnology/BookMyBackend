@@ -77,6 +77,7 @@ import {
   citaAMoverDelTurno,
   HuecoNegocio,
   leerMemoriaNegocio,
+  apuntarLoDemasDelAlta,
   MemoriaNegocio,
   nombreEntreComillas,
   notaDeContextoNegocio,
@@ -133,6 +134,7 @@ import {
   soloInformaJuntoA,
   textoDeOtraHoraNegocio,
   textoFijoNegocio,
+  textoNegocioLoDemasSinPreparar,
   textoNegocioPropuestaQueYaNoEsta,
   textoNegocioRechazada,
 } from './textos-fijos-negocio';
@@ -1808,6 +1810,18 @@ export class TurnoNegocioService {
     const sinTarjetas = tarjetas.length === 0 && yaHechas.length === 0;
     if (cortado && sinTarjetas) fallo = true;
 
+    /* El alta pendiente con un mensaje que pide algo más («… y le pones el
+       corte el miércoles 13 a las 17»): el texto promete seguir con ello al
+       confirmarla, así que se apunta en el alta (R6B-3). */
+    const altaAlAcabar = propuestaVigente(ctx);
+    if (
+      altaAlAcabar?.tipo === 'ALTA_CLIENTE' &&
+      mensaje &&
+      pideAlgoMasQueElAlta(mensaje)
+    ) {
+      apuntarLoDemasDelAlta(altaAlAcabar, mensaje);
+    }
+
     /* D2: con la tarjeta de la propuesta pendiente o la de algo hecho en
        este turno, el texto es el fijo de la tarjeta (nunca el del modelo,
        sin filtro y sin volver a pedir el «sí»). El del corte manda. Si un
@@ -1824,6 +1838,19 @@ export class TurnoNegocioService {
           : yaHecha
             ? `${textoNegocioYaHecha(yaHecha, idiomaFijo)} ${fijo}`
             : fijo;
+      /* El alta que pedía algo más, confirmada en este turno, sin nada
+         preparado después ni huecos para elegir: lo demás no se da por
+         seguido; se dice qué viene ahora (R6B-3). (Se apunta dentro de
+         apuntar: TypeScript no lo ve.) */
+      const hecha = ejecutada as EjecutadaEnElTurno | null;
+      if (
+        hecha?.tipo === 'ALTA_CLIENTE' &&
+        hecha.loDemas &&
+        !propuestaVigente(ctx) &&
+        !tarjetas.some((t) => t.tipo === 'huecos')
+      ) {
+        textoLimpio = `${textoLimpio} ${textoNegocioLoDemasSinPreparar(idiomaFijo)}`;
+      }
     }
     if (!textoLimpio) {
       textoLimpio = textoDeRespaldoNegocio(tarjetas, idioma, yaHechas);

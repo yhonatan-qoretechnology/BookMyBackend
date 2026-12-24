@@ -4,6 +4,7 @@ import { SesionNegocio } from './asistente-negocio.tipos';
 import {
   apuntarCitaAMover,
   apuntarDescartada,
+  apuntarLoDemasDelAlta,
   apuntarMoverPedido,
   candidatasAMover,
   CitaRecordada,
@@ -2265,5 +2266,44 @@ describe('revisión R6A-3: un tratamiento delante del apellido («Mrs Nunez», �
         'Resérvale a Lola Nunez un corte el lunes',
       ),
     ).toEqual({ clientes: [], otraPersona: true });
+  });
+});
+
+describe('revisión R6B-3: lo demás que pide el mensaje de un alta se apunta en ella, sin contactos', () => {
+  const alta = (): PropuestaNegocio => ({
+    ref: 'p4',
+    tipo: 'ALTA_CLIENTE',
+    turno: 2,
+    expiraEn: '2026-12-22T09:15:00.000Z',
+    clienteId: null,
+    clienteNombre: 'Lola Nunez',
+    cliente: null,
+    alta: {
+      nombre: 'Lola Nunez',
+      telefono: '+34622413908',
+      email: 'lola.nunez.libre@example.com',
+    },
+  });
+
+  it('sin emails ni teléfonos; otro mensaje se añade y el mismo no se repite', () => {
+    const p = alta();
+    const DIJO =
+      'dala de alta: Lola Nunez, tel 622 413 908, lola.nunez.libre@example.com y le pones el corte el miercoles 13 a las 17';
+
+    apuntarLoDemasDelAlta(p, DIJO);
+    expect(p.alta?.loDemas).toBe(
+      'dala de alta: Lola Nunez, tel, y le pones el corte el miercoles 13 a las 17',
+    );
+    apuntarLoDemasDelAlta(p, DIJO);
+    apuntarLoDemasDelAlta(p, 'y una manicura el jueves');
+    expect(p.alta?.loDemas).toBe(
+      'dala de alta: Lola Nunez, tel, y le pones el corte el miercoles 13 a las 17 / y una manicura el jueves',
+    );
+  });
+
+  it('en otra propuesta que no es un alta, nada', () => {
+    const p = { ...alta(), tipo: 'RESERVA' as const };
+    apuntarLoDemasDelAlta(p, 'y le pones el corte a las 17');
+    expect(p.alta?.loDemas).toBeUndefined();
   });
 });

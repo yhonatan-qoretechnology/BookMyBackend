@@ -1594,6 +1594,17 @@ export function pideAlgoMasQueElAlta(
 }
 
 /**
+ * Tras confirmar un alta que pedía algo más, si en ese turno no quedó
+ * nada preparado ni huecos para elegir: lo demás no se da por seguido, se
+ * dice qué viene ahora (R6B-3).
+ */
+export function textoNegocioLoDemasSinPreparar(idioma: Idioma): string {
+  return idioma === 'en'
+    ? "The rest of what you asked isn't prepared yet: write to me and I'll carry on."
+    : 'Lo demás que me pediste aún no está preparado: escríbeme y sigo.';
+}
+
+/**
  * El texto fijo de una respuesta que enseña la tarjeta de una propuesta
  * o la de algo hecho en este turno; null si no enseña ninguna (entonces
  * vale el texto del modelo, con el filtro de siempre). Si hay las dos,

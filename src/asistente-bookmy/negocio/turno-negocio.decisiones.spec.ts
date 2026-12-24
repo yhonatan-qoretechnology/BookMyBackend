@@ -1788,6 +1788,146 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     expect(m2.acciones.reservar).not.toHaveBeenCalled();
   });
 
+  /* Revisión de la octava ronda (R6B-3, mensajes 3494-3500): el alta de
+     Lola con «… y le pones el corte el miercoles 13 a las 17». El texto
+     del alta promete «Cuando confirmes el alta, sigo con lo demás que me
+     pediste.»; al pulsar Confirmar, el turno sigue con eso. */
+  const ALTA_Y_CORTE =
+    'ha llamado una clienta nueva. dala de alta: Lola Nunez, tel 622 413 908, lola.nunez.libre@example.com y le pones el corte el miercoles 13 a las 17';
+
+  /** El primer turno: el alta de Lola, pendiente, con su tarjeta. */
+  async function conElAltaDeLola() {
+    const datos = datosDemo();
+    const agenda = agendaDemo('2027-01-13', [
+      [960, 27],
+      [1020, 27],
+      [1020, 28],
+    ]);
+    const m1 = montar({ datos, agenda });
+    m1.acciones.usuarioExistente.mockResolvedValue(null);
+    m1.openai.chat
+      .mockResolvedValueOnce(
+        pide('preparar_alta_cliente', {
+          nombre: 'Lola Nunez',
+          telefono: '622 413 908',
+          email: 'lola.nunez.libre@example.com',
+        }),
+      )
+      .mockResolvedValue(texto('He preparado el alta de Lola. ¿La confirmo?'));
+    const r1 = await escribe(
+      m1,
+      ALTA_Y_CORTE,
+      memoriaNegocioVacia(),
+      undefined,
+      {
+        sesion: DUENO,
+      },
+    );
+    const tras1 = memoriaFinal(m1);
+    expect(tras1.propuesta?.tipo).toBe('ALTA_CLIENTE');
+    expect(r1.mensaje.texto).toContain(
+      'Cuando confirmes el alta, sigo con lo demás que me pediste.',
+    );
+    const m2 = montar({
+      datos,
+      agenda,
+      historial: [
+        {
+          rol: 'assistant',
+          texto: r1.mensaje.texto ?? '',
+          tarjetas: r1.mensaje.tarjetas,
+        },
+        { rol: 'user', texto: ALTA_Y_CORTE, tarjetas: null },
+      ],
+    });
+    m2.acciones.darDeAlta.mockResolvedValue({
+      ok: true,
+      clienteId: 77,
+      existente: null,
+    });
+    return { m2, tras1, ref: tras1.propuesta!.ref };
+  }
+
+  it('revisión R6B-3 · al pulsar Confirmar en el alta de Lola, el turno sigue con «el corte el miercoles 13 a las 17»: queda preparada su reserva', async () => {
+    const { m2, tras1, ref } = await conElAltaDeLola();
+    /* el modelo hace lo que le pide la nota del alta */
+    m2.openai.chat
+      .mockImplementationOnce(() => {
+        const alta = loQueVioElModelo(m2)[0];
+        return Promise.resolve(
+          String(alta.nota).includes('Sigue ahora con eso')
+            ? pide('buscar_huecos', {
+                sede_id: 6,
+                servicio_id: 191,
+                fecha: '2027-01-13',
+                hora_preferida: '17:00',
+              })
+            : texto('He dado de alta a Lola Nunez. ¿Qué le reservo?'),
+        );
+      })
+      .mockImplementationOnce(() => {
+        const vistos = loQueVioElModelo(m2);
+        const lola = (vistos[0].cliente as { ref: string }).ref;
+        return Promise.resolve(
+          pide('preparar_reserva', {
+            hueco_ref: refDelHueco(vistos, '17:00', 'Paula Gomez'),
+            cliente_ref: lola,
+          }),
+        );
+      })
+      .mockResolvedValue(texto('Hecho y preparada.'));
+
+    const r2 = await escribe(
+      m2,
+      'Confirmar',
+      tras1 as unknown as Prisma.JsonValue,
+      { tipo: 'confirmar', ref },
+      { sesion: DUENO, turnos: 3 },
+    );
+
+    expect(m2.acciones.darDeAlta).toHaveBeenCalledTimes(1);
+    const nota = String(loQueVioElModelo(m2)[0].nota);
+    expect(nota).toContain('le pones el corte el miercoles 13 a las 17');
+    expect(nota).not.toContain('pregunta qué le reservas');
+    expect(nota).not.toContain('622 413 908');
+    expect(nota).not.toContain('lola.nunez.libre@example.com');
+    const final = memoriaFinal(m2);
+    expect(final.propuesta).toEqual(
+      expect.objectContaining({ tipo: 'RESERVA', clienteId: 77 }),
+    );
+    expect(final.propuesta?.reserva).toEqual(
+      expect.objectContaining({ dia: '2027-01-13', hora: '17:00' }),
+    );
+    expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(
+      expect.arrayContaining(['cliente_creado', 'resumen']),
+    );
+    expect(r2.mensaje.texto).toMatch(/^Hecho: he dado de alta a Lola Nunez/);
+    expect(r2.mensaje.texto).toContain(
+      'He preparado la reserva de Corte de pelo para Lola Nunez',
+    );
+    expect(m2.acciones.reservar).not.toHaveBeenCalled();
+  });
+
+  it('revisión R6B-3 · si tras el alta no queda nada preparado de lo demás, el texto no lo da por seguido: dice qué viene ahora', async () => {
+    const { m2, tras1, ref } = await conElAltaDeLola();
+    m2.openai.chat.mockResolvedValue(texto('He dado de alta a Lola Nunez.'));
+
+    const r2 = await escribe(
+      m2,
+      'Confirmar',
+      tras1 as unknown as Prisma.JsonValue,
+      { tipo: 'confirmar', ref },
+      { sesion: DUENO, turnos: 3 },
+    );
+
+    expect(m2.acciones.darDeAlta).toHaveBeenCalledTimes(1);
+    expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cliente_creado']);
+    expect(r2.mensaje.texto).toMatch(/^Hecho: he dado de alta a Lola Nunez/);
+    expect(r2.mensaje.texto).toContain(
+      'Lo demás que me pediste aún no está preparado: escríbeme y sigo.',
+    );
+  });
+
   it('M3 · L32 (3598-3604): «quien esta libre el martes 12 a las 10…? me esta llamando una señora» tras mirar a Ana Molina: los huecos no son de Ana y tocar el de Paula pregunta para quién es', async () => {
     const datos = datosDemo();
     const agenda = agendaDemo('2027-01-12', [

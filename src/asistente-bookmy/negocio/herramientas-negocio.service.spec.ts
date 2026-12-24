@@ -3776,6 +3776,44 @@ describe('HerramientasNegocioService · textos que nombran a quien tiene que dec
     expect(JSON.stringify(r.datos)).not.toContain('en foco');
     expect(ctx.clientes[0].turno).toBe(4);
   });
+
+  it('revisión R6B-3 · alta hecha que pedía algo más: la nota pide seguir con eso, no «qué le reservas»', async () => {
+    const { servicio } = montar();
+    const ctx = memoriaNegocioVacia();
+    ctx.propuesta = {
+      ref: 'p8',
+      tipo: 'ALTA_CLIENTE',
+      turno: 3,
+      expiraEn: '2026-12-22T09:15:00.000Z',
+      clienteId: null,
+      clienteNombre: 'Lola Nunez',
+      cliente: null,
+      alta: {
+        nombre: 'Lola Nunez',
+        telefono: '+34622413908',
+        email: 'lola.nunez.libre@example.com',
+        loDemas:
+          'dala de alta: Lola Nunez, tel, y le pones el corte el miercoles 13 a las 17',
+      },
+    };
+
+    const r = await servicio.ejecutar(
+      'confirmar',
+      { ref: 'p8' },
+      turnoDe(ctx, { confirmadaConBoton: 'p8' }),
+    );
+
+    const ref = ctx.clientes[0].ref;
+    expect(r.datos.nota).toBe(
+      `Cliente dado de alta: ya es el cliente de esta conversación (${ref}). Con el alta te pidió además esto (su mensaje, sin los contactos): «dala de alta: Lola Nunez, tel, y le pones el corte el miercoles 13 a las 17». Sigue ahora con eso para ${ref} con tus herramientas, en esta misma respuesta (por ejemplo, busca con buscar_huecos y prepara la reserva con preparar_reserva y su tarjeta): no le preguntes lo que ya te dijo. No hables de contraseñas: entrará con «¿Olvidaste tu contraseña?».`,
+    );
+    expect(r.ejecutada).toEqual({
+      tipo: 'ALTA_CLIENTE',
+      clienteNombre: 'Lola Nunez',
+      loDemas:
+        'dala de alta: Lola Nunez, tel, y le pones el corte el miercoles 13 a las 17',
+    });
+  });
 });
 
 describe('HerramientasNegocioService · agenda: solo los filtros que pide este mensaje', () => {
