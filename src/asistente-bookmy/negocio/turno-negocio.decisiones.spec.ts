@@ -1886,6 +1886,135 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     expect(m2.acciones.reservar).not.toHaveBeenCalled();
   });
 
+  /* Revisión de la octava ronda (R6A-2): tras el «¿Para quién es?» de M3,
+     la respuesta nombra el hueco que ya eligió («Ese hueco es para David
+     Ortiz»): eso no es pedir huecos, y su reserva se prepara. */
+  it.each([
+    {
+      idioma: 'es',
+      sesion: DUENO,
+      pregunta: '¿Quién está libre el martes 12 a las 10 para un corte?',
+      toque: 'A las 10:00 con Paula Gomez',
+      paraQuien:
+        '¿Para quién es? Es el hueco del martes 12 de enero a las 10:00 con Paula Gomez en Demo Playa: dime su nombre o su teléfono y te preparo la reserva.',
+      dijo: 'Ese hueco es para David Ortiz',
+    },
+    {
+      idioma: 'en',
+      sesion: { ...DUENO, idioma: 'en' as const },
+      pregunta: 'Who is free on Tuesday 12 at 10 for a haircut?',
+      toque: '10:00 with Paula Gomez',
+      paraQuien:
+        "Who is it for? It's the slot on Tuesday 12 January at 10:00 with Paula Gomez at Demo Playa: tell me their name or phone number and I'll prepare the booking.",
+      dijo: 'That slot is for David Ortiz',
+    },
+  ])(
+    'revisión R6A-2 ($idioma) · tras «¿Para quién es?», «$dijo»: se prepara la reserva de David en ese hueco',
+    async ({ sesion, pregunta, toque, paraQuien, dijo }) => {
+      const datos = datosDemo();
+      const agenda = agendaDemo('2027-01-12', [
+        [600, 25],
+        [600, 26],
+        [600, 27],
+        [600, 28],
+      ]);
+      /* 1: los huecos, sin cliente */
+      const m1 = montar({ datos, agenda });
+      m1.openai.chat
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2027-01-12',
+            hora_preferida: '10:00',
+          }),
+        )
+        .mockResolvedValue(texto('Están libres los cuatro a las 10:00.'));
+      const r1 = await escribe(m1, pregunta, memoriaNegocioVacia(), undefined, {
+        sesion,
+        turnos: 3,
+      });
+      const tras1 = memoriaFinal(m1);
+      expect(tras1.huecos.every((h) => h.clienteId == null)).toBe(true);
+      const dePaula = tras1.huecos.find((h) => h.profesional === 'Paula Gomez');
+      expect(dePaula).toBeDefined();
+
+      /* 2: toca el de Paula y le pregunta para quién es */
+      const m2 = montar({
+        datos,
+        agenda,
+        historial: [
+          {
+            rol: 'assistant',
+            texto: r1.mensaje.texto ?? '',
+            tarjetas: r1.mensaje.tarjetas,
+          },
+          { rol: 'user', texto: pregunta, tarjetas: null },
+        ],
+      });
+      const r2 = await escribe(
+        m2,
+        toque,
+        tras1 as unknown as Prisma.JsonValue,
+        { tipo: 'elegir_hueco', ref: dePaula!.ref },
+        { sesion, turnos: 4 },
+      );
+      expect(r2.mensaje.texto).toBe(paraQuien);
+      const tras2 = memoriaFinal(m2);
+
+      /* 3: «Ese hueco es para David Ortiz»; el modelo lo busca y prepara
+         la reserva con ese hueco */
+      const m3 = montar({
+        datos,
+        agenda,
+        historial: [
+          { rol: 'assistant', texto: paraQuien, tarjetas: [] },
+          { rol: 'user', texto: toque, tarjetas: null },
+        ],
+      });
+      m3.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+        .mockImplementationOnce(() => {
+          const vistos = loQueVioElModelo(m3);
+          const encontrados = (vistos[vistos.length - 1].clientes ??
+            []) as Array<{ ref: string; nombre: string }>;
+          const david = encontrados.find((c) => c.nombre === 'David Ortiz');
+          return Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: dePaula!.ref,
+              cliente_ref: david?.ref,
+            }),
+          );
+        })
+        .mockResolvedValue(texto('Preparada la reserva de David.'));
+      const r3 = await escribe(
+        m3,
+        dijo,
+        tras2 as unknown as Prisma.JsonValue,
+        undefined,
+        { sesion, turnos: 5 },
+      );
+
+      expect(auditoria(m3).map((u) => u.resumen)).not.toContain(
+        'preparar_reserva: para el cliente 43 solo pidió huecos',
+      );
+      const final = memoriaFinal(m3);
+      expect(final.propuesta).toEqual(
+        expect.objectContaining({ tipo: 'RESERVA', clienteId: 43 }),
+      );
+      expect(final.propuesta?.reserva).toEqual(
+        expect.objectContaining({
+          dia: '2027-01-12',
+          hora: '10:00',
+          sedeId: 6,
+        }),
+      );
+      expect(final.propuesta?.reserva?.tramo.profesionalId).toBe(27);
+      expect(r3.mensaje.tarjetas.map((t) => t.tipo)).toContain('resumen');
+      expect(m3.acciones.reservar).not.toHaveBeenCalled();
+    },
+  );
+
   /* Revisión de la octava ronda (R6A-4): el L32 por otro camino. Quedan
      en la memoria huecos de Ana de una búsqueda de hace varios turnos (sin
      turno, como los guardados antes, o del turno 1): no hacen suyos los

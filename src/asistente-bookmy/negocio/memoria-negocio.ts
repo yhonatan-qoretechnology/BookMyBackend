@@ -2801,6 +2801,15 @@ const PIDE_HUECOS =
   /\b(?:hueco|huecos|disponibilidad|disponible|disponibles|libre|libres|slot|slots|opening|openings|availability|available|free)\b/;
 
 /**
+ * El hueco ya elegido, nombrado al decir para quién es: «ese hueco es
+ * para David», «el hueco de las 10 es para…», «that slot is for…», «the
+ * slot's for…». Eso no es pedir huecos (R6A-2): se quita antes de mirar
+ * PIDE_HUECOS.
+ */
+const HUECO_ELEGIDO =
+  /\b(?:ese|este|aquel)\s+(?:mismo\s+)?hueco\b|\bel\s+(?:mismo\s+)?hueco\b(?=.*\b(?:es|era|sera)\s+para\b)|\b(?:that|this)\s+(?:same\s+)?(?:slot|opening)\b|\bthe\s+(?:same\s+)?(?:slot|opening)\b(?=.*(?:\b(?:is|was)|'s)\s+for\b)/g;
+
+/**
  * Dónde empieza otro pedido del mismo mensaje: tras un punto, o tras una
  * coma o una «y» si sigue otra orden («… en Demo Centro y busca huecos
  * para David», «…, and find slots for David»).
@@ -2865,7 +2874,7 @@ export function pedidosDelMensaje(
       texto: crudo,
       clientes,
       reserva,
-      huecos: !reserva && PIDE_HUECOS.test(normal),
+      huecos: !reserva && PIDE_HUECOS.test(normal.replace(HUECO_ELEGIDO, ' ')),
       hora: dicho.hora,
       dia: dicho.dia,
     });

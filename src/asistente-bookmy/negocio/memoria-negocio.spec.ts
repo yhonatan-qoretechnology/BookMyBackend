@@ -2165,3 +2165,50 @@ describe('revisión R6A-1: más formas de pedir la reserva («y se lo reservas»
     );
   });
 });
+
+describe('revisión R6A-2: nombrar el hueco ya elegido al decir para quién es no es pedir huecos', () => {
+  /* Tras «¿Para quién es? Es el hueco del martes 12…» (M3), «Ese hueco es
+     para David Ortiz» se leía como pedir huecos y preparar_reserva fallaba
+     con «solo te pidió huecos». */
+  const conDavid = (): MemoriaNegocio => {
+    const ctx = memoriaNegocioVacia();
+    ctx.clientes = [
+      {
+        ref: 'k5',
+        id: 43,
+        nombre: 'David Ortiz',
+        contacto: '…043',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 6,
+      },
+    ];
+    return ctx;
+  };
+
+  it.each([
+    'Ese hueco es para David Ortiz',
+    'Este hueco es para David Ortiz',
+    'El hueco de las 10 es para David Ortiz',
+    'el hueco es para David Ortiz, gracias',
+    'That slot is for David Ortiz',
+    'This slot is for David Ortiz',
+    "The slot's for David Ortiz",
+  ])('«%s»: no es solo huecos', (texto) => {
+    expect(loQuePideParaElCliente(conDavid(), texto, 43, false)).toEqual(
+      expect.objectContaining({ reserva: false, soloHuecos: false }),
+    );
+  });
+
+  it.each([
+    '¿Hay hueco para David Ortiz el martes?',
+    'Busca huecos para David Ortiz el martes',
+    '¿Tiene hueco ese día David Ortiz?',
+    'Any slots for David Ortiz on Tuesday?',
+    'Is there a slot for David Ortiz on Tuesday?',
+  ])('«%s»: sigue siendo pedir huecos', (texto) => {
+    expect(loQuePideParaElCliente(conDavid(), texto, 43, false)).toEqual(
+      expect.objectContaining({ reserva: false, soloHuecos: true }),
+    );
+  });
+});
