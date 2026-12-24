@@ -6750,6 +6750,82 @@ describe('HerramientasNegocioService · mover a un día de la semana que puede s
     );
     sinLlamadas(agenda.buscarHuecos);
   });
+
+  /* Revisión de la octava ronda (R6A-7): retrasarla es llevarla después,
+     así que con la cita del martes 29 «al lunes» es el 4 de enero, sin
+     preguntar, como «adelántala al lunes» es el 28. */
+  it.each([
+    'Retrásala al lunes',
+    'Atrásala al lunes',
+    'Aplázala al lunes',
+    'Posponla al lunes',
+    'Push it back to Monday',
+    'Postpone it to Monday',
+  ])(
+    'revisión R6A-7 · «%s» con la cita del martes 29: el lunes 4 de enero, sin preguntar (con esa fecha o sin ella)',
+    async (mensaje) => {
+      for (const fecha of [undefined, '2027-01-04']) {
+        const { servicio, agenda, ctx } = conLaCitaDelMartes29();
+        agenda.buscarHuecos.mockResolvedValue(
+          agendaCon([[600, 21]], '2027-01-04'),
+        );
+
+        const r = await servicio.ejecutar(
+          'buscar_huecos',
+          { cita_ref: 'c5', ...(fecha ? { fecha } : {}) },
+          turnoDe(ctx, { mensaje }),
+        );
+
+        expect([mensaje, fecha, r.datos.error]).toEqual([
+          mensaje,
+          fecha,
+          undefined,
+        ]);
+        expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+          expect.objectContaining({ fecha: '2027-01-04', ignorarCitaId: 77 }),
+        );
+      }
+    },
+  );
+
+  it('revisión R6A-7 · «Retrásala al lunes» buscado el lunes 28, antes de la cita: no busca y da el lunes 4', async () => {
+    const { servicio, agenda, ctx } = conLaCitaDelMartes29();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { cita_ref: 'c5', fecha: '2026-12-28' },
+      turnoDe(ctx, { mensaje: 'Retrásala al lunes' }),
+    );
+
+    expect(r.datos.error).toBe(
+      'Buscaste el lunes 28 (2026-12-28), pero el mensaje dice «lunes» (la cita es el martes 29 (2026-12-29) y pide retrasarla): es el lunes 4 (2027-01-04). No enseñes huecos de otro día: vuelve a buscar con fecha 2027-01-04.',
+    );
+    expect(r.resumen).toBe(
+      'huecos: la fecha 2026-12-28 es antes de la cita (2026-12-29) y el mensaje pide retrasarla',
+    );
+    sinLlamadas(agenda.buscarHuecos);
+  });
+
+  it.each([
+    'Adelántala o retrásala al lunes, lo que haya',
+    'Ha llegado con retraso, pásala al lunes',
+  ])(
+    'revisión R6A-7 · «%s» con la cita del martes 29: no dice hacia dónde, así que pregunta (M5)',
+    async (mensaje) => {
+      const { servicio, agenda, ctx } = conLaCitaDelMartes29();
+
+      const r = await servicio.ejecutar(
+        'buscar_huecos',
+        { cita_ref: 'c5', fecha: '2027-01-04' },
+        turnoDe(ctx, { mensaje }),
+      );
+
+      expect(String(r.datos.error)).toContain(
+        '«¿El lunes 28 o el lunes 4 de enero?»',
+      );
+      sinLlamadas(agenda.buscarHuecos);
+    },
+  );
 });
 
 describe('HerramientasNegocioService · un hueco_ref de una búsqueda anterior (M7)', () => {

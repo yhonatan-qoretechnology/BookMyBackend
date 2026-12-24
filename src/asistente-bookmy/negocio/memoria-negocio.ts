@@ -2974,6 +2974,19 @@ export function pideAdelantar(texto: string | null | undefined): boolean {
 }
 
 /**
+ * ¿Pide retrasar la cita («retrásala», «atrásala», «aplázala»,
+ * «posponla», «push it back», «postpone it», «put it off»)? Entonces el
+ * día nuevo va después del suyo: con la cita el martes 29, «retrásala al
+ * lunes» es el lunes 4 (R6A-7). «Llega con retraso» no lo pide.
+ */
+export function pideRetrasar(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  return /\b(?:re|a)tras[ae]\w*|\bapla[zc]\w*|\bpospon\w*|\bpospus\w*|\bpostpon\w*|\bpush\b[^.?!;]{0,20}\bback\b|\bput\s+(?:it|her|him|them)\s+off\b|\bdelay\s+(?:it|her|him|them|the\s+(?:appointment|booking))\b/.test(
+    normalizarMensaje(texto),
+  );
+}
+
+/**
  * ¿Cuadra un día (YYYY-MM-DD) y su hora (HH:mm) con lo que dice el
  * mensaje de ese día? Con el día de la semana, el número o «mañana», y
  * con la hora (sin minutos dichos, vale cualquier minuto de esa hora; «a

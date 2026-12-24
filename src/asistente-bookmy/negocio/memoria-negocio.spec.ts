@@ -43,6 +43,7 @@ import {
   pideMoverCita,
   pideMoverEnContexto,
   pideReservaNueva,
+  pideRetrasar,
   ponerPropuesta,
   preguntaQuienEstaLibre,
   propuestaDescartada,
@@ -653,6 +654,37 @@ describe('memoria del chat del negocio · lo que dice el mensaje', () => {
       '',
     ]) {
       expect([no, pideMoverCita(no)]).toEqual([no, false]);
+    }
+  });
+
+  /* Revisión de la octava ronda (R6A-7): retrasarla es llevarla después. */
+  it('pideRetrasar: retrasar, atrasar, aplazar, posponer, push back, postpone o put off; no «llega con retraso»', () => {
+    for (const si of [
+      'Retrásala al lunes',
+      'retrasala al lunes',
+      'atrásala una semana',
+      'Aplázala al lunes',
+      'aplaza la de Ana',
+      'Posponla al lunes',
+      'hay que posponer la cita',
+      'Push it back to Monday',
+      'push her appointment back',
+      'Postpone it to Monday',
+      'put it off until Monday',
+      'delay it to Monday',
+    ]) {
+      expect([si, pideRetrasar(si)]).toEqual([si, true]);
+    }
+    for (const no of [
+      'Ha llegado con retraso',
+      'Muévela al lunes',
+      'Adelántala al lunes',
+      'Pásala al lunes, la de atrás no',
+      'There is a delay at the front desk',
+      'push the button',
+      '',
+    ]) {
+      expect([no, pideRetrasar(no)]).toEqual([no, false]);
     }
   });
 

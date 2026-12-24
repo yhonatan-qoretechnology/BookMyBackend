@@ -118,6 +118,7 @@ import {
   pideMoverCita,
   pideMoverEnContexto,
   pideReservaNueva,
+  pideRetrasar,
   ponerPropuesta,
   preguntaQuienEstaLibre,
   PropuestaDescartada,
@@ -2232,7 +2233,8 @@ export class HerramientasNegocioService {
    * mover a un día de la semana (sin número), el primero desde mañana si
    * cae el día de la cita o después (E3); si cae antes y no pide
    * adelantarla, se pregunta cuál (M5): con la cita el miércoles 30, «al
-   * lunes» puede ser el 28 o el 4, y «adelántala al lunes» es el 28. La
+   * lunes» puede ser el 28 o el 4, «adelántala al lunes» es el 28 y
+   * «retrásala al lunes», el 4 (R6A-7). La
    * hora: «a la misma hora» es la de la cita (o la del
    * cambio pendiente de esa cita) y, si no llegó hora_preferida, la hora
    * clara que dice el mensaje.
@@ -2303,20 +2305,35 @@ export class HerramientasNegocioService {
         d.diaSemana != null &&
         !d.siguiente &&
         !d.semanaQueViene;
+      /* «Adelántala» puede ir antes que la cita. «Retrásala», «aplázala»
+         o «push it back» van después: «al lunes» es el primero después de
+         ella, sin preguntar (R6A-7). Si dice las dos cosas, no se sabe: se
+         pregunta (M5). */
+      const adelantar = pideAdelantar(t.mensaje);
+      const retrasar = pideRetrasar(t.mensaje);
       const antesDeLaCita = (x: string): boolean =>
         soloElDiaDeLaSemana &&
         !!p.cita &&
         x < p.cita.dia &&
-        !pideAdelantar(t.mensaje);
-      const primero: string | undefined = posibles[0];
+        (!adelantar || retrasar);
+      /* ese mismo día de la semana, el primero después de la cita */
+      const despuesDeLaCita = (x: string): string => {
+        let y = x;
+        while (p.cita && y <= p.cita.dia) y = sumarDias(y, 7);
+        return y;
+      };
+      const elPrimero: string | undefined = posibles[0];
+      const primero =
+        elPrimero && retrasar && !adelantar && antesDeLaCita(elPrimero)
+          ? despuesDeLaCita(elPrimero)
+          : elPrimero;
       /* Si el primero desde mañana cae antes que la cita, puede ser ese o
          el primero después de ella: con la cita el martes 29, «al lunes»
          es el 28 o el 4 de enero. No se adivina: se pregunta con los dos,
          sin buscar ni preparar nada, llegue la fecha que llegue (M5). Si
          cae el día de la cita o después, ese (E3). */
       if (primero && p.cita && antesDeLaCita(primero)) {
-        let despues = primero;
-        while (despues <= p.cita.dia) despues = sumarDias(despues, 7);
+        const despues = despuesDeLaCita(primero);
         const dicho = diaDicho({ ...d, hora: null });
         return {
           error: `El mensaje dice «${dicho}» y la cita es del ${diaConNombre(p.cita.dia)}: puede ser el ${diaConNombre(primero)}, antes de la cita, o el ${diaConNombre(despues)}, después. No lo adivines y no busques ni prepares nada: pregúntale de tú «¿El ${diaParaPreguntar(primero, hoy)} o el ${diaParaPreguntar(despues, hoy)}?» y busca con la fecha que te diga.`,
@@ -2338,14 +2355,14 @@ export class HerramientasNegocioService {
             : 'es otro día';
           const porLaCita =
             p.cita && antesDeLaCita(resuelta)
-              ? ` (la cita es el ${diaConNombre(p.cita.dia)} y no pide adelantarla)`
+              ? ` (la cita es el ${diaConNombre(p.cita.dia)} y ${retrasar ? 'pide retrasarla' : 'no pide adelantarla'})`
               : '';
           return {
             error: `Buscaste el ${diaConNombre(resuelta)}, pero el mensaje dice «${diaDicho({ ...d, hora: null })}»${porLaCita}: ${buena}. No enseñes huecos de otro día: vuelve a buscar${opciones.length ? ` con fecha ${opciones[0]}` : ' con la fecha de ese día'}.`,
             /* el lunes 28 sí es lunes: si sobra es por ser antes de la cita */
             resumen:
               esEseDia && p.cita
-                ? `huecos: la fecha ${resuelta} es antes de la cita (${p.cita.dia}) y el mensaje no pide adelantarla`
+                ? `huecos: la fecha ${resuelta} es antes de la cita (${p.cita.dia}) y el mensaje ${retrasar ? 'pide retrasarla' : 'no pide adelantarla'}`
                 : `huecos: la fecha ${resuelta} no es el día del mensaje (${diaDicho({ ...d, hora: null })})`,
           };
         }

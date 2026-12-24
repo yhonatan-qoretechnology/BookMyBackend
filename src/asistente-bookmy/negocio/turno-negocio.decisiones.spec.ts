@@ -1738,6 +1738,93 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     expect(m.acciones.reservar).not.toHaveBeenCalled();
   });
 
+  /* Revisión de la octava ronda (R6A-7): la cita c1 de Ana del martes 29
+     a las 10:00 y, hoy martes 22, «Retrásala al lunes» («Push it back to
+     Monday»). Retrasarla es llevarla después: es el lunes 4 de enero, sin
+     preguntar, igual que «adelántala al lunes» es el 28. */
+  it.each([
+    { idioma: 'es', dijo: 'Retrásala al lunes' },
+    { idioma: 'en', dijo: 'Push it back to Monday' },
+  ] as const)(
+    'revisión R6A-7 ($idioma) · «$dijo» con la cita de Ana del martes 29: busca el lunes 4 de enero sin preguntar',
+    async ({ idioma, dijo }) => {
+      const datos = datosDemo();
+      datos.appointment.findFirst.mockResolvedValue({
+        id: 501,
+        sedeId: 5,
+        serviceId: 191,
+        profesionalId: 25,
+        duracion: 30,
+        estado: AppointmentStatus.CONFIRMED,
+        horaInicio: new Date('2026-12-29T09:00:00.000Z'),
+        userId: 36,
+        profesional: { nombre: 'Lucia Fernandez' },
+        service: {
+          translations: [
+            { language: 'es', name: 'Corte de pelo' },
+            { language: 'en', name: 'Haircut' },
+          ],
+        },
+        sede: { nombre: 'Demo Centro' },
+        user: {
+          email: 'cliente36@bookmydemo.es',
+          UserData: { name: 'Ana Molina', phone: '+34 600 000 36' },
+        },
+      });
+      const m = montar({
+        datos,
+        agenda: agendaDemo('2027-01-04', [
+          [600, 25],
+          [660, 26],
+        ]),
+      });
+      const ctx: MemoriaNegocio = {
+        ...memoriaNegocioVacia(),
+        contador: 2,
+        clientes: [{ ...cliente('k1', ANA_MOLINA), turno: 2 }],
+        clienteFoco: 36,
+        citas: [
+          {
+            ...cita(
+              'c1',
+              501,
+              ANA_MOLINA,
+              '2026-12-29T09:00:00.000Z',
+              'Corte de pelo de Ana Molina en Demo Centro, martes 29 a las 10:00 con Lucia Fernandez (Confirmada)',
+            ),
+            sedeId: 5,
+            servicioId: 191,
+          },
+        ],
+      };
+      m.openai.chat
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', { cita_ref: 'c1', fecha: '2027-01-04' }),
+        )
+        .mockResolvedValue(
+          texto(
+            idioma === 'en'
+              ? 'On Monday 4 January Lucia Fernandez is free at 10:00.'
+              : 'El lunes 4 de enero Lucia Fernandez tiene libre a las 10:00.',
+          ),
+        );
+
+      const r = await escribe(m, dijo, ctx, undefined, {
+        sesion: idioma === 'en' ? { ...DUENO, idioma: 'en' } : DUENO,
+      });
+
+      const vio = loQueVioElModelo(m)[0];
+      expect(vio.error).toBeUndefined();
+      expect(vio.dia).toBe('2027-01-04');
+      expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+        expect.objectContaining({ fecha: '2027-01-04', ignorarCitaId: 501 }),
+      );
+      expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['huecos']);
+      expect(memoriaFinal(m).propuesta).toBeNull();
+      expect(m.acciones.mover).not.toHaveBeenCalled();
+    },
+  );
+
   /* Revisión de la octava ronda (R6A-1): huecos y la reserva en el mismo
      trozo con «y se lo reservas», «y le haces la reserva» o «, se lo
      apuntas». Antes de M1 se preparaba; con M1 salía «solo te pidió
