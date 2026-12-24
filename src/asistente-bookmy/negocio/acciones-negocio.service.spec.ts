@@ -24,7 +24,8 @@ import {
   MOTIVO_CANCELACION_NEGOCIO,
   MOTIVO_DESHACER_CAMBIO,
 } from './acciones-negocio.service';
-import { SesionNegocio } from './asistente-negocio.tipos';
+import { textoSedeAjena } from './alcance-negocio';
+import { AlcanceNegocio, SesionNegocio } from './asistente-negocio.tipos';
 import { PropuestaNegocio } from './memoria-negocio';
 
 const AHORA = new Date('2026-12-22T09:00:00.000Z');
@@ -326,7 +327,8 @@ describe('AccionesNegocioService · reservar', () => {
 
     expect(r).toEqual({
       ok: false,
-      motivo: 'Esa sede no es la tuya: solo puedes trabajar con tu sede.',
+      motivo:
+        'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.',
     });
     expect(acceso.ensureSedeAccessForUser).not.toHaveBeenCalled();
     expect(citas.create).not.toHaveBeenCalled();
@@ -1106,5 +1108,59 @@ describe('AccionesNegocioService · cliente accesible', () => {
         select: { id: true },
       });
     }
+  });
+});
+
+/* Prueba en vivo del 23/12, sede-H1 (msgs 3472 y 3488): el admin de Demo
+   Centro pidió reservas en Demo Playa. Lo que se le dice: que solo
+   gestiona su sede (con su nombre) y quién lleva lo de la otra, sin nada
+   de ella. */
+describe('textoSedeAjena', () => {
+  const DEMO: AlcanceNegocio = {
+    empresaId: 3,
+    empresa: 'Bookmy Free Demo',
+    countryId: 1,
+    sedes: [{ id: 5, nombre: 'Demo Centro', zona: 'Europe/Madrid' }],
+    sedeFija: 5,
+  };
+
+  it('al admin de sede: solo la suya, con su nombre, y que la otra la llevan el dueño o su administrador', () => {
+    const texto = textoSedeAjena(DEMO);
+
+    expect(texto).toBe(
+      'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Demo Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.',
+    );
+    expect(texto).not.toContain('Playa');
+  });
+
+  it('en inglés (el texto fijo de una conversación en inglés), lo mismo, con el nombre entre las comillas del inglés', () => {
+    const texto = textoSedeAjena(DEMO, 'en');
+
+    expect(texto).toBe(
+      'That location isn\'t yours: from here you can only manage your own location, "Demo Centro". Bookings and appointments at another location are handled by the business owner or that location\'s admin.',
+    );
+    expect(texto).not.toContain('Playa');
+    expect(textoSedeAjena({ ...DEMO, sedes: [] }, 'en')).toBe(
+      'That location isn\'t yours: from here you can only manage your own location. Bookings and appointments at another location are handled by the business owner or that location\'s admin.',
+    );
+    expect(textoSedeAjena({ ...DEMO, sedeFija: null }, 'en')).toBe(
+      "That location isn't part of your business.",
+    );
+  });
+
+  it('sin el nombre de su sede, sin nombre; al dueño, que no es de su negocio', () => {
+    expect(textoSedeAjena({ ...DEMO, sedes: [] })).toBe(
+      'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede. Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.',
+    );
+    expect(
+      textoSedeAjena({
+        ...DEMO,
+        sedes: [
+          { id: 5, nombre: 'Demo Centro', zona: 'Europe/Madrid' },
+          { id: 6, nombre: 'Demo Playa', zona: 'Europe/Madrid' },
+        ],
+        sedeFija: null,
+      }),
+    ).toBe('Esa sede no es de tu negocio.');
   });
 });

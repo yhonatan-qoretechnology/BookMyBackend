@@ -3189,11 +3189,11 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
   it.each([
     [
       'Resérvale a Elena Soto un masaje relajante en Demo Playa el viernes 15 de enero a las 12',
-      'Esa sede no es la tuya: solo puedes trabajar con tu sede.',
+      'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.',
     ],
     [
       'Book Elena Soto a facial at Demo Playa on Friday January 15 at 1pm',
-      "That location isn't yours: you can only work with your own location.",
+      'That location isn\'t yours: from here you can only manage your own location, "Centro". Bookings and appointments at another location are handled by the business owner or that location\'s admin.',
     ],
   ])(
     'el admin de sede pide algo de otra sede de su empresa («%s»): el texto fijo de la sede ajena, sin el modelo ni buscar nada (sede-H1)',

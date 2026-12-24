@@ -14,6 +14,7 @@
 import { Prisma, Role } from '@prisma/client';
 import { Idioma } from '../logica/formato';
 import { AlcanceNegocio, SedeDelAlcance } from './asistente-negocio.tipos';
+import { nombreEntreComillas } from './memoria-negocio';
 
 /** La sede si es de su alcance; si no, null. */
 export function sedeDelAlcance(
@@ -65,17 +66,30 @@ export function profesionalesDelAlcance(
     : { sede: { empresaId: alcance.empresaId } };
 }
 
-/** El texto para una sede que no es suya (en inglés, para el texto fijo de una conversación en inglés). */
+/**
+ * El texto para una sede que no es suya. Al admin de sede: que desde aquí
+ * solo gestiona la suya (con su nombre) y quién lleva lo de las otras, sin
+ * nada de ellas (prueba en vivo del 23/12, sede-H1, msgs 3472 y 3488). En
+ * inglés, para el texto fijo de una conversación en inglés, con el nombre
+ * entre las comillas del inglés.
+ */
 export function textoSedeAjena(
   alcance: AlcanceNegocio,
   idioma: Idioma = 'es',
 ): string {
-  if (idioma === 'en') {
-    return alcance.sedeFija != null
-      ? "That location isn't yours: you can only work with your own location."
-      : "That location isn't part of your business.";
+  if (alcance.sedeFija == null) {
+    return idioma === 'en'
+      ? "That location isn't part of your business."
+      : 'Esa sede no es de tu negocio.';
   }
-  return alcance.sedeFija != null
-    ? 'Esa sede no es la tuya: solo puedes trabajar con tu sede.'
-    : 'Esa sede no es de tu negocio.';
+  const suya = sedeDelAlcance(alcance, alcance.sedeFija);
+  const nombre = suya ? nombreEntreComillas(suya.nombre) : null;
+  if (idioma === 'en') {
+    return `That location isn't yours: from here you can only manage your own location${
+      nombre ? `, "${nombre.slice(1, -1)}"` : ''
+    }. Bookings and appointments at another location are handled by the business owner or that location's admin.`;
+  }
+  return `Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede${
+    nombre ? `, ${nombre}` : ''
+  }. Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.`;
 }

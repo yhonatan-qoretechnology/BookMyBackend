@@ -361,7 +361,7 @@ describe('HerramientasNegocioService · alcance antes de leer', () => {
     );
 
     expect(r.datos.error).toBe(
-      'Esa sede no es la tuya: solo puedes trabajar con tu sede. Su sede: «Centro» = sede_id 3. Usa ese sede_id.',
+      'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede. Su sede: «Centro» = sede_id 3. Usa ese sede_id.',
     );
     sinLlamadas(prisma.sede.findMany, prisma.profesional.findMany);
   });
@@ -467,7 +467,7 @@ describe('HerramientasNegocioService · alcance antes de leer', () => {
     );
 
     expect(r.datos.error).toBe(
-      'Esa sede no es la tuya: solo puedes trabajar con tu sede. Su sede: «Centro» = sede_id 3. Usa ese sede_id.',
+      'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede. Su sede: «Centro» = sede_id 3. Usa ese sede_id.',
     );
     sinLlamadas(prisma.appointment.findMany);
   });
