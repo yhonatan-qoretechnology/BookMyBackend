@@ -2212,3 +2212,58 @@ describe('revisión R6A-2: nombrar el hueco ya elegido al decir para quién es n
     );
   });
 });
+
+describe('revisión R6A-3: un tratamiento delante del apellido («Mrs Nunez», «la Sra Nunez», «Don Vidal») no es otro nombre', () => {
+  /* Con M2 (6e78209), el tratamiento con mayúscula contaba como «otro
+     nombre delante» y Clara Nunez pasaba a ser otra persona. */
+  const conClaraYCarlos = (): MemoriaNegocio => {
+    const ctx = memoriaNegocioVacia();
+    ctx.clientes = [
+      {
+        ref: 'k1',
+        id: 44,
+        nombre: 'Clara Nunez',
+        contacto: '…044',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      },
+      {
+        ref: 'k2',
+        id: 37,
+        nombre: 'Carlos Vidal',
+        contacto: '…001',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      },
+    ];
+    ctx.clienteFoco = 44;
+    return ctx;
+  };
+
+  it.each([
+    ['Book Mrs Nunez a haircut on Monday 28 at 4pm at Demo Centro', 44],
+    ['What appointments does Mrs Nunez have on Monday 28?', 44],
+    ['Book Miss Nunez a haircut on Monday', 44],
+    ['Resérvale a la Sra Nunez un corte el lunes', 44],
+    ['Resérvale a la Señora Nunez un corte el lunes', 44],
+    ['¿Qué citas tiene la Srta Nunez?', 44],
+    ['¿Qué citas tiene la Dra Nunez?', 44],
+    ['Pon a Don Vidal el lunes a las 10', 37],
+  ])('«%s»: es el cliente %s', (texto, id) => {
+    expect(personasDelMensaje(conClaraYCarlos(), texto)).toEqual({
+      clientes: [id],
+      otraPersona: false,
+    });
+  });
+
+  it('«Lola Nunez» sigue siendo otra persona', () => {
+    expect(
+      personasDelMensaje(
+        conClaraYCarlos(),
+        'Resérvale a Lola Nunez un corte el lunes',
+      ),
+    ).toEqual({ clientes: [], otraPersona: true });
+  });
+});

@@ -2015,6 +2015,107 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     },
   );
 
+  /* Revisión de la octava ronda (R6A-3): con la cuenta en inglés y Clara
+     Nunez en foco, «Mrs Nunez» es Clara: el tratamiento no es otro
+     nombre delante del apellido. */
+  const conClara = (): MemoriaNegocio => ({
+    ...memoriaNegocioVacia(),
+    contador: 1,
+    clientes: [{ ...cliente('k1', CLARA), turno: 1 }],
+    clienteFoco: 44,
+  });
+  const MANANA_EN: Historia = [
+    {
+      rol: 'assistant',
+      texto: 'Tomorrow there are three appointments at Demo Centro.',
+      tarjetas: [],
+    },
+    { rol: 'user', texto: 'What do we have tomorrow?', tarjetas: null },
+  ];
+
+  it('revisión R6A-3 · «Book Mrs Nunez a haircut on Monday 28 at 4pm at Demo Centro»: los huecos son de Clara y su reserva se prepara', async () => {
+    const m = montar({
+      datos: datosDemo(),
+      agenda: agendaDemo('2026-12-28', [
+        [960, 25],
+        [990, 26],
+      ]),
+      historial: MANANA_EN,
+    });
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 5,
+          servicio_id: 191,
+          fecha: '2026-12-28',
+          hora_preferida: '16:00',
+        }),
+      )
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          pide('preparar_reserva', {
+            hueco_ref: refDelHueco(
+              loQueVioElModelo(m),
+              '16:00',
+              'Lucia Fernandez',
+            ),
+            cliente_ref: 'k1',
+          }),
+        ),
+      )
+      .mockResolvedValue(texto('I have prepared the booking.'));
+
+    const r = await escribe(
+      m,
+      'Book Mrs Nunez a haircut on Monday 28 at 4pm at Demo Centro',
+      conClara(),
+      undefined,
+      { sesion: { ...DUENO, idioma: 'en' }, turnos: 3 },
+    );
+
+    const busqueda = loQueVioElModelo(m).find((v) => v.dia === '2026-12-28');
+    expect(busqueda?.para_cliente).toBe('k1');
+    const final = memoriaFinal(m);
+    expect(final.propuesta).toEqual(
+      expect.objectContaining({ tipo: 'RESERVA', clienteId: 44 }),
+    );
+    expect(final.propuesta?.reserva).toEqual(
+      expect.objectContaining({ dia: '2026-12-28', hora: '16:00' }),
+    );
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).toContain('resumen');
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
+
+  it('revisión R6A-3 · «What appointments does Mrs Nunez have on Monday 28?»: la agenda trae solo las citas de Clara', async () => {
+    const datos = datosDemo();
+    const m = montar({
+      datos,
+      agenda: agendaDemo('2026-12-28', []),
+      historial: MANANA_EN,
+    });
+    m.openai.chat
+      .mockResolvedValueOnce(
+        pide('agenda', { cliente_ref: 'k1', fecha: '2026-12-28' }),
+      )
+      .mockResolvedValue(
+        texto('Clara Nunez has no appointments on Monday 28.'),
+      );
+
+    await escribe(
+      m,
+      'What appointments does Mrs Nunez have on Monday 28?',
+      conClara(),
+      undefined,
+      { sesion: { ...DUENO, idioma: 'en' }, turnos: 3 },
+    );
+
+    const llamada = datos.appointment.findMany.mock.calls[0] as unknown[];
+    const where = (llamada[0] as { where: Record<string, unknown> }).where;
+    expect(where.userId).toBe(44);
+    const mirado = loQueVioElModelo(m)[0].mirado as Record<string, unknown>;
+    expect(mirado.sin_filtrar_por).toBeUndefined();
+  });
+
   /* Revisión de la octava ronda (R6A-4): el L32 por otro camino. Quedan
      en la memoria huecos de Ana de una búsqueda de hace varios turnos (sin
      turno, como los guardados antes, o del turno 1): no hacen suyos los

@@ -1066,7 +1066,9 @@ function esTocayoAMedias(
   if (palabrasUtiles(c.nombre, new Set()).length < 2) return false;
   const [palabra] = [...c.palabras];
   const lista = palabrasConPosicion(texto);
-  /* Otra palabra pegada, con mayúscula, que no es de nadie conocido. */
+  /* Otra palabra pegada, con mayúscula, que no es de nadie conocido. Un
+     tratamiento («Mrs Nunez», «la Sra Nunez», «Don Vidal») no es otro
+     nombre: es el mismo cliente (R6A-3). */
   const deOtro = (
     x: (typeof lista)[number] | undefined,
   ): x is (typeof lista)[number] =>
@@ -1074,6 +1076,7 @@ function esTocayoAMedias(
     /^\p{Lu}\p{Ll}/u.test(x.cruda) &&
     x.clave.length >= 3 &&
     !suyas.has(x.clave) &&
+    !TRATAMIENTOS.has(x.clave) &&
     !NO_ES_PERSONA.has(x.clave) &&
     !NO_ES_NOMBRE.has(x.clave) &&
     !conocidas.has(x.clave);
@@ -1541,9 +1544,9 @@ const SERVICIOS_CORRIENTES = new Set(
   ),
 );
 
-/** «don», «señora», «Mr»… delante del nombre. */
+/** «don», «señora», «Mr», «Dra»… delante del nombre. */
 const TRATAMIENTOS = new Set(
-  'don dona senor senora sr sra srta senorita mr mrs ms miss'.split(' '),
+  'don dona senor senora sr sra srta senorita dr dra mr mrs ms miss'.split(' '),
 );
 
 /**
