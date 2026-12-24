@@ -1181,11 +1181,27 @@ export class TurnoNegocioService {
     /* El admin de una sede pide algo de otra sede de su empresa («en Demo
        Playa»): el texto fijo de la sede ajena, sin el modelo, sin buscar ni
        preparar nada y sin datos de esa sede; nunca en la suya sin decirlo
-       (sede-H1). */
+       (sede-H1). Un «sí» claro a la propuesta pendiente, justo tras su
+       tarjeta, no pide nada de otra sede: va a la puerta como siempre. Y
+       lo que va dentro del nombre de un cliente conocido no es una sede
+       («Sí, para Marta Toledo» no nombra «Bookmy Toledo») (R6B-2). */
     const ajena =
-      accion || sesion.alcance.sedeFija == null
+      accion ||
+      sesion.alcance.sedeFija == null ||
+      siClaroParaNegocio({
+        texto,
+        toque: false,
+        ctx,
+        turno,
+        tarjetasAnteriores: ultimaRespuesta?.tarjetas ?? null,
+      })
         ? null
-        : await this.herramientas.sedeAjenaDelMensaje(sesion, texto);
+        : await this.herramientas.sedeAjenaDelMensaje(sesion, texto, [
+            ...ctx.clientes.map((c) => c.nombre),
+            ...(ctx.propuesta?.clienteNombre
+              ? [ctx.propuesta.clienteNombre]
+              : []),
+          ]);
     if (ajena) {
       return this.cerrarTurno({
         convId,

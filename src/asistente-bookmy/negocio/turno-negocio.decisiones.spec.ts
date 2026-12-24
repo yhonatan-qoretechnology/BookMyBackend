@@ -2690,4 +2690,113 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(memoriaFinal(m).propuesta?.ref).toBe('p5');
     },
   );
+
+  /* Revisión de la octava ronda (R6B-2): el admin de «Bookmy Salamanca»
+     (sede 5) con la reserva de Marta Toledo pendiente y su tarjeta sola en
+     la última respuesta. «Toledo» es el apellido de la clienta, no la sede
+     «Bookmy Toledo» (6): el «sí» claro la reserva. */
+  const SALAMANCA = {
+    id: 5,
+    nombre: 'Bookmy Salamanca',
+    zona: 'Europe/Madrid',
+  };
+  const ADMIN_SALAMANCA: SesionNegocio = {
+    ...ADMIN_CENTRO,
+    alcance: {
+      ...ADMIN_CENTRO.alcance,
+      empresa: 'Bookmy',
+      sedes: [SALAMANCA],
+      sedeFija: 5,
+    },
+  };
+  const MARTA_TOLEDO = { id: 52, nombre: 'Marta Toledo', contacto: '…052' };
+  const conLaDeMarta = (): MemoriaNegocio => {
+    const h1: HuecoNegocio = {
+      ...hueco('h1', '2026-12-28', '16:00', { clienteId: 52 }),
+      sedeId: 5,
+      sede: 'Bookmy Salamanca',
+    };
+    const p3 = reserva('p3', MARTA_TOLEDO, h1);
+    return {
+      ...memoriaNegocioVacia(),
+      contador: 3,
+      clientes: [{ ...cliente('k2', MARTA_TOLEDO), turno: 2 }],
+      clienteFoco: 52,
+      huecos: [h1],
+      propuesta: {
+        ...p3,
+        reserva: {
+          ...p3.reserva!,
+          sedeId: 5,
+          sede: 'Bookmy Salamanca',
+          direccion: null,
+        },
+      },
+    };
+  };
+  const RESUMEN_DE_MARTA = {
+    tipo: 'resumen',
+    propuesta: 'p3',
+    fecha: 'lunes, 28 de diciembre',
+    sede: 'Bookmy Salamanca',
+    direccion: null,
+    lineas: [
+      {
+        hora: '16:00',
+        servicio: 'Corte',
+        profesional: 'Lucía',
+        precio: '25 €',
+      },
+    ],
+    total: '25 €',
+    pago: 'En el local',
+    prueba: false,
+    cliente: MARTA_TOLEDO,
+  };
+
+  it.each([
+    'Sí, para Marta Toledo',
+    'Confirma la de Marta Toledo',
+    'Sí, para la señora Toledo',
+    'Sí, para Marta',
+  ])(
+    'revisión R6B-2 · «%s» tras la tarjeta de la reserva de Marta Toledo: la reserva, sin el texto de la sede ajena',
+    async (dijo) => {
+      const datos = datosDemo();
+      datos.sede.findMany.mockResolvedValue([
+        { id: 5, nombre: 'Bookmy Salamanca' },
+        { id: 6, nombre: 'Bookmy Toledo' },
+      ]);
+      const m = montar({
+        datos,
+        historial: [
+          {
+            rol: 'assistant',
+            texto:
+              'He preparado la reserva de Corte para Marta Toledo, el lunes 28 a las 16:00 con Lucía en Bookmy Salamanca. ¿La confirmo? (o pulsa Confirmar)',
+            tarjetas: [RESUMEN_DE_MARTA],
+          },
+          {
+            rol: 'user',
+            texto: 'resérvale a marta toledo el corte del lunes 28 a las 16',
+            tarjetas: null,
+          },
+        ],
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', { ref: 'p3' }))
+        .mockResolvedValue(texto('Hecho.'));
+
+      const r = await escribe(m, dijo, conLaDeMarta(), undefined, {
+        sesion: ADMIN_SALAMANCA,
+      });
+
+      expect(auditoria(m).map((u) => u.herramienta)).not.toContain('alcance');
+      expect(r.mensaje.texto).not.toContain('Esa sede no es la tuya');
+      expect(m.acciones.reservar).toHaveBeenCalledTimes(1);
+      expect(r.mensaje.texto).toMatch(
+        /^Hecho: he reservado la cita de Corte de Marta Toledo/,
+      );
+    },
+  );
 });

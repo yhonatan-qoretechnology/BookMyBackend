@@ -1135,12 +1135,16 @@ export class HerramientasNegocioService {
    * admin de Demo Centro que pide una reserva «en Demo Playa». Su nombre
    * entero o una palabra suya que no esté en las otras (nombraLaSede), sin
    * tildes ni mayúsculas; lo que es el nombre de una sede suya no cuenta
-   * («Centro» dentro de «Centro Norte»). Para el dueño (todas sus sedes) o
-   * sin mensaje, null y sin leer nada (sede-H1).
+   * («Centro» dentro de «Centro Norte»), ni lo que va dentro del nombre de
+   * un cliente que ya conoce el chat («Marta Toledo» no es «Bookmy
+   * Toledo»: R6B-2). Para el dueño (todas sus sedes) o sin mensaje, null y
+   * sin leer nada (sede-H1).
    */
   async sedeAjenaDelMensaje(
     sesion: SesionNegocio,
     mensaje: string | null | undefined,
+    /** los nombres de los clientes que ya conoce el chat */
+    clientes: string[] = [],
   ): Promise<{ id: number; nombre: string } | null> {
     const a = sesion.alcance;
     if (a.sedeFija == null || !mensaje?.trim()) return null;
@@ -1152,6 +1156,13 @@ export class HerramientasNegocioService {
     for (const suya of a.sedes) {
       const nombre = palabrasDe(suya.nombre).join(' ');
       if (nombre) texto = texto.split(` ${nombre} `).join(' ');
+    }
+    /* Solo nombres de dos palabras o más: uno suelto puede ser la sede. */
+    for (const cliente of clientes) {
+      const suyas = palabrasDe(cliente);
+      if (suyas.length >= 2) {
+        texto = texto.split(` ${suyas.join(' ')} `).join(' ');
+      }
     }
     return (
       todas.find(

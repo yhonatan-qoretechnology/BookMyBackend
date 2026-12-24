@@ -6421,6 +6421,41 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
     ).resolves.toEqual({ id: 4, nombre: 'Centro' });
   });
 
+  it('revisión R6B-2 · una palabra de la otra sede dentro del nombre de un cliente conocido («Marta Toledo») no es esa sede', async () => {
+    const { servicio, prisma } = montar();
+    prisma.sede.findMany.mockResolvedValue([
+      { id: 3, nombre: 'Bookmy Salamanca' },
+      { id: 4, nombre: 'Bookmy Toledo' },
+    ]);
+    const suya: SesionNegocio = {
+      ...SESION_SEDE,
+      alcance: {
+        ...SESION_SEDE.alcance,
+        sedes: [{ id: 3, nombre: 'Bookmy Salamanca', zona: 'Europe/Madrid' }],
+      },
+    };
+    const conocidos = ['Marta Toledo', 'Ana'];
+
+    for (const mensaje of [
+      'Sí, para Marta Toledo',
+      'Confirma la de Marta Toledo',
+      'Resérvale otra a Marta Toledo el jueves a las 10',
+    ]) {
+      await expect(
+        servicio.sedeAjenaDelMensaje(suya, mensaje, conocidos),
+      ).resolves.toBeNull();
+    }
+    /* la sede, aparte del nombre, sí */
+    for (const mensaje of [
+      'Resérvale a Marta Toledo en Bookmy Toledo',
+      'Resérvale a Marta Toledo un corte en Toledo',
+    ]) {
+      await expect(
+        servicio.sedeAjenaDelMensaje(suya, mensaje, conocidos),
+      ).resolves.toEqual({ id: 4, nombre: 'Bookmy Toledo' });
+    }
+  });
+
   it('el dueño (todas sus sedes) o sin mensaje: ninguna, sin leer las sedes', async () => {
     const { servicio, prisma } = montarDemo();
 
