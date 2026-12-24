@@ -661,6 +661,25 @@ const SI_CORPUS: FilaSi[] = [
     ['Dice que sí, cancélala', false],
     ['Carlos dice que sí', false],
   ]),
+  /* Prueba en vivo del 23/12, L15 (msg 3509): «si, para lola» tras la
+     tarjeta de la reserva de Lola Nunez (su madre, Clara Nunez, era la
+     clienta de antes). Su «sí» vale aunque el modelo copie mal la ref (el
+     turno lo arregla); lo de su madre o lo contado de Lola, no. */
+  ...si('ronda8-L15-lola', 'RESERVA', 'Lola Nunez', [
+    ['si, para lola', true],
+    ['si para lola', true],
+    ['Sí, para Lola Nunez', true],
+    ['sí, para lola nuñez', true],
+    ['si, para lola. confirmalo', true],
+    ['Lola dice que sí, confírmalo', true],
+    ['Sí, para Clara', false],
+    ['Sí, para su hija', false],
+    ['Sí, para Lola, la hija de Clara', false],
+    ['Lola dice que sí', false],
+    ['lola ya lo confirmó', false],
+    ['La madre dice que sí, confírmalo', false],
+    ['Clara dice que sí, confírmalo', false],
+  ]),
 ];
 
 describe('corpus del «sí» a una propuesta del negocio', () => {

@@ -370,6 +370,121 @@ describe('turno del negocio con la puerta del «sí» de verdad', () => {
     },
   );
 
+  /* Prueba en vivo del 23/12, L15 (msgs 3509-3511): «si, para lola» justo
+     después de la tarjeta de p24, y el modelo llamó a confirmar con p25:
+     «confirmar p25: sin propuesta», volvió la tarjeta y el «sí» se perdió.
+     Con un «sí» claro a la tarjeta de la propuesta pendiente, confirmar es
+     el de esa propuesta, dé el modelo la ref que dé: nunca otra. */
+  const conOtrasRefs = (extra: Partial<MemoriaNegocio>): Prisma.JsonValue =>
+    JSON.parse(
+      JSON.stringify({
+        ...(memoriaConPropuesta() as Record<string, unknown>),
+        ...extra,
+      }),
+    ) as Prisma.JsonValue;
+  it.each<[string, Record<string, unknown>, Partial<MemoriaNegocio>]>([
+    ['una ref que no existe (p4, como la p25 de L15)', { ref: 'p4' }, {}],
+    ['sin ref', {}, {}],
+    [
+      'la ref de una descartada antes',
+      { ref: 'p2' },
+      {
+        descartadas: [
+          {
+            ref: 'p2',
+            tipo: 'RESERVA',
+            clienteNombre: 'Ana López',
+            turno: 2,
+            por: 'reemplazada',
+          },
+        ],
+      },
+    ],
+    [
+      'la ref de la ya hecha antes',
+      { ref: 'p1' },
+      {
+        ultimaEjecutada: {
+          ref: 'p1',
+          tipo: 'RESERVA',
+          turno: 1,
+          clienteNombre: 'Ana López',
+          tarjeta: { tipo: 'confirmada' } as unknown as TarjetaNegocio,
+        },
+      },
+    ],
+  ])(
+    'L15: «si, para ana» tras la tarjeta de p3 y el modelo confirma con %s: reserva la p3, una vez',
+    async (_caso, args, extra) => {
+      const m = montar();
+      m.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', args))
+        .mockResolvedValueOnce(texto('Hecho, ya está reservada.'));
+
+      const r = await escribe(m, 'si, para ana', {
+        contexto: conOtrasRefs(extra),
+      });
+
+      expect(m.openai.chat.mock.calls[0][3]).toEqual(
+        expect.objectContaining({ herramientaObligatoria: 'confirmar' }),
+      );
+      expect(m.acciones.reservar).toHaveBeenCalledTimes(1);
+      expect(m.acciones.reservar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          propuesta: expect.objectContaining({
+            ref: 'p3',
+            clienteId: 40,
+          }) as unknown,
+        }),
+      );
+      expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['confirmada']);
+      expect(r.mensaje.texto).toBe(HECHO_FIJO);
+      expect(memoriaFinal(m).ultimaEjecutada?.ref).toBe('p3');
+    },
+  );
+
+  it.each(['ok, gracias', 'espera que le pregunto', 'sí, pero para Marta'])(
+    'L15: «%s» y el modelo confirma con otra ref: sin un «sí» claro no se cambia la ref ni se reserva nada',
+    async (dice) => {
+      const m = montar();
+      m.openai.chat
+        .mockResolvedValueOnce(pideConfirmar('p4'))
+        .mockResolvedValueOnce(texto('¿La confirmo?'));
+
+      await escribe(m, dice);
+
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+      expect(auditoria(m)).toContainEqual({
+        herramienta: 'confirmar',
+        resumen: 'confirmar p4: sin propuesta',
+      });
+      expect(memoriaFinal(m).propuesta?.ref).toBe('p3');
+    },
+  );
+
+  it('L15: un «sí» a una respuesta sin la tarjeta y el modelo confirma con otra ref: no se reserva nada', async () => {
+    const m = montar();
+    m.prisma.asistenteMensaje.findMany.mockResolvedValue([
+      {
+        rol: 'assistant',
+        texto: '¿Confirmas la reserva de Ana López?',
+        tarjetas: [],
+      },
+      ...HISTORIAL,
+    ]);
+    m.openai.chat
+      .mockResolvedValueOnce(pideConfirmar('p4'))
+      .mockResolvedValueOnce(texto('¿La confirmo?'));
+
+    await escribe(m, 'sí', { turnos: 3 });
+
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+    expect(auditoria(m)).toContainEqual({
+      herramienta: 'confirmar',
+      resumen: 'confirmar p4: sin propuesta',
+    });
+  });
+
   it.each([
     'sí, pero para Marta',
     'sí, a las 11',

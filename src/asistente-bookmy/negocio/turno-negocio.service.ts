@@ -1699,6 +1699,16 @@ export class TurnoNegocioService {
           } catch {
             /* argumentos rotos: la herramienta contestará qué falta */
           }
+          /* Un «sí» claro a la tarjeta de la propuesta pendiente: confirmar
+             es el de esa propuesta, con la ref que dé el modelo (L15, msg
+             3511: p25 en vez de p24). Nunca otra propuesta. */
+          if (
+            llamada.function.name === 'confirmar' &&
+            siClaro &&
+            ctx.propuesta?.ref === siClaro
+          ) {
+            args = { ...args, ref: siClaro };
+          }
           const propuestaAntes = ctx.propuesta;
           const vigenteAntes = propuestaVigente(ctx);
           argumentos.push(args);
