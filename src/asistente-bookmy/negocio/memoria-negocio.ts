@@ -2783,7 +2783,18 @@ const ORDEN_DE_RESERVA = String.raw`(?:reservale|reservales|reservalo|reservala|
 /** Mirar, como orden: «busca», «búscale», «mira», «dime», «find», «check». */
 const ORDEN_DE_MIRAR = String.raw`(?:buscale|buscales|buscame|buscar|busca|mirale|mirame|mira|dime|dame|ensename|ensenale|sacame|saca|comprueba|consulta|find|check|look|show|tell)`;
 
-const PIDE_RESERVA = new RegExp(String.raw`\b${ORDEN_DE_RESERVA}\b`);
+/**
+ * Reservar, dicho de otra manera y casi siempre al final del trozo: «y se
+ * lo reservas», «, me lo apuntas», «y le haces la reserva», «pues
+ * dáselo», «and get him booked», «make the booking», «pencil him in».
+ * Solo cuenta para saber si el trozo pide reservar (R6A-1): no corta el
+ * pedido, así que la hora y el día del trozo son los de esa reserva.
+ */
+const ORDEN_DE_RESERVA_DICHA = String.raw`(?:(?:lo|la|le|les|me|nos)\s+(?:reservas|apuntas|agendas)|(?:le|les|me|nos)\s+haces\s+(?:una\s+|la\s+|su\s+)?(?:reserva|cita)|reservamelo|reservamela|apuntaselo|apuntasela|apuntamelo|apuntamela|daselo|dasela|get\s+(?:her|him|them)\s+booked|(?:make|do)\s+(?:the|a)\s+booking|pencil\s+(?:her|him|them|it)\s+in)`;
+
+const PIDE_RESERVA = new RegExp(
+  String.raw`\b(?:${ORDEN_DE_RESERVA}|${ORDEN_DE_RESERVA_DICHA})\b`,
+);
 
 /** Huecos, sin reservar: «busca huecos», «¿hay hueco…?», «¿quién está libre?», «any slots». */
 const PIDE_HUECOS =

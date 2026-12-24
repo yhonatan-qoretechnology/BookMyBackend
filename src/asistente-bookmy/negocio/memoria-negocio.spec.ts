@@ -24,6 +24,7 @@ import {
   HuecoNegocio,
   leerMemoriaNegocio,
   llamaPorOtro,
+  loQuePideParaElCliente,
   MemoriaNegocio,
   memoriaNegocioVacia,
   moverPedidoVigente,
@@ -2089,5 +2090,78 @@ describe('memoria del negocio · cuándo un mensaje señala al cliente sin nombr
       ]);
     }
     expect(nombraAOtraPersona(ctx, 'huecos para Carla mañana')).toBe(true);
+  });
+});
+
+describe('revisión R6A-1: más formas de pedir la reserva («y se lo reservas», «le haces la reserva», «get him booked»)', () => {
+  /* La revisión de la octava ronda: con estas formas, el trozo que pide
+     huecos («hay hueco», «slot») y reservar se leía como solo huecos, y
+     preparar_reserva para David fallaba con «solo te pidió huecos». */
+  const conDavid = (): MemoriaNegocio => {
+    const ctx = memoriaNegocioVacia();
+    ctx.clientes = [
+      {
+        ref: 'k1',
+        id: 43,
+        nombre: 'David Ortiz',
+        contacto: '…043',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      },
+    ];
+    return ctx;
+  };
+
+  it.each([
+    [
+      'Mira si hay hueco para David Ortiz el lunes 28 a las 16:00 y se lo reservas',
+      ['16:00'],
+    ],
+    [
+      'Busca hueco para David Ortiz el lunes 28 a las 16:00 y le haces la reserva',
+      ['16:00'],
+    ],
+    [
+      'Si David Ortiz tiene hueco el lunes 28 a las 16:00, se lo apuntas',
+      ['16:00'],
+    ],
+    [
+      'Mira si hay hueco para David Ortiz el lunes 28 a las 16:00 y me lo reservas',
+      ['16:00'],
+    ],
+    [
+      'Mira si hay hueco para David Ortiz el lunes 28 a las 16:00, me lo apuntas',
+      ['16:00'],
+    ],
+    /* la orden va en su propio trozo, tras la pregunta: sin hora */
+    ['¿Hay hueco para David Ortiz el lunes 28 a las 16:00? Pues dáselo', []],
+    [
+      'Check if there is a slot for David Ortiz on Monday 28 at 4pm and get him booked',
+      ['16:00'],
+    ],
+    [
+      'Check if there is a slot for David Ortiz on Monday 28 at 4pm. If so, make the booking',
+      [],
+    ],
+    [
+      'Check if there is a slot for David Ortiz on Monday 28 at 4pm and pencil him in',
+      ['16:00'],
+    ],
+  ])('«%s»: pide reservarle, no solo huecos', (texto, horas) => {
+    expect(loQuePideParaElCliente(conDavid(), texto, 43, false)).toEqual(
+      expect.objectContaining({ reserva: true, soloHuecos: false, horas }),
+    );
+  });
+
+  it.each([
+    'Busca huecos para David Ortiz el lunes 28',
+    '¿Hay hueco para David Ortiz el lunes 28 a las 16:00?',
+    'Mira las reservas de David Ortiz y dime si hay hueco el lunes',
+    'Any slots for David Ortiz on Monday? Check his bookings too',
+  ])('«%s»: sin orden de reservar, solo huecos', (texto) => {
+    expect(loQuePideParaElCliente(conDavid(), texto, 43, false)).toEqual(
+      expect.objectContaining({ reserva: false, soloHuecos: true }),
+    );
   });
 });

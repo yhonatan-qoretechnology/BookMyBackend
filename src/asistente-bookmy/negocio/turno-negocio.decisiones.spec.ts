@@ -1610,6 +1610,75 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     expect(m.acciones.reservar).not.toHaveBeenCalled();
   });
 
+  /* Revisión de la octava ronda (R6A-1): huecos y la reserva en el mismo
+     trozo con «y se lo reservas», «y le haces la reserva» o «, se lo
+     apuntas». Antes de M1 se preparaba; con M1 salía «solo te pidió
+     huecos» y no quedaba nada preparado. */
+  it.each([
+    'Mira si hay hueco para David Ortiz el lunes 28 a las 16:00 y se lo reservas',
+    'Busca hueco para David Ortiz el lunes 28 a las 16:00 y le haces la reserva',
+    'Si David Ortiz tiene hueco el lunes 28 a las 16:00, se lo apuntas',
+  ])(
+    'revisión R6A-1 · «%s»: la búsqueda empuja a preparar su reserva y se prepara la de David',
+    async (dijo) => {
+      const m = montar({
+        datos: datosDemo(),
+        agenda: agendaDemo('2026-12-28', [
+          [960, 25],
+          [990, 25],
+        ]),
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2026-12-28',
+            hora_preferida: '16:00',
+          }),
+        )
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: refDelHueco(
+                loQueVioElModelo(m),
+                '16:00',
+                'Lucia Fernandez',
+              ),
+              cliente_ref: 'k1',
+            }),
+          ),
+        )
+        .mockResolvedValue(
+          texto('He preparado la reserva de David a las 16:00.'),
+        );
+
+      const r = await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+        sesion: DUENO,
+      });
+
+      const busqueda = loQueVioElModelo(m).find((v) => v.dia === '2026-12-28');
+      expect(busqueda?.para_cliente).toBe('k1');
+      expect(busqueda?.hora_pedida_libre).toBeDefined();
+      expect(String(busqueda?.nota)).toContain(
+        'prepara ya la reserva con preparar_reserva, ese hueco y k1',
+      );
+      expect(auditoria(m).map((u) => u.resumen)).not.toContain(
+        'preparar_reserva: para el cliente 43 solo pidió huecos',
+      );
+      const final = memoriaFinal(m);
+      expect(final.propuesta).toEqual(
+        expect.objectContaining({ tipo: 'RESERVA', clienteId: 43 }),
+      );
+      expect(final.propuesta?.reserva).toEqual(
+        expect.objectContaining({ dia: '2026-12-28', hora: '16:00' }),
+      );
+      expect(r.mensaje.tarjetas.map((t) => t.tipo)).toContain('resumen');
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+    },
+  );
+
   it('M2 · L13 (3475-3491): «ha llamado clara nunez… para su hija» y luego «se llama Lola… dala de alta… y le pones el corte a las 17»: el alta de Lola no la pisa una reserva para Clara', async () => {
     const datos = datosDemo();
     const agenda = agendaDemo('2027-01-13', [
