@@ -21,6 +21,7 @@ import {
   HerramientasNegocioService,
   sedeQuePideElMensaje,
   sedesNombradasComoUnSitio,
+  sedesQueExcluyeElMensaje,
   TurnoHerramientasNegocio,
 } from './herramientas-negocio.service';
 import {
@@ -6793,6 +6794,34 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
     },
   );
 
+  /* Revisión R7A-2 y R7A-3: lo negado y «Playa del Carmen» no la nombran
+     (la nota para el modelo sí va: otraSedeDelMensaje). */
+  it.each([
+    'Resérvale a Elena Soto un corte aquí en Demo Centro el viernes 15 de enero a las 10, no en la de la playa',
+    'resérvale aquí, no en la otra sede',
+    'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que el sábado se va a Playa del Carmen',
+    'que vuelve de Playa Blanca el jueves, ponle el viernes',
+  ])('revisión R7A-2 y R7A-3 · «%s»: ninguna', async (mensaje) => {
+    const { servicio } = montarDemo();
+
+    await expect(
+      servicio.sedeAjenaDelMensaje(DEMO, mensaje),
+    ).resolves.toBeNull();
+  });
+
+  it.each([
+    'No en la de la playa, en la otra',
+    'y si no en la otra sede',
+    'mejor en la de la playa, no en esta',
+  ])('revisión R7A-2 · «%s»: Demo Playa (no la niega)', async (mensaje) => {
+    const { servicio } = montarDemo();
+
+    await expect(servicio.sedeAjenaDelMensaje(DEMO, mensaje)).resolves.toEqual({
+      id: 4,
+      nombre: 'Demo Playa',
+    });
+  });
+
   /* Revisión R7A-1: «otra peluquería», «otro centro comercial» o «another
      salon» sin artículo pueden ser la competencia: no son la otra sede. */
   it.each([
@@ -7029,6 +7058,56 @@ describe('HerramientasNegocioService · la sede que pide el mensaje del dueño (
     'mañana a las 10',
   ])('«%s»: ninguna (no nombra una sola como un sitio)', (mensaje) => {
     expect(sedeQuePideElMensaje(mensaje, DEMO)).toBeNull();
+  });
+
+  /* Revisión R7A-2: una sede negada no es la que pide; R7A-3: «Playa del
+     Carmen» o «Playa Blanca» son otro sitio. */
+  it.each([
+    [
+      'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, pero no en la de la playa',
+      null,
+    ],
+    [
+      'Book Elena Soto a haircut on Friday January 15 at 10, but not at the playa location',
+      null,
+    ],
+    ['que no sea en Demo Playa, resérvale el viernes', null],
+    [
+      'Resérvale a Elena Soto un corte aquí en Demo Centro el viernes 15 de enero a las 10, no en la de la playa',
+      DEMO_CENTRO,
+    ],
+    ['No, en la de la playa', DEMO_PLAYA],
+    ['No en la de la playa, a las 10', DEMO_PLAYA],
+    ['mira en el centro y si no en la de la playa', null],
+    [
+      'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que el sábado se va a Playa del Carmen',
+      null,
+    ],
+    [
+      'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que vuelve de Playa Blanca el jueves',
+      null,
+    ],
+    ['Resérvale en Playa, el viernes a las 10', DEMO_PLAYA],
+    ['resérvale en la de la Playa', DEMO_PLAYA],
+  ])('revisión R7A-2 y R7A-3 · «%s»: %j', (mensaje, sede) => {
+    expect(sedeQuePideElMensaje(mensaje, DEMO)).toEqual(sede);
+  });
+
+  it.each([
+    [
+      'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, pero no en la de la playa',
+      [6],
+    ],
+    ['que no sea en Demo Playa', [6]],
+    ['but not at the playa location', [6]],
+    ['No en la de la playa', []],
+    ['en Demo Centro, no en la de la playa', [6]],
+    ['no hay hueco en la de la playa', []],
+    ['mejor en la de la playa', []],
+  ])('revisión R7A-2 · sedesQueExcluyeElMensaje «%s»: %j', (mensaje, ids) => {
+    expect(sedesQueExcluyeElMensaje(mensaje, DEMO).map((s) => s.id)).toEqual(
+      ids,
+    );
   });
 
   it('con una sola sede, ninguna; lo de dentro del nombre de un cliente conocido no es otra sede', () => {

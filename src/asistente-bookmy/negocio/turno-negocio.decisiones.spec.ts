@@ -4781,6 +4781,16 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
   describe('revisión de la décima ronda · R7A y R7B', () => {
     const SEDE_AJENA =
       'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Demo Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.';
+    /** Los errores de sede: la que pide el mensaje, la que excluye y «nadie pidió». */
+    const erroresDeSede = (m: Montaje) =>
+      auditoria(m)
+        .map((u) => u.resumen)
+        .filter(
+          (x) =>
+            x.startsWith('huecos: el mensaje pide la sede') ||
+            x.startsWith('huecos: el mensaje excluye la sede') ||
+            x.startsWith('huecos: nadie pidió la sede'),
+        );
     /** El turno siguiente, con la respuesta de antes y su tarjeta. */
     const otroTurno = (
       dijo: string,
@@ -5078,6 +5088,173 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
       },
     );
+
+    /* R7A-2: la sede negada contaba como pedida. El dueño recibía la
+       propuesta en la sede que excluía; el admin, el texto de la sede
+       ajena aunque nombrara la suya. */
+    it.each([
+      [
+        'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, pero no en la de la playa',
+      ],
+      [
+        'Book Elena Soto a haircut on Friday January 15 at 10, but not at the playa location',
+      ],
+    ])(
+      'R7A-2 · el dueño «%s»: la propuesta en Demo Centro, sin error de sede',
+      async (dijo) => {
+        const m = montar({
+          datos: conElena(datosDemo()),
+          agenda: agendaDemo('2027-01-15', [
+            [600, 25],
+            [600, 27],
+          ]),
+        });
+        comoEnLa3613(m);
+
+        await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+          sesion: DUENO,
+        });
+
+        expect(erroresDeSede(m)).toEqual([]);
+        expect(memoriaFinal(m).propuesta?.reserva).toEqual(
+          expect.objectContaining({ sedeId: 5, hora: '10:00' }),
+        );
+      },
+    );
+
+    it('R7A-2 · el dueño «…, pero no en la de la playa» y el modelo busca en Demo Playa: no se busca ahí y la propuesta sale en Demo Centro', async () => {
+      const m = montar({
+        datos: conElena(datosDemo()),
+        agenda: agendaDemo('2027-01-15', [
+          [600, 25],
+          [600, 27],
+        ]),
+      });
+      const buscar = (sede_id: number) =>
+        pide('buscar_huecos', {
+          sede_id,
+          servicio_id: 191,
+          fecha: '2027-01-15',
+          hora_preferida: '10:00',
+        });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Elena Soto' }))
+        .mockResolvedValueOnce(buscar(6))
+        .mockImplementationOnce(() => {
+          const e = loQueVioElModelo(m).slice(-1)[0]?.error;
+          return Promise.resolve(
+            typeof e === 'string' && e.includes('sede_id 5')
+              ? buscar(5)
+              : texto('No hay huecos.'),
+          );
+        })
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: refDelHueco(
+                loQueVioElModelo(m),
+                '10:00',
+                'Lucia Fernandez',
+              ),
+              cliente_ref: 'k1',
+            }),
+          ),
+        )
+        .mockResolvedValue(texto('He preparado la reserva de Elena.'));
+
+      await escribe(
+        m,
+        'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, pero no en la de la playa',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(auditoria(m).map((u) => u.resumen)).toContain(
+        'huecos: el mensaje excluye la sede 6',
+      );
+      expect(
+        m.agenda.buscarHuecos.mock.calls.map(
+          ([a]) => (a as { sedeId: number }).sedeId,
+        ),
+      ).toEqual([5, 5]);
+      expect(memoriaFinal(m).propuesta?.reserva).toEqual(
+        expect.objectContaining({ sedeId: 5, hora: '10:00' }),
+      );
+    });
+
+    it('R7A-2 · el admin de Demo Centro «… aquí en Demo Centro …, no en la de la playa»: la reserva normal en su sede', async () => {
+      const m = montar({
+        datos: conElena(datosDemo()),
+        agenda: agendaDemo('2027-01-15', [[600, 25]]),
+      });
+      comoEnLa3613(m);
+
+      const r = await escribe(
+        m,
+        'Resérvale a Elena Soto un corte aquí en Demo Centro el viernes 15 de enero a las 10, no en la de la playa',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: ADMIN_CENTRO },
+      );
+
+      expect(r.mensaje.texto).not.toContain('Esa sede no es la tuya');
+      expect(memoriaFinal(m).propuesta?.reserva).toEqual(
+        expect.objectContaining({ sedeId: 5, hora: '10:00' }),
+      );
+    });
+
+    /* R7A-3: «Playa del Carmen» o «Playa Blanca» contaban como Demo Playa. */
+    it.each([
+      [
+        'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que el sábado se va a Playa del Carmen',
+      ],
+      [
+        'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que vuelve de Playa Blanca el jueves',
+      ],
+    ])(
+      'R7A-3 · el dueño «%s»: la reserva en Demo Centro, como la 3613, sin error de sede',
+      async (dijo) => {
+        const m = montar({
+          datos: conElena(datosDemo()),
+          agenda: agendaDemo('2027-01-15', [
+            [600, 25],
+            [600, 27],
+          ]),
+        });
+        comoEnLa3613(m);
+
+        await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+          sesion: DUENO,
+        });
+
+        expect(erroresDeSede(m)).toEqual([]);
+        expect(memoriaFinal(m).propuesta?.reserva).toEqual(
+          expect.objectContaining({ sedeId: 5, hora: '10:00' }),
+        );
+      },
+    );
+
+    it('R7A-3 · el admin de Demo Centro «…, que el sábado se va a Playa del Carmen»: la reserva normal en su sede', async () => {
+      const m = montar({
+        datos: conElena(datosDemo()),
+        agenda: agendaDemo('2027-01-15', [[600, 25]]),
+      });
+      comoEnLa3613(m);
+
+      const r = await escribe(
+        m,
+        'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que el sábado se va a Playa del Carmen',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: ADMIN_CENTRO },
+      );
+
+      expect(r.mensaje.texto).not.toContain('Esa sede no es la tuya');
+      expect(memoriaFinal(m).propuesta?.reserva).toEqual(
+        expect.objectContaining({ sedeId: 5, hora: '10:00' }),
+      );
+    });
   });
 });
 

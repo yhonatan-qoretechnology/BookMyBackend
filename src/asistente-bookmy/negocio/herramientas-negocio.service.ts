@@ -736,6 +736,26 @@ const OTRA_SEDE = new RegExp(
 );
 
 /**
+ * ¿Nombra el mensaje «la otra sede» (OTRA_SEDE) sin negarla? «Aquí, no en
+ * la otra sede» no la pide (R7A-2). Como en negadasDe, el «no» que abre el
+ * mensaje o el de «si no» no niegan.
+ */
+function nombraOtraSede(mensaje: string): boolean {
+  const texto = normalizarClave(mensaje);
+  const todas = new RegExp(OTRA_SEDE.source, 'g');
+  for (const m of texto.matchAll(todas)) {
+    const antes = texto.slice(0, m.index);
+    const negada =
+      /(?:^|[^\p{L}\p{N}])(?:no|not|ni|nor|nunca|never)\s+(?:(?:sea|es|este|be)\s+)?(?:(?:en|a|at|in|to)\s+)?$/u.exec(
+        antes,
+      );
+    const delante = negada ? antes.slice(0, negada.index).trim() : '';
+    if (!negada || !delante || /\b(?:si|if)$/.test(delante)) return true;
+  }
+  return false;
+}
+
+/**
  * ¿Nombra el mensaje esta sede? Su nombre entero o una palabra suya de 4
  * letras o más que no esté en el nombre de las otras («Playa» en «Demo
  * Playa» frente a «Demo Centro»). Sin tildes ni mayúsculas.
@@ -756,19 +776,108 @@ export function nombraLaSede(
   );
 }
 
-/** Una palabra del mensaje: sin tildes ni mayúsculas, como se escribió y si empezaba por mayúscula. */
+/**
+ * Una palabra del mensaje: sin tildes ni mayúsculas, como se escribió, si
+ * empezaba por mayúscula y si va pegada a la anterior solo con espacios
+ * (sin una coma, un punto ni otro signo en medio).
+ */
 interface Escrita {
   clave: string;
   tal: string;
   mayuscula: boolean;
+  junta: boolean;
 }
 
-const escritasDe = (mensaje: string): Escrita[] =>
-  [...mensaje.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({
-    clave: normalizarClave(m[0]),
-    tal: m[0],
-    mayuscula: /^\p{Lu}/u.test(m[0]),
-  }));
+const escritasDe = (mensaje: string): Escrita[] => {
+  let fin = 0;
+  return [...mensaje.matchAll(/[\p{L}\p{N}]+/gu)].map((m, i) => {
+    const entre = mensaje.slice(fin, m.index);
+    fin = m.index + m[0].length;
+    return {
+      clave: normalizarClave(m[0]),
+      tal: m[0],
+      mayuscula: /^\p{Lu}/u.test(m[0]),
+      junta: i > 0 && /^\s+$/.test(entre),
+    };
+  });
+};
+
+/**
+ * ¿Va la palabra de la posición i dentro de un nombre propio más largo?
+ * Con mayúscula y seguida, sin signos en medio, de otra con mayúscula o de
+ * «de»/«del» y otra con mayúscula: «Playa del Carmen» y «Playa Blanca» son
+ * otro sitio, no la sede «Demo Playa» (R7A-3). Su nombre entero se mira
+ * aparte (saleSuNombreEntero).
+ */
+function dentroDeUnNombrePropio(escritas: Escrita[], i: number): boolean {
+  if (!escritas[i].mayuscula) return false;
+  const sig = escritas[i + 1];
+  if (!sig?.junta) return false;
+  if (sig.mayuscula) return true;
+  const tras = escritas[i + 2];
+  return (
+    (sig.clave === 'de' || sig.clave === 'del') &&
+    !!tras?.junta &&
+    tras.mayuscula
+  );
+}
+
+/** Lo que niega lo que sigue: «no», «not», «ni»… */
+const NIEGA_UN_SITIO = new Set(['no', 'not', 'ni', 'nor', 'nunca', 'never']);
+
+/** Lo que puede ir entre la negación y la sede: «no sea en la de la», «not at the». */
+const ENTRE_NO_Y_LA_SEDE = new Set([
+  'sea',
+  'sean',
+  'es',
+  'este',
+  'be',
+  'en',
+  'a',
+  'al',
+  'de',
+  'del',
+  'the',
+  'at',
+  'in',
+  'to',
+  'from',
+]);
+
+/**
+ * Las posiciones de lo que el mensaje niega: lo que va detrás de «no»,
+ * «not» o «ni», sin signos en medio y solo con lo que lleva a un sitio
+ * («pero no en la de la playa», «que no sea en Demo Playa», «but not at
+ * the playa location»): esa sede no se pide, se excluye (R7A-2). No niega
+ * el «no» que abre el mensaje («No, en la de la playa», «No en la de la
+ * playa»: contesta a otra cosa) ni el de «si no» («y si no, en la de la
+ * playa»). `deSedes`, las palabras de los nombres de las sedes.
+ */
+function negadasDe(escritas: Escrita[], deSedes: Set<string>): Set<number> {
+  const negadas = new Set<number>();
+  for (let i = 1; i < escritas.length; i++) {
+    for (let j = i; j > 0 && i - j < 7 && escritas[j].junta; j--) {
+      const antes = escritas[j - 1].clave;
+      if (NIEGA_UN_SITIO.has(antes)) {
+        const previa = escritas[j - 2]?.clave;
+        if (j - 1 > 0 && previa !== 'si' && previa !== 'if') negadas.add(i);
+        break;
+      }
+      if (
+        !ENTRE_NO_Y_LA_SEDE.has(antes) &&
+        !CABEZA_DE_UNA_SEDE.has(antes) &&
+        !deSedes.has(antes)
+      ) {
+        break;
+      }
+    }
+  }
+  return negadas;
+}
+
+/** Las palabras de los nombres de esas sedes, para negadasDe. */
+const palabrasDeSedes = (sedes: Array<{ nombre: string }>): Set<string> =>
+  new Set(sedes.flatMap((s) => palabrasDe(s.nombre)));
 
 /** Las posiciones de las palabras que cuentan para un nombre (sin las vacías), menos las de `fuera`. */
 const llenasDe = (escritas: Escrita[], fuera: Set<number>): number[] =>
@@ -807,7 +916,8 @@ function dentroDeNombres(escritas: Escrita[], nombres: string[]): Set<number> {
  * «la del centro», «la sede de playa», «el local de la playa»); o delante
  * de «one», «location», «branch»… («the playa one»). Lo que señala la sede
  * delante de «de» se apunta en `cabezas` («centro» en «el centro de la
- * playa» no es otra sede).
+ * playa» no es otra sede). Dentro de un nombre propio más largo («a Playa
+ * del Carmen», «de Playa Blanca»), nunca (R7A-3).
  */
 function comoUnSitio(
   escritas: Escrita[],
@@ -816,6 +926,7 @@ function comoUnSitio(
 ): boolean {
   const w = escritas[i];
   const antes = escritas[i - 1];
+  if (dentroDeUnNombrePropio(escritas, i)) return false;
   if (antes && ANTES_DE_UNA_SEDE.has(antes.clave)) return true;
   if (w.mayuscula && !antes?.mayuscula) return true;
   if (DETRAS_DE_UNA_SEDE.has(escritas[i + 1]?.clave ?? '')) return true;
@@ -899,7 +1010,8 @@ function nombraLaSedeComoUnSitio(
  * la de la playa o en el centro», de las dos (null), y «que luego se va a
  * la playa», de ninguna. Lo que va dentro del nombre de un cliente conocido
  * (2 palabras o más) no cuenta, ni lo que señala la sede delante de «de»
- * («centro» en «el centro de la playa»). Con una sola sede, null.
+ * («centro» en «el centro de la playa»), ni lo negado («…, pero no en la
+ * de la playa»: R7A-2). Con una sola sede, null.
  */
 export function sedeQuePideElMensaje<S extends { id: number; nombre: string }>(
   mensaje: string,
@@ -909,10 +1021,14 @@ export function sedeQuePideElMensaje<S extends { id: number; nombre: string }>(
 ): S | null {
   if (sedes.length < 2) return null;
   const escritas = escritasDe(mensaje);
-  const fuera = dentroDeNombres(
-    escritas,
-    clientes.filter((c) => palabrasDe(c).length >= 2),
-  );
+  /* lo negado («pero no en la de la playa») no la pide (R7A-2) */
+  const fuera = new Set([
+    ...dentroDeNombres(
+      escritas,
+      clientes.filter((c) => palabrasDe(c).length >= 2),
+    ),
+    ...negadasDe(escritas, palabrasDeSedes(sedes)),
+  ]);
   const cabezas = new Set<number>();
   const nombradas = sedes.filter((s) =>
     nombraLaSedeComoUnSitio(escritas, s, sedes, fuera, cabezas),
@@ -948,12 +1064,51 @@ export function sedesNombradasComoUnSitio<
   clientes: string[] = [],
 ): S[] {
   const escritas = escritasDe(mensaje);
-  const fuera = dentroDeNombres(
+  const fuera = new Set([
+    ...dentroDeNombres(
+      escritas,
+      clientes.filter((c) => palabrasDe(c).length >= 2),
+    ),
+    ...negadasDe(escritas, palabrasDeSedes(sedes)),
+  ]);
+  return sedes.filter((s) =>
+    nombraLaSedeComoUnSitio(escritas, s, sedes, fuera),
+  );
+}
+
+/**
+ * Las sedes que el mensaje excluye («…, pero no en la de la playa», «but
+ * not at the playa location»): las que solo salen negadas (negadasDe), con
+ * su nombre entero o una palabra suya escrita como un sitio (R7A-2).
+ */
+export function sedesQueExcluyeElMensaje<
+  S extends { id: number; nombre: string },
+>(
+  mensaje: string,
+  sedes: S[],
+  /** los nombres de los clientes que ya conoce el chat */
+  clientes: string[] = [],
+): S[] {
+  if (sedes.length < 2) return [];
+  const escritas = escritasDe(mensaje);
+  const deClientes = dentroDeNombres(
     escritas,
     clientes.filter((c) => palabrasDe(c).length >= 2),
   );
-  return sedes.filter((s) =>
-    nombraLaSedeComoUnSitio(escritas, s, sedes, fuera),
+  const negadas = negadasDe(escritas, palabrasDeSedes(sedes));
+  const sinNegar = new Set(
+    escritas.flatMap((_, i) => (negadas.has(i) ? [] : [i])),
+  );
+  const pedidas = sedesNombradasComoUnSitio(mensaje, sedes, clientes);
+  return sedes.filter(
+    (s) =>
+      !pedidas.some((p) => p.id === s.id) &&
+      nombraLaSedeComoUnSitio(
+        escritas,
+        s,
+        sedes,
+        new Set([...deClientes, ...sinNegar]),
+      ),
   );
 }
 
@@ -1700,10 +1855,17 @@ export class HerramientasNegocioService {
       ...clientes.filter((c) => palabrasDe(c).length >= 2),
     ]);
     /* «La otra sede»: para el admin de una sede, siempre una de fuera (la
-       primera, si hay varias); si su empresa no tiene otra, ninguna. */
+       primera, si hay varias); si su empresa no tiene otra, ninguna. Lo
+       negado («aquí en Demo Centro, no en la de la playa») no la pide: no
+       cierra el turno, pero la nota va (R7A-2). */
+    const sinLoNegado = new Set([
+      ...fuera,
+      ...negadasDe(escritas, palabrasDeSedes(todas)),
+    ]);
     const nombrada =
-      ajenas.find((s) => nombraLaSedeComoUnSitio(escritas, s, todas, fuera)) ??
-      (OTRA_SEDE.test(normalizarClave(mensaje)) ? ajenas[0] : undefined);
+      ajenas.find((s) =>
+        nombraLaSedeComoUnSitio(escritas, s, todas, sinLoNegado),
+      ) ?? (nombraOtraSede(mensaje) ? ajenas[0] : undefined);
     if (nombrada) return { nombrada, quizas: null };
     const deLaSuya = new Set(a.sedes.flatMap((s) => palabrasDe(s.nombre)));
     for (const s of ajenas) {
@@ -1747,6 +1909,29 @@ export class HerramientasNegocioService {
         ? [t.ctx.propuesta.clienteNombre]
         : []),
     ]);
+  }
+
+  /**
+   * La sede de su alcance que el mensaje excluye («…, pero no en la de la
+   * playa»: sedesQueExcluyeElMensaje), si es esa; con las mismas
+   * condiciones que sedeQuePide (R7A-2).
+   */
+  private sedeExcluida(
+    t: TurnoHerramientasNegocio,
+    sedeId: number,
+  ): AlcanceNegocio['sedes'][number] | null {
+    const a = t.sesion.alcance;
+    if (!t.mensaje || a.sedes.length < 2 || this.pideParaVarios(t)) {
+      return null;
+    }
+    return (
+      sedesQueExcluyeElMensaje(t.mensaje, a.sedes, [
+        ...t.ctx.clientes.map((c) => c.nombre),
+        ...(t.ctx.propuesta?.clienteNombre
+          ? [t.ctx.propuesta.clienteNombre]
+          : []),
+      ]).find((s) => s.id === sedeId) ?? null
+    );
   }
 
   private async verNegocio(
@@ -4002,6 +4187,18 @@ export class HerramientasNegocioService {
       return error(
         `El mensaje pide ${nombreEntreComillas(laQuePide.nombre)} (sede_id ${laQuePide.id}), no ${nombreEntreComillas(sede.nombre)}: busca con sede_id ${laQuePide.id} y un servicio_id de esa sede (si no lo tienes, buscar_servicio con sede_id ${laQuePide.id}).`,
         `huecos: el mensaje pide la sede ${laQuePide.id}, no la ${sede.id}`,
+      );
+    }
+    /* Ni en la que excluye («…, pero no en la de la playa»): R7A-2. */
+    const excluida = cita ? null : this.sedeExcluida(t, sede.id);
+    if (excluida) {
+      const otras = a.sedes.filter((s) => s.id !== excluida.id);
+      return error(
+        `El mensaje pide que no sea en ${nombreEntreComillas(excluida.nombre)}: no busques ahí. Busca en ${listaDeIds(
+          otras.map((s) => ({ id: s.id, nombre: s.nombre })),
+          'sede_id',
+        )}${otras.length > 1 ? ' (si no sabes en cuál, pregúntaselo)' : ''}.`,
+        `huecos: el mensaje excluye la sede ${excluida.id}`,
       );
     }
 
