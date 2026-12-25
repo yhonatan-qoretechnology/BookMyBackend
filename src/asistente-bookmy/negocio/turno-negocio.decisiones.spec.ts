@@ -5842,6 +5842,94 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(m.acciones.mover).not.toHaveBeenCalled();
     });
 
+    /* Undécima ronda, 4c (3752 → 3753): con ese error, el modelo contestó
+       «… puedo cancelar esta cita y buscar una nueva allí; ¿quieres que lo
+       haga?»: una sola pregunta de sí o no para dos cosas, sin tarjeta. El
+       error le dice ahora que son dos pasos, cada uno con su tarjeta y su
+       «sí», que pregunte solo por el primero, y con qué frase. */
+    const DIJO_3752 = 'Pásala a la de la playa, a la misma hora';
+    const FRASE_DE_DOS_PASOS =
+      'Una cita no se puede pasar de una sede a otra. Si quieres que vaya a Demo Playa, son dos pasos, cada uno con su tarjeta y tu “sí”: primero te preparo la cancelación de esta cita y, cuando la confirmes, le busco hueco allí para la reserva nueva. ¿Te preparo la cancelación?';
+    /** La 3752: la cita de Irene (la 926) en Demo Centro, ya vista, y el modelo que la busca en Demo Playa. */
+    const comoEnLa3752 = (contesta: string) => {
+      const datos = datosDemo();
+      datos.appointment.findFirst.mockResolvedValue({
+        ...CITA_DE_ANA,
+        horaInicio: new Date('2026-12-29T09:30:00.000Z'),
+        userId: 119,
+        user: {
+          email: 'irene@example.com',
+          UserData: { name: 'Irene Prueba Modelo', phone: '+34 600 000 201' },
+        },
+      });
+      const m = montar({ datos });
+      const ctx = memoriaNegocioVacia();
+      ctx.clientes.push({
+        ref: 'k1',
+        id: 119,
+        nombre: 'Irene Prueba Modelo',
+        contacto: '…201 · i***@example.com',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      });
+      ctx.citas.push({
+        ref: 'c2',
+        id: 926,
+        sedeId: 5,
+        clienteId: 119,
+        clienteNombre: 'Irene Prueba Modelo',
+        resumen:
+          'Corte de pelo de Irene Prueba Modelo en Demo Centro, 2026-12-29 a las 10:30 con Lucia Fernandez (Pendiente)',
+        turno: 1,
+        modificable: true,
+        servicioId: 191,
+        inicio: '2026-12-29T09:30:00.000Z',
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            cita_ref: 'c2',
+            sede_id: 6,
+            fecha: '2026-12-29',
+            hora_preferida: '10:30',
+          }),
+        )
+        .mockResolvedValue(texto(contesta));
+      return { m, ctx };
+    };
+
+    it('4c (3753) · «Pásala a la de la playa, a la misma hora» con la cita de Irene en Demo Centro: el error pide dos pasos, cada uno con su tarjeta y su «sí», y preguntar solo por el primero, con su frase', async () => {
+      const { m, ctx } = comoEnLa3752(
+        'La cita de Irene Prueba Modelo es en Demo Centro y no se puede cambiar de sede. Si quiere ir a Demo Playa, puedo cancelar esta cita y buscar una nueva allí; ¿quieres que lo haga?',
+      );
+
+      await escribe(m, DIJO_3752, ctx, undefined, { sesion: DUENO });
+
+      expect(loQueVioElModelo(m)[0].error).toBe(
+        `Una cita no se puede pasar a otra sede: la de «Irene Prueba Modelo» es en «Demo Centro» y el mensaje pide «Demo Playa». Díselo así y, si quiere ir a «Demo Playa», dile que son dos pasos, cada uno con su tarjeta y su «sí»: primero se cancela esta cita y después se le reserva allí una nueva. Nunca una sola pregunta de sí o no para las dos cosas: pregunta solo por el primer paso, de tú, por ejemplo: «${FRASE_DE_DOS_PASOS}». No prepares ningún cambio.`,
+      );
+      expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+      expect(memoriaFinal(m).propuesta).toBeNull();
+      expect(m.acciones.mover).not.toHaveBeenCalled();
+      expect(m.acciones.cancelar).not.toHaveBeenCalled();
+    });
+
+    it('4c · si contesta con la frase del error, sale tal cual (el filtro no la para), sin tarjeta y sin cancelar nada', async () => {
+      const { m, ctx } = comoEnLa3752(FRASE_DE_DOS_PASOS);
+
+      const r = await escribe(m, DIJO_3752, ctx, undefined, {
+        sesion: DUENO,
+      });
+
+      expect(r.mensaje.texto).toBe(FRASE_DE_DOS_PASOS);
+      expect(r.mensaje.tarjetas.map((t) => t.tipo)).not.toContain(
+        'cancelacion',
+      );
+      expect(memoriaFinal(m).propuesta).toBeNull();
+      expect(m.acciones.cancelar).not.toHaveBeenCalled();
+    });
+
     it('R7A-5 · de control: «Pásala a las 11, en la del centro» con la cita en Demo Centro sí busca el cambio', async () => {
       const datos = datosDemo();
       datos.appointment.findFirst.mockResolvedValue(CITA_DE_ANA);
