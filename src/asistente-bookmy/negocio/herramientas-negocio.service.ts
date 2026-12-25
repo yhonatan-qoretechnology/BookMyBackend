@@ -679,6 +679,47 @@ function nombraLaSedeComoUnSitio(
 }
 
 /**
+ * La sede que pide el mensaje entre las de su alcance: la única que nombra
+ * como un sitio (nombraLaSedeComoUnSitio), si no sale ninguna otra de
+ * ninguna forma. El dueño que pide una reserva o la agenda «en la de la
+ * playa» habla de Demo Playa (prueba en vivo del 24/12, 3658 y 3663); «en
+ * la de la playa o en el centro», de las dos (null), y «que luego se va a
+ * la playa», de ninguna. Lo que va dentro del nombre de un cliente conocido
+ * (2 palabras o más) no cuenta, ni lo que señala la sede delante de «de»
+ * («centro» en «el centro de la playa»). Con una sola sede, null.
+ */
+export function sedeQuePideElMensaje<S extends { id: number; nombre: string }>(
+  mensaje: string,
+  sedes: S[],
+  /** los nombres de los clientes que ya conoce el chat */
+  clientes: string[] = [],
+): S | null {
+  if (sedes.length < 2) return null;
+  const escritas = escritasDe(mensaje);
+  const fuera = dentroDeNombres(
+    escritas,
+    clientes.filter((c) => palabrasDe(c).length >= 2),
+  );
+  const cabezas = new Set<number>();
+  const nombradas = sedes.filter((s) =>
+    nombraLaSedeComoUnSitio(escritas, s, sedes, fuera, cabezas),
+  );
+  if (nombradas.length !== 1) return null;
+  const [una] = nombradas;
+  const noCuentan = new Set([...fuera, ...cabezas]);
+  const otra = sedes.some(
+    (s) =>
+      s.id !== una.id &&
+      (saleSuNombreEntero(escritas, s, noCuentan) ||
+        escritas.some(
+          (w, i) =>
+            !noCuentan.has(i) && palabrasDeLaSede(s, sedes).includes(w.clave),
+        )),
+  );
+  return otra ? null : una;
+}
+
+/**
  * Pregunta por las citas de una persona sin nombrarla: «¿y sus citas?»,
  * «¿cuándo viene?», «¿qué tiene mañana?», «¿y la próxima?», «her next
  * one». Un posesivo solo cuenta con «cita», «reserva» o «agenda» («sus
@@ -1372,6 +1413,29 @@ export class HerramientasNegocioService {
     return OTRA_SEDE.test(normalizarClave(mensaje))
       ? (ajenas[0] ?? null)
       : null;
+  }
+
+  /**
+   * La sede de su alcance que pide el mensaje (sedeQuePideElMensaje), sin
+   * los nombres de los clientes que conoce el chat: el dueño que dice «en
+   * la de la playa» (prueba en vivo del 24/12, 3658 y 3663). Con una sola
+   * sede (el admin de una sede), sin mensaje o si pide cosas para varios
+   * clientes («resérvale a Ana… en Centro y busca huecos para David»: la
+   * sede puede ser solo de uno, R6A-5), null.
+   */
+  private sedeQuePide(
+    t: TurnoHerramientasNegocio,
+  ): AlcanceNegocio['sedes'][number] | null {
+    const a = t.sesion.alcance;
+    if (!t.mensaje || a.sedes.length < 2 || this.pideParaVarios(t)) {
+      return null;
+    }
+    return sedeQuePideElMensaje(t.mensaje, a.sedes, [
+      ...t.ctx.clientes.map((c) => c.nombre),
+      ...(t.ctx.propuesta?.clienteNombre
+        ? [t.ctx.propuesta.clienteNombre]
+        : []),
+    ]);
   }
 
   private async verNegocio(
@@ -3173,6 +3237,16 @@ export class HerramientasNegocioService {
         `huecos: sede ${sedeId} fuera del alcance`,
       );
     }
+    /* El dueño pide la reserva en una sede que nombra («en la de la
+       playa»): no se busca en otra (prueba en vivo del 24/12, 3658). Al
+       mover, la sede es la de la cita. */
+    const laQuePide = cita ? null : this.sedeQuePide(t);
+    if (laQuePide && laQuePide.id !== sede.id) {
+      return error(
+        `El mensaje pide ${nombreEntreComillas(laQuePide.nombre)} (sede_id ${laQuePide.id}), no ${nombreEntreComillas(sede.nombre)}: busca con sede_id ${laQuePide.id} y un servicio_id de esa sede (si no lo tienes, buscar_servicio con sede_id ${laQuePide.id}).`,
+        `huecos: el mensaje pide la sede ${laQuePide.id}, no la ${sede.id}`,
+      );
+    }
 
     /* El servicio en esa sede, con quien lo hace y puede gestionar, antes
        de mirar la agenda: un servicio_id equivocado (o de otro negocio)
@@ -3775,7 +3849,16 @@ export class HerramientasNegocioService {
           cliente = null;
         }
       }
-      if (una && a.sedes.length > 1 && !nombraLaSede(t.mensaje, una, a.sedes)) {
+      /* Pide la agenda de una sede que nombra («¿qué citas hay en la de la
+         playa?»): esa, la pase el modelo o no (prueba en vivo del 24/12,
+         3663). */
+      const laQuePide = this.sedeQuePide(t);
+      if (laQuePide) una = laQuePide;
+      else if (
+        una &&
+        a.sedes.length > 1 &&
+        !nombraLaSede(t.mensaje, una, a.sedes)
+      ) {
         ignorado.sede = una.nombre;
         una = null;
       }

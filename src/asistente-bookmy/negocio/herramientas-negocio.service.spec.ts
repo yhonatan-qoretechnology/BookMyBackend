@@ -19,6 +19,7 @@ import {
   encajaServicio,
   esAgendaGeneral,
   HerramientasNegocioService,
+  sedeQuePideElMensaje,
   TurnoHerramientasNegocio,
 } from './herramientas-negocio.service';
 import {
@@ -6747,6 +6748,132 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
       ).resolves.toEqual({ id: 4, nombre: 'Sol' });
     }
   });
+});
+
+describe('HerramientasNegocioService · la sede que pide el mensaje del dueño (prueba en vivo del 24/12)', () => {
+  /* Lo de 3658 y 3663 dicho por el dueño: «en la de la playa» es Demo
+     Playa, también para buscar, preparar y mirar la agenda. */
+  const DEMO_CENTRO = { id: 5, nombre: 'Demo Centro' };
+  const DEMO_PLAYA = { id: 6, nombre: 'Demo Playa' };
+  const DEMO = [DEMO_CENTRO, DEMO_PLAYA];
+
+  it.each([
+    [
+      'Resérvale a Elena Soto un masaje en la de la playa el viernes 15 a las 12',
+      DEMO_PLAYA,
+    ],
+    ['¿qué citas hay en la de la playa el lunes 28?', DEMO_PLAYA],
+    ['búscale hueco en el centro de la playa', DEMO_PLAYA],
+    ['what about the playa location on Friday?', DEMO_PLAYA],
+    ['resérvale en la del centro', DEMO_CENTRO],
+    [
+      'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos para David Ortiz ese día',
+      DEMO_CENTRO,
+    ],
+  ])('«%s»: %j', (mensaje, sede) => {
+    expect(sedeQuePideElMensaje(mensaje, DEMO)).toEqual(sede);
+  });
+
+  it.each([
+    'Resérvale a Ana Molina un corte mañana a las 10, que luego se va a la playa',
+    'Elena está en la playa: resérvale el viernes a las 12',
+    'busca huecos en la de la playa o en el centro',
+    'Resérvale en Demo Centro, que en la de la playa no hay hueco',
+    'mañana a las 10',
+  ])('«%s»: ninguna (no nombra una sola como un sitio)', (mensaje) => {
+    expect(sedeQuePideElMensaje(mensaje, DEMO)).toBeNull();
+  });
+
+  it('con una sola sede, ninguna; lo de dentro del nombre de un cliente conocido no es otra sede', () => {
+    expect(
+      sedeQuePideElMensaje('resérvale en la de la playa', [DEMO_PLAYA]),
+    ).toBeNull();
+    const sedes = [
+      { id: 3, nombre: 'Bookmy Salamanca' },
+      { id: 4, nombre: 'Bookmy Toledo' },
+    ];
+    expect(
+      sedeQuePideElMensaje(
+        'Resérvale a Marta Toledo un corte en Salamanca',
+        sedes,
+        ['Marta Toledo'],
+      ),
+    ).toEqual(sedes[0]);
+    expect(
+      sedeQuePideElMensaje(
+        'Resérvale a Marta Toledo un corte en Salamanca',
+        sedes,
+      ),
+    ).toBeNull();
+  });
+
+  it('buscar_huecos de una reserva nueva en otra sede que la que pide el mensaje («en la del norte»): no se busca, y el error dice cuál', async () => {
+    const { servicio, agenda } = montar();
+    const ctx = memoriaConAnaYHueco();
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, fecha: '2026-12-23' },
+      turnoDe(ctx, {
+        mensaje: 'Resérvale a Ana López un corte mañana en la del norte',
+      }),
+    );
+
+    expect(r.datos.error).toBe(
+      'El mensaje pide «Norte» (sede_id 4), no «Centro»: busca con sede_id 4 y un servicio_id de esa sede (si no lo tienes, buscar_servicio con sede_id 4).',
+    );
+    expect(r.resumen).toBe('huecos: el mensaje pide la sede 4, no la 3');
+    sinLlamadas(agenda.buscarHuecos);
+  });
+
+  it('buscar_huecos en la sede que pide, o sin que pida una: busca como siempre', async () => {
+    for (const [mensaje, sede] of [
+      ['Resérvale a Ana López un corte mañana en la del centro', 3],
+      ['Resérvale a Ana López un corte mañana, que luego va al norte', 3],
+      ['Resérvale a Ana López un corte mañana en la del norte', 4],
+    ] as const) {
+      const { servicio, agenda } = montar();
+
+      await servicio.ejecutar(
+        'buscar_huecos',
+        { sede_id: sede, servicio_id: 11, fecha: '2026-12-23' },
+        turnoDe(memoriaConAnaYHueco(), { mensaje }),
+      );
+
+      expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+        expect.objectContaining({ sedeId: sede }),
+      );
+    }
+  });
+
+  it.each([
+    ['sin sede_id', {}],
+    ['con la de Centro', { sede_id: 3 }],
+    ['con la de Norte', { sede_id: 4 }],
+  ])(
+    'agenda %s para «¿qué citas hay mañana en la del norte?»: la de Norte',
+    async (_, args) => {
+      const { servicio, prisma } = montar();
+
+      const r = await servicio.ejecutar(
+        'agenda',
+        { ...args, fecha: '2026-12-23' },
+        turnoDe(memoriaNegocioVacia(), {
+          mensaje: '¿qué citas hay mañana en la del norte?',
+        }),
+      );
+
+      const where = (
+        prisma.appointment.findMany.mock.calls[0] as unknown as [
+          { where: Record<string, unknown> },
+        ]
+      )[0].where;
+      expect(where.sedeId).toEqual({ in: [4] });
+      const mirado = r.datos.mirado as Record<string, unknown>;
+      expect(mirado.sedes).toEqual(['Norte']);
+      expect(mirado.sin_filtrar_por).toBeUndefined();
+    },
+  );
 });
 
 describe('HerramientasNegocioService · mover a un día de la semana que puede ser dos (M5)', () => {
