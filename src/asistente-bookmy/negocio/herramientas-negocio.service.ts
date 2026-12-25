@@ -4035,9 +4035,11 @@ export class HerramientasNegocioService {
    *    sede le reservo a…: Demo Centro o Demo Playa?»), y si allí no se
    *    hace ese servicio, que lo diga y pregunte.
    * Lo que ya fijó la conversación no se cambia: su reserva pendiente o
-   * sus huecos de este turno o del anterior, en esa sede o de ese servicio
-   * (de ellos sale si fue lo de siempre). Con un error, no se busca ni se
-   * prepara nada; si no, lo que salió de lo de siempre (para decirlo).
+   * sus huecos que siguen en la memoria (los de la última búsqueda, aunque
+   * después hubiera una pregunta en medio, R8A-10), en esa sede o de ese
+   * servicio (de ellos sale si fue lo de siempre). Con un error, no se
+   * busca ni se prepara nada; si no, lo que salió de lo de siempre (para
+   * decirlo).
    */
   private async loDeSiempreEnLaReserva(
     t: TurnoHerramientasNegocio,
@@ -4075,13 +4077,7 @@ export class HerramientasNegocioService {
           ]
         : []),
       ...t.ctx.huecos
-        .filter(
-          (h) =>
-            h.citaId == null &&
-            h.clienteId === c.id &&
-            h.turno != null &&
-            h.turno >= t.turno - 1,
-        )
+        .filter((h) => h.citaId == null && h.clienteId === c.id)
         .map((h) => ({
           sedeId: h.sedeId,
           servicioId: h.tramo.servicioId,

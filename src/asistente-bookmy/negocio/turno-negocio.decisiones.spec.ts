@@ -8558,6 +8558,94 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         expect(final.propuesta?.deSiempre).toEqual({ sede: true });
       });
 
+      /* R8A-10: la sede que se dijo para Ana sigue valiendo mientras sus
+         huecos sigan en la memoria, aunque haya una pregunta en medio. */
+      it('R8A-10 · «Busca huecos de corte para Ana Molina el martes 12 de enero en Demo Centro», «¿Cuánto dura el corte?» y luego «Vale, pues búscale a Ana Molina el miércoles 13 por la mañana»: sigue en Demo Centro', async () => {
+        const ctx = conocido(ANA_MOLINA);
+        ctx.contador = 3;
+        ctx.huecos = [
+          {
+            ref: 'h2',
+            sedeId: 5,
+            sede: 'Demo Centro',
+            dia: '2027-01-12',
+            hora: '10:00',
+            profesionalId: 25,
+            profesional: 'Lucia Fernandez',
+            citaId: null,
+            clienteId: 36,
+            turno: 1,
+            tramo: {
+              servicioId: 191,
+              servicio: 'Corte de pelo',
+              profesionalId: 25,
+              profesional: 'Lucia Fernandez',
+              inicio: enMadrid('2027-01-12', 600).toISOString(),
+              fin: enMadrid('2027-01-12', 630).toISOString(),
+              duracion: 30,
+              importe: 18,
+              moneda: 'EUR',
+            },
+          },
+        ];
+        const m = montar({
+          datos: todaLaDemo(),
+          agenda: agendaDeServicios('2027-01-13', [
+            [600, 25],
+            [600, 27],
+          ]),
+          historial: [
+            {
+              rol: 'assistant',
+              texto: 'El corte de pelo dura 30 minutos.',
+              tarjetas: [],
+            },
+            { rol: 'user', texto: '¿Cuánto dura el corte?', tarjetas: null },
+            {
+              rol: 'assistant',
+              texto:
+                'El martes 12 de enero a las 10:00 está libre Lucia Fernandez en Demo Centro.',
+              tarjetas: [],
+            },
+            {
+              rol: 'user',
+              texto:
+                'Busca huecos de corte para Ana Molina el martes 12 de enero en Demo Centro',
+              tarjetas: null,
+            },
+          ],
+        });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              sede_id: 5,
+              servicio_id: 191,
+              fecha: '2027-01-13',
+              cliente_ref: 'k1',
+            }),
+          )
+          .mockResolvedValue(texto('Tiene hueco el miércoles 13.'));
+
+        await escribe(
+          m,
+          'Vale, pues búscale a Ana Molina el miércoles 13 por la mañana',
+          ctx,
+          undefined,
+          {
+            sesion: DUENO,
+            turnos: 3,
+          },
+        );
+
+        expect(deLoDeSiempre(m)).toEqual([]);
+        expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+          expect.objectContaining({ sedeId: 5, servicioId: 191 }),
+        );
+        expect(m.agenda.buscarHuecos).not.toHaveBeenCalledWith(
+          expect.objectContaining({ sedeId: 6 }),
+        );
+      });
+
       /* R8A-4: «a cut» dice el servicio (Haircut), como «un corte» en
          español; la sede, sin decirla, la de sus cortes (Demo Playa). */
       it.each([
