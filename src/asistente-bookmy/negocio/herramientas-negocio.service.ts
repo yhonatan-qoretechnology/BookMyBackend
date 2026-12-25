@@ -1371,6 +1371,37 @@ export function diceUnaSedeParaLaReserva<
 }
 
 /**
+ * Mover una cita «a la playa» o «al centro»: el verbo de mover (y quizá
+ * «la cita»), y detrás «a la», «a el», «al» o «to the» con una palabra.
+ */
+const MOVER_A_UN_SITIO =
+  /\b(?:pasa|pasala|pasalo|pasale|mueve|muevela|muevelo|muevele|cambia|cambiala|cambialo|cambiale|lleva|llevala|llevalo|manda|mandala|mandalo|move|switch|transfer)\b(?:\s+(?:la|el|su|esta|esa|cita|reserva|it|her|him|the|appointment|booking))*\s+(?:a\s+la|a\s+el|al|to\s+the)\s+(\p{L}+)/gu;
+
+/**
+ * La sede adonde pide mover una cita (R7A-5): la que pide el mensaje
+ * (sedeQuePideElMensaje) o, si no, la única cuya palabra va justo tras un
+ * verbo de mover y «a la» o «al»: «pásala a la playa», «muévela a la
+ * playa», «cámbiala al centro» (revisión de la undécima ronda, R8B-6).
+ * «Muévela a las 11, que luego se va a la playa» no pide ninguna.
+ */
+export function sedeAdondeMoverLaCita<S extends { id: number; nombre: string }>(
+  mensaje: string,
+  sedes: S[],
+  /** los nombres de los clientes que ya conoce el chat */
+  clientes: string[] = [],
+): S | null {
+  const pedida = sedeQuePideElMensaje(mensaje, sedes, clientes);
+  if (pedida || sedes.length < 2) return pedida;
+  const tras = [...normalizarClave(mensaje).matchAll(MOVER_A_UN_SITIO)].map(
+    (m) => m[1],
+  );
+  const adonde = sedes.filter((s) =>
+    palabrasDeLaSede(s, sedes).some((p) => tras.includes(p)),
+  );
+  return adonde.length === 1 ? adonde[0] : null;
+}
+
+/**
  * Un «sí» suelto («Sí», «vale», «ok, allí», «sí, por favor»): contesta a
  * la pregunta de antes sin cambiar nada (R8A-8).
  */
@@ -5076,8 +5107,9 @@ export class HerramientasNegocioService {
          Demo Centro no se busca en silencio en su sede (R7A-5). Que lo
          diga y ofrezca cancelarla y reservar allí: dos pasos, cada uno
          con su tarjeta y su «sí», y la pregunta solo por el primero (en
-         la 3753 preguntó una vez por los dos, sin tarjeta). */
-      const otraSede = sedeQuePideElMensaje(
+         la 3753 preguntó una vez por los dos, sin tarjeta). «Pásala a la
+         playa» también pide Demo Playa (R8B-6). */
+      const otraSede = sedeAdondeMoverLaCita(
         t.mensaje ?? '',
         a.sedes,
         this.clientesConocidos(t),

@@ -5930,6 +5930,51 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(m.acciones.cancelar).not.toHaveBeenCalled();
     });
 
+    /* Revisión de la undécima ronda, R8B-6: tras «pásala» o «muévela», «a
+       la playa» también es adonde va (antes solo «a la de la playa»), y la
+       cita no se buscaba en silencio en su sede. «… que luego se va a la
+       playa» no lo es. */
+    it.each([
+      'Pásala a la playa, a la misma hora',
+      'Muévela a la playa, a la misma hora',
+    ])(
+      'revisión R8B-6 · «%s» con la cita de Irene en Demo Centro: es otra sede (dos pasos) y no se busca en Demo Centro',
+      async (dijo) => {
+        const { m, ctx } = comoEnLa3752(FRASE_DE_DOS_PASOS);
+
+        await escribe(m, dijo, ctx, undefined, { sesion: DUENO });
+
+        expect(String(loQueVioElModelo(m)[0].error)).toContain(
+          'Una cita no se puede pasar a otra sede: la de «Irene Prueba Modelo» es en «Demo Centro» y el mensaje pide «Demo Playa».',
+        );
+        expect(auditoria(m).map((u) => u.resumen)).toContain(
+          'huecos: la cita 926 es de la sede 5 y el mensaje pide la 6',
+        );
+        expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+        expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        expect(m.acciones.mover).not.toHaveBeenCalled();
+      },
+    );
+
+    it('revisión R8B-6 · de control: «Muévela a las 11, que luego se va a la playa» no pide otra sede', async () => {
+      const { m, ctx } = comoEnLa3752('Te busco hueco a las 11.');
+
+      await escribe(
+        m,
+        'Muévela a las 11, que luego se va a la playa',
+        ctx,
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(auditoria(m).map((u) => u.resumen)).not.toContain(
+        'huecos: la cita 926 es de la sede 5 y el mensaje pide la 6',
+      );
+      expect(JSON.stringify(loQueVioElModelo(m)[0])).not.toContain(
+        'Una cita no se puede pasar a otra sede',
+      );
+    });
+
     it('R7A-5 · de control: «Pásala a las 11, en la del centro» con la cita en Demo Centro sí busca el cambio', async () => {
       const datos = datosDemo();
       datos.appointment.findFirst.mockResolvedValue(CITA_DE_ANA);

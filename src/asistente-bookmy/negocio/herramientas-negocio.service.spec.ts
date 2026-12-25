@@ -21,6 +21,7 @@ import {
   esAgendaGeneral,
   HerramientasNegocioService,
   loDeSiempreDe,
+  sedeAdondeMoverLaCita,
   sedeDeSiempre,
   sedeQuePideElMensaje,
   sedesNombradasComoUnSitio,
@@ -7325,6 +7326,18 @@ describe('HerramientasNegocioService · la sede de los huecos de un cliente nomb
     ['la primera hora del martes', false],
   ])('diceUnaSedeParaLaReserva «%s»: %s', (mensaje, dice) => {
     expect(diceUnaSedeParaLaReserva(mensaje, DEMO, ['Ana Molina'])).toBe(dice);
+  });
+
+  /* R8B-6: adonde pide mover una cita, también «a la playa» tras el verbo. */
+  it.each([
+    ['Pásala a la playa, a la misma hora', 6],
+    ['Muévela a la playa, a la misma hora', 6],
+    ['cámbiala al centro', 5],
+    ['Pásala a la de la playa, a la misma hora', 6],
+    ['Muévela a las 11, que luego se va a la playa', null],
+    ['pásala a la misma hora el jueves', null],
+  ])('sedeAdondeMoverLaCita «%s»: %j', (mensaje, id) => {
+    expect(sedeAdondeMoverLaCita(mensaje, DEMO)?.id ?? null).toBe(id);
   });
 
   it('diceUnaSedeParaLaReserva: con una sola sede, nunca', () => {
