@@ -222,8 +222,9 @@ export class ServiceController {
   findOne(
     @Query('language') language: string = 'es',
     @Param('id', ParseIntPipe) id: number,
+    @AuthUser() user?: AuthenticatedUser,
   ) {
-    return this.serviceService.findOne(id, language);
+    return this.serviceService.findOne(id, language, user);
   }
 
   // 🔴 Eliminar un servicio — exclusivo de SUPER_ADMIN
@@ -301,8 +302,9 @@ export class ServiceController {
   async getByCategory(
     @Param('categoryId', ParseIntPipe) categoryId: number,
     @Query('language') language: string = 'es', // idioma por defecto
+    @AuthUser() user?: AuthenticatedUser,
   ) {
-    return this.serviceService.findByCategory(categoryId, language);
+    return this.serviceService.findByCategory(categoryId, language, user);
   }
 
   // 🟢 Obtener todos los servicios de una sede
@@ -324,8 +326,9 @@ export class ServiceController {
   async findBySede(
     @Param('sedeId') sedeId: string,
     @Query('language') language: string = 'es',
+    @AuthUser() user?: AuthenticatedUser,
   ) {
-    return this.serviceService.findBySede(Number(sedeId), language);
+    return this.serviceService.findBySede(Number(sedeId), language, user);
   }
 
   // 🖼️ Añadir una sola imagen a un servicio existente
@@ -354,7 +357,9 @@ export class ServiceController {
   async addImage(
     @Param('id', ParseIntPipe) id: number,
     @UploadedFile() file: Express.Multer.File,
+    @AuthUser() user?: AuthenticatedUser,
   ) {
+    await this.serviceService.verificarGestion(id, user);
     if (!file) {
       throw new BadRequestException('Debe subir un archivo de imagen.');
     }
@@ -392,7 +397,9 @@ export class ServiceController {
   async addImages(
     @Param('id', ParseIntPipe) id: number,
     @UploadedFiles() files: Express.Multer.File[],
+    @AuthUser() user?: AuthenticatedUser,
   ) {
+    await this.serviceService.verificarGestion(id, user);
     if (!files || files.length === 0) {
       throw new BadRequestException(
         'Debe subir al menos un archivo de imagen.',
@@ -432,7 +439,9 @@ export class ServiceController {
   async removeImages(
     @Param('id', ParseIntPipe) id: number,
     @Body() body: { imagenes: string[] },
+    @AuthUser() user?: AuthenticatedUser,
   ) {
+    await this.serviceService.verificarGestion(id, user);
     const { imagenes } = body;
     if (!imagenes || imagenes.length === 0) {
       throw new BadRequestException(
@@ -477,7 +486,9 @@ export class ServiceController {
     @Param('id', ParseIntPipe) id: number,
     @Param('index', ParseIntPipe) index: number,
     @UploadedFile() file?: Express.Multer.File,
+    @AuthUser() user?: AuthenticatedUser,
   ) {
+    await this.serviceService.verificarGestion(id, user);
     if (!file) {
       throw new BadRequestException('Debe subir un archivo de imagen.');
     }

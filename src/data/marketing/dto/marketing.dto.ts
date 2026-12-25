@@ -148,3 +148,62 @@ export class GuardarCampanaDto {
   @IsOptional() @IsBoolean()
   borrador?: boolean;
 }
+
+/** Plantilla de mensaje guardada para reutilizar en campañas. */
+export class GuardarPlantillaDto {
+  @ApiPropertyOptional({ description: 'Obligatorio para el superadmin' })
+  @IsOptional() @IsInt()
+  empresaId?: number;
+
+  @ApiProperty({ example: 'Promo de verano' })
+  @IsString() @MinLength(2) @MaxLength(120)
+  nombre: string;
+
+  @ApiProperty({ enum: ['EMAIL', 'WHATSAPP'] })
+  @IsIn(['EMAIL', 'WHATSAPP'])
+  canal: 'EMAIL' | 'WHATSAPP';
+
+  @ApiPropertyOptional({ example: 'Este verano tienes un regalo en {{negocio}}' })
+  @IsOptional() @IsString() @MaxLength(200)
+  asunto?: string;
+
+  @ApiProperty({ example: '¡Hola {{nombre}}! Reserva aquí: {{enlace_reserva}}' })
+  /** Texto con marcas (*negrita*, _cursiva_, listas…): ver formato-mensaje.ts */
+  @IsString() @MinLength(5) @MaxLength(2000)
+  mensaje: string;
+
+  @ApiPropertyOptional({ description: 'Hasta 2 imágenes como data URL (JPG, PNG o WEBP; máx. 100 KB cada una)' })
+  @IsOptional() @IsArray() @ArrayMaxSize(2) @IsString({ each: true })
+  imagenes?: string[];
+}
+
+/** Conectar el WhatsApp propio del negocio (Twilio o la API oficial de Meta). */
+export class ConectarWhatsappDto {
+  @ApiPropertyOptional({ description: 'Obligatorio para el superadmin' })
+  @IsOptional() @IsInt()
+  empresaId?: number;
+
+  @ApiProperty({ enum: ['TWILIO', 'META'] })
+  @IsIn(['TWILIO', 'META'])
+  proveedor: 'TWILIO' | 'META';
+
+  @ApiPropertyOptional({ example: '+34600112233', description: 'Twilio: el número de WhatsApp de la cuenta' })
+  @IsOptional() @IsString() @MaxLength(25)
+  numero?: string;
+
+  @ApiPropertyOptional({ example: 'ACxxxxxxxx' })
+  @IsOptional() @IsString() @MaxLength(64)
+  twilioAccountSid?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional() @IsString() @MaxLength(128)
+  twilioAuthToken?: string;
+
+  @ApiPropertyOptional({ example: '123456789012345', description: 'Meta: ID del número de teléfono' })
+  @IsOptional() @IsString() @MaxLength(32)
+  metaPhoneNumberId?: string;
+
+  @ApiPropertyOptional({ description: 'Meta: token de acceso permanente (usuario del sistema)' })
+  @IsOptional() @IsString() @MaxLength(1024)
+  metaAccessToken?: string;
+}

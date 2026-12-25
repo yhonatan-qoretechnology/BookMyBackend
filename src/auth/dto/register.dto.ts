@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -11,9 +12,12 @@ import {
   IsNotEmpty,
   IsNumber,
   IsOptional,
+  IsIn,
   IsString,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
+import { FECHAS_ESPECIALES, HijoDto } from './client-management.dto';
 import {
   IsStrongPassword,
   PASSWORD_EXAMPLE,
@@ -105,6 +109,40 @@ export class RegisterDto {
   @IsOptional()
   @IsDateString()
   birthdate?: string;
+
+  @ApiPropertyOptional({
+    type: [HijoDto],
+    description: 'Hijos del cliente (nombre, fecha de nacimiento y género). Vacío = sin hijos.',
+  })
+  @IsOptional()
+  /* En multipart llega como texto JSON */
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value;
+    }
+  })
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => HijoDto)
+  hijosDetalle?: HijoDto[];
+
+  @ApiPropertyOptional({
+    example: ['NAVIDAD', 'DIA_MADRE'],
+    description: 'Fechas especiales que celebra (para campañas)',
+    enum: FECHAS_ESPECIALES,
+    isArray: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.split(',').map((v) => v.trim()).filter(Boolean) : value,
+  )
+  @IsArray()
+  @IsIn(FECHAS_ESPECIALES, { each: true })
+  fechasEspeciales?: string[];
 
   @ApiProperty({
     example: 'enabled',

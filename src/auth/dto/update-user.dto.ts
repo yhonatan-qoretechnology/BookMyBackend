@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -8,9 +9,12 @@ import {
   IsInt,
   IsNumber,
   IsOptional,
+  IsIn,
   IsString,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
+import { FECHAS_ESPECIALES, HijoDto } from './client-management.dto';
 import { ClientState, ClientType } from './register.dto';
 
 export class UpdateUserDto {
@@ -70,6 +74,20 @@ export class UpdateUserDto {
   @IsOptional()
   @IsDateString()
   birthdate?: string;
+
+  @ApiPropertyOptional({ type: [HijoDto], description: 'Hijos del cliente; lista vacía = sin hijos' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => HijoDto)
+  hijosDetalle?: HijoDto[];
+
+  @ApiPropertyOptional({ example: ['NAVIDAD'], description: 'Fechas especiales que celebra', enum: FECHAS_ESPECIALES, isArray: true })
+  @IsOptional()
+  @IsArray()
+  @IsIn(FECHAS_ESPECIALES, { each: true })
+  fechasEspeciales?: string[];
 
   @ApiPropertyOptional({ description: 'ID del país asociado' })
   @IsOptional()

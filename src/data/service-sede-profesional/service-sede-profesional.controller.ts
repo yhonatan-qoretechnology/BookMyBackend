@@ -45,12 +45,16 @@ export class ServiceSedeProfesionalController {
   }
 
   @Get()
+  /* Son de todas las empresas: solo para el superadmin */
+  @Roles(Role.SUPER_ADMIN)
   @ApiOperation({ summary: 'Obtiene todas las relaciones.' })
   findAll() {
     return this.serviceSedeProfesionalService.findAll();
   }
 
   @Get(':id')
+  /* Son de todas las empresas: solo para el superadmin */
+  @Roles(Role.SUPER_ADMIN)
   @ApiOperation({ summary: 'Obtiene una relación por su ID.' })
   @ApiResponse({ status: 200, description: 'Relación encontrada.' })
   findOne(@Param('id', ParseIntPipe) id: number) {

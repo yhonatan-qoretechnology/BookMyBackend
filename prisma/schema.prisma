@@ -410,6 +410,9 @@ model Empresa {
   clientesEmpresa  ClienteEmpresa[]
   filtrosClientes  FiltroCliente[]
   campanasClientes CampanaCliente[]
+  plantillasMensaje PlantillaMensaje[]
+  conexionWhatsapp ConexionWhatsapp?
+  cuentasMarketplace CuentaMarketplace[]
   codigoReferido    CodigoReferido?
   referidosHechos   Referido[]         @relation("ReferidosHechos")
   referidoPor       Referido?          @relation("ReferidoPor")
@@ -1415,6 +1418,9 @@ model Insumo {
   conVariantes     Boolean  @default(false) @map("con_variantes")
   /// Orden en la web: de menor a mayor, y los que no tienen, al final.
   ordenWeb         Int?     @map("orden_web")
+  /// Referencia del producto en Amazon / eBay: con ella se le manda el
+  /// stock al sincronizar. Sin SKU no se sincroniza.
+  sku              String?  @db.VarChar(60)
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -1427,6 +1433,35 @@ model Insumo {
   @@unique([empresaId, nombre])
   @@index([empresaId])
   @@map("insumos")
+}
+
+/// Cuenta de vendedor del negocio en una tienda online (Amazon, eBay) a la
+/// que se le manda el stock desde Stock → Tiendas online.
+model CuentaMarketplace {
+  id                   Int       @id @default(autoincrement())
+  empresaId            Int       @map("empresa_id")
+  /// AMAZON | EBAY
+  plataforma           String    @db.VarChar(10)
+  /// Nombre para reconocerla en el panel ("Amazon España")
+  alias                String    @db.VarChar(80)
+  /// Seller ID de Amazon o usuario de eBay
+  vendedorId           String    @map("vendedor_id") @db.VarChar(80)
+  /// Marketplace de Amazon (A1RKKUPIHCS9HS) o de eBay (EBAY_ES)
+  mercado              String    @db.VarChar(40)
+  /// Client ID, secret y refresh token cifrados (AES-256-GCM); nunca salen al panel
+  credenciales         String
+  activa               Boolean   @default(true)
+  ultimaSincronizacion DateTime? @map("ultima_sincronizacion")
+  /// Resumen de la última sincronización (o el error)
+  ultimoResultado      String?   @map("ultimo_resultado") @db.VarChar(500)
+  ultimoOk             Boolean?  @map("ultimo_ok")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId])
+  @@map("cuentas_marketplace")
 }
 
 /// Lo que queda de un insumo en una sede concreta.
@@ -1852,6 +1887,49 @@ model CampanaCliente {
   @@index([empresaId])
   @@index([estado, programadaPara])
   @@map("campanas_clientes")
+}
+
+/// Plantilla de mensaje que guarda un negocio para reutilizarla en sus
+/// campañas: canal, asunto, texto con formato y hasta 2 imágenes.
+model PlantillaMensaje {
+  id          Int      @id @default(autoincrement())
+  empresaId   Int      @map("empresa_id")
+  nombre      String   @db.VarChar(120)
+  /// EMAIL | WHATSAPP
+  canal       String   @db.VarChar(10)
+  asunto      String?  @db.VarChar(200)
+  mensaje     String
+  /// Hasta 2 imágenes (data URL, máx. 100 KB cada una)
+  imagenes    Json?
+  creadoPorId Int?     @map("creado_por_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId])
+  @@map("plantillas_mensaje")
+}
+
+/// Número de WhatsApp propio de un negocio para sus campañas. Sin él, las
+/// campañas salen por el número de Bookmy (TWILIO_WHATSAPP_FROM).
+model ConexionWhatsapp {
+  id             Int      @id @default(autoincrement())
+  empresaId      Int      @unique @map("empresa_id")
+  /// TWILIO | META
+  proveedor      String   @db.VarChar(10)
+  /// Número que ven los clientes, con prefijo (+34600112233)
+  numero         String   @db.VarChar(20)
+  /// Credenciales del proveedor cifradas (AES-256-GCM); nunca salen al panel
+  credenciales   String
+  conectadaPorId Int?     @map("conectada_por_id")
+  verificadaEn   DateTime @map("verificada_en")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@map("conexiones_whatsapp")
 }
 
 // ── Referidos 2.0 ─────────────────────────────────────────────

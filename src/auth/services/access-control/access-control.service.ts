@@ -46,6 +46,14 @@ export class AccessControlService {
           'No puede gestionar servicios fuera de su empresa.',
         );
       }
+      /* Cada empresa gestiona solo lo suyo: si el servicio también está en
+         sedes de otra empresa, editarlo (precios, textos, sedes, imágenes)
+         se lo cambiaría a ella. */
+      if (empresasRelacionadas.size > 1) {
+        throw new ForbiddenException(
+          'Este servicio lo comparte otra empresa: crea uno propio para poder modificarlo.',
+        );
+      }
       return;
     }
 

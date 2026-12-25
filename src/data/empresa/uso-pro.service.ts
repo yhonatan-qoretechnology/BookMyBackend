@@ -5,6 +5,7 @@ import { AppointmentStatus, PlanEmpresa, Role, TipoAvisoUso } from '@prisma/clie
 import { BOOKMY_EVENTS } from '../../common/events/event-names';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../email/mail.service';
+import { NotificationService } from '../notification/notification.service';
 
 const DIA = 86_400_000;
 /** No se repite el mismo tipo de aviso a un negocio antes de esto. */
@@ -47,6 +48,7 @@ export class UsoProService {
     private readonly mail: MailService,
     private readonly config: ConfigService,
     private readonly eventos: EventEmitter2,
+    private readonly notificaciones: NotificationService,
   ) {}
 
   async listar(): Promise<UsoEmpresaPro[]> {
@@ -162,7 +164,6 @@ export class UsoProService {
     uso: UsoEmpresaPro,
     opciones: { creadoPorId?: number; mensajeManual?: string } = {},
   ): Promise<boolean> {
-    if (!uso.email) return false;
     const panel = this.config.get<string>('PANEL_URL') || this.config.get<string>('APP_URL') || 'https://bookmy.es';
     const manual = !!opciones.mensajeManual;
     const tipo: TipoAvisoUso = manual
@@ -194,6 +195,15 @@ export class UsoProService {
               '¿Te ayudamos a configurarlo? Responde a este correo.',
           };
 
+    /* En la campana del panel de los dueños, haya o no correo */
+    await this.notificaciones.notificarDuenosEmpresa(uso.empresaId, {
+      tipo: `pro.uso.${tipo.toLowerCase()}`,
+      titulo: contenido.asunto,
+      cuerpo: contenido.mensaje,
+      datos: { ruta: '/dashboard' },
+    });
+
+    if (!uso.email) return false;
     try {
       await this.mail.sendGenerico({
         to: uso.email,

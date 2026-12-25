@@ -597,6 +597,7 @@ function camposWeb(datos: ActualizarInsumoDto) {
       ? { subcategoria: textoOpcional(datos.subcategoria) }
       : {}),
     ...(datos.marca !== undefined ? { marca: textoOpcional(datos.marca) } : {}),
+    ...(datos.sku !== undefined ? { sku: textoOpcional(datos.sku) } : {}),
     ...(datos.etiqueta !== undefined
       ? { etiqueta: textoOpcional(datos.etiqueta) }
       : {}),

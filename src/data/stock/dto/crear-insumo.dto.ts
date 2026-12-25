@@ -145,6 +145,16 @@ export class CrearInsumoDto {
   marca?: string | null;
 
   @ApiPropertyOptional({
+    example: 'QORE-IP15-128-NEG',
+    nullable: true,
+    description: 'SKU del producto en Amazon / eBay, para sincronizar su stock.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  sku?: string | null;
+
+  @ApiPropertyOptional({
     enum: ETIQUETAS_INSUMO,
     nullable: true,
     description: 'Distintivo de la tarjeta. Vacío o null lo quita.',

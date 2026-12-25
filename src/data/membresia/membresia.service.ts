@@ -12,7 +12,7 @@ import Stripe = require('stripe');
 import { AuthenticatedUser } from '../../auth/types/authenticated-user.interface';
 import { BOOKMY_EVENTS } from '../../common/events/event-names';
 import { PrismaService } from '../../prisma/prisma.service';
-import { PlanService } from '../empresa/plan.service';
+import { DIAS_DE_PRUEBA, PlanService } from '../empresa/plan.service';
 
 export type Ciclo = 'MENSUAL' | 'ANUAL';
 const DIA = 86_400_000;
@@ -144,12 +144,15 @@ export class MembresiaService {
       .map((f) => new Date(f as string).getTime());
     const proHasta = fechas.length ? new Date(Math.max(...fechas)) : null;
     const dias = proHasta ? Math.ceil((proHasta.getTime() - Date.now()) / DIA) : null;
+    const proDesde = this.inicioPeriodo(proHasta, estado, pagos);
     return {
       empresa: empresa.nombre,
       precios,
       estado,
       contratadoManual: empresa.plan === PlanEmpresa.PRO,
       proHasta,
+      /** Inicio del periodo Pro en curso (para «días usados / restantes»); null si no se sabe */
+      proDesde,
       diasRestantes: dias,
       porVencer: dias != null && dias >= 0 && dias <= precios.diasAviso && empresa.plan !== PlanEmpresa.PRO,
       ciclo: empresa.cicloPro,
@@ -157,6 +160,34 @@ export class MembresiaService {
       pagos,
       stripeActivo: !!this.stripe,
     };
+  }
+
+  /**
+   * Cuándo empezó el periodo Pro que termina en `proHasta`. No se guarda,
+   * así que se deduce de donde viene ese final:
+   *  · Pro pagado: el último pago cubre [periodoHasta − 1 o 12 meses, periodoHasta].
+   *  · Prueba: trialEndsAt − DIAS_DE_PRUEBA.
+   *  · Meses regalados por referidos: no hay forma de saberlo → null.
+   */
+  private inicioPeriodo(
+    proHasta: Date | null,
+    estado: { proPagadoHasta?: string | Date | null; enPrueba: boolean; trialEndsAt?: string | Date | null },
+    pagos: { estado: EstadoPagoPlan; periodoHasta: Date | null; ciclo: string }[],
+  ): Date | null {
+    if (!proHasta) return null;
+    const igual = (f?: string | Date | null) => !!f && Math.abs(new Date(f).getTime() - proHasta.getTime()) < 60_000;
+    if (igual(estado.proPagadoHasta)) {
+      const ultimo = pagos.find((p) => p.estado === EstadoPagoPlan.PAGADO && p.periodoHasta);
+      if (ultimo?.periodoHasta) {
+        const d = new Date(ultimo.periodoHasta);
+        d.setMonth(d.getMonth() - (ultimo.ciclo === 'ANUAL' ? 12 : 1));
+        return d;
+      }
+    }
+    if (estado.enPrueba && igual(estado.trialEndsAt)) {
+      return new Date(proHasta.getTime() - DIAS_DE_PRUEBA * DIA);
+    }
+    return null;
   }
 
   /** Crea la sesión de Stripe Checkout y devuelve la URL a la que ir. */

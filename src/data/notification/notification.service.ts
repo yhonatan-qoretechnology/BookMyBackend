@@ -1,5 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationGateway } from './notification.gateway';
 
@@ -124,6 +124,27 @@ export class NotificationService {
         ),
       ),
     );
+  }
+
+  /**
+   * El mismo aviso a los dueños (COMPANY_ADMIN) de una empresa: la campana
+   * del panel. Lo usan los avisos de Bookmy CRM Pro (pago vencido, prueba
+   * por terminar, uso inusual o bajo) además del correo. Best-effort.
+   */
+  async notificarDuenosEmpresa(
+    empresaId: number,
+    aviso: { tipo: string; titulo: string; cuerpo: string; datos?: Record<string, unknown> },
+  ): Promise<void> {
+    try {
+      const duenos = await this.prisma.adminProfile.findMany({
+        where: { empresaId, user: { role: Role.COMPANY_ADMIN } },
+        select: { userId: true },
+      });
+      const ids = [...new Set(duenos.map((d) => d.userId))];
+      if (ids.length) await this.notificarActividad(ids, aviso);
+    } catch (e) {
+      this.logger.warn(`No se pudo notificar a la empresa ${empresaId}: ${e instanceof Error ? e.message : e}`);
+    }
   }
 
   /**

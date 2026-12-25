@@ -295,6 +295,19 @@ export class ChatMessageService {
             email: true,
             role: true,
             fotoPerfil: true,
+            /* Para la cabecera del chat entre sedes: nombre de la sede y,
+               debajo, la persona a cargo. */
+            UserData: { select: { name: true } },
+            AdminProfile: {
+              select: {
+                firstName: true,
+                lastName: true,
+                phone: true,
+                photoUrl: true,
+                sede: { select: { id: true, nombre: true } },
+                empresa: { select: { id: true, nombre: true } },
+              },
+            },
 
             UserStatus: {
               select: {
