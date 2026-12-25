@@ -1921,7 +1921,14 @@ describe('R8A-7: la pregunta de lo de siempre a un cliente nuevo (la del modelo 
       DOS,
       '¿Qué servicio le reservo a Lola Nunez, y en qué sede: Demo Centro o Demo Playa?',
     ],
-    ['es', 'busco', true, [], '¿Qué servicio le busco a Lola Nunez?'],
+    ['es', 'busco', true, [], '¿De qué servicio le busco huecos a Lola Nunez?'],
+    [
+      'es',
+      'busco',
+      true,
+      DOS,
+      '¿De qué servicio le busco huecos a Lola Nunez, y en qué sede: Demo Centro o Demo Playa?',
+    ],
     [
       'es',
       'reservo',
@@ -1955,7 +1962,14 @@ describe('R8A-7: la pregunta de lo de siempre a un cliente nuevo (la del modelo 
       'busco',
       true,
       [],
-      'Which service should I look for slots for Lola Nunez?',
+      'For which service should I look for slots for Lola Nunez?',
+    ],
+    [
+      'en',
+      'busco',
+      true,
+      DOS,
+      'For which service and at which location should I look for slots for Lola Nunez: Demo Centro or Demo Playa?',
     ],
   ])(
     '(%s, %s, servicio %s, %j) → %s',
@@ -1992,17 +2006,76 @@ describe('conLaPreguntaDeSiempreNegocio · la pregunta de las dos cosas', () => 
       'He encontrado a Marina Nunez. ¿Qué servicio quieres reservarle?',
       `He encontrado a Marina Nunez. ${ES}`,
     ],
-    [
-      'es',
-      'Dime qué servicio le reservo.',
-      `Dime qué servicio le reservo. ${ES}`,
-    ],
+    /* una petición del servicio también se cambia (revisión R9A-9) */
+    ['es', 'Dime qué servicio le reservo.', ES],
     ['es', '¿En qué sede, Demo Centro o Demo Playa?', ES],
     ['en', 'Which service would you like to book for Marina Nunez?', EN],
     [
       'en',
       'I found Marina Nunez. Is it for 10.30 or another service?',
       `I found Marina Nunez. ${EN}`,
+    ],
+  ] as const)('(%s) «%s» → «%s»', (idioma, delModelo, esperado) => {
+    expect(conLaPreguntaDeSiempreNegocio(delModelo, LAS_DOS, idioma)).toBe(
+      esperado,
+    );
+  });
+
+  /* Revisión de la duodécima ronda: todas sus preguntas (y peticiones)
+     del servicio o la sede, aunque detrás vaya otra frase o un emoji
+     (R9A-9, R9B-7); «servic» se mira en la pregunta, no en todo el texto
+     (R9B-5); la pregunta de otra cosa (otro día) se queda (R9B-4). */
+  it.each([
+    [
+      'es',
+      '¿Qué servicio quieres reservarle a Marina Nunez? Dime también en qué sede.',
+      ES,
+    ],
+    ['es', '¿Qué servicio quieres reservarle a Marina Nunez? 🙂', `${ES} 🙂`],
+    [
+      'es',
+      '¿Qué servicio quieres reservarle a Marina Nunez? ¿Y en qué sede?',
+      ES,
+    ],
+    [
+      'es',
+      '¿Qué servicio quieres reservarle? Tenemos corte de pelo, tinte y manicura.',
+      `${ES} Tenemos corte de pelo, tinte y manicura.`,
+    ],
+    [
+      'es',
+      'Marina Nunez todavía no tiene un servicio de siempre. ¿Se la reservo en Demo Centro o en Demo Playa?',
+      `Marina Nunez todavía no tiene un servicio de siempre. ${ES}`,
+    ],
+    [
+      'es',
+      'El lunes 21 de diciembre ya ha pasado. ¿Para qué otro día se la reservo?',
+      `El lunes 21 de diciembre ya ha pasado. ¿Para qué otro día se la reservo? ${ES}`,
+    ],
+    [
+      'es',
+      'He encontrado a Marina Nunez, ¿qué servicio quieres reservarle?',
+      `He encontrado a Marina Nunez. ${ES}`,
+    ],
+    [
+      'es',
+      'He encontrado a Marina Nunez.',
+      `He encontrado a Marina Nunez. ${ES}`,
+    ],
+    [
+      'es',
+      'Marina Nunez no tiene servicio ni sede de siempre (Demo Centro o Demo Playa).',
+      `Marina Nunez no tiene servicio ni sede de siempre (Demo Centro o Demo Playa). ${ES}`,
+    ],
+    [
+      'en',
+      'Which service would you like to book for Marina Nunez? And at which location?',
+      EN,
+    ],
+    [
+      'en',
+      'Which service would you like to book for Marina Nunez? Let me know the location too.',
+      EN,
     ],
   ] as const)('(%s) «%s» → «%s»', (idioma, delModelo, esperado) => {
     expect(conLaPreguntaDeSiempreNegocio(delModelo, LAS_DOS, idioma)).toBe(

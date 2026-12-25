@@ -1957,7 +1957,12 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
 - **Cliente nuevo, o sin «de siempre»**: se pregunta y no se prepara nada
   («¿En qué sede le reservo a Marina Nunez: Demo Centro o Demo Playa?»,
   «¿Qué servicio le reservo a Elena Soto?»). Si faltan las dos cosas, se
-  pregunta una sola vez.
+  pregunta una sola vez, con una pregunta fija que sustituye a las del
+  modelo sobre el servicio o la sede (no a la de otro día). Vale también
+  con «Quiero una cita para Marina Nunez», si el modelo solo mira la
+  agenda y si busca huecos antes que al cliente (entonces no se enseñan:
+  primero, el cliente). Si solo pide huecos: «¿De qué servicio le busco
+  huecos a…?».
 - **Lo que dice el mensaje manda** sobre lo de siempre:
   - una sede nombrada («en el centro», «en la de la playa») o excluida
     («pero no en la playa»);

@@ -11033,6 +11033,267 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
             expect(m.acciones.reservar).not.toHaveBeenCalled();
           },
         );
+
+        /* NU2, el texto (R9A-9, R9B-4, R9B-5, R9B-7 y R9B-8): el modelo
+           solo busca a Marina Nunez (nueva; dos sedes) y contesta a su
+           manera. Se cambian todas sus preguntas (o peticiones) del
+           servicio o de la sede, aunque detrás vaya otra frase o un
+           emoji, y solo esas: la de otro día se queda. */
+        it.each([
+          [
+            'R9A-9',
+            MARINA_SIN_SERVICIO,
+            '¿Qué servicio quieres reservarle a Marina Nunez? Dime también en qué sede.',
+            UNA_PREGUNTA.es,
+            DUENO,
+          ],
+          [
+            'R9A-9',
+            MARINA_SIN_SERVICIO,
+            '¿Qué servicio quieres reservarle a Marina Nunez? 🙂',
+            `${UNA_PREGUNTA.es} 🙂`,
+            DUENO,
+          ],
+          [
+            'R9B-7',
+            MARINA_SIN_SERVICIO,
+            '¿Qué servicio quieres reservarle a Marina Nunez? ¿Y en qué sede?',
+            UNA_PREGUNTA.es,
+            DUENO,
+          ],
+          [
+            'R9B-7',
+            MARINA_SIN_SERVICIO,
+            '¿Qué servicio quieres reservarle a Marina Nunez? Tenemos corte de pelo, tinte y manicura.',
+            `${UNA_PREGUNTA.es} Tenemos corte de pelo, tinte y manicura.`,
+            DUENO,
+          ],
+          [
+            'R9B-5',
+            MARINA_SIN_SERVICIO,
+            'Marina Nunez todavía no tiene un servicio de siempre. ¿Se la reservo en Demo Centro o en Demo Playa?',
+            `Marina Nunez todavía no tiene un servicio de siempre. ${UNA_PREGUNTA.es}`,
+            DUENO,
+          ],
+          [
+            'R9B-4',
+            'Resérvale a Marina Nunez el lunes 21 de diciembre a las 10',
+            'El lunes 21 de diciembre ya ha pasado. ¿Para qué otro día se la reservo?',
+            `El lunes 21 de diciembre ya ha pasado. ¿Para qué otro día se la reservo? ${UNA_PREGUNTA.es}`,
+            DUENO,
+          ],
+          [
+            'R9B-8',
+            'Búscale huecos a Marina Nunez el martes 12 de enero',
+            '¿Qué servicio quieres que le busque a Marina Nunez?',
+            '¿De qué servicio le busco huecos a Marina Nunez, y en qué sede: Demo Centro o Demo Playa?',
+            DUENO,
+          ],
+          [
+            'R9B-8',
+            'Find slots for Marina Nunez on Tuesday 12 January',
+            'Which service should I look for?',
+            'For which service and at which location should I look for slots for Marina Nunez: Demo Centro or Demo Playa?',
+            DUENO_EN,
+          ],
+        ] as const)(
+          'NU2 · %s · «%s», el modelo contesta «%s»: una sola pregunta por las dos cosas',
+          async (_id, mensaje, delModelo, esperado, sesion) => {
+            const m = montar({ datos: demo(), agenda: agendaDel12() });
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: MARINA.nombre }),
+              )
+              .mockResolvedValue(texto(delModelo));
+
+            const r = await escribe(
+              m,
+              mensaje,
+              memoriaNegocioVacia(),
+              undefined,
+              { sesion },
+            );
+
+            expect(r.mensaje.texto).toBe(esperado);
+            expect(memoriaFinal(m).propuesta).toBeNull();
+          },
+        );
+
+        /* NU2, cuándo se pone (R9A-6, R9A-7 y R9A-8): con «Quiero una cita
+           para…» o «… quiere cita», con la clienta ya en la memoria y la
+           agenda (o ningún otra herramienta) en vez de buscar_cliente, y
+           con los huecos buscados antes que la clienta. */
+        it.each([
+          [
+            'R9A-6',
+            'Quiero una cita para Marina Nunez el martes 12 de enero a las 10',
+            DUENO,
+            'es',
+          ],
+          [
+            'R9A-6',
+            'Marina Nunez quiere cita el martes 12 de enero a las 10',
+            DUENO,
+            'es',
+          ],
+          [
+            'R9A-6',
+            'Necesito una cita para Marina Nunez el martes 12 de enero a las 10',
+            DUENO,
+            'es',
+          ],
+          [
+            'R9A-6',
+            'Marina Nunez wants an appointment on Tuesday 12 January at 10',
+            DUENO_EN,
+            'en',
+          ],
+        ] as const)(
+          'NU2 · %s · «%s», el modelo solo busca a la clienta y pregunta solo el servicio: una sola pregunta',
+          async (_id, mensaje, sesion, idioma) => {
+            const m = montar({ datos: demo(), agenda: agendaDel12() });
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: MARINA.nombre }),
+              )
+              .mockResolvedValue(
+                texto(
+                  idioma === 'en'
+                    ? 'Which service would you like to book for Marina Nunez?'
+                    : '¿Qué servicio quieres reservarle a Marina Nunez?',
+                ),
+              );
+
+            const r = await escribe(
+              m,
+              mensaje,
+              memoriaNegocioVacia(),
+              undefined,
+              { sesion },
+            );
+
+            expect(r.mensaje.texto).toBe(UNA_PREGUNTA[idioma]);
+            expect(memoriaFinal(m).propuesta).toBeNull();
+          },
+        );
+
+        /** Turno 1: «Busca a Marina Nunez» (buscar_cliente): ya está en la memoria. */
+        async function conMarinaEnLaMemoria() {
+          const m1 = montar({ datos: demo(), agenda: agendaDel12() });
+          m1.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_cliente', { texto: MARINA.nombre }),
+            )
+            .mockResolvedValue(texto('Aquí la tienes.'));
+          const r1 = await escribe(
+            m1,
+            'Busca a Marina Nunez',
+            memoriaNegocioVacia(),
+            undefined,
+            { sesion: DUENO, turnos: 0 },
+          );
+          return {
+            tras: memoriaFinal(m1),
+            historial: [
+              {
+                rol: 'assistant',
+                texto: r1.mensaje.texto ?? '',
+                tarjetas: r1.mensaje.tarjetas,
+              },
+              { rol: 'user', texto: 'Busca a Marina Nunez', tarjetas: null },
+            ] as Historia,
+          };
+        }
+        it.each([
+          ['la agenda de la clienta', [pide('agenda', { cliente_ref: 'k1' })]],
+          ['ninguna herramienta', []],
+        ] as const)(
+          'NU2 · R9A-7 · Marina ya en la memoria; «Resérvale a Marina Nunez…», el modelo llama a %s y pregunta solo el servicio: una sola pregunta',
+          async (_como, llamadas) => {
+            const antes = await conMarinaEnLaMemoria();
+            expect(antes.tras.clientes.map((c) => [c.ref, c.id])).toEqual([
+              ['k1', 127],
+            ]);
+            const m = montar({
+              datos: demo(),
+              agenda: agendaDel12(),
+              historial: antes.historial,
+            });
+            for (const l of llamadas) m.openai.chat.mockResolvedValueOnce(l);
+            m.openai.chat.mockResolvedValue(
+              texto('¿Qué servicio quieres reservarle a Marina Nunez?'),
+            );
+
+            const r = await escribe(
+              m,
+              MARINA_SIN_SERVICIO,
+              antes.tras as unknown as Prisma.JsonValue,
+              undefined,
+              { sesion: DUENO, turnos: 1 },
+            );
+
+            expect(r.mensaje.texto).toBe(UNA_PREGUNTA.es);
+            expect(memoriaFinal(m).propuesta).toBeNull();
+          },
+        );
+
+        it('NU2 · R9A-8 · el modelo busca huecos (un corte en Demo Centro) antes que a la clienta: no se enseñan y sale la pregunta de las dos cosas', async () => {
+          const m = montar({ datos: demo(), agenda: agendaDel12() });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_huecos', {
+                sede_id: 5,
+                servicio_id: 191,
+                fecha: '2027-01-12',
+                hora_preferida: '10:00',
+              }),
+            )
+            .mockResolvedValueOnce(
+              pide('buscar_cliente', { texto: MARINA.nombre }),
+            )
+            .mockResolvedValue(
+              texto('¿Qué servicio quieres reservarle a Marina Nunez?'),
+            );
+
+          const r = await escribe(
+            m,
+            MARINA_SIN_SERVICIO,
+            memoriaNegocioVacia(),
+            undefined,
+            { sesion: DUENO },
+          );
+
+          expect(resumenes(m)[0]).toBe(
+            'huecos: reserva para alguien que aún no se ha buscado, sin servicio en el mensaje: que busque antes al cliente',
+          );
+          expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+          expect(r.mensaje.tarjetas.map((x) => x.tipo)).toEqual(['clientes']);
+          expect(r.mensaje.texto).toBe(UNA_PREGUNTA.es);
+        });
+
+        it('NU2 · R9A-8 · de control: si el mensaje dice el servicio («un corte»), los huecos buscados antes que la clienta se buscan', async () => {
+          const m = montar({ datos: demo(), agenda: agendaDel12() });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_huecos', {
+                sede_id: 5,
+                servicio_id: 191,
+                fecha: '2027-01-12',
+                hora_preferida: '10:00',
+              }),
+            )
+            .mockResolvedValue(texto('¿Para quién es?'));
+
+          await escribe(
+            m,
+            'Resérvale a Marina Nunez un corte el martes 12 de enero a las 10 en Demo Centro',
+            memoriaNegocioVacia(),
+            undefined,
+            { sesion: DUENO },
+          );
+
+          expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+        });
       });
     });
   });

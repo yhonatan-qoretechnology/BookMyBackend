@@ -1310,6 +1310,20 @@ const MESES_DEL_ANO = [
   ['diciembre', 'december'],
 ];
 
+/**
+ * ¿Pide una cita con otras palabras que una orden de reservar? «Quiero una
+ * cita para Marina Nunez», «Marina Nunez quiere cita», «necesita una hora»,
+ * «Marina Nunez wants an appointment», «an appointment for Marina»
+ * (ORDEN_DE_RESERVA no los ve). Para la pregunta de lo de siempre (NU2;
+ * revisión R9A-6).
+ */
+function pideUnaCita(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  return /\b(?:quiero|quiere|quieren|queria|quisiera|necesito|necesita|necesitan|pide|pido|pidio)\s+(?:una\s+|otra\s+)?(?:cita|reserva|turno|hora)\b|\b(?:una|otra)\s+cita\s+(?:para|a)\b|\b(?:wants?|needs?|would\s+like)\s+(?:an?\s+|another\s+)?(?:appointment|booking)\b|\ban?\s+appointment\s+for\b/.test(
+    normalizarClave(texto),
+  );
+}
+
 /** Todas las palabras de un texto, sin tildes ni mayúsculas (también las cortas). */
 const palabrasSueltas = (texto: string) =>
   normalizarClave(texto)
@@ -3057,6 +3071,47 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * La pregunta de lo de siempre por las dos cosas para ese cliente (NU2):
+   * si el mensaje le pide una reserva o huecos (también «Quiero una cita
+   * para…», R9A-6) y preguntaSinServicioDeSiempre pregunta también la
+   * sede. Null si no.
+   */
+  private async preguntaDeSiemprePara(
+    t: TurnoHerramientasNegocio,
+    clienteId: number,
+  ): Promise<PreguntaDeSiempreNegocio | null> {
+    const pide =
+      pedidosDelMensaje(t.ctx, t.mensaje).some(
+        (x) => (x.reserva || x.huecos) && x.clientes.includes(clienteId),
+      ) || pideUnaCita(t.mensaje);
+    if (!pide) return null;
+    const falta = await this.preguntaSinServicioDeSiempre(t);
+    return falta?.pregunta.sedes.length && falta.cliente.id === clienteId
+      ? falta.pregunta
+      : null;
+  }
+
+  /**
+   * La pregunta de lo de siempre al final del turno, si ninguna
+   * herramienta la puso (revisión R9A-7): con el cliente ya en la memoria,
+   * el modelo miró su agenda, el negocio o nada, y preguntó solo el
+   * servicio. Es la de buscar_cliente para el único cliente que nombra el
+   * mensaje. Null si no (o si falla algo: el texto del modelo se queda).
+   */
+  async preguntaDeSiempreDelTurno(
+    t: TurnoHerramientasNegocio,
+  ): Promise<PreguntaDeSiempreNegocio | null> {
+    if (t.preguntaDeSiempre) return t.preguntaDeSiempre;
+    const nombrados = clientesMencionados(t.ctx, t.mensaje);
+    if (nombrados.length !== 1) return null;
+    try {
+      return await this.preguntaDeSiemprePara(t, nombrados[0]);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * La pregunta de lo de siempre cuando a la reserva nueva del cliente del
    * mensaje no le dicen el servicio y no tiene uno de siempre (duodécima
    * ronda, NU2; vivo 25/12, 3815 y 3852): el cliente es el de
@@ -3291,16 +3346,9 @@ export class HerramientasNegocioService {
        en el mensaje y sin nada de siempre. Si el modelo pregunta ya, solo
        el servicio, el texto fijo pregunta las dos cosas (turno-negocio). */
     const elUnico = recordados.length === 1 ? recordados[0].c : null;
-    if (
-      elUnico &&
-      pedidosDelMensaje(t.ctx, t.mensaje).some(
-        (x) => (x.reserva || x.huecos) && x.clientes.includes(elUnico.id),
-      )
-    ) {
-      const falta = await this.preguntaSinServicioDeSiempre(t);
-      if (falta?.pregunta.sedes.length && falta.cliente.id === elUnico.id) {
-        t.preguntaDeSiempre = falta.pregunta;
-      }
+    if (elUnico) {
+      const pregunta = await this.preguntaDeSiemprePara(t, elUnico.id);
+      if (pregunta) t.preguntaDeSiempre = pregunta;
     }
     const tarjeta: TarjetaClientes = {
       tipo: 'clientes',
@@ -4688,8 +4736,9 @@ export class HerramientasNegocioService {
       todos,
     ));
     if (!sede && !servicio) return null;
-    const reserva = dichos.some((d) =>
-      pedidosDelMensaje(t.ctx, d).some((x) => x.reserva),
+    const reserva = dichos.some(
+      (d) =>
+        pedidosDelMensaje(t.ctx, d).some((x) => x.reserva) || pideUnaCita(d),
     );
     return {
       sede,
@@ -6252,6 +6301,37 @@ export class HerramientasNegocioService {
     if (sinNadie && paraCliente) {
       ultimo = paraCliente;
       paraCliente = null;
+    }
+
+    /* Revisión de la duodécima ronda (R9A-8): una reserva para alguien
+       que el chat aún no conoce («Resérvale a Marina Nunez el martes 12
+       a las 10»), buscada antes que el cliente y con un servicio que el
+       mensaje no dice: lo ha elegido el modelo. Que busque antes al
+       cliente: con él sale lo de siempre, o la pregunta por el servicio y
+       la sede si es nuevo (NU2). */
+    const aQuien =
+      !cita &&
+      !paraCliente &&
+      !sinNadie &&
+      !sinNombre &&
+      typeof t.mensaje === 'string' &&
+      !clientesMencionados(t.ctx, t.mensaje).length &&
+      (pedidosDelMensaje(t.ctx, t.mensaje).some((x) => x.reserva) ||
+        pideUnaCita(t.mensaje))
+        ? /\b(?:a|para|for|book)\s+(\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*)*)/u.exec(
+            t.mensaje,
+          )?.[1]
+        : undefined;
+    if (aQuien && typeof t.mensaje === 'string') {
+      /* su nombre no es un servicio («Marina» podría parecerlo) */
+      const sinSuNombre = t.mensaje.replace(aQuien, ' ');
+      const todos = await this.catalogoDeSusSedes(t);
+      if (todos && !(await this.dicenElServicio(t, [sinSuNombre], todos))) {
+        return error(
+          `El mensaje pide una reserva para alguien que aún no has buscado (${nombreEntreComillas(aQuien)}) y no dice el servicio: busca primero al cliente con buscar_cliente (si no está, ofrece darlo de alta). No busques huecos de un servicio que no ha pedido.`,
+          'huecos: reserva para alguien que aún no se ha buscado, sin servicio en el mensaje: que busque antes al cliente',
+        );
+      }
     }
 
     /* Duodécima ronda (B4; vivo 25/12, 3820-3829): tocó un hueco sin

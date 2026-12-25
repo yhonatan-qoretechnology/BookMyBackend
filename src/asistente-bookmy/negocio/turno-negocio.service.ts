@@ -2140,16 +2140,22 @@ export class TurnoNegocioService {
        preparó ni enseñó nada más (solo la tarjeta de ese cliente) y el
        modelo no pregunta las dos («¿Qué servicio quieres reservarle a
        Marina Nunez?»), su pregunta es la que se le dio, fija (como tras
-       confirmar su alta, R8A-7). */
-    const preguntaDeSiempre = turnoHerramientas.preguntaDeSiempre;
-    if (
-      preguntaDeSiempre?.servicio &&
-      preguntaDeSiempre.sedes.length >= 2 &&
+       confirmar su alta, R8A-7). Si ninguna herramienta la puso (miró su
+       agenda, o nada, con el cliente ya en la memoria), se mira aquí
+       (revisión R9A-7). */
+    const sinNadaMas =
       !cortado &&
       !fijo &&
       !noEsta &&
       !ejecutada &&
       !yaHechas.length &&
+      tarjetas.every((x) => x.tipo === 'clientes');
+    const preguntaDeSiempre = sinNadaMas
+      ? await this.herramientas.preguntaDeSiempreDelTurno(turnoHerramientas)
+      : null;
+    if (
+      preguntaDeSiempre?.servicio &&
+      preguntaDeSiempre.sedes.length >= 2 &&
       tarjetas.every(
         (x) =>
           x.tipo === 'clientes' &&

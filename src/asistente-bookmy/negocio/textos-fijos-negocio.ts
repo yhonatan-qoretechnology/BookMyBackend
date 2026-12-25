@@ -1723,8 +1723,14 @@ export function textoNegocioPreguntaDeSiempre(
       : (p.sedes[0] ?? '');
   if (idioma === 'en') {
     const sedes = conO('or');
+    /* «busco»: los huecos de un servicio, no un servicio (R9B-8) */
+    if (p.servicio && p.verbo === 'busco') {
+      return sedes
+        ? `For which service and at which location should I look for slots for ${p.nombre}: ${sedes}?`
+        : `For which service should I look for slots for ${p.nombre}?`;
+    }
     if (p.servicio) {
-      return `Which service should I ${p.verbo === 'reservo' ? 'book' : 'look for slots'} for ${p.nombre}${sedes ? `, and at which location: ${sedes}` : ''}?`;
+      return `Which service should I book for ${p.nombre}${sedes ? `, and at which location: ${sedes}` : ''}?`;
     }
     return p.verbo === 'reservo'
       ? `Which location should I book ${p.nombre} at: ${sedes}?`
@@ -1732,7 +1738,11 @@ export function textoNegocioPreguntaDeSiempre(
   }
   const sedes = conO('o');
   if (p.servicio) {
-    return `¿Qué servicio le ${p.verbo} a ${p.nombre}${sedes ? `, y en qué sede: ${sedes}` : ''}?`;
+    const pregunta =
+      p.verbo === 'reservo'
+        ? `¿Qué servicio le reservo a ${p.nombre}`
+        : `¿De qué servicio le busco huecos a ${p.nombre}`;
+    return `${pregunta}${sedes ? `, y en qué sede: ${sedes}` : ''}?`;
   }
   return p.verbo === 'reservo'
     ? `¿En qué sede le reservo a ${p.nombre}: ${sedes}?`
@@ -1741,10 +1751,15 @@ export function textoNegocioPreguntaDeSiempre(
 
 /**
  * El texto del modelo con la pregunta de lo de siempre entera (duodécima
- * ronda, NU2): si ya pregunta las dos cosas (dice el servicio y nombra
- * todas sus sedes, sin mirar tildes ni mayúsculas), tal cual; si acaba en
- * una pregunta («¿Qué servicio quieres reservarle a Marina Nunez?»), esa
- * se cambia por la fija, sin perder lo de antes; si no, la fija va detrás.
+ * ronda, NU2), frase a frase. Se cambian sus preguntas del servicio o de
+ * la sede (las que nombran el servicio, una sede o dónde, y las que no
+ * preguntan por otra cosa: el día, la hora, quién…) y sus peticiones de
+ * lo mismo («Dime también en qué sede.»), todas: la fija va donde estaba
+ * la primera, y lo demás se queda (una frase, un emoji, la pregunta de
+ * otro día; revisión R9A-9, R9B-4, R9B-5 y R9B-7). Si una sola pregunta
+ * ya pide las dos cosas (dice el servicio y todas sus sedes, sin mirar
+ * tildes ni mayúsculas), tal cual; si no pregunta nada de eso, la fija va
+ * detrás.
  */
 export function conLaPreguntaDeSiempreNegocio(
   texto: string,
@@ -1756,19 +1771,52 @@ export function conLaPreguntaDeSiempreNegocio(
       .normalize('NFD')
       .replace(/\p{Diacritic}/gu, '')
       .toLowerCase();
-  const dicho = plano(texto);
-  if (/servic/.test(dicho) && p.sedes.every((s) => dicho.includes(plano(s)))) {
+  const sedes = p.sedes.map(plano);
+  const deServicioOSede = (f: string) =>
+    /servic|tratamiento|treatment|\bsedes?\b|\blocations?\b|\bbranch(?:es)?\b|\bdonde\b|\bwhere\b/.test(
+      f,
+    ) || sedes.some((s) => f.includes(s));
+  const deOtraCosa = (f: string) =>
+    /\b(?:dia|dias|fecha|hora|horas|cuando|semana|mes|day|days|date|time|when|week|month|quien|who|whom|profesional|professional|stylist|telefono|phone|movil|mobile|nombre|name|correo|email|refieres|refer|mean|alta)\b/.test(
+      f,
+    );
+  const pide = (f: string) =>
+    /\b(?:dime|dimelo|digame|indicame|indiqueme|cuentame|avisame|tell me|let me know)\b/.test(
+      f,
+    );
+  const frases = texto
+    .trim()
+    .split(/(?<=[.!?…])\s+/)
+    .filter(Boolean);
+  const cambia = frases.map((x) => {
+    const f = plano(x);
+    return /[?¿]/.test(x)
+      ? deServicioOSede(f) || !deOtraCosa(f)
+      : pide(f) && deServicioOSede(f);
+  });
+  const cambiadas = frases.filter((_, i) => cambia[i]).map(plano);
+  if (
+    cambiadas.length === 1 &&
+    (!p.servicio || /servic/.test(cambiadas[0])) &&
+    sedes.every((s) => cambiadas[0].includes(s))
+  ) {
     return texto;
   }
   const fija = textoNegocioPreguntaDeSiempre(p, idioma);
-  const t = texto.trim();
-  if (!t.endsWith('?')) return t ? `${t} ${fija}` : fija;
-  /* la última pregunta empieza en su «¿» o, sin él, tras la frase de antes */
-  const cuerpo = t.slice(0, -1);
-  const abre = cuerpo.lastIndexOf('¿');
-  const tras = /[\s\S]*[.!?](?=\s)/.exec(cuerpo)?.[0].length ?? 0;
-  const antes = t.slice(0, abre >= 0 ? abre : tras).trim();
-  return antes ? `${antes} ${fija}` : fija;
+  const primera = cambia.indexOf(true);
+  if (primera < 0) return frases.length ? `${frases.join(' ')} ${fija}` : fija;
+  return frases
+    .map((x, i) => {
+      if (!cambia[i]) return x;
+      if (i !== primera) return '';
+      /* lo de antes de su «¿» se queda («He encontrado a Marina, ¿…?») */
+      const abre = x.indexOf('¿');
+      const antes =
+        abre > 0 ? x.slice(0, abre).trim().replace(/[,;]$/, '.') : '';
+      return /\p{L}/u.test(antes) ? `${antes} ${fija}` : fija;
+    })
+    .filter(Boolean)
+    .join(' ');
 }
 
 /**
