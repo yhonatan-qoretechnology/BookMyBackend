@@ -2790,6 +2790,37 @@ export function pideLoDeSiempre(texto: string | null | undefined): boolean {
   );
 }
 
+/* Cómo se llama al que atiende sin decir su nombre. */
+const QUIEN_ATIENDE = String.raw`(?:peluquer[oa]|profesional|estilista|barber[oa]|manicurista|masajista|esteticista|chic[oa])`;
+const WHO_SERVES = String.raw`(?:stylist|hairdresser|barber|professional|person|guy|girl)`;
+/* Lo que va detrás de «con el mismo» o «con el otro» cuando no es el
+   profesional («con la misma hora», «con el otro sitio»). */
+const NO_ES_QUIEN_ATIENDE = String.raw`(?!\s+(?:hora|dia|fecha|sede|sitio|centro|local|salon|peluqueria|servicio|precio|horario)\b)`;
+const EL_MISMO_PROFESIONAL = new RegExp(
+  [
+    String.raw`\b(?:otra|una)\s+(?:cita\s+|reserva\s+)?(?:igual|como\s+(?:esa|esta|la\s+(?:de\s+antes|ultima|anterior)))\b`,
+    String.raw`\b(?:su|el|la)\s+${QUIEN_ATIENDE}\s+(?:de\s+(?:siempre|costumbre|antes|la\s+ultima\s+vez)|habitual)\b`,
+    String.raw`\b(?:mism[oa]|otr[oa])\s+${QUIEN_ATIENDE}\b`,
+    String.raw`\bcon\s+(?:el\s+mismo|la\s+misma|el\s+otro|la\s+otra)\b${NO_ES_QUIEN_ATIENDE}`,
+    String.raw`\b(?:same|usual|regular)\s+(?:${WHO_SERVES}|one)\b|\bother\s+${WHO_SERVES}\b|\bwith\s+the\s+other\s+one\b`,
+    String.raw`\bwith\s+the\s+same\b(?!\s+(?:time|day|date|location|place|service)\b)`,
+    String.raw`\banother\s+(?:one\s+)?(?:just\s+)?like\s+(?:that|this|the\s+last\s+one|last\s+time)\b`,
+  ].join('|'),
+);
+
+/**
+ * ¿Pide el mismo profesional, o el otro, sin decir su nombre? «otra
+ * igual», «con su peluquero de siempre», «con el mismo», «con la misma
+ * peluquera», «con el otro», «same stylist», «with the other one». Como
+ * con «lo de siempre», el profesional que pasa el modelo vale aunque el
+ * mensaje no lo nombre (R7B-2).
+ */
+export function pideElMismoProfesional(
+  texto: string | null | undefined,
+): boolean {
+  return !!texto && EL_MISMO_PROFESIONAL.test(normalizarMensaje(texto));
+}
+
 /** ¿Pide la misma hora que tiene la cita? «a la misma hora», «same time». */
 export function pideLaMismaHora(texto: string | null | undefined): boolean {
   if (!texto) return false;

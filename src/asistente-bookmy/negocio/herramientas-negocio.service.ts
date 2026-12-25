@@ -117,6 +117,7 @@ import {
   PersonaNombrada,
   personasDelMensaje,
   pideAdelantar,
+  pideElMismoProfesional,
   pideLaMismaHora,
   pideLoDeSiempre,
   pideMoverCita,
@@ -3099,7 +3100,8 @@ export class HerramientasNegocioService {
    *  · el profesional: uno que nadie nombra (ni el de su propuesta o sus
    *    huecos) no filtra: se busca con cualquiera y se dice.
    * Con «lo de siempre» (su lo_habitual), su servicio y su profesional
-   * valen; la sede que nombran, no se cambia. Un mensaje con trozos de
+   * valen; con «otra igual» o «con el mismo», su profesional (R7B-2); la
+   * sede que nombran, no se cambia. Un mensaje con trozos de
    * otros clientes y ninguno suyo no cuenta (R7B-5); el servicio y la sede
    * que dice su trozo, sí (R7B-8; ver sedesParaLosHuecos).
    */
@@ -3266,6 +3268,9 @@ export class HerramientasNegocioService {
     const pro = p.profesionalId;
     const deQuien = pro != null ? p.validos.get(pro) : undefined;
     if (loDeSiempre || pro == null || !deQuien) return nada;
+    /* «otra igual», «con su peluquero de siempre», «con el mismo», «con
+       el otro»: lo pide sin decir su nombre (R7B-2) */
+    if (dichos.some(pideElMismoProfesional)) return nada;
     const proSuyo =
       suReserva?.tramo.profesionalId === pro ||
       susHuecos.some((h) => h.profesionalId === pro);

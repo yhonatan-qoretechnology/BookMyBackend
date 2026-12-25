@@ -41,6 +41,7 @@ import {
   personasDelMensaje,
   personasNombradas,
   paraNadieEnConcreto,
+  pideElMismoProfesional,
   pideLaMismaHora,
   pideLoDeSiempre,
   pideMoverCita,
@@ -2406,5 +2407,35 @@ describe('pideLoDeSiempre · lo habitual solo si lo pide (vivo 24/12, 3633)', ()
     ['Siempre viene los martes', false],
   ])('«%s» → %s', (texto, esperado) => {
     expect(pideLoDeSiempre(texto)).toBe(esperado);
+  });
+});
+
+/* Revisión de la décima ronda (R7B-2): el mismo profesional, o el otro,
+   sin decir su nombre. */
+describe('pideElMismoProfesional · el profesional sin su nombre (R7B-2)', () => {
+  it.each([
+    ['Resérvale otra igual a Ana para el lunes 18 a las 10', true],
+    ['Otra cita igual para David', true],
+    ['Una como la de antes para Ana', true],
+    ['Un corte el lunes con su peluquero de siempre', true],
+    ['Con la peluquera habitual, por favor', true],
+    ['Con el mismo de la última vez', true],
+    ['Con la misma, la de antes', true],
+    ['No, con el otro', true],
+    ['Con la misma peluquera', true],
+    ['Book Ana with the same stylist', true],
+    ['Book her with the other one', true],
+    ['Another one just like that for Ana', true],
+    ['Pásala a la misma hora', false],
+    ['Con la misma hora del lunes', false],
+    ['En la otra sede', false],
+    ['Con el otro sitio no', false],
+    ['Que antes iba a otra peluquería', false],
+    ['Busca huecos para David Ortiz el martes 12', false],
+    ['Book Elena a massage at the other one', false],
+    ['Same time next week', false],
+    ['Book Ana with the same time', false],
+  ])('«%s» → %s', (texto, esperado) => {
+    expect(pideElMismoProfesional(texto)).toBe(esperado);
   });
 });

@@ -6006,6 +6006,124 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(r.mensaje.texto).toBe(SEDE_AJENA);
       expect(r.mensaje.tarjetas).toEqual([]);
     });
+
+    /* R7B-2: si el mensaje no nombraba al profesional por su nombre
+       («otra igual», «con su peluquero de siempre», «con el mismo»), la
+       búsqueda iba con cualquiera y la reserva salía con otra profesional
+       sin decirlo. Lucia y Marco, libres el 11 y el 18 a las 10 y a las 11. */
+    const LIBRES_DEL_18: Array<[number, number]> = [
+      [600, 25],
+      [600, 26],
+      [660, 25],
+      [660, 26],
+    ];
+    const agendaDel18 = () =>
+      agendaDemoDias({
+        '2027-01-11': LIBRES_DEL_18,
+        '2027-01-18': LIBRES_DEL_18,
+      });
+    const CON_MARCO_EL_18 = {
+      sede_id: 5,
+      servicio_id: 191,
+      fecha: '2027-01-18',
+      hora_preferida: '10:00',
+      profesional_id: 26,
+    };
+    /** Prepara con la hora pedida libre que le enseña la búsqueda. */
+    const conLaHoraPedida = (m: Montaje) => () => {
+      const vista = loQueVioElModelo(m).slice(-1)[0];
+      const libre = vista.hora_pedida_libre as { ref: string } | undefined;
+      return Promise.resolve(
+        pide('preparar_reserva', { hueco_ref: libre?.ref, cliente_ref: 'k1' }),
+      );
+    };
+    it('R7B-2 · «Resérvale otra igual a Ana para el lunes 18 a las 10» tras su reserva con Marco: se busca y se propone con Marco', async () => {
+      const t1 =
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 10 con Marco';
+      const m = montar({ datos: datosDemo(), agenda: agendaDel18() });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            ...CON_MARCO_EL_18,
+            fecha: '2027-01-11',
+          }),
+        )
+        .mockImplementationOnce(conLaHoraPedida(m))
+        .mockResolvedValue(texto('Preparada.'));
+      const r1 = await escribe(m, t1, memoriaNegocioVacia(), undefined, {
+        sesion: DUENO,
+      });
+      const tras1 = memoriaFinal(m);
+      expect(tras1.propuesta?.reserva?.tramo.profesionalId).toBe(26);
+
+      const m2 = otroTurno('sí', r1, agendaDel18());
+      m2.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', { ref: tras1.propuesta?.ref }))
+        .mockResolvedValue(texto('Hecho.'));
+      const r2 = await escribe(m2, 'sí', comoJson(tras1), undefined, {
+        sesion: DUENO,
+        turnos: 3,
+      });
+      expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
+
+      const t3 = 'Resérvale otra igual a Ana para el lunes 18 a las 10';
+      const m3 = otroTurno(t3, r2, agendaDel18());
+      m3.openai.chat
+        .mockResolvedValueOnce(pide('buscar_huecos', CON_MARCO_EL_18))
+        .mockImplementationOnce(conLaHoraPedida(m3))
+        .mockResolvedValue(texto('Preparada.'));
+      await escribe(m3, t3, comoJson(memoriaFinal(m2)), undefined, {
+        sesion: DUENO,
+        turnos: 5,
+      });
+
+      expect(m3.agenda.buscarHuecos).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ profesionalId: 26, horaPreferida: '10:00' }),
+      );
+      expect(JSON.stringify(loQueVioElModelo(m3))).not.toContain(
+        'No filtré por',
+      );
+      expect(memoriaFinal(m3).propuesta?.reserva?.tramo.profesionalId).toBe(26);
+    });
+
+    it.each([
+      'con su peluquero de siempre',
+      'con el mismo de la última vez',
+      'con el otro, el de la última vez',
+    ])(
+      'R7B-2 · «Resérvale a Ana Molina un corte el lunes 18 de enero a las 10 %s» y el modelo pasa a Marco: se busca y se propone con Marco',
+      async (dicho) => {
+        const m = montar({ datos: datosDemo(), agenda: agendaDel18() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'Ana Molina' }),
+          )
+          .mockResolvedValueOnce(pide('buscar_huecos', CON_MARCO_EL_18))
+          .mockImplementationOnce(conLaHoraPedida(m))
+          .mockResolvedValue(texto('Preparada.'));
+
+        await escribe(
+          m,
+          `Resérvale a Ana Molina un corte el lunes 18 de enero a las 10 ${dicho}`,
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        expect(m.agenda.buscarHuecos).toHaveBeenNthCalledWith(
+          1,
+          expect.objectContaining({
+            profesionalId: 26,
+            horaPreferida: '10:00',
+          }),
+        );
+        expect(memoriaFinal(m).propuesta?.reserva?.tramo.profesionalId).toBe(
+          26,
+        );
+      },
+    );
   });
 });
 
