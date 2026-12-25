@@ -391,6 +391,8 @@ type DatosPropuesta =
       cliente: string | null;
       servicio: string | null;
       momento: Momento;
+      /** su sede, si su propuesta la pide (conSuSede, R9B-3) */
+      sede: string | null;
     }
   | {
       tipo: 'ALTA_CLIENTE';
@@ -588,6 +590,8 @@ function datosDePropuesta(
       cliente: texto(t?.cliente?.nombre) ?? texto(p?.clienteNombre),
       servicio: texto(cita?.servicio),
       momento: momento(cuando, cita?.hora, null),
+      /* con otra cita suya a esa hora en otra sede, de cuál es (R9B-3) */
+      sede: p?.conSuSede ? texto(cita?.sede) : null,
     };
   }
   if (tarjeta?.tipo === 'alta_cliente' || tipo === 'ALTA_CLIENTE') {
@@ -979,7 +983,7 @@ function fraseEs(d: DatosPropuesta, modo: ModoTextoPropuesta): string {
     const m = momentoEs(d.momento, deLaFecha, 'de');
     return `${yo} la cancelación de la cita${d.servicio ? ` de ${d.servicio}` : ''}${
       d.cliente ? ` de ${d.cliente}` : ''
-    }${m ? ` ${m}` : ''}.`;
+    }${m ? ` ${m}` : ''}${d.sede ? ` en ${d.sede}` : ''}.`;
   }
   return `${yo} el alta${d.cliente ? ` de ${d.cliente}` : ' del cliente'}${contactos(
     d.telefono,
@@ -1030,9 +1034,10 @@ function fraseEn(d: DatosPropuesta, modo: ModoTextoPropuesta): string {
       d.servicio ? `${d.servicio} ` : ''
     }appointment`;
     const m = momentoEn(d.momento, enLaFecha);
+    const sede = d.sede ? ` at ${d.sede}` : '';
     return nueva
-      ? `I've prepared ${que}${m ? ` ${m}` : ''}.`
-      : `Here's ${que} again${m ? `, ${m}` : ''}.`;
+      ? `I've prepared ${que}${m ? ` ${m}` : ''}${sede}.`
+      : `Here's ${que} again${m ? `, ${m}` : ''}${sede}.`;
   }
   const que = d.cliente
     ? `${de(d.cliente)} sign-up as a client`

@@ -322,6 +322,36 @@ describe('textoFijoNegocio: la propuesta nueva (D2)', () => {
     );
   });
 
+  /* R9B-3: tras llevar una cita a otra sede, el cliente tiene otra a la
+     misma hora en otra sede: la cancelación dice de qué sede es. */
+  it('cancelación con otra cita suya a esa hora en otra sede (conSuSede): dice su sede, también otra vez y en inglés', () => {
+    const conSuSede = (): PropuestaNegocio => ({
+      ...cancelacion(),
+      conSuSede: true,
+    });
+    expect(fijo([CANCELACION], conSuSede())).toBe(
+      'He preparado la cancelación de la cita de Manicura semipermanente de Elena Soto del miércoles 30 de diciembre a las 17:00 en Demo Centro. ¿La cancelo? (o pulsa «Sí, cancelar»)',
+    );
+    expect(fijo([CANCELACION], conSuSede(), 'en')).toBe(
+      'I\'ve prepared the cancellation of Elena Soto\'s Manicura semipermanente appointment on Wednesday 30 December at 17:00 at Demo Centro. Shall I cancel it? (or press "Yes, cancel")',
+    );
+    const otraVez = (idioma: 'es' | 'en') =>
+      textoDePropuestaNegocio({
+        tarjeta: null,
+        propuesta: conSuSede(),
+        idioma,
+        hoy: HOY,
+        zona: ZONA,
+        modo: 'otra_vez',
+      });
+    expect(otraVez('es')).toBe(
+      'Aquí tienes otra vez la cancelación de la cita de Manicura semipermanente de Elena Soto del miércoles 30 de diciembre a las 17:00 en Demo Centro. ¿La cancelo? (o pulsa «Sí, cancelar»)',
+    );
+    expect(otraVez('en')).toBe(
+      'Here\'s the cancellation of Elena Soto\'s Manicura semipermanente appointment again, on Wednesday 30 December at 17:00 at Demo Centro. Shall I cancel it? (or press "Yes, cancel")',
+    );
+  });
+
   it('alta: el nombre y solo los contactos enmascarados', () => {
     const es = fijo([ALTA], alta());
     expect(es).toBe(

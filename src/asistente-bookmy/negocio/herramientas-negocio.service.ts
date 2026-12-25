@@ -1866,6 +1866,10 @@ const COPIA_LO_DE_ANTES =
 const MOVER_A_UN_SITIO =
   /\b(?:pasa|pasala|pasalo|pasale|mueve|muevela|muevelo|muevele|cambia|cambiala|cambialo|cambiale|lleva|llevala|llevalo|manda|mandala|mandalo|move|switch|transfer)\b(?:\s+(?:la|el|su|esta|esa|cita|reserva|it|her|him|the|appointment|booking))*(?:\s+de\s+\p{L}+(?:\s+\p{L}+){0,2})?\s+(?:a\s+la|a\s+el|al|to\s+the)\s+(\p{L}+)/gu;
 
+/** Un verbo de llevar una cita a otro sitio («pásala», «muévela», «move»), sin tildes (R9B-2). */
+const VERBO_DE_LLEVAR =
+  /\b(?:pasa|pasala|pasalo|pasale|mueve|muevela|muevelo|muevele|cambia|cambiala|cambialo|cambiale|lleva|llevala|llevalo|manda|mandala|mandalo|move|switch|transfer)\b/;
+
 /**
  * La sede adonde pide mover una cita (R7A-5): la que pide el mensaje
  * (sedeQuePideElMensaje) o, si no, la única cuya palabra va justo tras un
@@ -4420,12 +4424,58 @@ export class HerramientasNegocioService {
     if (!esUnSiALaPregunta(t.mensaje) || typeof anterior !== 'string') {
       return null;
     }
+    /* el de antes pedía llevar su cita allí («Pásala a la playa», «Move
+       it to Demo Playa»), no otra reserva («Resérvale otra manicura en
+       Demo Playa», R9B-2) */
+    if (
+      !(
+        pideMoverCita(anterior) ||
+        VERBO_DE_LLEVAR.test(normalizarClave(anterior))
+      ) ||
+      pideReservaNueva(anterior)
+    ) {
+      return null;
+    }
     const adonde = sedeAdondeMoverLaCita(
       anterior,
       t.sesion.alcance.sedes,
       this.clientesConocidos(t),
     );
     if (adonde?.id !== sedeId) return null;
+    return this.suCitaDeOtraSede(t, c, sedeId, servicioId);
+  }
+
+  /**
+   * ¿Rehace la reserva pendiente del primer paso de llevar su cita a otra
+   * sede («Sí, pero a las 11» tras su tarjeta)? La misma clienta, la misma
+   * sede y el mismo servicio, sin pedir otra más («también otra», «otra
+   * más»): sigue siendo el primer paso (revisión R9B-6).
+   */
+  private rehaceElPrimerPaso(
+    t: TurnoHerramientasNegocio,
+    c: ClienteRecordado,
+    hueco: HuecoNegocio,
+  ): boolean {
+    const pendiente = propuestaVigente(t.ctx);
+    return (
+      pendiente?.tipo === 'RESERVA' &&
+      pendiente.clienteId === c.id &&
+      pendiente.reserva?.sedeId === hueco.sedeId &&
+      pendiente.reserva.tramo.servicioId === hueco.tramo.servicioId &&
+      !!pendiente.otrasCitas?.some((o) => o.seCancelaDespues) &&
+      !/\b(?:otra|otro|ademas|tambien|another|also)\b/.test(
+        normalizarClave(t.mensaje ?? ''),
+      )
+    );
+  }
+
+  /** Su única cita de otra sede con ese servicio que aún se puede cambiar (M1). */
+  private suCitaDeOtraSede(
+    t: TurnoHerramientasNegocio,
+    c: ClienteRecordado,
+    sedeId: number,
+    servicioId: number,
+  ): CitaRecordada | null {
     const suyas = t.ctx.citas.filter(
       (x) =>
         x.clienteId === c.id &&
@@ -7761,13 +7811,22 @@ export class HerramientasNegocioService {
             cliente,
             hueco.sedeId,
             hueco.tramo.servicioId,
-          )?.id ?? null);
+          )?.id ??
+          (this.rehaceElPrimerPaso(t, cliente, hueco)
+            ? (this.suCitaDeOtraSede(
+                t,
+                cliente,
+                hueco.sedeId,
+                hueco.tramo.servicioId,
+              )?.id ?? null)
+            : null));
     /* Si ya tiene citas próximas, la tarjeta y el texto lo dicen: esta
        reserva crea otra cita, no mueve ninguna (salvo la que lleva, que se
        cancela después). */
     const { citas: otrasCitas, mas: masOtras } =
       await this.otrasCitasDelCliente(t, cliente.id, llevaLaCita);
     const seCancela = otrasCitas.find((o) => o.seCancelaDespues);
+    if (seCancela && llevaLaCita != null) propuesta.llevaLaCita = llevaLaCita;
     if (otrasCitas.length) propuesta.otrasCitas = otrasCitas;
     if (otrasCitas.length && masOtras) propuesta.masOtrasCitas = true;
     ponerPropuesta(t.ctx, propuesta);
@@ -7896,6 +7955,17 @@ export class HerramientasNegocioService {
       );
     }
     const c = leida.cita;
+    /* Otra cita suya a esa misma hora en otra sede (tras llevar una a otra
+       sede, M1): el texto dice de cuál es (R9B-3). */
+    const aLaVez =
+      !!recordada.inicio &&
+      t.ctx.citas.some(
+        (x) =>
+          x.id !== recordada.id &&
+          x.clienteId === recordada.clienteId &&
+          x.sedeId !== recordada.sedeId &&
+          x.inicio === recordada.inicio,
+      );
     const propuesta: PropuestaNegocio = {
       ref: siguienteRefNegocio(t.ctx, 'p'),
       tipo: 'CANCELACION',
@@ -7909,6 +7979,7 @@ export class HerramientasNegocioService {
       ...(c.servicioPorIdioma
         ? { servicioPorIdioma: c.servicioPorIdioma }
         : {}),
+      ...(aLaVez ? { conSuSede: true as const } : {}),
     };
     ponerPropuesta(t.ctx, propuesta);
     /* Otra cosa: ya no está moviendo una cita. */
@@ -8351,8 +8422,14 @@ export class HerramientasNegocioService {
         zonaPrincipal(t.sesion),
     );
     /* Era el primer paso de llevar aquí su cita de otra sede (M1): el
-       texto le pregunta si le prepara ya la cancelación de esa. */
-    const cancelarDespues = p.otrasCitas?.find((o) => o.seCancelaDespues);
+       texto le pregunta si le prepara ya la cancelación de esa, si sigue
+       en pie (se pudo anular desde la agenda tras su tarjeta, R9B-9). */
+    const guardada = p.otrasCitas?.find((o) => o.seCancelaDespues);
+    const cancelarDespues =
+      guardada &&
+      (p.llevaLaCita == null || (await this.sigueEnPie(p.llevaLaCita)))
+        ? guardada
+        : undefined;
     return {
       datos: {
         ok: true,
@@ -8378,6 +8455,14 @@ export class HerramientasNegocioService {
         ...(cancelarDespues ? { cancelarDespues } : {}),
       },
     };
+  }
+
+  /** ¿Sigue en pie esa cita (appointments.id)? Si no se puede leer, no. */
+  private async sigueEnPie(citaId: number): Promise<boolean> {
+    const c = await this.prisma.appointment
+      .findFirst({ where: { id: citaId }, select: { estado: true } })
+      .catch(() => null);
+    return !!c && !ESTADOS_ANULADOS.includes(c.estado);
   }
 
   private async ejecutarCancelacion(

@@ -282,6 +282,19 @@ export interface PropuestaNegocio {
    * siempre, …», «…, donde suele venir»). Sin el campo, nada.
    */
   deSiempre?: DeSiempre;
+  /**
+   * RESERVA: la cita (appointments.id) que esta reserva lleva a otra sede,
+   * si es su primer paso (M1): al confirmarla se mira si esa sigue en pie
+   * antes de ofrecer su cancelación (revisión R9B-9). Sin el campo, no se
+   * mira.
+   */
+  llevaLaCita?: number;
+  /**
+   * CANCELACION: el cliente tiene otra cita a esa misma hora en otra sede
+   * (tras llevar una cita a otra sede, M1): el texto fijo dice la sede de
+   * la que se cancela (revisión R9B-3). Sin el campo, no la dice.
+   */
+  conSuSede?: true;
   /** CANCELACION y CAMBIO: la cita y cómo se enseña */
   citaId?: number;
   cita?: DatosDeCita;

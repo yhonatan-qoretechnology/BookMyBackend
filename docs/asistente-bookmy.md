@@ -1989,7 +1989,12 @@ tarjeta y su «sí»: primero la reserva nueva allí y, después, la cancelació
 de la otra. Así el cliente no se queda sin cita si allí no hay hueco. El
 texto de la reserva nueva lo dice («Cuando confirmes esta, te preparo la
 cancelación de esa.») y, al confirmarla, el asistente pregunta si prepara ya
-esa cancelación.
+esa cancelación. Solo es el primer paso si lo pedido era llevar la cita
+(«Pásala a la playa»), también al rehacer la reserva («Sí, pero a las 11»);
+«otra manicura en Demo Playa» o «también otra» es una reserva más. Si al
+confirmar esa cita ya está anulada (o no se puede leer), no se ofrece su
+cancelación. Y si el cliente tiene otra cita a la misma hora en otra sede,
+la cancelación dice de qué sede es.
 
 ### Siempre con confirmación
 
