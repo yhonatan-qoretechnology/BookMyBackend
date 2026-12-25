@@ -1625,6 +1625,50 @@ export function pideAlgoMasQueElAlta(
 }
 
 /**
+ * La pregunta de lo de siempre a un cliente sin sede o sin servicio de
+ * siempre (uno nuevo) cuando el mensaje no los dice: la que se le manda
+ * hacer al modelo («¿En qué sede le reservo a Lola Nunez: Demo Centro o
+ * Demo Playa?»). Tras confirmar su alta, la hace el texto fijo (R8A-7).
+ * Nunca es de sí o no: un «sí» no confirma nada con ella.
+ */
+export interface PreguntaDeSiempreNegocio {
+  nombre: string;
+  /** «le reservo» si pidió reservar; si no, «le busco huecos» */
+  verbo: 'reservo' | 'busco';
+  /** pregunta el servicio (y, con `sedes`, también la sede) */
+  servicio: boolean;
+  /** las sedes para elegir (vacío si la sede no se pregunta) */
+  sedes: readonly string[];
+}
+
+export function textoNegocioPreguntaDeSiempre(
+  p: PreguntaDeSiempreNegocio,
+  idioma: Idioma,
+): string {
+  const ultima = p.sedes.length - 1;
+  const conO = (o: string) =>
+    ultima > 0
+      ? `${p.sedes.slice(0, ultima).join(', ')} ${o} ${p.sedes[ultima]}`
+      : (p.sedes[0] ?? '');
+  if (idioma === 'en') {
+    const sedes = conO('or');
+    if (p.servicio) {
+      return `Which service should I ${p.verbo === 'reservo' ? 'book' : 'look for slots'} for ${p.nombre}${sedes ? `, and at which location: ${sedes}` : ''}?`;
+    }
+    return p.verbo === 'reservo'
+      ? `Which location should I book ${p.nombre} at: ${sedes}?`
+      : `Which location should I look for slots for ${p.nombre} at: ${sedes}?`;
+  }
+  const sedes = conO('o');
+  if (p.servicio) {
+    return `¿Qué servicio le ${p.verbo} a ${p.nombre}${sedes ? `, y en qué sede: ${sedes}` : ''}?`;
+  }
+  return p.verbo === 'reservo'
+    ? `¿En qué sede le reservo a ${p.nombre}: ${sedes}?`
+    : `¿En qué sede le busco huecos a ${p.nombre}: ${sedes}?`;
+}
+
+/**
  * Tras confirmar un alta que pedía algo más, si en ese turno no quedó
  * nada preparado ni huecos para elegir: lo demás no se da por seguido, se
  * dice qué viene ahora (R6B-3).

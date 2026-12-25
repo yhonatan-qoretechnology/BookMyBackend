@@ -136,6 +136,7 @@ import {
   textoDeOtraHoraNegocio,
   textoFijoNegocio,
   textoNegocioLoDemasSinPreparar,
+  textoNegocioPreguntaDeSiempre,
   textoNegocioPropuestaQueYaNoEsta,
   textoNegocioRechazada,
 } from './textos-fijos-negocio';
@@ -2072,7 +2073,9 @@ export class TurnoNegocioService {
             : fijo;
       /* El alta que pedía algo más, confirmada en este turno, sin nada
          preparado después ni huecos para elegir: lo demás no se da por
-         seguido; se dice qué viene ahora (R6B-3). (Se apunta dentro de
+         seguido; se dice qué viene ahora (R6B-3), o la pregunta de lo de
+         siempre si se mandó hacer (sin sede o sin servicio en su mensaje,
+         a un cliente nuevo se le pregunta, R8A-7). (Se apunta dentro de
          apuntar: TypeScript no lo ve.) */
       const hecha = ejecutada as EjecutadaEnElTurno | null;
       if (
@@ -2081,7 +2084,12 @@ export class TurnoNegocioService {
         !propuestaVigente(ctx) &&
         !tarjetas.some((t) => t.tipo === 'huecos')
       ) {
-        textoLimpio = `${textoLimpio} ${textoNegocioLoDemasSinPreparar(idiomaFijo)}`;
+        const pregunta = turnoHerramientas.preguntaDeSiempre;
+        textoLimpio = `${textoLimpio} ${
+          pregunta
+            ? textoNegocioPreguntaDeSiempre(pregunta, idiomaFijo)
+            : textoNegocioLoDemasSinPreparar(idiomaFijo)
+        }`;
       }
     }
     if (!textoLimpio) {

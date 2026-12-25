@@ -2195,7 +2195,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     'ha llamado una clienta nueva. dala de alta: Lola Nunez, tel 622 413 908, lola.nunez.libre@example.com y le pones el corte el miercoles 13 a las 17';
 
   /** El primer turno: el alta de Lola, pendiente, con su tarjeta. */
-  async function conElAltaDeLola() {
+  async function conElAltaDeLola(mensajeDelAlta = ALTA_Y_CORTE) {
     const datos = datosDemo();
     const agenda = agendaDemo('2027-01-13', [
       [960, 27],
@@ -2215,7 +2215,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       .mockResolvedValue(texto('He preparado el alta de Lola. ¿La confirmo?'));
     const r1 = await escribe(
       m1,
-      ALTA_Y_CORTE,
+      mensajeDelAlta,
       memoriaNegocioVacia(),
       undefined,
       {
@@ -2236,7 +2236,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           texto: r1.mensaje.texto ?? '',
           tarjetas: r1.mensaje.tarjetas,
         },
-        { rol: 'user', texto: ALTA_Y_CORTE, tarjetas: null },
+        { rol: 'user', texto: mensajeDelAlta, tarjetas: null },
       ],
     });
     m2.acciones.darDeAlta.mockResolvedValue({
@@ -2247,8 +2247,12 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     return { m2, tras1, ref: tras1.propuesta!.ref };
   }
 
-  it('revisión R6B-3 · al pulsar Confirmar en el alta de Lola, el turno sigue con «el corte el miercoles 13 a las 17»: queda preparada su reserva', async () => {
-    const { m2, tras1, ref } = await conElAltaDeLola();
+  it('revisión R6B-3 · al pulsar Confirmar en el alta de Lola, el turno sigue con «el corte el miercoles 13 a las 17 en Demo Playa»: queda preparada su reserva', async () => {
+    /* con la sede dicha: sin ella, a una clienta nueva se le pregunta
+       (R8A-7, abajo) */
+    const { m2, tras1, ref } = await conElAltaDeLola(
+      `${ALTA_Y_CORTE} en Demo Playa`,
+    );
     /* el modelo hace lo que le pide la nota del alta */
     m2.openai.chat
       .mockImplementationOnce(() => {
@@ -2326,6 +2330,72 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       'Lo demás que me pediste aún no está preparado: escríbeme y sigo.',
     );
   });
+
+  /* Revisión de la undécima ronda (R8A-7 y R8A-13): tras el alta, Lola es
+     una clienta nueva y «… y le pones el corte el miercoles 13 a las 17»
+     no dice la sede. Con el botón Confirmar, igual que con un «sí»
+     escrito: se le pregunta en qué sede, sin preparar nada, y la pregunta
+     es «le reservo» (pidió reservar), no «le busco huecos». */
+  const SEDE_DE_LOLA =
+    'Para «Lola Nunez» el mensaje no dice la sede y no tiene una de siempre (no tiene citas en tus sedes de los últimos 6 meses): no busques ni prepares nada. Pregúntale de tú en qué sede, en una frase: «¿En qué sede le reservo a Lola Nunez: Demo Centro o Demo Playa?».';
+  it.each([
+    ['con el botón Confirmar', true],
+    ['con un «sí» escrito', false],
+  ])(
+    'R8A-7 y R8A-13 · %s el alta de Lola, sin sede en su mensaje: se le pregunta en qué sede le reservo, sin preparar nada',
+    async (_como, conBoton) => {
+      const { m2, tras1, ref } = await conElAltaDeLola();
+      if (!conBoton) {
+        m2.openai.chat.mockResolvedValueOnce(pide('confirmar', { ref }));
+      }
+      m2.openai.chat
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 6,
+            servicio_id: 191,
+            fecha: '2027-01-13',
+            hora_preferida: '17:00',
+          }),
+        )
+        .mockResolvedValue(
+          texto(
+            '¿En qué sede le reservo a Lola Nunez: Demo Centro o Demo Playa?',
+          ),
+        );
+
+      const r2 = conBoton
+        ? await escribe(
+            m2,
+            'Confirmar',
+            tras1 as unknown as Prisma.JsonValue,
+            { tipo: 'confirmar', ref },
+            { sesion: DUENO, turnos: 3 },
+          )
+        : await escribe(
+            m2,
+            'sí',
+            tras1 as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion: DUENO, turnos: 3 },
+          );
+
+      expect(m2.acciones.darDeAlta).toHaveBeenCalledTimes(1);
+      const vistos = loQueVioElModelo(m2);
+      expect(String(vistos[0].nota)).toContain('Sigue ahora con eso');
+      expect(vistos[1].error).toBe(SEDE_DE_LOLA);
+      expect(m2.agenda.buscarHuecos).not.toHaveBeenCalled();
+      expect(memoriaFinal(m2).propuesta).toBeNull();
+      expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual([
+        'cliente_creado',
+      ]);
+      expect(r2.mensaje.texto).toMatch(/^Hecho: he dado de alta a Lola Nunez/);
+      expect(r2.mensaje.texto).toMatch(
+        / ¿En qué sede le reservo a Lola Nunez: Demo Centro o Demo Playa\?$/,
+      );
+      expect(r2.mensaje.texto).not.toContain('escríbeme y sigo');
+      expect(m2.acciones.reservar).not.toHaveBeenCalled();
+    },
+  );
 
   it('M3 · L32 (3598-3604): «quien esta libre el martes 12 a las 10…? me esta llamando una señora» tras mirar a Ana Molina: los huecos no son de Ana y tocar el de Paula pregunta para quién es', async () => {
     const datos = datosDemo();

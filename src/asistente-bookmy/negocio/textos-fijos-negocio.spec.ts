@@ -18,6 +18,7 @@ import {
   textoDeOtraHoraNegocio,
   textoFijoNegocio,
   textoNegocioLoQueFalta,
+  textoNegocioPreguntaDeSiempre,
   textoNegocioPropuestaQueYaNoEsta,
   textoNegocioRechazada,
 } from './textos-fijos-negocio';
@@ -1890,4 +1891,79 @@ describe('textoFijoNegocio: lo de siempre del cliente (undécima ronda)', () => 
     expect(texto).toContain('He preparado la reserva de Corte de pelo');
     expect(texto).not.toMatch(/de siempre|suele venir/);
   });
+});
+
+describe('R8A-7: la pregunta de lo de siempre a un cliente nuevo (la del modelo y la del texto fijo tras su alta)', () => {
+  const DOS = ['Demo Centro', 'Demo Playa'];
+  it.each<
+    ['es' | 'en', 'reservo' | 'busco', boolean, readonly string[], string]
+  >([
+    [
+      'es',
+      'reservo',
+      false,
+      DOS,
+      '¿En qué sede le reservo a Lola Nunez: Demo Centro o Demo Playa?',
+    ],
+    [
+      'es',
+      'busco',
+      false,
+      DOS,
+      '¿En qué sede le busco huecos a Lola Nunez: Demo Centro o Demo Playa?',
+    ],
+    [
+      'es',
+      'reservo',
+      true,
+      DOS,
+      '¿Qué servicio le reservo a Lola Nunez, y en qué sede: Demo Centro o Demo Playa?',
+    ],
+    ['es', 'busco', true, [], '¿Qué servicio le busco a Lola Nunez?'],
+    [
+      'es',
+      'reservo',
+      false,
+      ['Centro', 'Norte', 'Playa'],
+      '¿En qué sede le reservo a Lola Nunez: Centro, Norte o Playa?',
+    ],
+    [
+      'en',
+      'reservo',
+      false,
+      DOS,
+      'Which location should I book Lola Nunez at: Demo Centro or Demo Playa?',
+    ],
+    [
+      'en',
+      'busco',
+      false,
+      DOS,
+      'Which location should I look for slots for Lola Nunez at: Demo Centro or Demo Playa?',
+    ],
+    [
+      'en',
+      'reservo',
+      true,
+      DOS,
+      'Which service should I book for Lola Nunez, and at which location: Demo Centro or Demo Playa?',
+    ],
+    [
+      'en',
+      'busco',
+      true,
+      [],
+      'Which service should I look for slots for Lola Nunez?',
+    ],
+  ])(
+    '(%s, %s, servicio %s, %j) → %s',
+    (idioma, verbo, servicio, sedes, frase) => {
+      expect(
+        textoNegocioPreguntaDeSiempre(
+          { nombre: 'Lola Nunez', verbo, servicio, sedes },
+          idioma,
+        ),
+      ).toBe(frase);
+    },
+  );
 });

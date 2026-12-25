@@ -157,7 +157,9 @@ import {
 } from './prompt-negocio';
 import {
   fechaDeLaCitaAlDia,
+  PreguntaDeSiempreNegocio,
   textoNegocioLoQueFalta,
+  textoNegocioPreguntaDeSiempre,
 } from './textos-fijos-negocio';
 
 /** Clientes que devuelve una búsqueda como mucho. */
@@ -195,6 +197,12 @@ export interface TurnoHerramientasNegocio {
   idioma: Idioma;
   /** la propuesta que confirmó con el botón en este turno */
   confirmadaConBoton: string | null;
+  /**
+   * La pregunta de lo de siempre que se mandó hacer en este turno (un
+   * cliente nuevo, sin sede o sin servicio en el mensaje): tras confirmar
+   * su alta, la hace el texto fijo (R8A-7).
+   */
+  preguntaDeSiempre?: PreguntaDeSiempreNegocio | null;
   /**
    * La propuesta a la que dijo un «sí» claro por escrito en este turno,
    * justo después de su tarjeta (esSoloUnSiNegocio). Sin esto ni el
@@ -3846,6 +3854,27 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * ¿Es el turno del botón Confirmar del alta de este cliente? Entonces el
+   * turno sigue con lo que pedía el mensaje del alta (R6B-3), el anterior,
+   * y lo de siempre lo mira como con su «sí» escrito (R8A-7).
+   */
+  private trasConfirmarSuAlta(
+    t: TurnoHerramientasNegocio,
+    c: ClienteRecordado,
+  ): boolean {
+    const u = t.ctx.ultimaEjecutada;
+    return (
+      t.mensaje == null &&
+      t.confirmadaConBoton != null &&
+      u?.ref === t.confirmadaConBoton &&
+      u.tipo === 'ALTA_CLIENTE' &&
+      u.turno === t.turno &&
+      u.tarjeta.tipo === 'cliente_creado' &&
+      u.tarjeta.cliente.id === c.id
+    );
+  }
+
+  /**
    * ¿Copia este mensaje lo del otro cliente del mensaje anterior? «Y a Ana
    * Molina también», «Y otro igual para Ana Molina», «lo mismo para
    * David», «same for David» tras un mensaje con pedidos solo de otros:
@@ -3940,7 +3969,8 @@ export class HerramientasNegocioService {
   /**
    * Lo que no le dicen a la reserva nueva de ese cliente: la sede (solo el
    * dueño con varias sedes; el encargado tiene la suya) y el servicio.
-   * Solo por escrito (un botón no dice nada), con el cliente nombrado en
+   * Solo por escrito (un botón no dice nada; el Confirmar de su alta, sí:
+   * sigue con el mensaje del alta, R8A-7), con el cliente nombrado en
    * este mensaje o en el anterior (loNombraElMensaje) y pedidos para él
    * solo: con trozos para varios clientes sigue lo de la décima ronda
    * (R6A-5, R7B-*), y con «lo de siempre» o «con el mismo» también (su
@@ -3959,8 +3989,10 @@ export class HerramientasNegocioService {
     todos: readonly ServicioDeSede[],
     profesionales: readonly string[] = [],
   ): Promise<SinDecir | null> {
-    const mensaje = t.mensaje;
-    if (typeof mensaje !== 'string' || !mensaje.trim()) return null;
+    const trasSuAlta = this.trasConfirmarSuAlta(t, c);
+    const mensaje = trasSuAlta ? '' : t.mensaje;
+    if (typeof mensaje !== 'string') return null;
+    if (!trasSuAlta && !mensaje.trim()) return null;
     if (!this.loNombraElMensaje(t, c)) return null;
     if (this.copiaLoDelOtro(t, c)) return null;
     const dichos = this.dichosParaLaReserva(t, c);
@@ -4095,12 +4127,16 @@ export class HerramientasNegocioService {
               : 'no se ha hecho uno más que los otros';
         /* sin sede de siempre tampoco (un cliente nuevo), las dos cosas en
            una sola pregunta */
-        const yLaSede =
-          sin.sede && l.sedeId == null
-            ? `, y en qué sede: ${listaConO(a.sedes.map((x) => x.nombre))}`
-            : '';
+        const yLaSede = sin.sede && l.sedeId == null;
+        const pregunta: PreguntaDeSiempreNegocio = {
+          nombre: c.nombre,
+          verbo,
+          servicio: true,
+          sedes: yLaSede ? a.sedes.map((x) => x.nombre) : [],
+        };
+        t.preguntaDeSiempre = pregunta;
         return {
-          error: `Para ${nombre} el mensaje no dice el servicio y no tiene uno de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú qué servicio${yLaSede ? ' y en qué sede' : ''}, en una frase: «¿Qué servicio le ${verbo} a ${c.nombre}${yLaSede}?».`,
+          error: `Para ${nombre} el mensaje no dice el servicio y no tiene uno de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú qué servicio${yLaSede ? ' y en qué sede' : ''}, en una frase: «${textoNegocioPreguntaDeSiempre(pregunta, 'es')}».`,
           resumen: `${de}: sin servicio en el mensaje y el cliente ${c.id} no tiene uno de siempre: que pregunte`,
         };
       }
@@ -4126,12 +4162,15 @@ export class HerramientasNegocioService {
       const suya = s != null ? sedeDelAlcance(a, s) : null;
       if (!suya) {
         const porQue = l.citas === 0 ? nuevo : 'no va más a una que a otra';
-        const pregunta =
-          verbo === 'reservo'
-            ? `¿En qué sede le reservo a ${c.nombre}`
-            : `¿En qué sede le busco huecos a ${c.nombre}`;
+        const pregunta: PreguntaDeSiempreNegocio = {
+          nombre: c.nombre,
+          verbo,
+          servicio: false,
+          sedes: a.sedes.map((x) => x.nombre),
+        };
+        t.preguntaDeSiempre = pregunta;
         return {
-          error: `Para ${nombre} el mensaje no dice la sede y no tiene una de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú en qué sede, en una frase: «${pregunta}: ${listaConO(a.sedes.map((x) => x.nombre))}?».`,
+          error: `Para ${nombre} el mensaje no dice la sede y no tiene una de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú en qué sede, en una frase: «${textoNegocioPreguntaDeSiempre(pregunta, 'es')}».`,
           resumen: `${de}: sin sede en el mensaje y el cliente ${c.id} no tiene una de siempre: que pregunte`,
         };
       }
