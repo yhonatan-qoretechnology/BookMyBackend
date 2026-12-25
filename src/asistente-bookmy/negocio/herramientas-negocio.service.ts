@@ -151,7 +151,10 @@ import {
   textoClienteCreado,
   tituloClientes,
 } from './prompt-negocio';
-import { fechaDeLaCitaAlDia } from './textos-fijos-negocio';
+import {
+  fechaDeLaCitaAlDia,
+  textoNegocioLoQueFalta,
+} from './textos-fijos-negocio';
 
 /** Clientes que devuelve una búsqueda como mucho. */
 const MAX_CLIENTES_BUSQUEDA = 8;
@@ -241,6 +244,22 @@ export interface TurnoHerramientasNegocio {
    * búsqueda de la 3607 era la de David).
    */
   reservasBuscadas?: number[];
+  /**
+   * Los clientes del mensaje que solo piden huecos y a los que ya se les
+   * buscaron en este turno, salieran o no (lo que falta del mensaje, H1).
+   */
+  huecosBuscadosPara?: number[];
+}
+
+/**
+ * Lo que el mensaje pide para otro cliente y el turno aún no le da (vivo
+ * 24/12, H1): la nota de una vuelta más para el modelo (null si ya se le
+ * buscó y no salió nada) y la frase fija si aun así sigue faltando.
+ */
+export interface LoQueFaltaDelMensaje {
+  clienteId: number;
+  nota: string | null;
+  linea: string;
 }
 
 /** Lo que algo ejecutó de verdad (para el filtro de afirmaciones). */
@@ -2368,6 +2387,123 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * Lo que el mensaje pide para otro cliente y el turno aún no le da (vivo
+   * 24/12, H1: en la 3629 y la 3681 se preparó la reserva de Ana y a David
+   * no se le buscó nada; el texto fijo de la reserva tapaba lo que dijera
+   * el modelo de él). Solo cuando sus huecos serían suyos (como en
+   * deQuienEsLaBusqueda): el único cliente que solo pide huecos, junto a
+   * otro que pide reservar. Nada si ya tiene sus huecos o su propuesta, o
+   * si el texto que sale (el del modelo, sin texto fijo) pregunta por él.
+   * La nota dice qué falta, para quién, su día y su sede, y qué servicio:
+   * el de su trozo, el de lo del otro (diciéndolo) o que lo pregunte.
+   */
+  async loQueFaltaDelMensaje(
+    t: TurnoHerramientasNegocio,
+    textoQueSale: string | null,
+  ): Promise<LoQueFaltaDelMensaje | null> {
+    const mensaje = t.mensaje;
+    if (typeof mensaje !== 'string' || !this.pideParaVarios(t)) return null;
+    if (
+      hablaDeUnTercero(mensaje) ||
+      paraNadieEnConcreto(mensaje) ||
+      hablaDeAlguienSinNombre(mensaje)
+    ) {
+      return null;
+    }
+    const cada = this.loQuePideCadaCliente(t);
+    const soloHuecos = cada.filter((x) => x.pide.soloHuecos);
+    if (soloHuecos.length !== 1) return null;
+    const suyo = soloHuecos[0].cliente;
+    const otro = cada.find((x) => x.pide.reserva && x.cliente.id !== suyo.id);
+    if (!otro) return null;
+    const tiene =
+      t.ctx.propuesta?.clienteId === suyo.id ||
+      t.ctx.huecos.some(
+        (h) =>
+          h.citaId == null && h.clienteId === suyo.id && h.turno === t.turno,
+      );
+    if (tiene) return null;
+    if (textoQueSale?.includes('?') && nombraA(textoQueSale, suyo.nombre)) {
+      return null;
+    }
+    const trozo = pedidosDelMensaje(t.ctx, mensaje).find(
+      (p) => p.huecos && p.clientes.includes(suyo.id),
+    );
+    if (!trozo) return null;
+    const a = t.sesion.alcance;
+    const nombre = nombreEntreComillas(suyo.nombre);
+    const deLoDelOtro = `lo de ${nombreEntreComillas(otro.cliente.nombre)}`;
+    const catalogo = await this.catalogo(
+      a,
+      a.sedes.map((s) => s.id),
+      t.idioma,
+    );
+    const nombra = (texto: string) =>
+      catalogo.find((g) =>
+        g.nombres.some((n) => encajaServicio(n, texto, true)),
+      ) ?? null;
+    const suServicio = nombra(trozo.texto);
+    /* lo del otro: su reserva preparada o su búsqueda de este turno */
+    const p = t.ctx.propuesta;
+    const reservaDelOtro =
+      p?.tipo === 'RESERVA' && p.clienteId === otro.cliente.id
+        ? (p.reserva ?? null)
+        : null;
+    const huecoDelOtro = t.ctx.huecos.find(
+      (h) => h.citaId == null && h.clienteId == null && h.turno === t.turno,
+    );
+    const tramoDelOtro = reservaDelOtro?.tramo ?? huecoDelOtro?.tramo ?? null;
+    const servicioDelOtro = tramoDelOtro
+      ? { id: tramoDelOtro.servicioId, nombre: tramoDelOtro.servicio }
+      : null;
+    const servicio = suServicio
+      ? { id: suServicio.servicioId, nombre: suServicio.nombre }
+      : null;
+    const linea = textoNegocioLoQueFalta(
+      {
+        nombre: suyo.nombre,
+        servicio: servicio?.nombre ?? null,
+        sinHuecos: (t.huecosBuscadosPara ?? []).includes(suyo.id),
+      },
+      t.idioma,
+    );
+    if ((t.huecosBuscadosPara ?? []).includes(suyo.id)) {
+      return { clienteId: suyo.id, nota: null, linea };
+    }
+    /* su sede, si la nombra; si no, la de lo del otro (se dice) */
+    const suSede =
+      a.sedes.find((s) => nombraLaSede(trozo.texto, s, a.sedes)) ?? null;
+    const sedeDelOtro = reservaDelOtro
+      ? (sedeDelAlcance(a, reservaDelOtro.sedeId) ?? null)
+      : huecoDelOtro
+        ? (sedeDelAlcance(a, huecoDelOtro.sedeId) ?? null)
+        : null;
+    const sede = suSede ?? sedeDelOtro;
+    /* su día o, sin él («ese día»), el del mensaje */
+    const dicho = trozo.dia ?? diaNuevoQueDice(mensaje).dia;
+    const hoy = diaEnZona(new Date(), sede?.zona ?? zonaPrincipal(t.sesion));
+    const fecha = dicho ? (diasQuePuedeSer(dicho, hoy)[0] ?? null) : null;
+    const donde = [
+      fecha ? `fecha del ${diaConNombre(fecha)}` : null,
+      sede
+        ? `sede_id ${sede.id} (${nombreEntreComillas(sede.nombre)}${suSede ? '' : `, la de ${deLoDelOtro}`})`
+        : null,
+      trozo.hora
+        ? `hora_preferida ${trozo.hora}`
+        : 'sin hora_preferida (para él no pidió hora)',
+    ].filter((x): x is string => !!x);
+    const queServicio = servicio
+      ? `servicio_id ${servicio.id} (${nombreEntreComillas(servicio.nombre)}, el que dice para él)`
+      : servicioDelOtro
+        ? `servicio_id ${servicioDelOtro.id}: para él no dice servicio, así que usa el de ${deLoDelOtro} (${nombreEntreComillas(servicioDelOtro.nombre)}) y dilo así al contestar; si no encaja, pregúntale de tú qué servicio le busca`
+        : null;
+    const nota = queServicio
+      ? `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}) y en este turno aún no le has buscado ninguno. Búscaselos ahora con buscar_huecos: ${[...donde, queServicio].join('; ')}. Son solo huecos: no le prepares la reserva; elegirá uno en su tarjeta.`
+      : `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}), pero no dice de qué servicio. Pregúntale de tú, en una frase, qué servicio le busca («¿Qué servicio le busco a ${suyo.nombre}?»); no busques ni prepares nada para él.`;
+    return { clienteId: suyo.id, nota, linea };
+  }
+
+  /**
    * Para quién son los huecos de una reserva nueva: el cliente de esta
    * conversación, solo si este mensaje, o lo que contesta, es para él
    * (esParaElCliente) y no salió otro después (que el mensaje nombre a
@@ -3744,6 +3880,13 @@ export class HerramientasNegocioService {
       ? { dia_del_mensaje: delMensaje.delMensaje }
       : {};
     const antes = `${lasDos}${avisoPara}${avisoLibres}${avisoHoraDeOtro}`;
+    /* sus huecos ya se buscaron en este turno, salgan o no (H1) */
+    if (huecosDe) {
+      t.huecosBuscadosPara = [
+        ...(t.huecosBuscadosPara ?? []),
+        huecosDe.cliente.id,
+      ];
+    }
 
     if (!r.dia || huecos.length === 0) {
       /* sin huecos: los de otras búsquedas de este turno siguen (S4) */

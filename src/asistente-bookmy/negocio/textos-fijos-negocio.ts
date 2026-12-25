@@ -1605,6 +1605,30 @@ export function textoNegocioLoDemasSinPreparar(idioma: Idioma): string {
 }
 
 /**
+ * Lo que el mensaje pedía para otro cliente y el turno no le dio (vivo
+ * 24/12, H1: «… y busca huecos para David Ortiz ese día»): que no se
+ * pierda. Sin servicio, se pregunta cuál; si ya se le buscaron y no salió
+ * ninguno, se ofrece otro día.
+ */
+export function textoNegocioLoQueFalta(
+  p: { nombre: string; servicio: string | null; sinHuecos: boolean },
+  idioma: Idioma,
+): string {
+  if (idioma === 'en') {
+    return p.sinHuecos
+      ? `${p.nombre}'s part isn't ready yet: I couldn't find any slots for them. Shall I look on another day?`
+      : p.servicio
+        ? `${p.nombre}'s part isn't ready yet: shall I look for ${p.servicio} slots for them?`
+        : `${p.nombre}'s part isn't ready yet: which service should I look for?`;
+  }
+  return p.sinHuecos
+    ? `Lo de ${p.nombre} aún no está: no le he encontrado huecos. ¿Le busco otro día?`
+    : p.servicio
+      ? `Lo de ${p.nombre} aún no está: ¿le busco huecos de ${p.servicio}?`
+      : `Lo de ${p.nombre} aún no está: ¿qué servicio le busco?`;
+}
+
+/**
  * El texto fijo de una respuesta que enseña la tarjeta de una propuesta
  * o la de algo hecho en este turno; null si no enseña ninguna (entonces
  * vale el texto del modelo, con el filtro de siempre). Si hay las dos,

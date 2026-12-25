@@ -290,6 +290,8 @@ function montar(op: { proveedor?: string; clave?: boolean } = {}) {
         [string, Record<string, unknown>, TurnoHerramientasNegocio]
       >()
       .mockResolvedValue(resultado()),
+    /* lo que el mensaje pedía para otro cliente (vivo 24/12, H1): nada */
+    loQueFaltaDelMensaje: jest.fn().mockResolvedValue(null),
   };
   const openai = { chat: jest.fn<ReturnType<Chat>, Parameters<Chat>>() };
   const anthropic = { chat: jest.fn<ReturnType<Chat>, Parameters<Chat>>() };

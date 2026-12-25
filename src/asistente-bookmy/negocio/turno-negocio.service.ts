@@ -1760,6 +1760,8 @@ export class TurnoNegocioService {
     /* se cortó sin respuesta final: por tiempo o por vueltas */
     let cortado: 'tiempo' | 'vueltas' | null = null;
     let revisado = false;
+    /* ya tuvo su vuelta para lo que faltaba de otro cliente (H1) */
+    let completado = false;
     const tokens = { entrada: 0, salida: 0 };
     const opciones: LlmOpcionesChat = {
       modelo: this.config.modeloElegido(config),
@@ -1819,6 +1821,30 @@ export class TurnoNegocioService {
               role: 'system',
               content: notaDeRevisionNegocio(sinRespaldo, propio, r0),
             });
+            continue;
+          }
+          /* Pedía algo para otro cliente que nombra y el turno no le da
+             nada (ni sus huecos ni una pregunta por él que se vaya a ver):
+             una vuelta más con lo que falta, una sola y si queda tiempo
+             (vivo 24/12, H1: 3629, 3681). */
+          const falta =
+            accion || completado
+              ? null
+              : await this.herramientas.loQueFaltaDelMensaje(
+                  turnoHerramientas,
+                  textoFijoDelTurno(r0.idioma) ? null : propio,
+                );
+          if (
+            falta?.nota &&
+            vuelta < MAX_VUELTAS &&
+            Date.now() - entrada.inicio <= PRESUPUESTO_TURNO_MS
+          ) {
+            completado = true;
+            usadas.push({
+              herramienta: 'revisión',
+              resumen: `faltaba lo del cliente ${falta.clienteId}: una vuelta más`,
+            });
+            mensajes.push({ role: 'system', content: falta.nota });
             continue;
           }
           textoFinal = r.content;
@@ -2107,6 +2133,23 @@ export class TurnoNegocioService {
           { tarjeta: suya, zona: zonaDeSuSede, panel: sesion.idioma },
         );
       }
+    }
+
+    /* Lo que pedía para otro cliente y sigue sin nada: se dice con una
+       frase fija, nunca se pierde en silencio (vivo 24/12, H1). */
+    const sinHacer =
+      accion || fallo
+        ? null
+        : await this.herramientas.loQueFaltaDelMensaje(
+            turnoHerramientas,
+            cortado || fijo || sustituido || noEsta ? null : textoLimpio,
+          );
+    if (sinHacer) {
+      usadas.push({
+        herramienta: 'revisión',
+        resumen: `lo del cliente ${sinHacer.clienteId} sin hacer: se dice`,
+      });
+      textoLimpio = `${textoLimpio} ${sinHacer.linea}`;
     }
 
     return this.cerrarTurno({

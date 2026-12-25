@@ -17,6 +17,7 @@ import {
   textoDePropuestaNegocio,
   textoDeOtraHoraNegocio,
   textoFijoNegocio,
+  textoNegocioLoQueFalta,
   textoNegocioPropuestaQueYaNoEsta,
   textoNegocioRechazada,
 } from './textos-fijos-negocio';
@@ -1715,5 +1716,46 @@ describe('V10: los botones, como los enseña el panel (el idioma de la cuenta)',
       '"Confirmar" | "Sí, cancelar" | "Mover" | "Cancelar"',
       'Confirm | "Yes, cancel" | Move | Cancel',
     ]);
+  });
+});
+
+/* Prueba en vivo del 24/12 (H1): lo que pedía para otro cliente y el
+   turno no le dio no se pierde en silencio. */
+describe('textoNegocioLoQueFalta · lo de otro cliente del mensaje, sin hacer (vivo 24/12)', () => {
+  it.each([
+    [
+      'es',
+      { servicio: null, sinHuecos: false },
+      'Lo de David Ortiz aún no está: ¿qué servicio le busco?',
+    ],
+    [
+      'es',
+      { servicio: 'Corte de pelo', sinHuecos: false },
+      'Lo de David Ortiz aún no está: ¿le busco huecos de Corte de pelo?',
+    ],
+    [
+      'es',
+      { servicio: 'Corte de pelo', sinHuecos: true },
+      'Lo de David Ortiz aún no está: no le he encontrado huecos. ¿Le busco otro día?',
+    ],
+    [
+      'en',
+      { servicio: null, sinHuecos: false },
+      "David Ortiz's part isn't ready yet: which service should I look for?",
+    ],
+    [
+      'en',
+      { servicio: 'Haircut', sinHuecos: false },
+      "David Ortiz's part isn't ready yet: shall I look for Haircut slots for them?",
+    ],
+    [
+      'en',
+      { servicio: null, sinHuecos: true },
+      "David Ortiz's part isn't ready yet: I couldn't find any slots for them. Shall I look on another day?",
+    ],
+  ] as const)('%s · %j', (idioma, p, esperado) => {
+    expect(
+      textoNegocioLoQueFalta({ nombre: 'David Ortiz', ...p }, idioma),
+    ).toBe(esperado);
   });
 });

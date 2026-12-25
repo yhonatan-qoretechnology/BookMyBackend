@@ -3903,6 +3903,142 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     );
     expect(m.acciones.reservar).not.toHaveBeenCalled();
   });
+
+  /** Lo de la 3629 y la 3681: la reserva de Ana y nada para David. */
+  const soloLaDeAna = (m: Montaje) =>
+    m.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+      .mockResolvedValueOnce(pide('buscar_huecos', DEL_11_A_LAS_16))
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          pide('preparar_reserva', {
+            hueco_ref: refDelHueco(
+              loQueVioElModelo(m),
+              '16:00',
+              'Lucia Fernandez',
+            ),
+            cliente_ref: 'k1',
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        texto(
+          'He preparado la reserva de Ana. ¿Qué servicio quieres para David?',
+        ),
+      );
+  /** Las notas de sistema que vio el modelo. */
+  const notasDeSistema = (m: Montaje) =>
+    m.openai.chat.mock.calls[m.openai.chat.mock.calls.length - 1][0]
+      .filter((x) => x.role === 'system')
+      .map((x) => String(x.content));
+
+  it('vivo 24/12 · H1 (3680-3681): la reserva de Ana y nada para David: una vuelta más con lo que falta, y sus huecos salen con su tarjeta', async () => {
+    const m = montar({ datos: datosDemo(), agenda: agendaDeEnero() });
+    soloLaDeAna(m)
+      /* lo que pide la nota: sus huecos, con el servicio de lo de Ana */
+      .mockImplementationOnce(() => {
+        const nota = notasDeSistema(m).find((x) => x.startsWith('Falta lo de'));
+        return Promise.resolve(
+          nota?.includes('servicio_id 191') && nota.includes('sede_id 5')
+            ? pide('buscar_huecos', {
+                sede_id: 5,
+                servicio_id: 191,
+                fecha: '2027-01-11',
+              })
+            : texto('No sé qué buscarle a David.'),
+        );
+      })
+      .mockResolvedValue(texto('Te dejo los huecos de David.'));
+
+    const r = await escribe(m, S4_DEL_11, memoriaNegocioVacia(), undefined, {
+      sesion: DUENO,
+    });
+
+    const nota = notasDeSistema(m).find((x) => x.startsWith('Falta lo de'));
+    expect(nota).toContain('Falta lo de «David Ortiz» (k2)');
+    expect(nota).toContain('fecha del lunes 11 (2027-01-11)');
+    expect(nota).toContain(
+      'usa el de lo de «Ana Molina» («Corte de pelo») y dilo así',
+    );
+    expect(nota).toContain('sin hora_preferida');
+    expect(m.openai.chat).toHaveBeenCalledTimes(7);
+    const final = memoriaFinal(m);
+    expect(final.propuesta).toEqual(
+      expect.objectContaining({ tipo: 'RESERVA', clienteId: 36 }),
+    );
+    expect(final.huecos.some((h) => h.clienteId === 43)).toBe(true);
+    expect(r.mensaje.texto).toMatch(
+      /^He preparado la reserva de Corte de pelo para Ana Molina, el lunes 11 de enero a las 16:00/,
+    );
+    expect(r.mensaje.texto).toContain(
+      'También te dejo huecos de Corte de pelo el lunes 11 de enero para David Ortiz: elige uno en su tarjeta.',
+    );
+    expect(r.mensaje.texto).not.toContain('aún no está');
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
+
+  it('vivo 24/12 · H1: si tras su vuelta sigue sin nada para David, una frase fija lo dice (y no hay otra vuelta)', async () => {
+    const m = montar({ datos: datosDemo(), agenda: agendaDeEnero() });
+    soloLaDeAna(m).mockResolvedValue(
+      texto('He preparado la de Ana. ¿Qué servicio quieres para David?'),
+    );
+
+    const r = await escribe(m, S4_DEL_11, memoriaNegocioVacia(), undefined, {
+      sesion: DUENO,
+    });
+
+    /* una sola vuelta más: 5 llamadas del modelo y la de la nota */
+    expect(m.openai.chat).toHaveBeenCalledTimes(6);
+    expect(
+      notasDeSistema(m).filter((x) => x.startsWith('Falta lo de')),
+    ).toHaveLength(1);
+    expect(r.mensaje.texto).toMatch(
+      /^He preparado la reserva de Corte de pelo para Ana Molina/,
+    );
+    expect(r.mensaje.texto).toMatch(
+      /Lo de David Ortiz aún no está: ¿qué servicio le busco\?$/,
+    );
+    expect(memoriaFinal(m).propuesta).toEqual(
+      expect.objectContaining({ tipo: 'RESERVA', clienteId: 36 }),
+    );
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
+
+  it('vivo 24/12 · H1: sin tiempo para otra vuelta, la frase fija va sin llamar otra vez al modelo', async () => {
+    const m = montar({ datos: datosDemo(), agenda: agendaDeEnero() });
+    m.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+      .mockResolvedValueOnce(pide('buscar_huecos', DEL_11_A_LAS_16))
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          pide('preparar_reserva', {
+            hueco_ref: refDelHueco(
+              loQueVioElModelo(m),
+              '16:00',
+              'Lucia Fernandez',
+            ),
+            cliente_ref: 'k1',
+          }),
+        ),
+      )
+      .mockImplementationOnce(() => {
+        /* la respuesta llega pasado el presupuesto del turno */
+        jest.setSystemTime(Date.now() + 46_000);
+        return Promise.resolve(texto('He preparado la reserva de Ana.'));
+      });
+
+    const r = await escribe(m, S4_DEL_11, memoriaNegocioVacia(), undefined, {
+      sesion: DUENO,
+    });
+
+    expect(m.openai.chat).toHaveBeenCalledTimes(5);
+    expect(r.mensaje.texto).toMatch(
+      /Lo de David Ortiz aún no está: ¿qué servicio le busco\?$/,
+    );
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
 });
 
 /* Revisión de la octava ronda (R6B-4): la reserva de Ana López (p5) sigue
