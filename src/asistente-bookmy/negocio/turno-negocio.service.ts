@@ -2120,6 +2120,18 @@ export class TurnoNegocioService {
           diaEnZona(new Date(), zonaDeLaOtra),
         );
         if (ofrece) textoLimpio = `${textoLimpio} ${ofrece}`;
+        /* Lo que ofrece se recuerda el turno siguiente: su «sí» solo
+           prepara la cancelación de esa cita (revisión R9C-4). */
+        if (ofrece && hecha?.cancelarDespuesCitaId != null) {
+          ctx.cancelacionOfrecida = {
+            citaId: hecha.cancelarDespuesCitaId,
+            turno,
+            servicio: otra.servicio,
+            dia: otra.dia,
+            hora: otra.hora,
+            sedeNombre: otra.sedeNombre,
+          };
+        }
       }
     }
     if (!textoLimpio) {

@@ -21,7 +21,10 @@ import {
 } from '../logica/formato';
 import { normalizarClave, resumenSemanal } from '../logica/horario';
 import { elegirHuecos } from '../logica/huecos';
-import { TipoPropuestaNegocio } from '../logica/negocio/consentimiento-negocio';
+import {
+  esSoloUnSiNegocio,
+  TipoPropuestaNegocio,
+} from '../logica/negocio/consentimiento-negocio';
 import { horaYDiaDelMensaje } from '../logica/negocio/otra-hora-negocio';
 import {
   diaEnZona,
@@ -74,6 +77,7 @@ import {
   apuntarMoverPedido,
   CandidatasAMover,
   candidatasAMover,
+  cancelacionOfrecidaVigente,
   citaAMoverDelTurno,
   citaAMoverPorBusqueda,
   citaQueDice,
@@ -490,6 +494,12 @@ export interface EjecutadaEnElTurno {
    * cancelación; no se prepara ni se cancela nada sin su «sí».
    */
   cancelarDespues?: OtraCitaDelCliente;
+  /**
+   * El id (appointments.id) de esa cita: si el texto ofrece preparar su
+   * cancelación, la memoria la apunta y su «sí» solo prepara esa
+   * (revisión R9C-4).
+   */
+  cancelarDespuesCitaId?: number;
 }
 
 export interface ResultadoNegocio {
@@ -7793,6 +7803,9 @@ export class HerramientasNegocioService {
     for (const c of t.ctx.citas) {
       if (t.ctx.moverPedido?.citas.includes(c.ref)) enUso.add(c.id);
     }
+    /* la que se ofreció cancelar tras el primer paso (R9C-4) */
+    const ofrecida = cancelacionOfrecidaVigente(t.ctx, t.turno);
+    if (ofrecida) enUso.add(ofrecida.citaId);
     t.ctx.citas = [
       ...nuevas,
       ...t.ctx.citas.filter(
@@ -8425,6 +8438,39 @@ export class HerramientasNegocioService {
     };
   }
 
+  /**
+   * Tras el «Hecho» que le ofreció preparar la cancelación de una cita
+   * (el primer paso de llevarla a otra sede, M1), su «sí» del turno
+   * siguiente es a esa: si el modelo prepara la de otra cita, el error,
+   * con la ofrecida y su cita_ref (revisión R9C-4). Null si es la
+   * ofrecida, si no hay oferta o si el mensaje pide otra cosa que un
+   * «sí» («Cancela la de Demo Playa»: lo que dice manda).
+   */
+  private otraQueLaOfrecida(
+    t: TurnoHerramientasNegocio,
+    recordada: CitaRecordada,
+  ): string | null {
+    const o = cancelacionOfrecidaVigente(t.ctx, t.turno);
+    if (!o || o.citaId === recordada.id || !t.mensaje) return null;
+    const esSuSi =
+      esUnSiALaPregunta(t.mensaje) ||
+      esSoloUnSiNegocio(t.mensaje, {
+        tipo: 'CANCELACION',
+        clienteNombre: recordada.clienteNombre,
+      });
+    if (!esSuSi) return null;
+    const suya = t.ctx.citas.find((c) => c.id === o.citaId);
+    const zona =
+      t.sesion.alcance.sedes.find((s) => s.nombre === o.sedeNombre)?.zona ??
+      zonaPrincipal(t.sesion);
+    const cual = `su cita de ${o.servicio}, ${fechaRelativa(o.dia, diaEnZona(new Date(), zona), t.idioma)} a las ${o.hora}${o.sedeNombre ? ` en ${nombreEntreComillas(o.sedeNombre)}` : ''}`;
+    return `Tras la reserva le ofreciste preparar la cancelación de ${cual}${suya ? ` (cita_ref ${suya.ref})` : ''}, y su «sí» es a eso: la cita_ref ${recordada.ref} es otra cita. ${
+      suya
+        ? `Prepara la cancelación con cita_ref ${suya.ref}`
+        : 'Mira su agenda de ese día y prepara la cancelación de esa'
+    }; no prepares la de otra cita.`;
+  }
+
   private async prepararCancelacion(
     args: Record<string, unknown>,
     t: TurnoHerramientasNegocio,
@@ -8432,6 +8478,16 @@ export class HerramientasNegocioService {
     const recordada = t.ctx.citas.find((c) => c.ref === str(args.cita_ref, 8));
     if (!recordada)
       return error('Esa cita no está en la lista. Usa primero agenda.');
+    /* El «sí» a la cancelación que ofreció el «Hecho» del primer paso de
+       llevar una cita a otra sede (M1) es a esa cita: nunca prepara la de
+       otra, tampoco la nueva a la misma hora en la otra sede (R9C-4). */
+    const ofrecida = this.otraQueLaOfrecida(t, recordada);
+    if (ofrecida) {
+      return error(
+        ofrecida,
+        `preparar_cancelacion: la cita ${recordada.id} no es la que se ofreció cancelar (la ${t.ctx.cancelacionOfrecida?.citaId})`,
+      );
+    }
     const deOtro = citaDeOtroCliente(t, recordada);
     if (deOtro) {
       return error(
@@ -8968,6 +9024,9 @@ export class HerramientasNegocioService {
         tipo: 'RESERVA',
         clienteNombre: p.clienteNombre,
         ...(cancelarDespues ? { cancelarDespues } : {}),
+        ...(cancelarDespues && p.llevaLaCita != null
+          ? { cancelarDespuesCitaId: p.llevaLaCita }
+          : {}),
       },
     };
   }

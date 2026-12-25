@@ -388,6 +388,22 @@ export interface MoverPedido {
   citas: string[];
 }
 
+/**
+ * La cancelación que ofreció el «Hecho» del primer paso de llevar una
+ * cita a otra sede («¿Te preparo ahora la cancelación de su cita del…?»,
+ * M1): qué cita (appointments.id), cómo se nombró y en qué turno. Vale el
+ * turno siguiente: su «sí» solo prepara la de esa cita (revisión R9C-4).
+ */
+export interface CancelacionOfrecida {
+  citaId: number;
+  turno: number;
+  servicio: string;
+  /** YYYY-MM-DD y HH:MM, en la hora de su sede */
+  dia: string;
+  hora: string;
+  sedeNombre: string | null;
+}
+
 /** Lo último que se ejecutó: si llega otra vez su Confirmar, no se repite. */
 export interface EjecucionNegocio {
   ref: string;
@@ -454,6 +470,12 @@ export interface MemoriaNegocio {
    * el campo, ninguna.
    */
   descartadas?: PropuestaDescartada[];
+  /**
+   * La cancelación que le ofreció el «Hecho» del primer paso de llevar
+   * una cita a otra sede: su «sí» del turno siguiente solo prepara esa
+   * (revisión R9C-4). Sin el campo, ninguna.
+   */
+  cancelacionOfrecida?: CancelacionOfrecida | null;
 }
 
 export function memoriaNegocioVacia(): MemoriaNegocio {
@@ -684,8 +706,41 @@ export function leerMemoriaNegocio(
   };
   const descartadas = leerDescartadas(v.descartadas);
   if (descartadas.length) leida.descartadas = descartadas;
+  const ofrecida = leerCancelacionOfrecida(v.cancelacionOfrecida);
+  if (ofrecida) leida.cancelacionOfrecida = ofrecida;
   citaAMoverVigente(leida, ahora);
   return leida;
+}
+
+function leerCancelacionOfrecida(valor: unknown): CancelacionOfrecida | null {
+  if (!esObjeto(valor)) return null;
+  const { citaId, turno, servicio, dia, hora, sedeNombre } = valor;
+  return typeof citaId === 'number' &&
+    typeof turno === 'number' &&
+    typeof servicio === 'string' &&
+    typeof dia === 'string' &&
+    typeof hora === 'string'
+    ? {
+        citaId,
+        turno,
+        servicio,
+        dia,
+        hora,
+        sedeNombre: typeof sedeNombre === 'string' ? sedeNombre : null,
+      }
+    : null;
+}
+
+/**
+ * La cancelación que ofreció el «Hecho» del turno anterior (M1), si la
+ * hay: solo vale el turno siguiente al de la oferta (revisión R9C-4).
+ */
+export function cancelacionOfrecidaVigente(
+  ctx: MemoriaNegocio,
+  turno: number,
+): CancelacionOfrecida | null {
+  const o = ctx.cancelacionOfrecida;
+  return o && o.turno === turno - 1 ? o : null;
 }
 
 /* ── Propuestas descartadas ───────────────────────────────── */

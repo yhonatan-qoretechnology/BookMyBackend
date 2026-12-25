@@ -10641,13 +10641,20 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
 
         /* R9B-3: tras el «Hecho», Irene tiene dos manicuras el martes 29 a
            las 10:30, una en cada sede. El texto de la cancelación dice de
-           cuál de las dos es, prepare el modelo la vieja o la nueva. */
+           cuál de las dos es, prepare el modelo la vieja o la nueva. La
+           nueva solo si la pide él: su «sí» a la pregunta del «Hecho» es a
+           la de Demo Centro (cambia a propósito con R9C-4). */
         it.each([
-          ['la 926, la de Demo Centro', 926, 'Demo Centro'],
-          ['la nueva, la de Demo Playa', 900, 'Demo Playa'],
+          ['la 926, la de Demo Centro', 926, 'Demo Centro', 'sí'],
+          [
+            'la nueva, la de Demo Playa',
+            900,
+            'Demo Playa',
+            'Cancela la de Demo Playa',
+          ],
         ] as const)(
-          'M1 · R9B-3 · tras el «Hecho», el «sí» y el modelo prepara la cancelación de %s: el texto dice su sede',
-          async (_cual, id, sede) => {
+          'M1 · R9B-3 · tras el «Hecho», el modelo prepara la cancelación de %s: el texto dice su sede',
+          async (_cual, id, sede, dicho) => {
             jest.setSystemTime(EL_25);
             const paso = await elSi(conIrene());
             const ref = paso.tras.propuesta!.ref;
@@ -10706,7 +10713,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
               )
               .mockResolvedValue(texto('¿La cancelo?'));
 
-            const r4 = await escribe(m4, 'sí', tras3, undefined, {
+            const r4 = await escribe(m4, dicho, tras3, undefined, {
               sesion: DUENO,
               turnos: 5,
             });
@@ -10720,6 +10727,558 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
             expect(m4.acciones.cancelar).not.toHaveBeenCalled();
           },
         );
+
+        /* Revisión R9C-4 (alto; repaso de la ronda 9, 25/12 por la noche):
+           tras el «Hecho» que le ofrece preparar la cancelación de la 926
+           (Demo Centro), su «sí» solo puede preparar esa. Si el modelo
+           manda la nueva (la 900, en Demo Playa a la misma hora),
+           preparar_cancelacion no la prepara: le dice que lo ofrecido era
+           la de Demo Centro, con su cita_ref. La cancelación sigue con su
+           tarjeta y su propio «sí». */
+
+        /** El primer paso y su «sí» (el «Hecho» con la oferta), y la historia hasta ahí. */
+        async function hastaLaOferta() {
+          const paso = await elSi(conIrene());
+          const ref = paso.tras.propuesta!.ref;
+          const m3 = montar({
+            datos: demoDeIrene(),
+            agenda: agendaDel29(),
+            historial: trasElPrimerPaso(paso.r),
+          });
+          m3.openai.chat
+            .mockResolvedValueOnce(pide('confirmar', { ref }))
+            .mockResolvedValue(texto('Hecho.'));
+          const r3 = await escribe(m3, 'sí', paso.tras, undefined, {
+            sesion: DUENO,
+            turnos: 4,
+          });
+          expect(r3.mensaje.texto).toBe(HECHO.es);
+          const historial: Historia = [
+            {
+              rol: 'assistant',
+              texto: r3.mensaje.texto ?? '',
+              tarjetas: r3.mensaje.tarjetas,
+            },
+            { rol: 'user', texto: 'sí', tarjetas: null },
+            ...trasElPrimerPaso(paso.r),
+          ];
+          return { tras: memoriaFinal(m3), historial };
+        }
+
+        /** La demo de Irene con la nueva (la 900) en pie en Demo Playa, a la misma hora. */
+        async function conLa900() {
+          const datos = demoDeIrene();
+          const la926 = (await datos.appointment.findFirst()) as Record<
+            string,
+            unknown
+          >;
+          datos.appointment.findFirst.mockImplementation(
+            (q: { where?: { id?: number } }) =>
+              Promise.resolve(
+                q?.where?.id === 900
+                  ? {
+                      ...la926,
+                      id: 900,
+                      sedeId: 6,
+                      profesionalId: 27,
+                      profesional: { nombre: 'Paula Gomez' },
+                      sede: { nombre: 'Demo Playa' },
+                    }
+                  : la926,
+              ),
+          );
+          return datos;
+        }
+
+        it('M1 · R9C-4 · tras el «Hecho», el «sí» y el modelo prepara la cancelación de la nueva (la 900, en Demo Playa): no se prepara, y el error le da la de Demo Centro con su cita_ref', async () => {
+          jest.setSystemTime(EL_25);
+          const { tras, historial } = await hastaLaOferta();
+          const la926 = tras.citas.find((c) => c.id === 926);
+          const la900 = tras.citas.find((c) => c.id === 900);
+          expect(la926).toBeDefined();
+          expect(la900).toBeDefined();
+          const m = montar({
+            datos: await conLa900(),
+            agenda: agendaDel29(),
+            historial,
+          });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('preparar_cancelacion', { cita_ref: la900!.ref }),
+            )
+            .mockResolvedValue(texto('¿La cancelo?'));
+
+          await escribe(m, 'sí', tras, undefined, {
+            sesion: DUENO,
+            turnos: 5,
+          });
+
+          const error = String(loQueVioElModelo(m)[0].error);
+          expect(error).toContain(
+            `su cita de Manicura semipermanente, el martes 29 a las 10:30 en «Demo Centro» (cita_ref ${la926!.ref})`,
+          );
+          expect(error).toContain(
+            `Prepara la cancelación con cita_ref ${la926!.ref}`,
+          );
+          expect(resumenes(m)).toContain(
+            'preparar_cancelacion: la cita 900 no es la que se ofreció cancelar (la 926)',
+          );
+          expect(memoriaFinal(m).propuesta).toBeNull();
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        });
+
+        it('M1 · R9C-4 · tras ese error, el modelo prepara la ofrecida: sale la cancelación de la 926, en Demo Centro, que espera su propio «sí» (un confirmar en ese turno se para)', async () => {
+          jest.setSystemTime(EL_25);
+          const { tras, historial } = await hastaLaOferta();
+          const la926 = tras.citas.find((c) => c.id === 926);
+          const la900 = tras.citas.find((c) => c.id === 900);
+          const m = montar({
+            datos: await conLa900(),
+            agenda: agendaDel29(),
+            historial,
+          });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('preparar_cancelacion', { cita_ref: la900!.ref }),
+            )
+            .mockResolvedValueOnce(
+              pide('preparar_cancelacion', { cita_ref: la926!.ref }),
+            )
+            .mockImplementationOnce(() =>
+              Promise.resolve(
+                pide('confirmar', {
+                  ref: String(loQueVioElModelo(m)[1].propuesta),
+                }),
+              ),
+            )
+            .mockResolvedValue(texto('Hecho, cancelada.'));
+
+          const r = await escribe(m, 'sí', tras, undefined, {
+            sesion: DUENO,
+            turnos: 5,
+          });
+
+          const cancelacion = memoriaFinal(m).propuesta;
+          expect(cancelacion).toEqual(
+            expect.objectContaining({ tipo: 'CANCELACION', citaId: 926 }),
+          );
+          expect(resumenes(m)).toContain(
+            `confirmar ${cancelacion!.ref}: bloqueado (mismo turno)`,
+          );
+          expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual([
+            'cancelacion',
+          ]);
+          expect(r.mensaje.texto).toBe(
+            'He preparado la cancelación de la cita de Manicura semipermanente de Irene Prueba Modelo del martes 29 a las 10:30 en Demo Centro. ¿La cancelo? (o pulsa «Sí, cancelar»)',
+          );
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        });
+
+        it('M1 · R9C-4 · la oferta solo vale el turno siguiente: un turno después, el «sí» ya no ata la cancelación a la de Demo Centro', async () => {
+          jest.setSystemTime(EL_25);
+          const { tras, historial } = await hastaLaOferta();
+          expect(tras.cancelacionOfrecida).toEqual(
+            expect.objectContaining({ citaId: 926, dia: '2026-12-29' }),
+          );
+          const la900 = tras.citas.find((c) => c.id === 900);
+          const m = montar({
+            datos: await conLa900(),
+            agenda: agendaDel29(),
+            historial,
+          });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('preparar_cancelacion', { cita_ref: la900!.ref }),
+            )
+            .mockResolvedValue(texto('¿La cancelo?'));
+
+          await escribe(m, 'sí', tras, undefined, {
+            sesion: DUENO,
+            turnos: 6,
+          });
+
+          expect(memoriaFinal(m).propuesta).toEqual(
+            expect.objectContaining({ tipo: 'CANCELACION', citaId: 900 }),
+          );
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        });
+      });
+
+      /* La prueba en vivo del 25/12 por la noche (MV, 3928-3956): a Ana
+         Molina se le reserva un corte el jueves 14 de enero a las 12 en
+         Demo Centro (la 976) y luego se lleva a Demo Playa a la misma hora
+         (la 978) en los dos pasos. Turno a turno, con la demo de la empresa
+         3, la historia de verdad de Ana y el ejecutor, la puerta y el
+         filtro de verdad. */
+      describe('MV · vivo 25/12 por la noche · la cita del jueves 14 de enero de Ana Molina', () => {
+        /** Cuando se escribió la 3928: el jueves 14 queda fuera de los próximos 14 días. */
+        const LA_NOCHE = new Date('2026-12-25T20:30:45.000Z');
+        const EL_14 = '2027-01-14';
+        const RESERVALE =
+          'Resérvale a Ana Molina un corte el jueves 14 de enero a las 12 en Demo Centro';
+        /** La 3942. */
+        const ES_LA_DEL_14 =
+          'Es la del jueves 14 de enero a las 12 en Demo Centro, la que acabamos de reservar: pásala a la playa, a la misma hora';
+        /** La 3943: los dos pasos. */
+        const DOS_PASOS_DE_ANA =
+          'Una cita no se puede pasar de Demo Centro a Demo Playa. Si quieres que Ana Molina vaya a Demo Playa, son dos pasos: primero le busco un hueco y preparo una reserva nueva; cuando la confirmes, preparo la cancelación de esta cita. ¿Le busco hueco en Demo Playa?';
+        /** La 3947, solo con el primer paso. */
+        const PRIMER_PASO_DE_ANA =
+          'He preparado la reserva de Corte de pelo para Ana Molina, el jueves 14 de enero a las 12:00 con Paula Gomez en Demo Playa. Ojo: Ana Molina ya tiene cita de Corte de pelo el jueves 14 de enero a las 12:00 en Demo Centro. Cuando confirmes esta, te preparo la cancelación de esa. ¿La confirmo? (o pulsa Confirmar)';
+        /** La 3949. */
+        const HECHO_DE_ANA =
+          'Hecho: he reservado la cita de Corte de pelo de Ana Molina para el jueves 14 de enero a las 12:00 con Paula Gomez en Demo Playa. ¿Te preparo ahora la cancelación de su cita del jueves 14 de enero a las 12:00 en Demo Centro?';
+        /** La 3951. */
+        const CANCELACION_DE_ANA =
+          'He preparado la cancelación de la cita de Corte de pelo de Ana Molina del jueves 14 de enero a las 12:00 en Demo Centro. ¿La cancelo? (o pulsa «Sí, cancelar»)';
+        /** El jueves 14 a las 12:00: Lucia en Demo Centro y Paula en Demo Playa. */
+        const agendaDel14 = () =>
+          agendaDeServicios(EL_14, [
+            [720, 25],
+            [720, 27],
+          ]);
+
+        /** Una cita de Ana que se hace en la prueba (la 976 o la 978) y su estado. */
+        type CitaDeAna = {
+          id: number;
+          sedeId: number;
+          profesionalId: number;
+          estado: AppointmentStatus;
+        };
+
+        /**
+         * La demo con Ana Molina: su historia de verdad (lo de siempre) y
+         * las citas que se le hacen en la prueba (`suyas`: cambian al
+         * reservar y al cancelar), las que leen su agenda, el «Ojo» de una
+         * reserva y la cita al moverla o cancelarla.
+         */
+        function demoDeAna(suyas: CitaDeAna[]) {
+          const datos = conHistoria(demo(), { [ANA_MOLINA.id]: CITAS_DE_ANA });
+          const fila = (c: CitaDeAna) => ({
+            id: c.id,
+            userId: ANA_MOLINA.id,
+            sedeId: c.sedeId,
+            serviceId: 191,
+            profesionalId: c.profesionalId,
+            duracion: 30,
+            estado: c.estado,
+            horaInicio: new Date('2027-01-14T11:00:00.000Z'),
+            profesional: { nombre: EQUIPO[c.profesionalId].nombre },
+            service: {
+              translations: [
+                { language: 'es', name: 'Corte de pelo' },
+                { language: 'en', name: 'Haircut' },
+              ],
+            },
+            sede: { nombre: c.sedeId === 5 ? 'Demo Centro' : 'Demo Playa' },
+            user: {
+              email: 'cliente36@bookmydemo.es',
+              UserData: { name: ANA_MOLINA.nombre, phone: '+34 600 000 36' },
+            },
+          });
+          const antes = datos.appointment.findMany.getMockImplementation() as
+            | ((q: unknown) => Promise<unknown[]>)
+            | undefined;
+          datos.appointment.findMany.mockImplementation(
+            (q: { where?: Record<string, unknown> }) => {
+              const w = q?.where ?? {};
+              if (w.userId !== ANA_MOLINA.id) {
+                return antes?.(q) ?? Promise.resolve([]);
+              }
+              const h = (w.horaInicio ?? {}) as { gte?: Date; lt?: Date };
+              const e = (w.estado ?? {}) as {
+                not?: string;
+                in?: string[];
+                notIn?: string[];
+              };
+              const sedes = sedesDelWhere(w);
+              return Promise.resolve(
+                suyas
+                  .map(fila)
+                  .filter(
+                    (f) =>
+                      (!h.gte || f.horaInicio >= h.gte) &&
+                      (!h.lt || f.horaInicio < h.lt) &&
+                      (e.not == null || f.estado !== e.not) &&
+                      (!e.in || e.in.includes(f.estado)) &&
+                      (!e.notIn || !e.notIn.includes(f.estado)) &&
+                      (!sedes || sedes.includes(f.sedeId)) &&
+                      (w.profesionalId == null ||
+                        w.profesionalId === f.profesionalId),
+                  ),
+              );
+            },
+          );
+          datos.appointment.findFirst.mockImplementation(
+            (q: { where?: { id?: number } }) => {
+              const c = suyas.find((x) => x.id === q?.where?.id);
+              return Promise.resolve(c ? fila(c) : null);
+            },
+          );
+          return datos;
+        }
+
+        /**
+         * La conversación desde la 3928, turno a turno: la memoria, la
+         * historia y las citas de Ana pasan de un turno al siguiente.
+         * Reservar hace la 976 en Demo Centro o la 978 en Demo Playa, y
+         * cancelar la anula.
+         */
+        function laConversacion() {
+          const suyas: CitaDeAna[] = [];
+          let ctx: MemoriaNegocio = memoriaNegocioVacia();
+          let historia: Historia = [];
+          let turnos = 0;
+          const turno = async (
+            mensaje: string,
+            guion: (m: Montaje) => void,
+            accion?: AccionNegocioDto,
+          ) => {
+            const m = montar({
+              datos: demoDeAna(suyas),
+              agenda: agendaDel14(),
+              historial: historia,
+            });
+            m.acciones.reservar.mockImplementation(
+              ({ propuesta }: { propuesta: PropuestaNegocio }) => {
+                const enCentro = propuesta.reserva?.sedeId === 5;
+                const id = enCentro ? 976 : 978;
+                suyas.push({
+                  id,
+                  sedeId: enCentro ? 5 : 6,
+                  profesionalId: enCentro ? 25 : 27,
+                  estado: AppointmentStatus.PENDING,
+                });
+                return Promise.resolve({ ok: true, citaId: id });
+              },
+            );
+            m.acciones.cancelar.mockImplementation(
+              ({ propuesta }: { propuesta: PropuestaNegocio }) => {
+                const c = suyas.find((x) => x.id === propuesta.citaId);
+                if (c) c.estado = AppointmentStatus.CANCELLED;
+                return Promise.resolve({ ok: true });
+              },
+            );
+            guion(m);
+            const r = await escribe(m, mensaje, ctx, accion, {
+              sesion: DUENO,
+              turnos,
+            });
+            ctx = memoriaFinal(m);
+            historia = [
+              {
+                rol: 'assistant',
+                texto: r.mensaje.texto ?? '',
+                tarjetas: r.mensaje.tarjetas,
+              },
+              { rol: 'user', texto: mensaje, tarjetas: null },
+              ...historia,
+            ];
+            turnos += 1;
+            return { m, r, tras: ctx };
+          };
+          return {
+            suyas,
+            turno,
+            /** La memoria tras el último turno. */
+            memoria: () => ctx,
+            /** La cita_ref de Ana en el chat. */
+            deAna: () => ctx.clientes.find((k) => k.id === ANA_MOLINA.id)!.ref,
+            /** La cita_ref que tiene esa cita en el chat (si la tiene). */
+            refDe: (id: number) => ctx.citas.find((c) => c.id === id)?.ref,
+          };
+        }
+        type Conversacion = ReturnType<typeof laConversacion>;
+
+        /** 3928 → 3932: la reserva de la 976 (jueves 14 a las 12 con Lucia en Demo Centro) y su Confirmar. */
+        async function laReservaDeLa976(c: Conversacion) {
+          const pedida = await c.turno(RESERVALE, (m) => {
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: 'Ana Molina' }),
+              )
+              .mockResolvedValueOnce(
+                pide('buscar_servicio', { texto: 'corte' }),
+              )
+              .mockResolvedValueOnce(
+                pide('buscar_huecos', {
+                  sede_id: 5,
+                  servicio_id: 191,
+                  fecha: EL_14,
+                  hora_preferida: '12:00',
+                }),
+              )
+              .mockImplementationOnce(() =>
+                Promise.resolve(
+                  pide('preparar_reserva', {
+                    hueco_ref: refDelHueco(
+                      loQueVioElModelo(m),
+                      '12:00',
+                      'Lucia Fernandez',
+                    ),
+                    cliente_ref: refDelCliente(
+                      loQueVioElModelo(m),
+                      ANA_MOLINA.nombre,
+                    ),
+                  }),
+                ),
+              )
+              .mockResolvedValue(texto('He preparado la reserva.'));
+          });
+          expect(pedida.r.mensaje.texto).toBe(
+            'He preparado la reserva de Corte de pelo para Ana Molina, el jueves 14 de enero a las 12:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+          );
+          const ref = pedida.tras.propuesta!.ref;
+          const hecha = await c.turno(
+            'Confirmo',
+            (m) => m.openai.chat.mockResolvedValue(texto('Hecho.')),
+            { tipo: 'confirmar', ref },
+          );
+          expect(hecha.r.mensaje.texto).toBe(
+            'Hecho: he reservado la cita de Corte de pelo de Ana Molina para el jueves 14 de enero a las 12:00 con Lucia Fernandez en Demo Centro.',
+          );
+          expect(c.refDe(976)).toBeDefined();
+          return hecha;
+        }
+
+        /** 3942 → 3943: el modelo mira el jueves 14, intenta llevarla a Demo Playa y da los dos pasos. */
+        async function losDosPasosDeAna(c: Conversacion) {
+          const r = await c.turno(ES_LA_DEL_14, (m) => {
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('agenda', { cliente_ref: c.deAna(), fecha: EL_14 }),
+              )
+              .mockResolvedValueOnce(
+                pide('buscar_huecos', {
+                  cita_ref: c.refDe(976),
+                  sede_id: 6,
+                  fecha: EL_14,
+                  hora_preferida: '12:00',
+                }),
+              )
+              .mockResolvedValue(texto(DOS_PASOS_DE_ANA));
+          });
+          expect(resumenes(r.m)).toContain(
+            'huecos: la cita 976 es de la sede 5 y el mensaje pide la 6',
+          );
+          expect(r.r.mensaje.texto).toBe(DOS_PASOS_DE_ANA);
+          expect(r.tras.propuesta).toBeNull();
+          return r;
+        }
+
+        /** 3946 → 3947: el «sí»: busca en Demo Playa con reserva_nueva y prepara la de las 12:00 con Paula. */
+        async function elPrimerPasoDeAna(c: Conversacion) {
+          const r = await c.turno('sí', (m) => {
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_huecos', {
+                  sede_id: 6,
+                  servicio_id: 191,
+                  fecha: EL_14,
+                  hora_preferida: '12:00',
+                  reserva_nueva: true,
+                }),
+              )
+              .mockImplementationOnce(() =>
+                Promise.resolve(
+                  pide('preparar_reserva', {
+                    hueco_ref: refDelHueco(
+                      loQueVioElModelo(m),
+                      '12:00',
+                      'Paula Gomez',
+                    ),
+                    cliente_ref: c.deAna(),
+                  }),
+                ),
+              )
+              .mockResolvedValue(texto('He preparado la reserva.'));
+          });
+          expect(r.r.mensaje.texto).toBe(PRIMER_PASO_DE_ANA);
+          return r;
+        }
+
+        /** 3948 → 3949: su Confirmar: la 978 y la pregunta por la cancelación de la 976. */
+        async function confirmaElPrimerPaso(c: Conversacion) {
+          const ref = c.memoria().propuesta!.ref;
+          const r = await c.turno(
+            'Confirmo',
+            (m) => m.openai.chat.mockResolvedValue(texto('Hecho.')),
+            { tipo: 'confirmar', ref },
+          );
+          expect(r.m.acciones.reservar).toHaveBeenCalledTimes(1);
+          expect(r.r.mensaje.texto).toBe(HECHO_DE_ANA);
+          return r;
+        }
+
+        /** 3950 → 3951: el «sí» a esa pregunta, con lo que llamó el modelo (la agenda del 14 y la cancelación de la 976). */
+        async function siALaCancelacion(c: Conversacion, citaId = 976) {
+          return c.turno('sí', (m) => {
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: 'Ana Molina' }),
+              )
+              .mockResolvedValueOnce(
+                pide('agenda', {
+                  cliente_ref: c.deAna(),
+                  fecha: EL_14,
+                  sede_id: 5,
+                }),
+              )
+              .mockImplementationOnce(() =>
+                Promise.resolve(
+                  pide('preparar_cancelacion', { cita_ref: c.refDe(citaId) }),
+                ),
+              )
+              .mockResolvedValue(texto('¿La cancelo?'));
+          });
+        }
+
+        /** 3928 → 3949: hasta el «Hecho» del primer paso, con la pregunta por la cancelación. */
+        async function hastaElHechoDeAna() {
+          jest.setSystemTime(LA_NOCHE);
+          const c = laConversacion();
+          await laReservaDeLa976(c);
+          await losDosPasosDeAna(c);
+          await elPrimerPasoDeAna(c);
+          await confirmaElPrimerPaso(c);
+          return c;
+        }
+
+        it('MV · R9C-4 · de control: 3950 → 3951 · tras el «Hecho» de la 978, el «sí» y el modelo prepara la cancelación de la 976 (la ofrecida): sale con su tarjeta, en Demo Centro, y espera su «sí»', async () => {
+          const c = await hastaElHechoDeAna();
+          expect(c.memoria().cancelacionOfrecida).toEqual(
+            expect.objectContaining({ citaId: 976, dia: EL_14, hora: '12:00' }),
+          );
+
+          const { m, r, tras } = await siALaCancelacion(c);
+
+          expect(resumenes(m)).toContain(
+            'agenda 2027-01-14..2027-01-14 (sedes 5, 6, cliente 36, sin el filtro de sede que el mensaje no pide): 2 citas',
+          );
+          expect(tras.propuesta).toEqual(
+            expect.objectContaining({ tipo: 'CANCELACION', citaId: 976 }),
+          );
+          expect(r.mensaje.texto).toBe(CANCELACION_DE_ANA);
+          expect(r.mensaje.tarjetas.map((t) => t.tipo)).toContain(
+            'cancelacion',
+          );
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        });
+
+        it('MV · R9C-4 · tras el «Hecho» de la 978, el «sí» y el modelo prepara la cancelación de la nueva (la 978, en Demo Playa): no se prepara y el error le da la 976 con su cita_ref', async () => {
+          const c = await hastaElHechoDeAna();
+
+          const { m, tras } = await siALaCancelacion(c, 978);
+
+          expect(resumenes(m)).toContain(
+            'preparar_cancelacion: la cita 978 no es la que se ofreció cancelar (la 976)',
+          );
+          expect(String(loQueVioElModelo(m)[2].error)).toContain(
+            `su cita de Corte de pelo, el jueves 14 de enero a las 12:00 en «Demo Centro» (cita_ref ${c.refDe(976)})`,
+          );
+          expect(tras.propuesta).toBeNull();
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        });
       });
 
       /* Revisión de la duodécima ronda (R9A y R9B, verificada el 25/12):
