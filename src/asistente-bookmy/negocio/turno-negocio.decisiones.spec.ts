@@ -5701,6 +5701,97 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         );
       },
     );
+
+    /* R7A-8: «¿Quién está libre…?» miraba todas las sedes aunque el
+       mensaje nombrara una (FL-09, de antes; ddb4040 no lo cubría). */
+    it.each([
+      [
+        '¿Quién está libre en la de la playa el martes 12 de enero a las 11 para un corte?',
+      ],
+      [
+        '¿Quién está libre en Demo Playa el martes 12 de enero a las 11 para un corte?',
+      ],
+    ])(
+      'R7A-8 · el dueño «%s»: solo los de Demo Playa, en una tarjeta',
+      async (dijo) => {
+        const m = montar({
+          datos: datosDemo(),
+          agenda: agendaDemo('2027-01-12', [
+            [660, 25],
+            [660, 26],
+            [660, 27],
+            [660, 28],
+          ]),
+        });
+        m.openai.chat
+          .mockResolvedValueOnce(pide('buscar_servicio', { texto: 'corte' }))
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              sede_id: 6,
+              servicio_id: 191,
+              fecha: '2027-01-12',
+              hora_preferida: '11:00',
+            }),
+          )
+          .mockResolvedValue(
+            texto(
+              'A las 11:00 están libres Paula Gomez e Ivan Torres en Demo Playa.',
+            ),
+          );
+
+        const r = await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+          sesion: DUENO,
+        });
+
+        const sedes = r.mensaje.tarjetas
+          .filter((t) => t.tipo === 'huecos')
+          .map((t) => (t as { sede?: string }).sede);
+        expect(sedes).toEqual(['Demo Playa']);
+        const nota = String(loQueVioElModelo(m).slice(-1)[0]?.nota);
+        expect(nota).toContain('Paula Gomez');
+        expect(nota).toContain('Ivan Torres');
+        expect(nota).not.toContain('Lucia Fernandez');
+        expect(nota).toContain(
+          'Se miró solo «Demo Playa», la sede que pide el mensaje, a esa hora.',
+        );
+        expect(memoriaFinal(m).huecos.every((h) => h.sedeId === 6)).toBe(true);
+      },
+    );
+
+    it('R7A-8 · de control: «¿Quién está libre el martes 12 de enero a las 11 para un corte?» sin sede sigue mirando las dos (A3)', async () => {
+      const m = montar({
+        datos: datosDemo(),
+        agenda: agendaDemo('2027-01-12', [
+          [660, 25],
+          [660, 27],
+        ]),
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_servicio', { texto: 'corte' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2027-01-12',
+            hora_preferida: '11:00',
+          }),
+        )
+        .mockResolvedValue(texto('A las 11:00 están libres Lucia y Paula.'));
+
+      const r = await escribe(
+        m,
+        '¿Quién está libre el martes 12 de enero a las 11 para un corte?',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(
+        r.mensaje.tarjetas
+          .filter((t) => t.tipo === 'huecos')
+          .map((t) => (t as { sede?: string }).sede),
+      ).toEqual(['Demo Centro', 'Demo Playa']);
+    });
   });
 });
 

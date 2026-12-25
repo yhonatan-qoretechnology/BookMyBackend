@@ -3939,6 +3939,8 @@ export class HerramientasNegocioService {
       aviso: string;
       delMensaje: string | null;
       avisoDia: string;
+      /** la sede que pide el mensaje («¿quién está libre en la de la playa…?»): solo esa (R7A-8) */
+      soloSede: SedeDelAlcance | null;
     },
   ): Promise<ResultadoNegocio | null> {
     const a = t.sesion.alcance;
@@ -3947,7 +3949,7 @@ export class HerramientasNegocioService {
     const donde = (
       await this.catalogo(
         a,
-        a.sedes.map((s) => s.id),
+        p.soloSede ? [p.soloSede.id] : a.sedes.map((s) => s.id),
         t.idioma,
       )
     ).filter((g) => g.servicioId === p.servicioId);
@@ -4080,7 +4082,11 @@ export class HerramientasNegocioService {
         ],
         para_cliente: p.paraCliente?.ref ?? null,
         ...(p.sinNadie || p.sinNombre ? { sin_cliente: true } : {}),
-        nota: `${p.aviso}A las ${p.hora} ${diaTexto} (${dia}) están libres para ${servicioNombre}: ${lista}. Se miraron todas tus sedes que lo hacen (${sedesMiradas.join(', ')}), solo a esa hora.${p.avisoDia} Nómbralos a todos (no digas que solo hay uno) y pregunta con quién lo quiere; luego preparar_reserva con su hueco. ${para}`,
+        nota: `${p.aviso}A las ${p.hora} ${diaTexto} (${dia}) están libres para ${servicioNombre}: ${lista}. ${
+          p.soloSede
+            ? `Se miró solo ${nombreEntreComillas(p.soloSede.nombre)}, la sede que pide el mensaje, a esa hora.`
+            : `Se miraron todas tus sedes que lo hacen (${sedesMiradas.join(', ')}), solo a esa hora.`
+        }${p.avisoDia} Nómbralos a todos (no digas que solo hay uno) y pregunta con quién lo quiere; luego preparar_reserva con su hueco. ${para}`,
       },
       tarjetas,
       resumen: `libres a las ${p.hora} ${dia} para el servicio ${p.servicioId}: ${guardados.map((h) => `${h.profesionalId}@${h.sedeId}`).join(', ')}`,
@@ -4599,9 +4605,12 @@ export class HerramientasNegocioService {
         aviso: `${lasDos}${avisoPara}`,
         delMensaje: delMensaje.delMensaje,
         avisoDia: delMensaje.aviso,
+        soloSede: laQuePide,
       });
       if (libres) return libres;
-      avisoLibres = `A las ${horaPreferida} no hay nadie libre en ninguna de tus sedes que hacen ${nombreEntreComillas(nombreServicio)}: estos son los huecos más cercanos en ${nombreEntreComillas(sede.nombre)}. `;
+      avisoLibres = laQuePide
+        ? `A las ${horaPreferida} no hay nadie libre en ${nombreEntreComillas(laQuePide.nombre)} para ${nombreEntreComillas(nombreServicio)}: estos son los huecos más cercanos allí. `
+        : `A las ${horaPreferida} no hay nadie libre en ninguna de tus sedes que hacen ${nombreEntreComillas(nombreServicio)}: estos son los huecos más cercanos en ${nombreEntreComillas(sede.nombre)}. `;
     }
     const r = await this.agenda.buscarHuecos({
       sedeId: sede.id,
