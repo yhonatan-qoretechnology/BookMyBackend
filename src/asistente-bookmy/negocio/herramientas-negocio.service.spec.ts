@@ -6142,9 +6142,10 @@ describe('HerramientasNegocioService · reservar a uno y huecos para otro en el 
 
   it('revisión R6A-5 · ni en otra sede ni de otro servicio', async () => {
     const mensajes: Array<[string, number, number]> = [
-      /* Ana en Centro; los de David, en Norte */
+      /* Ana en Centro; los de David, en Norte (dicho para él: una sede
+         que nadie pidió para él no se busca, vivo 24/12 3633) */
       [
-        'Resérvale a Ana Molina un corte el lunes 28 a las 16:00 en Centro y busca huecos para David Ortiz ese día',
+        'Resérvale a Ana Molina un corte el lunes 28 a las 16:00 en Centro y busca huecos para David Ortiz ese día en Norte',
         4,
         11,
       ],

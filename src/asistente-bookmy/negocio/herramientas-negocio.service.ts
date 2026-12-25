@@ -57,6 +57,7 @@ import {
 } from './alcance-negocio';
 import {
   AlcanceNegocio,
+  SedeDelAlcance,
   SesionNegocio,
   TarjetaAltaCliente,
   TarjetaCambiada,
@@ -117,6 +118,7 @@ import {
   personasDelMensaje,
   pideAdelantar,
   pideLaMismaHora,
+  pideLoDeSiempre,
   pideMoverCita,
   pideMoverEnContexto,
   pideReservaNueva,
@@ -334,7 +336,7 @@ const MIRA_SU_DIA =
 /** «Corte» = 11; «Tinte» = 12 … (como mucho 15). */
 const listaDeIds = (
   lista: Array<{ id: number; nombre: string }>,
-  campo: 'servicio_id' | 'profesional_id',
+  campo: 'servicio_id' | 'profesional_id' | 'sede_id',
 ): string =>
   lista
     .slice(0, 15)
@@ -487,6 +489,100 @@ const NO_SON_DE_UN_SERVICIO = new Set([
   'evening',
   'today',
   'tomorrow',
+]);
+
+/**
+ * Palabras de una orden o de relleno, que tampoco son un servicio
+ * («busca huecos para David Ortiz el martes 12»: no dice ninguno).
+ */
+const ORDENES_Y_RELLENO = new Set([
+  'busca',
+  'buscale',
+  'buscales',
+  'buscame',
+  'buscar',
+  'buscas',
+  'mira',
+  'mirale',
+  'mirame',
+  'mirar',
+  'miras',
+  'reserva',
+  'reservale',
+  'reservalo',
+  'reservala',
+  'reservaselo',
+  'reservasela',
+  'reservas',
+  'reservar',
+  'reservame',
+  'apunta',
+  'apuntale',
+  'apuntalo',
+  'apuntala',
+  'apuntaselo',
+  'apuntas',
+  'ponle',
+  'ponlo',
+  'ponla',
+  'pones',
+  'hazle',
+  'haces',
+  'hacer',
+  'dale',
+  'tiene',
+  'tienes',
+  'tienen',
+  'quiero',
+  'quiere',
+  'puedes',
+  'podrias',
+  'porfa',
+  'favor',
+  'gracias',
+  'hola',
+  'tambien',
+  'luego',
+  'despues',
+  'otro',
+  'otra',
+  'otros',
+  'otras',
+  'este',
+  'esta',
+  'estos',
+  'estas',
+  'mismo',
+  'misma',
+  'todo',
+  'toda',
+  'algo',
+  'alguno',
+  'alguna',
+  'dime',
+  'dile',
+  'pero',
+  'como',
+  'cuando',
+  'donde',
+  'libre',
+  'libres',
+  'find',
+  'book',
+  'look',
+  'check',
+  'also',
+  'then',
+  'same',
+  'that',
+  'this',
+  'them',
+  'their',
+  'please',
+  'thanks',
+  'time',
+  'free',
+  'some',
 ]);
 
 /**
@@ -2603,6 +2699,167 @@ export class HerramientasNegocioService {
     return { clienteId: suyo.id, nota, linea };
   }
 
+  /** ¿Lo nombra este mensaje o el anterior (al que contesta)? */
+  private loNombraElMensaje(
+    t: TurnoHerramientasNegocio,
+    c: ClienteRecordado,
+  ): boolean {
+    return [t.mensaje, t.mensajeAnterior].some(
+      (m) =>
+        typeof m === 'string' &&
+        personasDelMensaje(t.ctx, m).clientes.includes(c.id),
+    );
+  }
+
+  /**
+   * Lo que nadie pidió para ese cliente en una búsqueda de huecos (vivo
+   * 24/12, 3633: «¿Y lo de David?» tras «… y busca huecos para David Ortiz
+   * el martes 12» buscó su manicura con Ivan Torres en Demo Playa, lo
+   * habitual de David, cuando el mensaje hablaba de un corte en Demo
+   * Centro). Mira este mensaje y el anterior:
+   *  · el servicio: si lo suyo no dice ninguno (ni otra palabra que pueda
+   *    serlo: «un tinte») y los mensajes nombran otros, tiene que ser uno
+   *    de esos, el de su propuesta o el de sus huecos de este turno o del
+   *    anterior; si no, el error (que pregunte cuál). Si no nombran
+   *    ninguno, no se sabe: sigue como siempre;
+   *  · la sede: si nombran sedes, una de esas (o la de su propuesta o sus
+   *    huecos); si no, el error;
+   *  · el profesional: uno que nadie nombra (ni el de su propuesta o sus
+   *    huecos) no filtra: se busca con cualquiera y se dice.
+   * Con «lo de siempre» (su lo_habitual), su servicio y su profesional
+   * valen; la sede que nombran, no se cambia.
+   */
+  private loQueNadiePidio(
+    t: TurnoHerramientasNegocio,
+    p: {
+      cliente: ClienteRecordado;
+      sede: SedeDelAlcance;
+      servicio: ServicioDeSede | null;
+      deLaSede: ServicioDeSede[];
+      profesionalId: number | null;
+      validos: ReadonlyMap<number, string>;
+    },
+  ):
+    | { error: string; resumen: string }
+    | { sinProfesional: boolean; aviso: string } {
+    const nada = { sinProfesional: false, aviso: '' };
+    const dichos = [t.mensaje, t.mensajeAnterior].filter(
+      (m): m is string => typeof m === 'string' && !!m.trim(),
+    );
+    if (!p.servicio) return nada;
+    /* «lo de siempre»: su servicio y su profesional valen; una sede que
+       nombran, no se cambia */
+    const loDeSiempre = dichos.some(pideLoDeSiempre);
+    const a = t.sesion.alcance;
+    const nombre = nombreEntreComillas(p.cliente.nombre);
+    const pendiente = propuestaVigente(t.ctx);
+    const suReserva =
+      pendiente?.tipo === 'RESERVA' && pendiente.clienteId === p.cliente.id
+        ? (pendiente.reserva ?? null)
+        : null;
+    const susHuecos = t.ctx.huecos.filter(
+      (h) =>
+        h.citaId == null &&
+        h.clienteId === p.cliente.id &&
+        h.turno != null &&
+        h.turno >= t.turno - 1,
+    );
+    const loDicen = (g: ServicioDeSede) =>
+      [g.nombre, ...g.nombres].some((n) =>
+        dichos.some((d) => encajaServicio(n, d, true)),
+      );
+    /* lo suyo: si el mensaje tiene trozos que no son suyos («Resérvale
+       a Ana… y busca huecos para David»), solo los suyos */
+    const loSuyo = dichos.map((d) => {
+      const trozos = pedidosDelMensaje(t.ctx, d);
+      const suyos = trozos.filter((x) => x.clientes.includes(p.cliente.id));
+      return suyos.length && suyos.length < trozos.length
+        ? suyos.map((x) => x.texto).join(' ')
+        : d;
+    });
+    const servicioId = p.servicio.servicioId;
+    const servicioSuyo =
+      suReserva?.tramo.servicioId === servicioId ||
+      susHuecos.some((h) => h.tramo.servicioId === servicioId);
+    const otrosDichos = p.deLaSede.filter(
+      (g) => g.servicioId !== servicioId && loDicen(g),
+    );
+    if (
+      !loDeSiempre &&
+      !loDicen(p.servicio) &&
+      !servicioSuyo &&
+      otrosDichos.length > 0 &&
+      !loSuyo.some((x) => this.diceAlgoComoUnServicio(t, x, p.validos))
+    ) {
+      return {
+        error: `Para ${nombre} nadie ha pedido ${nombreEntreComillas(p.servicio.nombre)}: para él no dice ningún servicio y los mensajes hablan de ${listaDeIds(
+          otrosDichos.map((g) => ({ id: g.servicioId, nombre: g.nombre })),
+          'servicio_id',
+        )} (su lo_habitual solo vale si te pide «lo de siempre»). No busques un servicio que no te ha dicho: si es ese, busca con ese y díselo; si no lo sabes, pregúntale de tú qué servicio le busca, en una frase («¿Qué servicio le busco a ${p.cliente.nombre}?»).`,
+        resumen: `huecos: nadie pidió el servicio ${servicioId} para el cliente ${p.cliente.id}`,
+      };
+    }
+    const nombradas = a.sedes.filter((s) =>
+      dichos.some((d) => nombraLaSede(d, s, a.sedes)),
+    );
+    const sedeSuya =
+      suReserva?.sedeId === p.sede.id ||
+      susHuecos.some((h) => h.sedeId === p.sede.id);
+    if (
+      nombradas.length &&
+      !nombradas.some((s) => s.id === p.sede.id) &&
+      !sedeSuya
+    ) {
+      return {
+        error: `Para ${nombre} nadie ha pedido ${nombreEntreComillas(p.sede.nombre)}: los mensajes dicen ${listaDeIds(
+          nombradas.map((s) => ({ id: s.id, nombre: s.nombre })),
+          'sede_id',
+        )}. Busca allí o, si no sabes en qué sede, pregúntaselo.`,
+        resumen: `huecos: nadie pidió la sede ${p.sede.id} para el cliente ${p.cliente.id}`,
+      };
+    }
+    const pro = p.profesionalId;
+    const deQuien = pro != null ? p.validos.get(pro) : undefined;
+    if (loDeSiempre || pro == null || !deQuien) return nada;
+    const proSuyo =
+      suReserva?.tramo.profesionalId === pro ||
+      susHuecos.some((h) => h.profesionalId === pro);
+    if (dichos.some((d) => nombraA(d, deQuien)) || proSuyo) return nada;
+    return {
+      sinProfesional: true,
+      aviso: `No filtré por ${nombreEntreComillas(deQuien)}: nadie lo ha pedido para ${nombre} (su lo_habitual solo vale si te pide «lo de siempre»), así que busqué con cualquier profesional. `,
+    };
+  }
+
+  /**
+   * ¿Dice algo que pueda ser un servicio? Una palabra de 4 letras o más
+   * que no es de una orden («busca», «resérvale»), del día o la hora, ni
+   * el nombre de un cliente, de una sede o de un profesional: «un tinte»
+   * puede ser «Color y mechas» aunque no se llame así.
+   */
+  private diceAlgoComoUnServicio(
+    t: TurnoHerramientasNegocio,
+    texto: string,
+    profesionales: ReadonlyMap<number, string>,
+  ): boolean {
+    const nombres = new Set(
+      [
+        ...t.ctx.clientes.map((c) => c.nombre),
+        ...t.sesion.alcance.sedes.map((s) => s.nombre),
+        ...t.ctx.profesionales.map((x) => x.nombre),
+        ...profesionales.values(),
+      ].flatMap((n) => palabrasDe(n)),
+    );
+    return palabrasDe(texto).some(
+      (w) =>
+        w.length >= 4 &&
+        !/\d/.test(w) &&
+        !NO_SON_DE_UN_SERVICIO.has(w) &&
+        !ORDENES_Y_RELLENO.has(w) &&
+        !nombres.has(w),
+    );
+  }
+
   /**
    * Para quién son los huecos de una reserva nueva: el cliente de esta
    * conversación, solo si este mensaje, o lo que contesta, es para él
@@ -3711,7 +3968,7 @@ export class HerramientasNegocioService {
         `huecos: profesional ${pedido} ${quien ? 'no hace ese servicio en esa sede' : 'fuera del alcance'}`,
       );
     }
-    const profesionalId = pedido;
+    let profesionalId = pedido;
 
     /* Con pedidos para varios clientes, de quién es esta búsqueda: la de
        la reserva de uno («resérvale a Ana… a las 16:00») o la del que solo
@@ -3819,6 +4076,31 @@ export class HerramientasNegocioService {
     if (sinNadie && paraCliente) {
       ultimo = paraCliente;
       paraCliente = null;
+    }
+
+    /* Para un cliente que nombra este mensaje (o el anterior), nada que
+       nadie pidió para él: ni un servicio que no dicen, ni una sede que
+       no es la que dicen, ni un profesional que nadie nombra (su lo
+       habitual solo con «lo de siempre»). Vivo 24/12, 3633: «¿Y lo de
+       David?» buscó su manicura con Ivan Torres en Demo Playa. Lo de
+       «¿quién está libre…?» sin cliente sigue igual. */
+    let avisoSinPedir = '';
+    if (!cita && paraCliente && this.loNombraElMensaje(t, paraCliente)) {
+      const sinPedir = this.loQueNadiePidio(t, {
+        cliente: paraCliente,
+        sede,
+        servicio: servicio ?? null,
+        deLaSede,
+        profesionalId,
+        validos,
+      });
+      if ('error' in sinPedir) {
+        return error(sinPedir.error, sinPedir.resumen);
+      }
+      if (sinPedir.sinProfesional) {
+        profesionalId = null;
+        avisoSinPedir = sinPedir.aviso;
+      }
     }
 
     /* «¿Quién está libre a las 5?»: todos los libres a esa hora, en todas
@@ -3979,7 +4261,7 @@ export class HerramientasNegocioService {
     const diaDelMensaje = delMensaje.delMensaje
       ? { dia_del_mensaje: delMensaje.delMensaje }
       : {};
-    const antes = `${lasDos}${avisoPara}${avisoLibres}${avisoHoraDeOtro}`;
+    const antes = `${lasDos}${avisoPara}${avisoLibres}${avisoHoraDeOtro}${avisoSinPedir}`;
     /* sus huecos ya se buscaron en este turno, salgan o no (H1) */
     if (huecosDe) {
       t.huecosBuscadosPara = [

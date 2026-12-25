@@ -4039,6 +4039,141 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     );
     expect(m.acciones.reservar).not.toHaveBeenCalled();
   });
+
+  /** La demo con la manicura de Ivan Torres en Demo Playa (lo habitual de David). */
+  const conLaManicura = () => {
+    const datos = datosDemo();
+    type Catalogo = (a: { where?: unknown }) => unknown[];
+    const findMany = datos.serviceSedeProfesional.findMany;
+    const delCatalogo = findMany.getMockImplementation() as Catalogo;
+    const manicura = {
+      sedeId: 6,
+      serviceId: 193,
+      profesional: { id: 28, nombre: 'Ivan Torres' },
+      service: {
+        translations: [{ language: 'es', name: 'Manicura semipermanente' }],
+        prices: [{ amount: 25, duration: 45, currency: 'EUR' }],
+      },
+      sede: { nombre: 'Demo Playa', empresa: { country: { moneda: 'EUR' } } },
+    };
+    findMany.mockImplementation(async (a: { where?: unknown }) => {
+      const sedes = sedesDelWhere(a?.where);
+      const base = await Promise.resolve(delCatalogo(a));
+      return [...base, ...(!sedes || sedes.includes(6) ? [manicura] : [])];
+    });
+    return datos;
+  };
+  const A1C =
+    'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos para David Ortiz el martes 12';
+
+  it('vivo 24/12 · H4 (3633): «¿Y lo de David?» no busca su manicura con Ivan Torres en Demo Playa (lo habitual): el corte en Demo Centro sí, sin filtrar por un profesional que nadie nombró', async () => {
+    const m = montar({
+      datos: conLaManicura(),
+      agenda: agendaDeEnero(),
+      historial: [
+        {
+          rol: 'assistant',
+          texto: 'He preparado la reserva de Ana.',
+          tarjetas: null,
+        },
+        { rol: 'user', texto: A1C, tarjetas: null },
+      ],
+    });
+    const MARTES_12 = { fecha: '2027-01-12' };
+    m.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+      /* lo que hizo el modelo en la 3633: lo habitual de David */
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          ...MARTES_12,
+          sede_id: 6,
+          servicio_id: 193,
+          profesional_id: 28,
+        }),
+      )
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          ...MARTES_12,
+          sede_id: 6,
+          servicio_id: 191,
+          profesional_id: 28,
+        }),
+      )
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          ...MARTES_12,
+          sede_id: 5,
+          servicio_id: 191,
+          profesional_id: 26,
+        }),
+      )
+      .mockResolvedValue(texto('Te dejo los huecos de David del martes 12.'));
+
+    await escribe(m, '¿Y lo de David?', memoriaNegocioVacia(), undefined, {
+      sesion: DUENO,
+      turnos: 4,
+    });
+
+    const resumenes = auditoria(m).map((u) => u.resumen);
+    expect(resumenes).toContain(
+      'huecos: nadie pidió el servicio 193 para el cliente 43',
+    );
+    expect(resumenes).toContain(
+      'huecos: nadie pidió la sede 6 para el cliente 43',
+    );
+    const vistos = loQueVioElModelo(m);
+    expect(String(vistos[1].error)).toContain(
+      'Para «David Ortiz» nadie ha pedido «Manicura semipermanente»',
+    );
+    expect(String(vistos[1].error)).toContain(
+      '«Corte de pelo» = servicio_id 191',
+    );
+    expect(String(vistos[2].error)).toContain(
+      'Para «David Ortiz» nadie ha pedido «Demo Playa»: los mensajes dicen «Demo Centro» = sede_id 5',
+    );
+    const delCentro = vistos[3];
+    expect(String(delCentro.nota)).toContain(
+      'No filtré por «Marco Ruiz»: nadie lo ha pedido para «David Ortiz»',
+    );
+    expect(delCentro.buscado).toEqual(
+      expect.objectContaining({ profesional: 'cualquiera' }),
+    );
+    expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+    expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({ sedeId: 5, profesionalId: null }),
+    );
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
+
+  it('vivo 24/12 · H4: con «lo de siempre», su manicura con Ivan Torres en Demo Playa sí se busca', async () => {
+    const m = montar({ datos: conLaManicura(), agenda: agendaDeEnero() });
+    m.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          fecha: '2027-01-12',
+          sede_id: 6,
+          servicio_id: 193,
+          profesional_id: 28,
+        }),
+      )
+      .mockResolvedValue(texto('Te dejo sus huecos.'));
+
+    await escribe(
+      m,
+      'Búscale a David Ortiz lo de siempre el martes 12',
+      memoriaNegocioVacia(),
+      undefined,
+      { sesion: DUENO },
+    );
+
+    expect(
+      auditoria(m).filter((u) => u.resumen.startsWith('huecos: nadie pidió')),
+    ).toEqual([]);
+    expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({ sedeId: 6, profesionalId: 28 }),
+    );
+  });
 });
 
 /* Revisión de la octava ronda (R6B-4): la reserva de Ana López (p5) sigue

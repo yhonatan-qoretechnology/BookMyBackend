@@ -42,6 +42,7 @@ import {
   personasNombradas,
   paraNadieEnConcreto,
   pideLaMismaHora,
+  pideLoDeSiempre,
   pideMoverCita,
   pideMoverEnContexto,
   pideReservaNueva,
@@ -2388,5 +2389,22 @@ describe('guardarHuecosDeLaBusqueda · las búsquedas de un mismo turno (vivo 24
     guardarHuecosDeLaBusqueda(ctx, muchos, 2);
     expect(ctx.huecos).toHaveLength(MAX_HUECOS_GUARDADOS);
     expect(ctx.huecos.at(-1)?.ref).toBe(`h${100 + MAX_HUECOS_GUARDADOS + 4}`);
+  });
+});
+
+/* Prueba en vivo del 24/12 (3633): lo habitual de un cliente solo vale si
+   el mensaje pide «lo de siempre». */
+describe('pideLoDeSiempre · lo habitual solo si lo pide (vivo 24/12, 3633)', () => {
+  it.each([
+    ['Búscale a David lo de siempre el martes', true],
+    ['Lo habitual para Ana, mañana a las 10', true],
+    ['Resérvale como siempre', true],
+    ['Book David the usual on Tuesday', true],
+    ['Same as always for Ana, please', true],
+    ['¿Y lo de David?', false],
+    ['Busca huecos para David Ortiz el martes 12', false],
+    ['Siempre viene los martes', false],
+  ])('«%s» → %s', (texto, esperado) => {
+    expect(pideLoDeSiempre(texto)).toBe(esperado);
   });
 });

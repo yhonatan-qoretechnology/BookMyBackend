@@ -2778,6 +2778,18 @@ export function diasDelMensaje(
     });
 }
 
+/**
+ * ¿Pide lo de siempre («lo de siempre», «lo habitual», «como siempre»,
+ * «the usual», «same as always»)? Solo entonces vale lo_habitual del
+ * cliente sin que el mensaje diga el servicio (vivo 24/12, 3633).
+ */
+export function pideLoDeSiempre(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  return /\blo\s+(?:de\s+siempre|habitual|mismo\s+de\s+siempre|mismo\s+que\s+siempre)\b|\bcomo\s+siempre\b|\b(?:lo|el|la)\s+de\s+(?:siempre|costumbre)\b|\bthe\s+usual\b|\bsame\s+as\s+(?:always|usual|last\s+time)\b|\bhis\s+usual\b|\bher\s+usual\b|\btheir\s+usual\b/.test(
+    normalizarMensaje(texto),
+  );
+}
+
 /** ¿Pide la misma hora que tiene la cita? «a la misma hora», «same time». */
 export function pideLaMismaHora(texto: string | null | undefined): boolean {
   if (!texto) return false;
