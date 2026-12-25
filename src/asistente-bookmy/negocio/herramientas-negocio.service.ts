@@ -2149,6 +2149,15 @@ const VERBO_DE_LLEVAR =
   /\b(?:pasa|pasala|pasalo|pasale|mueve|muevela|muevelo|muevele|cambia|cambiala|cambialo|cambiale|cambias|cambiar|cambiarla|cambiarlo|cambiarsela|cambiarselo|lleva|llevala|llevalo|manda|mandala|mandalo|move|switch|transfer)\b/;
 
 /**
+ * Pide otra cita más («también otra», «otra cita», «otra más», «resérvale
+ * otra a las 11», «another one»), no otra hora ni otro horario para la
+ * misma («a otra hora», «con otro horario», «otro día», «another time»):
+ * sin tildes (revisión R9C-9).
+ */
+const PIDE_OTRA_CITA_MAS =
+  /\b(?:ademas|tambien|also)\b|\b(?:otra|otro|another)\b(?!\s+(?:hora|horas|horario|horarios|dia|dias|momento|fecha|franja|hueco|huecos|vez|profesional|peluquera|peluquero|persona|time|day|slot|hour)\b)/;
+
+/**
  * La sede adonde pide mover una cita (R7A-5): la que pide el mensaje
  * (sedeQuePideElMensaje) o, si no, la única cuya palabra va justo tras un
  * verbo de mover y «a la» o «al»: «pásala a la playa», «muévela a la
@@ -5014,7 +5023,8 @@ export class HerramientasNegocioService {
    * ¿Rehace la reserva pendiente del primer paso de llevar su cita a otra
    * sede («Sí, pero a las 11» tras su tarjeta)? La misma clienta, la misma
    * sede y el mismo servicio, sin pedir otra más («también otra», «otra
-   * más»): sigue siendo el primer paso (revisión R9B-6).
+   * más»): sigue siendo el primer paso (revisión R9B-6). «A otra hora» u
+   * «otro horario» no es otra cita (revisión R9C-9).
    */
   private rehaceElPrimerPaso(
     t: TurnoHerramientasNegocio,
@@ -5028,9 +5038,7 @@ export class HerramientasNegocioService {
       pendiente.reserva?.sedeId === hueco.sedeId &&
       pendiente.reserva.tramo.servicioId === hueco.tramo.servicioId &&
       !!pendiente.otrasCitas?.some((o) => o.seCancelaDespues) &&
-      !/\b(?:otra|otro|ademas|tambien|another|also)\b/.test(
-        normalizarClave(t.mensaje ?? ''),
-      )
+      !PIDE_OTRA_CITA_MAS.test(normalizarClave(t.mensaje ?? ''))
     );
   }
 

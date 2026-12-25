@@ -10554,8 +10554,17 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           ['Sí, pero a las 11', true],
           ['Mejor a las 11', true],
           ['Resérvale también otra a las 11', false],
+          /* Revisión R9C-9: «otra hora» u «otro horario» es otra hora para
+             la misma reserva; otra cita es «otra cita», «otra más»,
+             «another one»… */
+          ['Sí, pero a otra hora: a las 11', true],
+          ['Mejor a otra hora, a las 11', true],
+          ['Sí, pero con otro horario, a las 11', true],
+          ['Resérvale otra cita a las 11', false],
+          ['Sí, y otra más a las 11', false],
+          ['Hazle otra reserva a las 11', false],
         ] as const)(
-          'M1 · R9B-6 · tras el primer paso, «%s»: la reserva rehecha a las 11 sigue siendo el primer paso: %s',
+          'M1 · R9B-6 · R9C-9 · tras el primer paso, «%s»: la reserva rehecha a las 11 sigue siendo el primer paso: %s',
           async (dicho, sigue) => {
             jest.setSystemTime(EL_25);
             const paso = await elSi(conIrene());
