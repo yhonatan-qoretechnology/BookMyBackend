@@ -1323,12 +1323,36 @@ export class TurnoNegocioService {
             idioma,
           );
     if (otraSede?.nombrada) {
+      /* Con una propuesta pendiente, vuelve su tarjeta con su pregunta
+         fija: sin ella, su «sí» de este mensaje («Sí, confírmala. Y dime…
+         en la de la playa») se perdía sin decirlo y su botón ya no valía.
+         No se confirma nada: hace falta el botón o un «sí» tras ella
+         (R7A-10). */
+      const pendiente = propuestaVigente(ctx);
+      const zonaDeSuSede = zonaDeLaPropuestaNegocio(pendiente, ctx, sesion);
+      const suya = pendiente
+        ? tarjetaQueFaltaNegocio({
+            propuesta: pendiente,
+            anteriores,
+            idioma,
+            zona: zonaDeSuSede,
+          })
+        : null;
+      const ajena = textoSedeAjena(sesion.alcance, idioma);
       return this.cerrarTurno({
         convId,
         turno,
         ctx,
-        texto: textoSedeAjena(sesion.alcance, idioma),
-        tarjetas: [],
+        texto:
+          pendiente && suya
+            ? `${ajena} ${textoNegocioRepregunta(
+                pendiente,
+                idioma,
+                diaEnZona(new Date(), zonaDeSuSede),
+                { tarjeta: suya, zona: zonaDeSuSede, panel: sesion.idioma },
+              )}`
+            : ajena,
+        tarjetas: suya ? [suya] : [],
         restantesHoy: topes.restantesHoy,
         error: false,
         herramientas: [

@@ -5885,6 +5885,127 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         );
       },
     );
+
+    /* R7A-10: con la reserva de Elena pendiente y su tarjeta, el admin
+       contestó «Sí, confírmala. Y dime qué citas hay mañana en la de la
+       playa»: salía solo el texto de la sede ajena, sin la tarjeta, y la
+       reserva se quedaba sin confirmar y sin botón, sin decirlo. */
+    const ELENA_PENDIENTE = (): PropuestaNegocio => {
+      const inicio = enMadrid('2027-01-15', 600);
+      return {
+        ref: 'p1',
+        tipo: 'RESERVA',
+        turno: 2,
+        expiraEn: '2026-12-22T09:15:00.000Z',
+        clienteId: 42,
+        clienteNombre: 'Elena Soto',
+        cliente: { id: 42, nombre: 'Elena Soto', contacto: '…042' },
+        reserva: {
+          sedeId: 5,
+          sede: 'Demo Centro',
+          direccion: null,
+          dia: '2027-01-15',
+          hora: '10:00',
+          tramo: {
+            servicioId: 191,
+            servicio: 'Corte de pelo',
+            profesionalId: 25,
+            profesional: 'Lucia Fernandez',
+            inicio: inicio.toISOString(),
+            fin: new Date(inicio.getTime() + 30 * 60_000).toISOString(),
+            duracion: 30,
+            importe: 18,
+            moneda: 'EUR',
+          },
+          notas: null,
+        },
+        huecoRef: 'h1',
+      };
+    };
+    const conElenaPendiente = () => {
+      const ctx = memoriaNegocioVacia();
+      ctx.clientes.push({
+        ref: 'k1',
+        id: 42,
+        nombre: 'Elena Soto',
+        contacto: '…042',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      });
+      ctx.propuesta = ELENA_PENDIENTE();
+      return ctx;
+    };
+    it('R7A-10 · admin, la reserva de Elena pendiente y su tarjeta: «Sí, confírmala. Y dime qué citas hay mañana en la de la playa» trae de vuelta su tarjeta con el texto de la sede ajena, y el «sí» siguiente la confirma', async () => {
+      const dijo =
+        'Sí, confírmala. Y dime qué citas hay mañana en la de la playa';
+      const m = montar({
+        datos: conElena(datosDemo()),
+        agenda: agendaDemo('2027-01-15', [[600, 25]]),
+        historial: [
+          {
+            rol: 'assistant',
+            texto:
+              'He preparado la reserva de Corte de pelo para Elena Soto, el viernes 15 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+            tarjetas: [{ tipo: 'resumen', propuesta: 'p1' }],
+          },
+          { rol: 'user', texto: dijo, tarjetas: null },
+        ],
+      });
+      m.openai.chat.mockResolvedValue(texto('Hecho.'));
+
+      const r = await escribe(m, dijo, conElenaPendiente(), undefined, {
+        sesion: ADMIN_CENTRO,
+      });
+
+      expect(m.openai.chat).not.toHaveBeenCalled();
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+      expect(r.mensaje.texto?.startsWith(SEDE_AJENA)).toBe(true);
+      expect(r.mensaje.texto).toContain('Elena Soto');
+      expect(r.mensaje.texto).toMatch(/¿La confirmo\? \(o pulsa Confirmar\)$/);
+      expect(r.mensaje.tarjetas).toEqual([
+        expect.objectContaining({ tipo: 'resumen', propuesta: 'p1' }),
+      ]);
+      const tras = memoriaFinal(m);
+      expect(tras.propuesta?.ref).toBe('p1');
+
+      /* el «sí» siguiente es a la tarjeta que volvió */
+      const m2 = montar({
+        datos: conElena(datosDemo()),
+        agenda: agendaDemo('2027-01-15', [[600, 25]]),
+        historial: [
+          {
+            rol: 'assistant',
+            texto: r.mensaje.texto ?? '',
+            tarjetas: r.mensaje.tarjetas,
+          },
+          { rol: 'user', texto: 'sí', tarjetas: null },
+        ],
+      });
+      m2.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', { ref: 'p1' }))
+        .mockResolvedValue(texto('Hecho.'));
+      await escribe(m2, 'sí', comoJson(tras), undefined, {
+        sesion: ADMIN_CENTRO,
+        turnos: 3,
+      });
+      expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
+    });
+
+    it('R7A-10 · sin propuesta pendiente, «dime qué citas hay mañana en la de la playa» sigue siendo solo el texto de la sede ajena', async () => {
+      const m = montar({ datos: conElena(datosDemo()) });
+
+      const r = await escribe(
+        m,
+        'Dime qué citas hay mañana en la de la playa',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: ADMIN_CENTRO },
+      );
+
+      expect(r.mensaje.texto).toBe(SEDE_AJENA);
+      expect(r.mensaje.tarjetas).toEqual([]);
+    });
   });
 });
 
