@@ -8487,6 +8487,110 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         );
         expect(final.propuesta?.deSiempre).toEqual({ sede: true });
       });
+
+      /* R8A-4: «a cut» dice el servicio (Haircut), como «un corte» en
+         español; la sede, sin decirla, la de sus cortes (Demo Playa). */
+      it.each([
+        'Book David Ortiz a cut on Monday 11 January at 17:00',
+        'Book David Ortiz in for a cut on Monday 11 January at 5pm',
+      ])(
+        'R8A-4 · «%s»: «cut» dice el servicio, sin error del servicio de siempre',
+        async (dijo) => {
+          const m = montar({ datos: demo(), agenda: agendaDel11() });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_cliente', { texto: 'David Ortiz' }),
+            )
+            .mockResolvedValueOnce(
+              pide('buscar_huecos', {
+                ...A_LAS_17,
+                sede_id: 6,
+                servicio_id: 191,
+              }),
+            )
+            .mockImplementationOnce(() =>
+              Promise.resolve(
+                pide('preparar_reserva', {
+                  hueco_ref: refDelHueco(
+                    loQueVioElModelo(m),
+                    '17:00',
+                    'Paula Gomez',
+                  ),
+                  cliente_ref: 'k1',
+                }),
+              ),
+            )
+            .mockResolvedValue(texto('Done.'));
+
+          await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+            sesion: { ...DUENO, idioma: 'en' },
+          });
+
+          expect(deLoDeSiempre(m)).toEqual([]);
+          const final = memoriaFinal(m);
+          expect(final.propuesta?.reserva?.sedeId).toBe(6);
+          expect(final.propuesta?.reserva?.tramo).toEqual(
+            expect.objectContaining({ servicioId: 191, profesionalId: 27 }),
+          );
+          expect(final.propuesta?.deSiempre).toEqual({ sede: true });
+        },
+      );
+
+      /* R8A-5: una muletilla («Vale», «Pues», «Bueno»…) u otra forma de
+         pedir la reserva («Agéndale», «Ponme», «Schedule», «booked») no
+         es un servicio: sin servicio en el mensaje, el suyo de siempre. */
+      it.each<['es' | 'en', string]>([
+        ['es', 'Vale, resérvale a David Ortiz el lunes 11 de enero a las 17'],
+        ['es', 'Pues resérvale a David Ortiz el lunes 11 de enero a las 17'],
+        ['es', 'Bueno, resérvale a David Ortiz el lunes 11 de enero a las 17'],
+        ['es', 'Ahora resérvale a David Ortiz el lunes 11 de enero a las 17'],
+        [
+          'es',
+          'Perfecto, resérvale a David Ortiz el lunes 11 de enero a las 17',
+        ],
+        [
+          'es',
+          'Resérvale a David Ortiz el lunes 11 de enero a las 17, que me lo ha pedido',
+        ],
+        ['es', 'Agéndale a David Ortiz el lunes 11 de enero a las 17'],
+        ['es', 'Ponme a David Ortiz el lunes 11 de enero a las 17'],
+        ['en', 'Schedule David Ortiz for Monday 11 January at 17:00'],
+        ['en', 'Get David Ortiz booked on Monday 11 January at 17:00'],
+        /* los de control, que ya iban */
+        [
+          'es',
+          'Resérvale a David Ortiz el lunes 11 de enero a las 17, por favor',
+        ],
+        ['en', 'Book David Ortiz for Monday 11 January at 17:00'],
+      ])(
+        'R8A-5 · (%s) «%s»: sin servicio en el mensaje, la manicura de siempre de David, en Demo Centro',
+        async (idioma, dijo) => {
+          const m = montar({ datos: demo(), agenda: agendaDel11() });
+          comoEnLa3732(m);
+
+          await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+            sesion: { ...DUENO, idioma },
+          });
+
+          expect(resumenes(m)).toContain(
+            'huecos: sin servicio en el mensaje, el de siempre del cliente 43 es el 193, no el 191',
+          );
+          expect(loQueVioElModelo(m)[1].error).toEqual(
+            expect.stringContaining(
+              '(servicio_id 193). Busca con servicio_id 193 y sede_id 5',
+            ),
+          );
+          const final = memoriaFinal(m);
+          expect(final.propuesta?.reserva?.sedeId).toBe(5);
+          expect(final.propuesta?.reserva?.tramo).toEqual(
+            expect.objectContaining({ servicioId: 193, profesionalId: 25 }),
+          );
+          expect(final.propuesta?.deSiempre).toEqual({
+            sede: true,
+            servicio: true,
+          });
+        },
+      );
     });
   });
 });

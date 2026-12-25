@@ -728,7 +728,118 @@ const ORDENES_Y_RELLENO = new Set([
   'time',
   'free',
   'some',
+  /* muletillas y otras formas de pedir la reserva («Vale, resérvale a
+     David…», «Agéndale a David…», «…, que me lo ha pedido», «Schedule
+     David…», «Get David booked…»): tampoco dicen un servicio (R8A-5) */
+  'vale',
+  'pues',
+  'bueno',
+  'buena',
+  'ahora',
+  'perfecto',
+  'perfecta',
+  'genial',
+  'venga',
+  'vamos',
+  'entonces',
+  'mejor',
+  'claro',
+  'okey',
+  'okay',
+  'listo',
+  'porfi',
+  'agenda',
+  'agendale',
+  'agendalo',
+  'agendala',
+  'agendales',
+  'agendaselo',
+  'agendasela',
+  'agendame',
+  'agendar',
+  'agendas',
+  'ponme',
+  'ponles',
+  'ponselo',
+  'ponsela',
+  'poner',
+  'ponerle',
+  'apuntame',
+  'apuntales',
+  'apuntar',
+  'apuntasela',
+  'reservales',
+  'hazme',
+  'hazlo',
+  'pedido',
+  'pidio',
+  'pide',
+  'piden',
+  'pedir',
+  'llamado',
+  'llama',
+  'llamo',
+  'necesita',
+  'necesito',
+  'quieres',
+  'querria',
+  'quisiera',
+  'puede',
+  'pueden',
+  'podria',
+  'podemos',
+  'venir',
+  'viene',
+  'nuevo',
+  'nueva',
+  'sure',
+  'great',
+  'perfect',
+  'well',
+  'right',
+  'alright',
+  'thank',
+  'just',
+  'yeah',
+  'cool',
+  'fine',
+  'good',
+  'actually',
+  'instead',
+  'again',
+  'booked',
+  'schedule',
+  'scheduled',
+  'reserve',
+  'reserved',
+  'make',
+  'give',
+  'want',
+  'wants',
+  'need',
+  'needs',
+  'would',
+  'could',
+  'like',
+  'have',
+  'take',
+  'pencil',
+  'squeeze',
+  'from',
+  'there',
+  'here',
+  'asked',
+  'called',
+  'client',
+  'customer',
 ]);
+
+/**
+ * Servicios de tres letras, que no se miran como los de cuatro o más:
+ * «a cut» es el corte («Haircut»), «a dye» el tinte, «a wax» la
+ * depilación (R8A-4).
+ */
+const SERVICIOS_DE_TRES_LETRAS = new Set(['cut', 'dye', 'wax']);
 
 /**
  * ¿Tiene cada palabra escrita una palabra parecida en el nombre, cada una
@@ -4082,9 +4193,10 @@ export class HerramientasNegocioService {
 
   /**
    * ¿Dice algo que pueda ser un servicio? Una palabra de 4 letras o más
-   * que no es de una orden («busca», «resérvale»), del día o la hora, ni
-   * el nombre de un cliente, de una sede o de un profesional: «un tinte»
-   * puede ser «Color y mechas» aunque no se llame así.
+   * (o «cut», «dye», «wax») que no es de una orden («busca», «resérvale»),
+   * del día o la hora, ni el nombre de un cliente, de una sede o de un
+   * profesional: «un tinte» puede ser «Color y mechas» aunque no se llame
+   * así.
    */
   private diceAlgoComoUnServicio(
     t: TurnoHerramientasNegocio,
@@ -4103,7 +4215,7 @@ export class HerramientasNegocioService {
     if (/(?<![\p{L}\p{N}])uñas(?![\p{L}\p{N}])/iu.test(texto)) return true;
     return palabrasDe(texto).some(
       (w) =>
-        w.length >= 4 &&
+        (w.length >= 4 || SERVICIOS_DE_TRES_LETRAS.has(w)) &&
         !/\d/.test(w) &&
         !NO_SON_DE_UN_SERVICIO.has(w) &&
         !ORDENES_Y_RELLENO.has(w) &&
