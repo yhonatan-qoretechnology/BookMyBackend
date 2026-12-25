@@ -1607,8 +1607,10 @@ export function textoNegocioLoDemasSinPreparar(idioma: Idioma): string {
 /**
  * Lo que el mensaje pedía para otro cliente y el turno no le dio (vivo
  * 24/12, H1: «… y busca huecos para David Ortiz ese día»): que no se
- * pierda. Sin servicio, se pregunta cuál; si ya se le buscaron y no salió
- * ninguno, se ofrece otro día.
+ * pierda. Sin servicio, que diga cuál; si ya se le buscaron y no salió
+ * ninguno, que diga otro día. Nunca es una pregunta: va detrás de la de
+ * la tarjeta («¿La confirmo?»), y un «sí» a otra pregunta de sí o no
+ * confirmaría la reserva del otro (R7B-1). La única pregunta es la suya.
  */
 export function textoNegocioLoQueFalta(
   p: { nombre: string; servicio: string | null; sinHuecos: boolean },
@@ -1616,16 +1618,16 @@ export function textoNegocioLoQueFalta(
 ): string {
   if (idioma === 'en') {
     return p.sinHuecos
-      ? `${p.nombre}'s part isn't ready yet: I couldn't find any slots for them. Shall I look on another day?`
+      ? `${p.nombre}'s part isn't ready yet: I couldn't find any slots for them; tell me another day and I'll look.`
       : p.servicio
-        ? `${p.nombre}'s part isn't ready yet: shall I look for ${p.servicio} slots for them?`
-        : `${p.nombre}'s part isn't ready yet: which service should I look for?`;
+        ? `${p.nombre}'s part isn't ready yet: if you want their ${p.servicio} slots, ask me and I'll look.`
+        : `${p.nombre}'s part isn't ready yet: tell me which service to look for.`;
   }
   return p.sinHuecos
-    ? `Lo de ${p.nombre} aún no está: no le he encontrado huecos. ¿Le busco otro día?`
+    ? `Lo de ${p.nombre} aún no está: no le he encontrado huecos; dime otro día y se los busco.`
     : p.servicio
-      ? `Lo de ${p.nombre} aún no está: ¿le busco huecos de ${p.servicio}?`
-      : `Lo de ${p.nombre} aún no está: ¿qué servicio le busco?`;
+      ? `Lo de ${p.nombre} aún no está: si quieres sus huecos de ${p.servicio}, pídemelos y se los busco.`
+      : `Lo de ${p.nombre} aún no está: dime qué servicio le busco.`;
 }
 
 /**

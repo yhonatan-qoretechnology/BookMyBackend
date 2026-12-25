@@ -1726,36 +1726,55 @@ describe('textoNegocioLoQueFalta · lo de otro cliente del mensaje, sin hacer (v
     [
       'es',
       { servicio: null, sinHuecos: false },
-      'Lo de David Ortiz aún no está: ¿qué servicio le busco?',
+      'Lo de David Ortiz aún no está: dime qué servicio le busco.',
     ],
     [
       'es',
       { servicio: 'Corte de pelo', sinHuecos: false },
-      'Lo de David Ortiz aún no está: ¿le busco huecos de Corte de pelo?',
+      'Lo de David Ortiz aún no está: si quieres sus huecos de Corte de pelo, pídemelos y se los busco.',
     ],
     [
       'es',
       { servicio: 'Corte de pelo', sinHuecos: true },
-      'Lo de David Ortiz aún no está: no le he encontrado huecos. ¿Le busco otro día?',
+      'Lo de David Ortiz aún no está: no le he encontrado huecos; dime otro día y se los busco.',
     ],
     [
       'en',
       { servicio: null, sinHuecos: false },
-      "David Ortiz's part isn't ready yet: which service should I look for?",
+      "David Ortiz's part isn't ready yet: tell me which service to look for.",
     ],
     [
       'en',
       { servicio: 'Haircut', sinHuecos: false },
-      "David Ortiz's part isn't ready yet: shall I look for Haircut slots for them?",
+      "David Ortiz's part isn't ready yet: if you want their Haircut slots, ask me and I'll look.",
     ],
     [
       'en',
       { servicio: null, sinHuecos: true },
-      "David Ortiz's part isn't ready yet: I couldn't find any slots for them. Shall I look on another day?",
+      "David Ortiz's part isn't ready yet: I couldn't find any slots for them; tell me another day and I'll look.",
     ],
   ] as const)('%s · %j', (idioma, p, esperado) => {
     expect(
       textoNegocioLoQueFalta({ nombre: 'David Ortiz', ...p }, idioma),
     ).toBe(esperado);
   });
+  /* Va detrás de «¿La confirmo?»: nunca otra pregunta (R7B-1). */
+  it.each([
+    ['es', null, false],
+    ['es', 'Corte de pelo', false],
+    ['es', 'Corte de pelo', true],
+    ['en', null, false],
+    ['en', 'Haircut', false],
+    ['en', null, true],
+  ] as const)(
+    '%s · %s · sin huecos %s: no es una pregunta',
+    (idioma, servicio, sinHuecos) => {
+      expect(
+        textoNegocioLoQueFalta(
+          { nombre: 'David Ortiz', servicio, sinHuecos },
+          idioma,
+        ),
+      ).not.toMatch(/[?¿]/);
+    },
+  );
 });
