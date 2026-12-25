@@ -1541,10 +1541,11 @@ const COPIA_LO_DE_ANTES =
 
 /**
  * Mover una cita «a la playa» o «al centro»: el verbo de mover (y quizá
- * «la cita»), y detrás «a la», «a el», «al» o «to the» con una palabra.
+ * «la cita» y «de» con el nombre del cliente: «pasa la cita de Elena Soto
+ * a la playa»), y detrás «a la», «a el», «al» o «to the» con una palabra.
  */
 const MOVER_A_UN_SITIO =
-  /\b(?:pasa|pasala|pasalo|pasale|mueve|muevela|muevelo|muevele|cambia|cambiala|cambialo|cambiale|lleva|llevala|llevalo|manda|mandala|mandalo|move|switch|transfer)\b(?:\s+(?:la|el|su|esta|esa|cita|reserva|it|her|him|the|appointment|booking))*\s+(?:a\s+la|a\s+el|al|to\s+the)\s+(\p{L}+)/gu;
+  /\b(?:pasa|pasala|pasalo|pasale|mueve|muevela|muevelo|muevele|cambia|cambiala|cambialo|cambiale|lleva|llevala|llevalo|manda|mandala|mandalo|move|switch|transfer)\b(?:\s+(?:la|el|su|esta|esa|cita|reserva|it|her|him|the|appointment|booking))*(?:\s+de\s+\p{L}+(?:\s+\p{L}+){0,2})?\s+(?:a\s+la|a\s+el|al|to\s+the)\s+(\p{L}+)/gu;
 
 /**
  * La sede adonde pide mover una cita (R7A-5): la que pide el mensaje
@@ -3921,6 +3922,32 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * ¿Es el «sí» al primer paso de llevar una cita de este cliente a otra
+   * sede (R7A-5)? Un «sí» suelto justo tras pedir moverla a una sede que
+   * no es la suya: ese paso es la reserva nueva allí (R8B-4), así que la
+   * búsqueda es para él y lo de siempre no la pisa (la sede la dijo ese
+   * mensaje y el servicio es el de su cita).
+   */
+  private esElSiParaLaOtraSede(
+    t: TurnoHerramientasNegocio,
+    c: ClienteRecordado,
+  ): boolean {
+    const anterior = t.mensajeAnterior;
+    if (!esUnSiALaPregunta(t.mensaje) || typeof anterior !== 'string') {
+      return false;
+    }
+    const adonde = sedeAdondeMoverLaCita(
+      anterior,
+      t.sesion.alcance.sedes,
+      this.clientesConocidos(t),
+    );
+    return (
+      adonde != null &&
+      t.ctx.citas.some((x) => x.clienteId === c.id && x.sedeId !== adonde.id)
+    );
+  }
+
+  /**
    * ¿Copia este mensaje lo del otro cliente del mensaje anterior? «Y a Ana
    * Molina también», «Y otro igual para Ana Molina», «lo mismo para
    * David», «same for David» tras un mensaje con pedidos solo de otros:
@@ -4021,13 +4048,13 @@ export class HerramientasNegocioService {
    * solo: con trozos para varios clientes sigue lo de la décima ronda
    * (R6A-5, R7B-*), y con «con el mismo» también (su lo_habitual, R7B-2),
    * como al preguntar quién está libre (A3) o pedir mover una cita. Con
-   * «lo de siempre», sí: es lo mismo que la regla, si lo tiene (R8A-9). Tampoco con dos clientes en un mismo trozo («a Ana
-   * Molina y a Elena Soto», R8A-2), cuando copia lo del otro cliente del
-   * mensaje anterior («Y a Ana también», R8A-1), tras «¿quién está
-   * libre…?» (el hueco que enseñó es el que elige, R8A-3) ni al mover,
-   * como en buscar_huecos: si no pide reservar y hay una cita que mover
-   * (pideMoverEnContexto; «mejor el…» solo, no, R8A-6).
-   * Null si no aplica o no falta nada.
+   * «lo de siempre», sí: es lo mismo que la regla, si lo tiene (R8A-9).
+   * Tampoco con dos clientes en un mismo trozo («a Ana Molina y a Elena
+   * Soto», R8A-2), cuando copia lo del otro cliente del mensaje anterior
+   * («Y a Ana también», R8A-1), tras «¿quién está libre…?» (el hueco que
+   * enseñó es el que elige, R8A-3) ni al mover, como en buscar_huecos: si
+   * no pide reservar y hay una cita que mover (pideMoverEnContexto;
+   * «mejor el…» solo, no, R8A-6). Null si no aplica o no falta nada.
    */
   private async sinDecirParaLaReserva(
     t: TurnoHerramientasNegocio,
@@ -4040,7 +4067,9 @@ export class HerramientasNegocioService {
     if (typeof mensaje !== 'string') return null;
     if (!trasSuAlta && !mensaje.trim()) return null;
     if (!this.loNombraElMensaje(t, c)) return null;
-    if (this.copiaLoDelOtro(t, c)) return null;
+    if (this.copiaLoDelOtro(t, c) || this.esElSiParaLaOtraSede(t, c)) {
+      return null;
+    }
     const dichos = this.dichosParaLaReserva(t, c);
     if (
       !dichos.length ||
@@ -4377,6 +4406,8 @@ export class HerramientasNegocioService {
       return true;
     }
     if (c.turno === t.turno) return true;
+    /* el «sí» a buscarle hueco en la otra sede para su cita (R8B-4) */
+    if (this.esElSiParaLaOtraSede(t, c)) return true;
     const esElFoco = t.ctx.clienteFoco === c.id;
     if (esElFoco && seRefiereAUnCliente(t.mensaje)) return true;
     const pendiente = propuestaVigente(t.ctx);
@@ -5634,8 +5665,9 @@ export class HerramientasNegocioService {
        sede donde suele venir, su servicio de siempre) y se dice; si es
        nuevo, se pregunta (loDeSiempreEnLaReserva). Vivo 25/12, 3764: la
        reserva de Ana Molina en Demo Centro, cuando sus cortes son en Demo
-       Playa. Al mover, con un botón, con pedidos para varios clientes, con
-       «lo de siempre» o al preguntar quién está libre, como antes. */
+       Playa. Al mover, con un botón (salvo el Confirmar de su alta), con
+       pedidos para varios clientes, con «con el mismo» o al preguntar quién
+       está libre, como antes (sinDecirParaLaReserva). */
     let deSiempre: DeSiempre | null = null;
     if (!cita && paraCliente && !pidioMover) {
       const siempre = await this.loDeSiempreEnLaReserva(t, paraCliente, {

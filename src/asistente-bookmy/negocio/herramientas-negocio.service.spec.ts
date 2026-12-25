@@ -7345,8 +7345,12 @@ describe('HerramientasNegocioService · la sede de los huecos de un cliente nomb
     ['Muévela a la playa, a la misma hora', 6],
     ['cámbiala al centro', 5],
     ['Pásala a la de la playa, a la misma hora', 6],
+    /* con el cliente en medio («la cita de…»), también */
+    ['Pasa la cita de Elena Soto a la playa, a la misma hora', 6],
+    ['Mueve la de Ana al centro', 5],
     ['Muévela a las 11, que luego se va a la playa', null],
     ['pásala a la misma hora el jueves', null],
+    ['Pasa la cita de las 10 a la tarde, que luego se va a la playa', null],
   ])('sedeAdondeMoverLaCita «%s»: %j', (mensaje, id) => {
     expect(sedeAdondeMoverLaCita(mensaje, DEMO)?.id ?? null).toBe(id);
   });

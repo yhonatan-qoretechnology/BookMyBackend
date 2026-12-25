@@ -6014,6 +6014,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     it.each([
       'Pásala a la playa, a la misma hora',
       'Muévela a la playa, a la misma hora',
+      'Pasa la cita de Irene Prueba Modelo a la playa, a la misma hora',
     ])(
       'revisión R8B-6 · «%s» con la cita de Irene en Demo Centro: es otra sede (dos pasos) y no se busca en Demo Centro',
       async (dijo) => {
@@ -8328,6 +8329,61 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         );
         expect(m2.acciones.reservar).not.toHaveBeenCalled();
       });
+
+      /* R8B-4: el primer paso para llevar una cita a otra sede es la
+         reserva nueva allí. Tras «Pasa la cita de Elena Soto a la playa…»
+         y «¿Le busco hueco en Demo Playa?», el «Sí» busca allí: la sede la
+         dijo el mensaje de mover, y la de siempre de Elena (Demo Centro)
+         no la pisa. */
+      it.each([
+        'Pasa la cita de Elena Soto a la playa, a la misma hora',
+        'Pasa la cita de Elena Soto a la de la playa, a la misma hora',
+        'Pásala a la de la playa, a la misma hora',
+      ])(
+        'R8B-4 · tras «%s» y «¿Le busco hueco en Demo Playa?», el «Sí» busca y prepara la reserva nueva en Demo Playa, sin lo de siempre',
+        async (pidio) => {
+          const m = montar({
+            datos: conHistoria(demo(), { 42: CITAS_DE_ELENA }),
+            agenda: agendaDel12(),
+            historial: [
+              {
+                rol: 'assistant',
+                texto:
+                  'Una cita no se puede pasar de una sede a otra. Si quieres que vaya a Demo Playa, son dos pasos, cada uno con su tarjeta y tu “sí”: primero le busco hueco allí y te preparo la reserva nueva y, cuando la confirmes, te preparo la cancelación de esta cita. ¿Le busco hueco en Demo Playa?',
+                tarjetas: [],
+              },
+              { rol: 'user', texto: pidio, tarjetas: null },
+            ],
+          });
+          buscaYPrepara(m, { sedes: [6] });
+          const ctx = conocido(ELENA);
+          ctx.citas.push({
+            ref: 'c1',
+            id: 990,
+            sedeId: 5,
+            clienteId: 42,
+            clienteNombre: 'Elena Soto',
+            resumen:
+              'Corte de pelo de Elena Soto en Demo Centro, 2027-01-12 a las 10:00 con Lucia Fernandez (Pendiente)',
+            turno: 2,
+            modificable: true,
+            servicioId: 191,
+            inicio: '2027-01-12T09:00:00.000Z',
+          });
+
+          await escribe(m, 'Sí', ctx, undefined, {
+            sesion: DUENO,
+            turnos: 3,
+          });
+
+          expect(deLoDeSiempre(m)).toEqual([]);
+          const final = memoriaFinal(m);
+          expect(final.propuesta?.reserva?.sedeId).toBe(6);
+          expect(final.propuesta?.deSiempre).toBeUndefined();
+          expect(m.acciones.reservar).not.toHaveBeenCalled();
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        },
+      );
 
       /* R8A-1: «también» y «otro igual» copian lo dicho para el otro
          cliente en el mensaje anterior; ese mensaje no se quita. */
