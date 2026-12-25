@@ -2140,9 +2140,13 @@ const COPIA_LO_DE_ANTES =
 const MOVER_A_UN_SITIO =
   /\b(?:pasa|pasala|pasalo|pasale|mueve|muevela|muevelo|muevele|cambia|cambiala|cambialo|cambiale|lleva|llevala|llevalo|manda|mandala|mandalo|move|switch|transfer)\b(?:\s+(?:la|el|su|esta|esa|cita|reserva|it|her|him|the|appointment|booking))*(?:\s+de\s+\p{L}+(?:\s+\p{L}+){0,2})?\s+(?:a\s+la|a\s+el|al|to\s+the)\s+(\p{L}+)/gu;
 
-/** Un verbo de llevar una cita a otro sitio («pásala», «muévela», «move»), sin tildes (R9B-2). */
+/**
+ * Un verbo de llevar una cita a otro sitio («pásala», «muévela», «move»,
+ * «¿se la cambias?», «¿se la puedes cambiar?»), sin tildes (R9B-2,
+ * R9C-7).
+ */
 const VERBO_DE_LLEVAR =
-  /\b(?:pasa|pasala|pasalo|pasale|mueve|muevela|muevelo|muevele|cambia|cambiala|cambialo|cambiale|lleva|llevala|llevalo|manda|mandala|mandalo|move|switch|transfer)\b/;
+  /\b(?:pasa|pasala|pasalo|pasale|mueve|muevela|muevelo|muevele|cambia|cambiala|cambialo|cambiale|cambias|cambiar|cambiarla|cambiarlo|cambiarsela|cambiarselo|lleva|llevala|llevalo|manda|mandala|mandalo|move|switch|transfer)\b/;
 
 /**
  * La sede adonde pide mover una cita (R7A-5): la que pide el mensaje
@@ -4980,15 +4984,22 @@ export class HerramientasNegocioService {
     if (!esUnSiALaPregunta(t.mensaje) || typeof anterior !== 'string') {
       return null;
     }
-    /* el de antes pedía llevar su cita allí («Pásala a la playa», «Move
-       it to Demo Playa»), no otra reserva («Resérvale otra manicura en
-       Demo Playa», R9B-2) */
+    /* nunca otra reserva («Resérvale otra manicura en Demo Playa», R9B-2) */
+    if (pideReservaNueva(anterior)) return null;
+    /* En el turno anterior buscar_huecos dijo los dos pasos (su cita_ref y
+       otra sede en el mensaje): esa sede, se pidiera como se pidiera
+       («Mejor en Demo Playa», «Ponla en Demo Playa», revisión R9C-7). */
+    const dichos = t.ctx.dosPasos;
+    if (dichos && dichos.turno === t.turno - 1) {
+      return sedeDelAlcance(t.sesion.alcance, dichos.sedeId);
+    }
+    /* si no, el de antes pedía llevar su cita allí («Pásala a la playa»,
+       «Move it to Demo Playa») */
     if (
       !(
         pideMoverCita(anterior) ||
         VERBO_DE_LLEVAR.test(normalizarClave(anterior))
-      ) ||
-      pideReservaNueva(anterior)
+      )
     ) {
       return null;
     }
@@ -6692,6 +6703,12 @@ export class HerramientasNegocioService {
         const otra = nombreEntreComillas(otraSede.nombre);
         /* dentro de la frase de ejemplo, sin sus comillas */
         const otraEnLaFrase = otra.slice(1, -1);
+        /* su «sí» del turno siguiente es el primer paso (R9C-7) */
+        t.ctx.dosPasos = {
+          citaId: leida.cita.id,
+          sedeId: otraSede.id,
+          turno: t.turno,
+        };
         return error(
           `Una cita no se puede pasar a otra sede: la de ${nombreEntreComillas(leida.cita.cliente.nombre)} es en ${nombreEntreComillas(suya)} y el mensaje pide ${otra}. Díselo así y, si quiere ir a ${otra}, dile que son dos pasos, cada uno con su tarjeta y su «sí»: primero se le reserva allí una nueva y, cuando esté confirmada, se cancela esta (así no se queda sin cita si allí no hay hueco). Nunca una sola pregunta de sí o no para las dos cosas: pregunta solo por el primer paso, de tú, por ejemplo: «Una cita no se puede pasar de una sede a otra. Si quieres que vaya a ${otraEnLaFrase}, son dos pasos, cada uno con su tarjeta y tu “sí”: primero le busco hueco allí y te preparo la reserva nueva y, cuando la confirmes, te preparo la cancelación de esta cita. ¿Le busco hueco en ${otraEnLaFrase}?». No canceles esta cita ni prepares ningún cambio: si te dice que sí, busca en ${otra} con reserva_nueva: true.`,
           `huecos: la cita ${leida.cita.id} es de la sede ${leida.cita.sedeId} y el mensaje pide la ${otraSede.id}`,

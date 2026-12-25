@@ -10902,6 +10902,126 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           );
           expect(m.acciones.cancelar).not.toHaveBeenCalled();
         });
+
+        /* Revisión R9C-7 (medio; regresión de 331c20d): tras pedir llevar
+           la 926 a Demo Playa con otras palabras, y los dos pasos, el «sí»
+           también es el primer paso (como en c0da196). «Resérvale… otra
+           manicura… en Demo Playa» (R9B-2) sigue siendo una reserva más,
+           con el «Ojo… esto crea otra.» de siempre (sus pruebas, arriba). */
+        it.each([
+          'Mejor en Demo Playa, a la misma hora',
+          'Ponla en Demo Playa a la misma hora',
+          '¿Se la puedes cambiar a Demo Playa a la misma hora?',
+          'Irene prefiere Demo Playa, ¿se la cambias a la misma hora?',
+        ])(
+          'M1 · R9C-7 · tras «%s» y los dos pasos, el «sí» es el primer paso: su «Ojo» dice que, cuando la confirme, le prepara la cancelación de la de Demo Centro',
+          async (pedido) => {
+            jest.setSystemTime(EL_25);
+            const m1 = montar({ datos: demoDeIrene(), agenda: agendaDel29() });
+            m1.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_huecos', {
+                  cita_ref: 'c2',
+                  sede_id: 6,
+                  fecha: '2026-12-29',
+                  hora_preferida: '10:30',
+                }),
+              )
+              .mockResolvedValue(texto(DOS_PASOS));
+            await escribe(m1, pedido, conIrene(), undefined, {
+              sesion: DUENO,
+              turnos: 2,
+            });
+            expect(resumenes(m1)).toContain(
+              'huecos: la cita 926 es de la sede 5 y el mensaje pide la 6',
+            );
+            const m = montar({
+              datos: demoDeIrene(),
+              agenda: agendaDel29(),
+              historial: [
+                { rol: 'assistant', texto: DOS_PASOS, tarjetas: [] },
+                { rol: 'user', texto: pedido, tarjetas: null },
+              ],
+            });
+            m.openai.chat
+              .mockResolvedValueOnce(pide('buscar_huecos', EN_LA_PLAYA))
+              .mockImplementationOnce(() =>
+                Promise.resolve(
+                  pide('preparar_reserva', {
+                    hueco_ref: refDelHueco(
+                      loQueVioElModelo(m),
+                      '10:30',
+                      'Paula Gomez',
+                    ),
+                    cliente_ref: 'k1',
+                  }),
+                ),
+              )
+              .mockResolvedValue(texto('He preparado la reserva.'));
+
+            const r = await escribe(m, 'sí', memoriaFinal(m1), undefined, {
+              sesion: DUENO,
+              turnos: 3,
+            });
+
+            expect(r.mensaje.texto).toBe(PRIMER_PASO.es);
+            expect(memoriaFinal(m).propuesta?.llevaLaCita).toBe(926);
+            expect(m.acciones.reservar).not.toHaveBeenCalled();
+            expect(m.acciones.cancelar).not.toHaveBeenCalled();
+          },
+        );
+
+        it('M1 · R9C-7 · de control: los dos pasos solo valen para el «sí» del turno siguiente; un turno después, la reserva en Demo Playa lleva el «Ojo» de siempre', async () => {
+          jest.setSystemTime(EL_25);
+          const pedido = 'Mejor en Demo Playa, a la misma hora';
+          const m1 = montar({ datos: demoDeIrene(), agenda: agendaDel29() });
+          m1.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_huecos', {
+                cita_ref: 'c2',
+                sede_id: 6,
+                fecha: '2026-12-29',
+                hora_preferida: '10:30',
+              }),
+            )
+            .mockResolvedValue(texto(DOS_PASOS));
+          await escribe(m1, pedido, conIrene(), undefined, {
+            sesion: DUENO,
+            turnos: 2,
+          });
+          const m = montar({
+            datos: demoDeIrene(),
+            agenda: agendaDel29(),
+            historial: [
+              { rol: 'assistant', texto: DOS_PASOS, tarjetas: [] },
+              { rol: 'user', texto: pedido, tarjetas: null },
+            ],
+          });
+          m.openai.chat
+            .mockResolvedValueOnce(pide('buscar_huecos', EN_LA_PLAYA))
+            .mockImplementationOnce(() =>
+              Promise.resolve(
+                pide('preparar_reserva', {
+                  hueco_ref: refDelHueco(
+                    loQueVioElModelo(m),
+                    '10:30',
+                    'Paula Gomez',
+                  ),
+                  cliente_ref: 'k1',
+                }),
+              ),
+            )
+            .mockResolvedValue(texto('He preparado la reserva.'));
+
+          const r = await escribe(m, 'sí', memoriaFinal(m1), undefined, {
+            sesion: DUENO,
+            turnos: 4,
+          });
+
+          expect(r.mensaje.texto).toContain('; esto crea otra.');
+          expect(r.mensaje.texto).not.toContain('te preparo la cancelación');
+          expect(memoriaFinal(m).propuesta?.llevaLaCita).toBeUndefined();
+        });
       });
 
       /* La prueba en vivo del 25/12 por la noche (MV, 3928-3956): a Ana

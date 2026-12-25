@@ -396,6 +396,21 @@ export interface MoverPedido {
 }
 
 /**
+ * Los dos pasos de llevar una cita a otra sede que dijo buscar_huecos (su
+ * cita_ref y otra sede en el mensaje, R7A-5): qué cita, adónde y en qué
+ * turno. El «sí» suelto del turno siguiente es su primer paso, se pidiera
+ * como se pidiera («Mejor en Demo Playa», «¿se la cambias…?», revisión
+ * R9C-7).
+ */
+export interface DosPasosDichos {
+  /** appointments.id */
+  citaId: number;
+  /** la sede adonde la quiere llevar */
+  sedeId: number;
+  turno: number;
+}
+
+/**
  * La cancelación que ofreció el «Hecho» del primer paso de llevar una
  * cita a otra sede («¿Te preparo ahora la cancelación de su cita del…?»,
  * M1): qué cita (appointments.id), cómo se nombró y en qué turno. Vale el
@@ -483,6 +498,11 @@ export interface MemoriaNegocio {
    * (revisión R9C-4). Sin el campo, ninguna.
    */
   cancelacionOfrecida?: CancelacionOfrecida | null;
+  /**
+   * Los dos pasos de llevar una cita a otra sede que se dijeron (R9C-7).
+   * Sin el campo, ninguno.
+   */
+  dosPasos?: DosPasosDichos | null;
 }
 
 export function memoriaNegocioVacia(): MemoriaNegocio {
@@ -715,6 +735,19 @@ export function leerMemoriaNegocio(
   if (descartadas.length) leida.descartadas = descartadas;
   const ofrecida = leerCancelacionOfrecida(v.cancelacionOfrecida);
   if (ofrecida) leida.cancelacionOfrecida = ofrecida;
+  const dos = v.dosPasos;
+  if (
+    esObjeto(dos) &&
+    typeof dos.citaId === 'number' &&
+    typeof dos.sedeId === 'number' &&
+    typeof dos.turno === 'number'
+  ) {
+    leida.dosPasos = {
+      citaId: dos.citaId,
+      sedeId: dos.sedeId,
+      turno: dos.turno,
+    };
+  }
   citaAMoverVigente(leida, ahora);
   return leida;
 }
