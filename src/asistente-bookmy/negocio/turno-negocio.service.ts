@@ -1181,13 +1181,16 @@ export class TurnoNegocioService {
     }
 
     /* El admin de una sede pide algo de otra sede de su empresa («en Demo
-       Playa»): el texto fijo de la sede ajena, sin el modelo, sin buscar ni
-       preparar nada y sin datos de esa sede; nunca en la suya sin decirlo
-       (sede-H1). Un «sí» claro a la propuesta pendiente, justo tras su
-       tarjeta, no pide nada de otra sede: va a la puerta como siempre. Y
-       lo que va dentro del nombre de un cliente conocido no es una sede
-       («Sí, para Marta Toledo» no nombra «Bookmy Toledo») (R6B-2). */
-    const ajena =
+       Playa», «en la de la playa»): el texto fijo de la sede ajena, sin el
+       modelo, sin buscar ni preparar nada y sin datos de esa sede; nunca en
+       la suya sin decirlo (sede-H1). Un «sí» claro a la propuesta
+       pendiente, justo tras su tarjeta, no pide nada de otra sede: va a la
+       puerta como siempre. Y lo que va dentro del nombre de un cliente
+       conocido no es una sede («Sí, para Marta Toledo» no nombra «Bookmy
+       Toledo») (R6B-2). Una palabra suelta de otra sede que no la nombra
+       como un sitio («que luego se va a la playa») no cierra el turno, pero
+       no se calla: va una nota para el modelo (prueba en vivo del 24/12). */
+    const otraSede =
       accion ||
       sesion.alcance.sedeFija == null ||
       siClaroParaNegocio({
@@ -1198,13 +1201,18 @@ export class TurnoNegocioService {
         tarjetasAnteriores: ultimaRespuesta?.tarjetas ?? null,
       })
         ? null
-        : await this.herramientas.sedeAjenaDelMensaje(sesion, texto, [
-            ...ctx.clientes.map((c) => c.nombre),
-            ...(ctx.propuesta?.clienteNombre
-              ? [ctx.propuesta.clienteNombre]
-              : []),
-          ]);
-    if (ajena) {
+        : await this.herramientas.otraSedeDelMensaje(
+            sesion,
+            texto,
+            [
+              ...ctx.clientes.map((c) => c.nombre),
+              ...(ctx.propuesta?.clienteNombre
+                ? [ctx.propuesta.clienteNombre]
+                : []),
+            ],
+            idioma,
+          );
+    if (otraSede?.nombrada) {
       return this.cerrarTurno({
         convId,
         turno,
@@ -1216,11 +1224,12 @@ export class TurnoNegocioService {
         herramientas: [
           {
             herramienta: 'alcance',
-            resumen: `el mensaje nombra la sede ${ajena.id}, fuera del alcance: no se mira`,
+            resumen: `el mensaje nombra la sede ${otraSede.nombrada.id}, fuera del alcance: no se mira`,
           },
         ],
       });
     }
+    const quizaOtraSede = otraSede?.quizas ?? null;
 
     /* Lo que escribió, antes de la nota: si rechaza la propuesta pendiente
        («no, no quiero una reserva nueva»), se descarta. */
@@ -1265,6 +1274,9 @@ export class TurnoNegocioService {
         content: boton?.pista ? `${texto}\n\n${boton.pista}` : texto,
       },
     ];
+    if (quizaOtraSede) {
+      mensajes.push({ role: 'system', content: quizaOtraSede.nota });
+    }
     /* «Sí, pero a las 11» con una reserva o un cambio pendientes: la misma
        propuesta con otra hora, nunca mover otra cita (FD-01, FS-09). */
     const notaSiPero = notaDeSiPeroNegocio(
@@ -1308,6 +1320,12 @@ export class TurnoNegocioService {
 
     const tarjetas: TarjetaNegocio[] = [];
     const usadas: Usada[] = [];
+    if (quizaOtraSede) {
+      usadas.push({
+        herramienta: 'alcance (nota)',
+        resumen: `«${quizaOtraSede.palabra}» puede ser la sede ${quizaOtraSede.id}, que no es suya: nota para el modelo`,
+      });
+    }
     if (rechazada) {
       usadas.push({
         herramienta: 'propuesta',

@@ -6750,6 +6750,134 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
   });
 });
 
+describe('HerramientasNegocioService · otraSedeDelMensaje: lo que no cierra el turno no se calla (prueba en vivo del 24/12)', () => {
+  /* El admin de Demo Centro con una palabra de Demo Playa que no la nombra
+     como un sitio (3612, «que luego se va a la playa»): el turno sigue,
+     pero con una nota para el modelo, sin nada de Demo Playa. */
+  const DEMO: SesionNegocio = {
+    ...SESION_SEDE,
+    alcance: {
+      ...SESION_SEDE.alcance,
+      sedes: [{ id: 3, nombre: 'Demo Centro', zona: 'Europe/Madrid' }],
+    },
+  };
+  const montarDemo = () => {
+    const m = montar();
+    m.prisma.sede.findMany.mockResolvedValue([
+      { id: 3, nombre: 'Demo Centro' },
+      { id: 4, nombre: 'Demo Playa' },
+    ]);
+    return m;
+  };
+  const NOTA =
+    'Ojo: «playa» puede ser el nombre de otra sede de su empresa, que no es la suya (solo administra «Demo Centro»). Si te pide algo de esa sede (reservar, buscar huecos o mirar citas allí), no busques ni prepares nada: contéstale solo «Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Demo Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.». Si «playa» no es una sede (un sitio o un plan, como «se va a la playa»), sigue como siempre en su sede.';
+
+  it.each([
+    'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que luego se va a la playa',
+    'Elena está en la playa: resérvale el viernes a las 12',
+    '¿qué citas hay en la playa el lunes 28?',
+  ])(
+    '«%s»: no la nombra, pero quizá: la nota para el modelo (sin el nombre de la otra sede)',
+    async (mensaje) => {
+      const { servicio, prisma } = montarDemo();
+
+      const r = await servicio.otraSedeDelMensaje(DEMO, mensaje);
+
+      expect(r).toEqual({
+        nombrada: null,
+        quizas: { id: 4, palabra: 'playa', nota: NOTA },
+      });
+      expect(r.quizas?.nota).not.toContain('Demo Playa');
+      expect(prisma.sede.findMany).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('en una conversación en inglés, la respuesta que le da es la del inglés', async () => {
+    const { servicio } = montarDemo();
+
+    const r = await servicio.otraSedeDelMensaje(
+      DEMO,
+      'Book Elena a haircut on Friday, she goes to the playa after',
+      [],
+      'en',
+    );
+
+    expect(r.nombrada).toBeNull();
+    expect(r.quizas?.nota).toContain(
+      'contéstale solo «That location isn\'t yours: from here you can only manage your own location, "Demo Centro".',
+    );
+  });
+
+  it('la que nombra cierra el turno (sin nota); sin nada de otra sede, nada', async () => {
+    const { servicio } = montarDemo();
+
+    await expect(
+      servicio.otraSedeDelMensaje(DEMO, 'resérvale en la de la playa'),
+    ).resolves.toEqual({
+      nombrada: { id: 4, nombre: 'Demo Playa' },
+      quizas: null,
+    });
+    await expect(
+      servicio.otraSedeDelMensaje(
+        DEMO,
+        'Resérvale a Elena Soto un corte el viernes a las 10',
+      ),
+    ).resolves.toEqual({ nombrada: null, quizas: null });
+  });
+
+  it('lo de dentro del nombre de un cliente conocido o de su sede no es otra sede: sin nota', async () => {
+    const { servicio, prisma } = montar();
+    prisma.sede.findMany.mockResolvedValue([
+      { id: 3, nombre: 'Bookmy Salamanca' },
+      { id: 4, nombre: 'Bookmy Toledo' },
+    ]);
+    const suya: SesionNegocio = {
+      ...SESION_SEDE,
+      alcance: {
+        ...SESION_SEDE.alcance,
+        sedes: [{ id: 3, nombre: 'Bookmy Salamanca', zona: 'Europe/Madrid' }],
+      },
+    };
+
+    await expect(
+      servicio.otraSedeDelMensaje(suya, 'Resérvale a Marta Toledo un corte', [
+        'Marta Toledo',
+      ]),
+    ).resolves.toEqual({ nombrada: null, quizas: null });
+
+    prisma.sede.findMany.mockResolvedValue([
+      { id: 3, nombre: 'Centro Norte' },
+      { id: 4, nombre: 'Centro' },
+    ]);
+    const norte: SesionNegocio = {
+      ...SESION_SEDE,
+      alcance: {
+        ...SESION_SEDE.alcance,
+        sedes: [{ id: 3, nombre: 'Centro Norte', zona: 'Europe/Madrid' }],
+      },
+    };
+    await expect(
+      servicio.otraSedeDelMensaje(
+        norte,
+        'resérvale el viernes, que va al centro',
+      ),
+    ).resolves.toEqual({ nombrada: null, quizas: null });
+  });
+
+  it('el dueño o sin mensaje: nada, sin leer las sedes', async () => {
+    const { servicio, prisma } = montarDemo();
+
+    await expect(
+      servicio.otraSedeDelMensaje(SESION, 'que luego se va a la playa'),
+    ).resolves.toEqual({ nombrada: null, quizas: null });
+    await expect(servicio.otraSedeDelMensaje(DEMO, null)).resolves.toEqual({
+      nombrada: null,
+      quizas: null,
+    });
+    sinLlamadas(prisma.sede.findMany);
+  });
+});
+
 describe('HerramientasNegocioService · la sede que pide el mensaje del dueño (prueba en vivo del 24/12)', () => {
   /* Lo de 3658 y 3663 dicho por el dueño: «en la de la playa» es Demo
      Playa, también para buscar, preparar y mirar la agenda. */

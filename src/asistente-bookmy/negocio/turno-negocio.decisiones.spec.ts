@@ -2777,9 +2777,8 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     tarifas: [{ importe: 35, duracion: 60, moneda: 'EUR' }],
   };
 
-  /** La demo con Elena en la cartera y el masaje en las dos sedes, con los cuatro. */
-  function datosConMasaje() {
-    const datos = datosDemo();
+  /** La cartera de la demo, con Elena Soto. */
+  function conElena(datos: ReturnType<typeof datosDemo>) {
     const deLaCartera = datos.users.findMany.getMockImplementation() as
       | ((q: { where: unknown }) => Promise<unknown[]>)
       | undefined;
@@ -2795,6 +2794,12 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           ])
         : (deLaCartera?.(q) ?? Promise.resolve([])),
     );
+    return datos;
+  }
+
+  /** La demo con Elena en la cartera y el masaje en las dos sedes, con los cuatro. */
+  function datosConMasaje() {
+    const datos = conElena(datosDemo());
     datos.serviceSedeProfesional.findMany.mockImplementation(
       ({ where }: { where: unknown }) => {
         const ids = sedesDelWhere(where);
@@ -3045,6 +3050,119 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(mirado.sin_filtrar_por).toBeUndefined();
     },
   );
+
+  /* La red para lo que no cierra el turno: la palabra de otra sede que no
+     la nombra como un sitio. El turno sigue con una nota para el modelo
+     (sin el nombre ni nada de Demo Playa): si le pide algo de esa sede, el
+     texto de la sede ajena; si no, sigue en la suya. */
+  const NOTA_PLAYA = '«playa» puede ser el nombre de otra sede de su empresa';
+  const notasDelSistema = (m: Montaje) =>
+    m.openai.chat.mock.calls[0][0]
+      .filter((x) => x.role === 'system')
+      .map((x) => String(x.content));
+
+  it('prueba en vivo del 24/12 · B3 (3612) · el admin de Demo Centro pide «… que luego se va a la playa»: el turno sigue con la nota y la reserva sale en Demo Centro', async () => {
+    const m = montar({
+      datos: conElena(datosDemo()),
+      agenda: agendaDemo('2027-01-15', [[600, 25]]),
+    });
+    m.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Elena Soto' }))
+      .mockResolvedValueOnce(
+        pide('buscar_huecos', {
+          sede_id: 5,
+          servicio_id: 191,
+          fecha: '2027-01-15',
+          hora_preferida: '10:00',
+        }),
+      )
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          pide('preparar_reserva', {
+            hueco_ref: refDelHueco(
+              loQueVioElModelo(m),
+              '10:00',
+              'Lucia Fernandez',
+            ),
+            cliente_ref: 'k1',
+          }),
+        ),
+      )
+      .mockResolvedValue(texto('He preparado la reserva de Elena.'));
+
+    const r = await escribe(
+      m,
+      'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que luego se va a la playa',
+      memoriaNegocioVacia(),
+      undefined,
+      { sesion: ADMIN_CENTRO },
+    );
+
+    expect(notasDelSistema(m).some((n) => n.includes(NOTA_PLAYA))).toBe(true);
+    expect(JSON.stringify(m.openai.chat.mock.calls)).not.toContain(
+      'Demo Playa',
+    );
+    expect(r.mensaje.texto).not.toContain('Esa sede no es la tuya');
+    expect(auditoria(m)).toContainEqual({
+      herramienta: 'alcance (nota)',
+      resumen:
+        '«playa» puede ser la sede 6, que no es suya: nota para el modelo',
+    });
+    expect(memoriaFinal(m).propuesta?.reserva).toEqual(
+      expect.objectContaining({ sedeId: 5, dia: '2027-01-15', hora: '10:00' }),
+    );
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
+
+  it('prueba en vivo del 24/12 · el admin de Demo Centro pide «… un masaje relajante en la playa…» (sin «la de»): con la nota, el modelo contesta el texto de la sede ajena y no se prepara nada', async () => {
+    const m = montar({
+      datos: conElena(datosDemo()),
+      agenda: agendaDemo('2027-01-15', [[720, 25]]),
+    });
+    const fijo =
+      'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Demo Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.';
+    m.openai.chat.mockResolvedValue(texto(fijo));
+
+    const r = await escribe(
+      m,
+      'Resérvale a Elena Soto un masaje relajante en la playa el viernes 15 de enero a las 12',
+      memoriaNegocioVacia(),
+      undefined,
+      { sesion: ADMIN_CENTRO },
+    );
+
+    expect(notasDelSistema(m).some((n) => n.includes(NOTA_PLAYA))).toBe(true);
+    /* el texto del modelo, en plano (sin las comillas del nombre) */
+    expect(r.mensaje.texto).toBe(fijo.replace(/[«»]/g, ''));
+    expect(r.mensaje.tarjetas).toEqual([]);
+    expect(memoriaFinal(m).propuesta).toBeNull();
+    expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+  });
+
+  it('prueba en vivo del 24/12 · sin palabra de otra sede, o para el dueño, no hay nota', async () => {
+    for (const sesion of [ADMIN_CENTRO, DUENO]) {
+      const m = montar({ datos: datosDemo() });
+      m.openai.chat.mockResolvedValue(texto('¿Para qué servicio?'));
+      await escribe(
+        m,
+        sesion === DUENO
+          ? 'Resérvale a Ana Molina un corte mañana, que luego se va a la playa'
+          : 'Resérvale a Ana Molina un corte mañana a las 10',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion },
+      );
+
+      expect(
+        notasDelSistema(m).some((n) =>
+          n.includes('puede ser el nombre de otra sede'),
+        ),
+      ).toBe(false);
+      expect(auditoria(m).map((u) => u.herramienta)).not.toContain(
+        'alcance (nota)',
+      );
+    }
+  });
 
   /* L22 (3539-3549): el cambio de Carlos Vidal (cita 962, masaje del
      martes 12 de enero de las 17:00 a las 18:00 con Paula Gomez en Demo

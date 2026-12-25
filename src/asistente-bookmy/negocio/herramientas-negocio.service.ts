@@ -545,15 +545,17 @@ export function nombraLaSede(
   );
 }
 
-/** Una palabra del mensaje: sin tildes ni mayúsculas, y si empezaba por mayúscula. */
+/** Una palabra del mensaje: sin tildes ni mayúsculas, como se escribió y si empezaba por mayúscula. */
 interface Escrita {
   clave: string;
+  tal: string;
   mayuscula: boolean;
 }
 
 const escritasDe = (mensaje: string): Escrita[] =>
   [...mensaje.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({
     clave: normalizarClave(m[0]),
+    tal: m[0],
     mayuscula: /^\p{Lu}/u.test(m[0]),
   }));
 
@@ -717,6 +719,25 @@ export function sedeQuePideElMensaje<S extends { id: number; nombre: string }>(
         )),
   );
   return otra ? null : una;
+}
+
+/**
+ * La nota para el modelo cuando el mensaje del admin de una sede lleva una
+ * palabra suelta de otra sede de su empresa que no la nombra como un sitio
+ * («que luego se va a la playa», «está en la playa»): puede ser esa sede o
+ * no (prueba en vivo del 24/12). Si le pide algo de ella, el texto de la
+ * sede ajena, sin buscar ni preparar nada; si no, sigue en la suya. Sin el
+ * nombre ni nada de la otra sede: solo la palabra que escribió.
+ */
+function notaDeOtraSede(
+  palabra: string,
+  alcance: AlcanceNegocio,
+  idioma: Idioma,
+): string {
+  const suya = sedeDelAlcance(alcance, alcance.sedeFija);
+  return `Ojo: «${palabra}» puede ser el nombre de otra sede de su empresa, que no es la suya${
+    suya ? ` (solo administra ${nombreEntreComillas(suya.nombre)})` : ''
+  }. Si te pide algo de esa sede (reservar, buscar huecos o mirar citas allí), no busques ni prepares nada: contéstale solo «${textoSedeAjena(alcance, idioma)}». Si «${palabra}» no es una sede (un sitio o un plan, como «se va a la playa»), sigue como siempre en su sede.`;
 }
 
 /**
@@ -1388,8 +1409,33 @@ export class HerramientasNegocioService {
     /** los nombres de los clientes que ya conoce el chat */
     clientes: string[] = [],
   ): Promise<{ id: number; nombre: string } | null> {
+    return (await this.otraSedeDelMensaje(sesion, mensaje, clientes)).nombrada;
+  }
+
+  /**
+   * Lo que dice de otra sede de su empresa el mensaje del admin de una
+   * sede, con una sola lectura de las sedes: la que nombra
+   * (sedeAjenaDelMensaje: el turno se cierra con el texto de la sede
+   * ajena) y, si no nombra ninguna, la que quizá señala una palabra suelta
+   * suya que no va escrita como un sitio («que luego se va a la playa»,
+   * «está en la playa»). Con esa el turno sigue, pero no se calla: la nota
+   * para el modelo (notaDeOtraSede), y su id para la auditoría (prueba en
+   * vivo del 24/12). Una palabra que también es de su sede no cuenta.
+   */
+  async otraSedeDelMensaje(
+    sesion: SesionNegocio,
+    mensaje: string | null | undefined,
+    /** los nombres de los clientes que ya conoce el chat */
+    clientes: string[] = [],
+    idioma: Idioma = 'es',
+  ): Promise<{
+    nombrada: { id: number; nombre: string } | null;
+    quizas: { id: number; palabra: string; nota: string } | null;
+  }> {
     const a = sesion.alcance;
-    if (a.sedeFija == null || !mensaje?.trim()) return null;
+    if (a.sedeFija == null || !mensaje?.trim()) {
+      return { nombrada: null, quizas: null };
+    }
     const todas = await this.prisma.sede.findMany({
       where: { empresaId: a.empresaId },
       select: { id: true, nombre: true },
@@ -1404,15 +1450,31 @@ export class HerramientasNegocioService {
       ...a.sedes.map((s) => s.nombre),
       ...clientes.filter((c) => palabrasDe(c).length >= 2),
     ]);
-    const nombrada = ajenas.find((s) =>
-      nombraLaSedeComoUnSitio(escritas, s, todas, fuera),
-    );
-    if (nombrada) return nombrada;
     /* «La otra sede»: para el admin de una sede, siempre una de fuera (la
        primera, si hay varias); si su empresa no tiene otra, ninguna. */
-    return OTRA_SEDE.test(normalizarClave(mensaje))
-      ? (ajenas[0] ?? null)
-      : null;
+    const nombrada =
+      ajenas.find((s) => nombraLaSedeComoUnSitio(escritas, s, todas, fuera)) ??
+      (OTRA_SEDE.test(normalizarClave(mensaje)) ? ajenas[0] : undefined);
+    if (nombrada) return { nombrada, quizas: null };
+    const deLaSuya = new Set(a.sedes.flatMap((s) => palabrasDe(s.nombre)));
+    for (const s of ajenas) {
+      const suyas = palabrasDeLaSede(s, todas);
+      const w = escritas.find(
+        (x, i) =>
+          !fuera.has(i) && !deLaSuya.has(x.clave) && suyas.includes(x.clave),
+      );
+      if (w) {
+        return {
+          nombrada: null,
+          quizas: {
+            id: s.id,
+            palabra: w.tal,
+            nota: notaDeOtraSede(w.tal, a, idioma),
+          },
+        };
+      }
+    }
+    return { nombrada: null, quizas: null };
   }
 
   /**
