@@ -349,9 +349,11 @@ type LoDeSiempreEnLaReserva =
 
 /**
  * Lo que el mensaje no le dice a la reserva de un cliente (undécima
- * ronda): la sede. Null si no aplica.
+ * ronda): la sede, el servicio o los dos. Null si no aplica.
  */
 interface SinDecir {
+  sede: boolean;
+  servicio: boolean;
   /** «reservo» si le pide reservar; si solo pide huecos, «busco» */
   verbo: 'reservo' | 'busco';
 }
@@ -592,6 +594,38 @@ const NO_SON_DE_UN_SERVICIO = new Set([
   'evening',
   'today',
   'tomorrow',
+  /* los meses y lo que señala un día («el 12 de enero», «la semana que
+     viene»): tampoco son un servicio (undécima ronda, 3732) */
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'setiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+  'pasado',
+  'proximo',
+  'proxima',
+  'siguiente',
+  'january',
+  'february',
+  'march',
+  'april',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+  'next',
+  'week',
 ]);
 
 /**
@@ -2228,13 +2262,36 @@ export class HerramientasNegocioService {
          ese nombre» cuando no había dicho ninguno). */
       const sinServicio =
         nombres.length > 0 && this.noDiceElServicio(t, texto, todos);
+      /* Si es de un cliente con su servicio de siempre, ese (undécima
+         ronda): no se pregunta. */
+      const suyo = sinServicio
+        ? await this.servicioDeSiempreSinDecir(t, todos)
+        : null;
       return {
         datos: {
           servicios: [],
           hay_en_tus_sedes: nombres,
           ...(sinServicio ? { sin_servicio_en_el_mensaje: true } : {}),
+          ...(suyo
+            ? {
+                servicio_de_siempre: {
+                  cliente: suyo.cliente.ref,
+                  servicio_id: suyo.servicio.servicioId,
+                  nombre: suyo.servicio.nombre,
+                  ...(suyo.sede
+                    ? { sede_id: suyo.sede.id, sede: suyo.sede.nombre }
+                    : {}),
+                },
+              }
+            : {}),
           nota: sinServicio
-            ? this.notaSinServicio(t, texto)
+            ? suyo
+              ? `El mensaje no dice qué servicio (${nombreEntreComillas(texto)} no es un servicio que haya dicho): para ${nombreEntreComillas(suyo.cliente.nombre)} es el suyo de siempre, ${nombreEntreComillas(suyo.servicio.nombre)} (servicio_id ${suyo.servicio.servicioId})${
+                  suyo.sede
+                    ? `, en ${nombreEntreComillas(suyo.sede.nombre)} (sede_id ${suyo.sede.id}), donde suele venir`
+                    : ''
+                }. Busca sus huecos con buscar_huecos con ese servicio_id. No le preguntes qué servicio: díselo («${suyo.servicio.nombre}, su servicio de siempre»). No le digas que no encuentras ese servicio ni que no existe.`
+              : this.notaSinServicio(t, texto)
             : nombres.length
               ? `No hay ningún servicio así en tus sedes. Dile cuáles hay (en hay_en_tus_sedes) y pregunta cuál quiere.`
               : 'Tus sedes no tienen ningún servicio que se pueda reservar ahora mismo.',
@@ -2308,6 +2365,50 @@ export class HerramientasNegocioService {
     return palabrasDe(texto)
       .filter((p) => !NO_SON_DE_UN_SERVICIO.has(p) && !deClientes.has(p))
       .every((p) => !dichas.has(p));
+  }
+
+  /**
+   * El servicio de siempre del cliente del mensaje, cuando no dice ninguno
+   * (undécima ronda): el único cliente que nombra este mensaje (o, si no
+   * nombra a nadie, el anterior), si a su reserva no le dicen el servicio
+   * (sinDecirParaLaReserva) y tiene uno de siempre que se puede reservar.
+   * Con la sede que tampoco dicen, la suya de siempre para ese servicio.
+   * Null si no.
+   */
+  private async servicioDeSiempreSinDecir(
+    t: TurnoHerramientasNegocio,
+    todos: readonly ServicioDeSede[],
+  ): Promise<{
+    cliente: ClienteRecordado;
+    servicio: ServicioDeSede;
+    sede: SedeDelAlcance | null;
+  } | null> {
+    const enEste = clientesMencionados(t.ctx, t.mensaje);
+    const nombrados = enEste.length
+      ? enEste
+      : clientesMencionados(t.ctx, t.mensajeAnterior);
+    const cliente =
+      nombrados.length === 1
+        ? t.ctx.clientes.find((c) => c.id === nombrados[0])
+        : undefined;
+    if (!cliente) return null;
+    const a = t.sesion.alcance;
+    const catalogo = await this.catalogoDeSusSedes(t);
+    if (!catalogo) return null;
+    const sin = await this.sinDecirParaLaReserva(t, cliente, catalogo);
+    if (!sin?.servicio) return null;
+    const l = await this.loDeSiempreDelCliente(t, cliente.id);
+    if (l?.servicioId == null) return null;
+    const servicio =
+      todos.find((g) => g.servicioId === l.servicioId) ??
+      catalogo.find((g) => g.servicioId === l.servicioId);
+    if (!servicio) return null;
+    const s = sin.sede ? sedeDeSiempre(l, servicio.servicioId) : null;
+    return {
+      cliente,
+      servicio,
+      sede: s != null ? (sedeDelAlcance(a, s) ?? null) : null,
+    };
   }
 
   /**
@@ -3525,8 +3626,36 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * ¿Dicen qué servicio? Uno del catálogo de sus sedes (con cualquiera de
+   * sus nombres), una palabra corta de uno («spa») o algo que puede serlo
+   * («un tinte», «uñas»: diceAlgoComoUnServicio). Entonces vale lo que
+   * busque el modelo, como antes (los sinónimos, R6A-1).
+   */
+  private async dicenElServicio(
+    t: TurnoHerramientasNegocio,
+    dichos: readonly string[],
+    todos: readonly ServicioDeSede[],
+  ): Promise<boolean> {
+    const nombres = todos.flatMap((g) => [g.nombre, ...g.nombres]);
+    if (nombres.some((n) => dichos.some((d) => encajaServicio(n, d, true)))) {
+      return true;
+    }
+    const cortas = new Set(
+      nombres.flatMap((n) => palabrasDe(n)).filter((w) => w.length === 3),
+    );
+    if (dichos.some((d) => palabrasDe(d).some((w) => cortas.has(w)))) {
+      return true;
+    }
+    const profesionales = new Map(
+      (await this.nombresDeProfesionales(t)).map((n, i) => [i, n] as const),
+    );
+    return dichos.some((d) => this.diceAlgoComoUnServicio(t, d, profesionales));
+  }
+
+  /**
    * Lo que no le dicen a la reserva nueva de ese cliente: la sede (solo el
-   * dueño con varias sedes; el encargado tiene la suya). Solo por escrito (un botón no dice nada), con el cliente nombrado en
+   * dueño con varias sedes; el encargado tiene la suya) y el servicio.
+   * Solo por escrito (un botón no dice nada), con el cliente nombrado en
    * este mensaje o en el anterior (loNombraElMensaje) y pedidos para él
    * solo: con trozos para varios clientes sigue lo de la décima ronda
    * (R6A-5, R7B-*), y con «lo de siempre» o «con el mismo» también (su
@@ -3557,29 +3686,31 @@ export class HerramientasNegocioService {
       return null;
     }
     const a = t.sesion.alcance;
-    if (
-      a.sedeFija != null ||
-      a.sedes.length < 2 ||
-      (await this.dicenLaSede(t, dichos, todos, profesionales))
-    ) {
-      return null;
-    }
+    const sede =
+      a.sedeFija == null &&
+      a.sedes.length >= 2 &&
+      !(await this.dicenLaSede(t, dichos, todos, profesionales));
+    const servicio = !(await this.dicenElServicio(t, dichos, todos));
+    if (!sede && !servicio) return null;
     const reserva = dichos.some((d) =>
       pedidosDelMensaje(t.ctx, d).some((x) => x.reserva),
     );
-    return { verbo: reserva ? 'reservo' : 'busco' };
+    return { sede, servicio, verbo: reserva ? 'reservo' : 'busco' };
   }
 
   /**
-   * La sede de la reserva nueva de ese cliente, frente a lo de siempre
-   * (sinDecirParaLaReserva dice si no se la dicen): la suya de siempre
-   * para ese servicio (sedeDeSiempre); si no tiene una, que pregunte en
-   * cuál («¿En qué sede le reservo a…: Demo Centro o Demo Playa?»), y si
-   * allí no se hace ese servicio, que lo diga y pregunte. Lo que ya fijó
-   * la conversación no se cambia: su reserva pendiente o sus huecos de
-   * este turno o del anterior en esa sede (de ellos sale si fue lo de
-   * siempre). Con un error, no se busca ni se prepara nada; si no, lo que
-   * salió de lo de siempre (para decirlo).
+   * La sede y el servicio de la reserva nueva de ese cliente, frente a lo
+   * de siempre (sinDecirParaLaReserva dice qué no le dicen):
+   *  · el servicio que no dicen es el suyo de siempre (loDeSiempreDe); si
+   *    no tiene uno, que pregunte cuál («¿Qué servicio le reservo a…?»);
+   *  · la sede que no dicen es la suya de siempre para ese servicio
+   *    (sedeDeSiempre); si no tiene una, que pregunte en cuál («¿En qué
+   *    sede le reservo a…: Demo Centro o Demo Playa?»), y si allí no se
+   *    hace ese servicio, que lo diga y pregunte.
+   * Lo que ya fijó la conversación no se cambia: su reserva pendiente o
+   * sus huecos de este turno o del anterior, en esa sede o de ese servicio
+   * (de ellos sale si fue lo de siempre). Con un error, no se busca ni se
+   * prepara nada; si no, lo que salió de lo de siempre (para decirlo).
    */
   private async loDeSiempreEnLaReserva(
     t: TurnoHerramientasNegocio,
@@ -3608,7 +3739,13 @@ export class HerramientasNegocioService {
       ...(pendiente?.tipo === 'RESERVA' &&
       pendiente.clienteId === c.id &&
       pendiente.reserva
-        ? [{ sedeId: pendiente.reserva.sedeId, deSiempre: pendiente.deSiempre }]
+        ? [
+            {
+              sedeId: pendiente.reserva.sedeId,
+              servicioId: pendiente.reserva.tramo.servicioId,
+              deSiempre: pendiente.deSiempre,
+            },
+          ]
         : []),
       ...t.ctx.huecos
         .filter(
@@ -3618,72 +3755,135 @@ export class HerramientasNegocioService {
             h.turno != null &&
             h.turno >= t.turno - 1,
         )
-        .map((h) => ({ sedeId: h.sedeId, deSiempre: h.deSiempre })),
-    ].filter((x) => x.sedeId === p.sedeId);
-    if (deAntes.length) {
-      return {
-        deSiempre: deAntes.some((x) => x.deSiempre?.sede)
-          ? { sede: true }
-          : null,
-      };
+        .map((h) => ({
+          sedeId: h.sedeId,
+          servicioId: h.tramo.servicioId,
+          deSiempre: h.deSiempre,
+        })),
+    ];
+    const sedeDeAntes = deAntes.filter((x) => x.sedeId === p.sedeId);
+    const servicioDeAntes = deAntes.filter(
+      (x) => x.servicioId === p.servicioId,
+    );
+    const deSiempre: DeSiempre = {};
+    if (sin.sede && sedeDeAntes.some((x) => x.deSiempre?.sede)) {
+      deSiempre.sede = true;
     }
+    if (sin.servicio && servicioDeAntes.some((x) => x.deSiempre?.servicio)) {
+      deSiempre.servicio = true;
+    }
+    const miraSede = sin.sede && !sedeDeAntes.length;
+    const miraServicio = sin.servicio && !servicioDeAntes.length;
+    const hecho = () => ({
+      deSiempre: deSiempre.sede || deSiempre.servicio ? deSiempre : null,
+    });
+    if (!miraSede && !miraServicio) return hecho();
     const l = await this.loDeSiempreDelCliente(t, c.id);
-    if (!l) return { deSiempre: null };
+    if (!l) return hecho();
 
     const nombre = nombreEntreComillas(c.nombre);
+    const nuevo = `no tiene citas en tus sedes de los últimos ${MESES_LO_HABITUAL} meses`;
     const enPreparar = p.herramienta === 'preparar_reserva';
     const de = enPreparar ? 'preparar_reserva' : 'huecos';
     /* al preparar, siempre es reservar */
     const verbo = enPreparar ? 'reservo' : sin.verbo;
-    const s = sedeDeSiempre(l, p.servicioId);
-    const suya = s != null ? sedeDelAlcance(a, s) : null;
-    if (!suya) {
-      const porQue =
-        l.citas === 0
-          ? `no tiene citas en tus sedes de los últimos ${MESES_LO_HABITUAL} meses`
-          : 'no va más a una que a otra';
-      const pregunta =
-        verbo === 'reservo'
-          ? `¿En qué sede le reservo a ${c.nombre}`
-          : `¿En qué sede le busco huecos a ${c.nombre}`;
-      return {
-        error: `Para ${nombre} el mensaje no dice la sede y no tiene una de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú en qué sede, en una frase: «${pregunta}: ${listaConO(a.sedes.map((x) => x.nombre))}?».`,
-        resumen: `${de}: sin sede en el mensaje y el cliente ${c.id} no tiene una de siempre: que pregunte`,
-      };
-    }
-    if (suya.id !== p.sedeId) {
-      const loHacen = todos.filter((g) => g.servicioId === p.servicioId);
-      if (!loHacen.some((g) => g.sedeId === suya.id)) {
-        const servicio = loHacen[0]?.nombre ?? 'ese servicio';
-        const otras = [...new Set(loHacen.map((g) => g.sede))];
+    const servicioDe = (id: number) =>
+      todos.find((g) => g.servicioId === id) ?? null;
+    if (miraServicio) {
+      const suyo = l.servicioId != null ? servicioDe(l.servicioId) : null;
+      if (!suyo) {
+        const porQue =
+          l.citas === 0
+            ? nuevo
+            : l.servicioId != null
+              ? 'el de siempre ya no se puede reservar en tus sedes'
+              : 'no se ha hecho uno más que los otros';
+        /* sin sede de siempre tampoco (un cliente nuevo), las dos cosas en
+           una sola pregunta */
+        const yLaSede =
+          sin.sede && l.sedeId == null
+            ? `, y en qué sede: ${listaConO(a.sedes.map((x) => x.nombre))}`
+            : '';
         return {
-          error: `Para ${nombre} el mensaje no dice la sede y en la suya de siempre, ${nombreEntreComillas(suya.nombre)}, donde suele venir, no se hace ${nombreEntreComillas(servicio)}: no busques ni prepares nada. Díselo y pregúntale de tú en qué sede, en una frase: «En ${suya.nombre}, donde suele venir, no se hace ${servicio}: ¿se lo ${verbo} en ${listaConO(otras)}?».`,
-          resumen: `${de}: sin sede en el mensaje, la de siempre del cliente ${c.id} (la ${suya.id}) no hace el servicio ${p.servicioId}: que pregunte`,
+          error: `Para ${nombre} el mensaje no dice el servicio y no tiene uno de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú qué servicio${yLaSede ? ' y en qué sede' : ''}, en una frase: «¿Qué servicio le ${verbo} a ${c.nombre}${yLaSede}?».`,
+          resumen: `${de}: sin servicio en el mensaje y el cliente ${c.id} no tiene uno de siempre: que pregunte`,
         };
       }
-      return {
-        error: `Para ${nombre} el mensaje no dice la sede, así que es la suya de siempre: ${nombreEntreComillas(suya.nombre)} (sede_id ${suya.id}), donde suele venir. ${
-          enPreparar
-            ? `Ese hueco es de otra sede: no lo prepares. Busca sus huecos con buscar_huecos con sede_id ${suya.id} y prepara uno de esos.`
-            : `Busca con sede_id ${suya.id} y un servicio_id de esa sede (si no lo tienes, buscar_servicio con sede_id ${suya.id}).`
-        } No le preguntes la sede: díselo («en ${suya.nombre}, donde suele venir»).`,
-        resumen: `${de}: sin sede en el mensaje, la de siempre del cliente ${c.id} es la ${suya.id}, no la ${p.sedeId}`,
-      };
+      if (suyo.servicioId !== p.servicioId) {
+        const s = sin.sede ? sedeDeSiempre(l, suyo.servicioId) : null;
+        const alli = s != null ? sedeDelAlcance(a, s) : null;
+        const donde = alli
+          ? ` y sede_id ${alli.id} (${nombreEntreComillas(alli.nombre)}, donde suele venir)`
+          : '';
+        return {
+          error: `Para ${nombre} el mensaje no dice el servicio, así que es el suyo de siempre: ${nombreEntreComillas(suyo.nombre)} (servicio_id ${suyo.servicioId}). ${
+            enPreparar
+              ? `Ese hueco es de otro servicio: no lo prepares. Busca sus huecos con buscar_huecos con servicio_id ${suyo.servicioId}${donde} y prepara uno de esos.`
+              : `Busca con servicio_id ${suyo.servicioId}${donde}.`
+          } No le preguntes el servicio: díselo («${suyo.nombre}, su servicio de siempre»).`,
+          resumen: `${de}: sin servicio en el mensaje, el de siempre del cliente ${c.id} es el ${suyo.servicioId}, no el ${p.servicioId}`,
+        };
+      }
+      deSiempre.servicio = true;
     }
-    return { deSiempre: { sede: true } };
+    if (miraSede) {
+      const s = sedeDeSiempre(l, p.servicioId);
+      const suya = s != null ? sedeDelAlcance(a, s) : null;
+      if (!suya) {
+        const porQue = l.citas === 0 ? nuevo : 'no va más a una que a otra';
+        const pregunta =
+          verbo === 'reservo'
+            ? `¿En qué sede le reservo a ${c.nombre}`
+            : `¿En qué sede le busco huecos a ${c.nombre}`;
+        return {
+          error: `Para ${nombre} el mensaje no dice la sede y no tiene una de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú en qué sede, en una frase: «${pregunta}: ${listaConO(a.sedes.map((x) => x.nombre))}?».`,
+          resumen: `${de}: sin sede en el mensaje y el cliente ${c.id} no tiene una de siempre: que pregunte`,
+        };
+      }
+      if (suya.id !== p.sedeId) {
+        const loHacen = todos.filter((g) => g.servicioId === p.servicioId);
+        if (!loHacen.some((g) => g.sedeId === suya.id)) {
+          const servicio = loHacen[0]?.nombre ?? 'ese servicio';
+          const otras = [...new Set(loHacen.map((g) => g.sede))];
+          return {
+            error: `Para ${nombre} el mensaje no dice la sede y en la suya de siempre, ${nombreEntreComillas(suya.nombre)}, donde suele venir, no se hace ${nombreEntreComillas(servicio)}: no busques ni prepares nada. Díselo y pregúntale de tú en qué sede, en una frase: «En ${suya.nombre}, donde suele venir, no se hace ${servicio}: ¿se lo ${verbo} en ${listaConO(otras)}?».`,
+            resumen: `${de}: sin sede en el mensaje, la de siempre del cliente ${c.id} (la ${suya.id}) no hace el servicio ${p.servicioId}: que pregunte`,
+          };
+        }
+        return {
+          error: `Para ${nombre} el mensaje no dice la sede, así que es la suya de siempre: ${nombreEntreComillas(suya.nombre)} (sede_id ${suya.id}), donde suele venir. ${
+            enPreparar
+              ? `Ese hueco es de otra sede: no lo prepares. Busca sus huecos con buscar_huecos con sede_id ${suya.id} y prepara uno de esos.`
+              : `Busca con sede_id ${suya.id} y un servicio_id de esa sede (si no lo tienes, buscar_servicio con sede_id ${suya.id}).`
+          } No le preguntes la sede: díselo («en ${suya.nombre}, donde suele venir»).`,
+          resumen: `${de}: sin sede en el mensaje, la de siempre del cliente ${c.id} es la ${suya.id}, no la ${p.sedeId}`,
+        };
+      }
+      deSiempre.sede = true;
+    }
+    return hecho();
   }
 
   /**
-   * Lo que se dijo de lo de siempre a quien pide los huecos: la nota para
-   * que lo diga igual que el texto fijo. Vacío si nada salió de ahí.
+   * Lo que se dijo de lo de siempre a quien pide los huecos (o la
+   * reserva): la nota para que lo diga igual que el texto fijo. Vacío si
+   * nada salió de ahí.
    */
   private notaDeSiempre(
     c: ClienteRecordado,
     deSiempre: DeSiempre | null,
     sede: string,
+    servicio: string,
   ): string {
-    if (!deSiempre?.sede) return '';
-    return ` Para ${nombreEntreComillas(c.nombre)} el mensaje no dice la sede: es la suya de siempre, ${nombreEntreComillas(sede)}, donde suele venir. Díselo así («en ${sede}, donde suele venir»).`;
+    if (!deSiempre) return '';
+    const nombre = nombreEntreComillas(c.nombre);
+    if (deSiempre.sede && deSiempre.servicio) {
+      return ` Para ${nombre} el mensaje no dice el servicio ni la sede: son los de siempre, ${nombreEntreComillas(servicio)} en ${nombreEntreComillas(sede)}, donde suele venir. Díselo así («${servicio}, su servicio de siempre, en ${sede}, donde suele venir»).`;
+    }
+    if (deSiempre.sede) {
+      return ` Para ${nombre} el mensaje no dice la sede: es la suya de siempre, ${nombreEntreComillas(sede)}, donde suele venir. Díselo así («en ${sede}, donde suele venir»).`;
+    }
+    return ` Para ${nombre} el mensaje no dice el servicio: es el suyo de siempre, ${nombreEntreComillas(servicio)}. Díselo así («${servicio}, su servicio de siempre»).`;
   }
 
   /**
@@ -4985,9 +5185,10 @@ export class HerramientasNegocioService {
       paraCliente = null;
     }
 
-    /* Undécima ronda (25/12), la decisión del dueño: sin sede en el
-       mensaje, la reserva nueva de su cliente va a la sede donde suele
-       venir y se dice; si es nuevo, se pregunta (loDeSiempreEnLaReserva). Vivo 25/12, 3764: la
+    /* Undécima ronda (25/12), la decisión del dueño: sin sede ni servicio
+       en el mensaje, la reserva nueva de su cliente va a lo de siempre (la
+       sede donde suele venir, su servicio de siempre) y se dice; si es
+       nuevo, se pregunta (loDeSiempreEnLaReserva). Vivo 25/12, 3764: la
        reserva de Ana Molina en Demo Centro, cuando sus cortes son en Demo
        Playa. Al mover, con un botón, con pedidos para varios clientes, con
        «lo de siempre» o al preguntar quién está libre, como antes. */
@@ -5215,7 +5416,12 @@ export class HerramientasNegocioService {
               : `No hay huecos para ${r.servicio.nombre} en ${r.sede.nombre} ${textoBuscado}. Ofrece otra franja u otro profesional.`
           }${ahoraEsta}${sinFecha}${ignorados}${delMensaje.aviso}${
             paraCliente
-              ? this.notaDeSiempre(paraCliente, deSiempre, r.sede.nombre)
+              ? this.notaDeSiempre(
+                  paraCliente,
+                  deSiempre,
+                  r.sede.nombre,
+                  r.servicio.nombre,
+                )
               : ''
           }`,
         },
@@ -5463,8 +5669,13 @@ export class HerramientasNegocioService {
             }
           : {}),
         ...paraMover,
-        ...(deSiempre?.sede && paraCliente
-          ? { de_siempre: { sede: r.sede.nombre } }
+        ...(deSiempre && paraCliente
+          ? {
+              de_siempre: {
+                ...(deSiempre.sede ? { sede: r.sede.nombre } : {}),
+                ...(deSiempre.servicio ? { servicio: r.servicio.nombre } : {}),
+              },
+            }
           : {}),
         ...(cita
           ? {}
@@ -5494,7 +5705,12 @@ export class HerramientasNegocioService {
                     : 'Aún no hay cliente elegido: pregunta para quién es.'
             }${
               paraCliente
-                ? this.notaDeSiempre(paraCliente, deSiempre, r.sede.nombre)
+                ? this.notaDeSiempre(
+                    paraCliente,
+                    deSiempre,
+                    r.sede.nombre,
+                    r.servicio.nombre,
+                  )
                 : ''
             }${notaSoloHuecos} ${
               pidioMover
@@ -6235,25 +6451,35 @@ export class HerramientasNegocioService {
       );
     }
     /* Lo de siempre (undécima ronda): un hueco que se buscó para él trae
-       si su sede salió de ahí, salvo que este mensaje la diga ahora (una
-       sede o un profesional: entonces no se dice «donde suele venir»).
-       Uno que no se buscó para él (sin cliente, «¿quién está libre…?»),
-       como en buscar_huecos: si el mensaje no dice la sede, la de siempre. */
+       lo que salió de ahí, salvo lo que este mensaje dice ahora (una sede,
+       un profesional o un servicio: entonces no se dice «donde suele
+       venir» ni «su servicio de siempre»). Uno que no se buscó para él
+       (sin cliente, «¿quién está libre…?»), como en buscar_huecos: si el
+       mensaje no dice la sede o el servicio, los de siempre; salvo si lo
+       tocó él en su tarjeta (y se le preguntó para quién es, R6A-2): eso
+       ya lo eligió. */
     let deSiempre: DeSiempre | null = null;
-    if (hueco.clienteId === cliente.id) {
-      deSiempre = hueco.deSiempre?.sede ? { sede: true } : null;
-      if (
-        deSiempre &&
-        typeof t.mensaje === 'string' &&
-        t.mensaje.trim() &&
-        (await this.dicenLaSede(
-          t,
-          [t.mensaje],
-          (await this.catalogoDeSusSedes(t)) ?? [],
-          [hueco.profesional],
-        ))
-      ) {
-        deSiempre = null;
+    const loToco = hueco.tocado != null && hueco.tocado >= t.turno - 1;
+    if (loToco) {
+      deSiempre = null;
+    } else if (hueco.clienteId === cliente.id) {
+      deSiempre = hueco.deSiempre ? { ...hueco.deSiempre } : null;
+      if (deSiempre && typeof t.mensaje === 'string' && t.mensaje.trim()) {
+        const ahora = [t.mensaje];
+        const todos = (await this.catalogoDeSusSedes(t)) ?? [];
+        if (
+          deSiempre.sede &&
+          (await this.dicenLaSede(t, ahora, todos, [hueco.profesional]))
+        ) {
+          delete deSiempre.sede;
+        }
+        if (
+          deSiempre.servicio &&
+          (await this.dicenElServicio(t, ahora, todos))
+        ) {
+          delete deSiempre.servicio;
+        }
+        if (!deSiempre.sede && !deSiempre.servicio) deSiempre = null;
       }
     } else {
       const siempre = await this.loDeSiempreEnLaReserva(t, cliente, {

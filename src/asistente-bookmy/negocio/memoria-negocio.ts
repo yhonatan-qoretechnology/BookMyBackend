@@ -85,11 +85,12 @@ export interface ClienteRecordado {
 
 /**
  * Lo que salió de lo de siempre del cliente y no de lo que se escribió
- * (undécima ronda, decisión del dueño): la sede en que suele venir. El
- * texto fijo de la reserva lo dice.
+ * (undécima ronda, decisión del dueño): la sede en que suele venir, su
+ * servicio de siempre o los dos. El texto fijo de la reserva lo dice.
  */
 export interface DeSiempre {
   sede?: true;
+  servicio?: true;
 }
 
 /** Un hueco enseñado (una reserva = un servicio: un solo tramo). */
@@ -138,11 +139,17 @@ export interface HuecoNegocio {
    */
   busqueda?: string;
   /**
-   * Reserva nueva de un cliente: la sede de la búsqueda salió de lo de
-   * siempre del cliente, no del mensaje (undécima ronda). Pasa a su
-   * propuesta. Sin el campo, no.
+   * Reserva nueva de un cliente: la sede o el servicio de la búsqueda
+   * salieron de lo de siempre del cliente, no del mensaje (undécima
+   * ronda). Pasa a su propuesta. Sin el campo, de nada de eso.
    */
   deSiempre?: DeSiempre;
+  /**
+   * El turno en que lo tocó en su tarjeta sin tener cliente (y se le
+   * preguntó para quién es): su sede y su servicio ya los eligió él, y lo
+   * de siempre no los cambia (undécima ronda). Sin el campo, no lo tocó.
+   */
+  tocado?: number;
 }
 
 /** Un servicio ya visto en el chat, con su id: así no hay que inventarlo. */
@@ -256,9 +263,9 @@ export interface PropuestaNegocio {
    */
   servicioPorIdioma?: ServicioPorIdioma;
   /**
-   * RESERVA: su sede salió de lo de siempre del cliente (del hueco del que
-   * sale): el texto fijo lo dice («…, donde suele venir»). Sin el campo,
-   * nada.
+   * RESERVA: su sede o su servicio salieron de lo de siempre del cliente
+   * (del hueco del que sale): el texto fijo lo dice («…, su servicio de
+   * siempre, …», «…, donde suele venir»). Sin el campo, nada.
    */
   deSiempre?: DeSiempre;
   /** CANCELACION y CAMBIO: la cita y cómo se enseña */

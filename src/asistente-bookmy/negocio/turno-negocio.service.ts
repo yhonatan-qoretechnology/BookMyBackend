@@ -1310,6 +1310,10 @@ export class TurnoNegocioService {
        texto fijo, sin el modelo y sin preparar nada; nunca a nombre del
        cliente de antes (L32). La propuesta pendiente, si la hay, sigue. */
     if (boton?.paraQuien) {
+      /* lo eligió él: su sede y su servicio no salen de lo de siempre del
+         cliente que diga después (undécima ronda) */
+      const tocado = ctx.huecos.find((h) => h.ref === boton.paraQuien?.ref);
+      if (tocado) tocado.tocado = turno;
       return this.cerrarTurno({
         convId,
         turno,

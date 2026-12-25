@@ -7622,11 +7622,16 @@ describe('HerramientasNegocioService · lo de siempre: la sede donde suele venir
     prisma.serviceSedeProfesional.findMany.mockResolvedValue([relacion(22)]);
     const ctx = conAnaDeAntes();
     ctx.huecos = [hueco('h4', '10:00')];
+    const antes = '¿Quién está libre mañana a las 10 para un corte?';
 
     const sin = await servicio.ejecutar(
       'preparar_reserva',
       { hueco_ref: 'h4', cliente_ref: 'k1' },
-      turnoDe(ctx, { turno: 3, mensaje: 'para Ana López, la de las 10:00' }),
+      turnoDe(ctx, {
+        turno: 3,
+        mensaje: 'para Ana López, la de las 10:00',
+        mensajeAnterior: antes,
+      }),
     );
     expect(sin.datos.error).toBe(
       'Para «Ana López» el mensaje no dice la sede y no tiene una de siempre (no tiene citas en tus sedes de los últimos 6 meses): no busques ni prepares nada. Pregúntale de tú en qué sede, en una frase: «¿En qué sede le reservo a Ana López: Centro o Norte?».',
@@ -7642,6 +7647,7 @@ describe('HerramientasNegocioService · lo de siempre: la sede donde suele venir
       turnoDe(ctx, {
         turno: 3,
         mensaje: 'para Ana López, la de las 10:00 con Lucía',
+        mensajeAnterior: antes,
       }),
     );
     expect(con.datos.error).toBeUndefined();

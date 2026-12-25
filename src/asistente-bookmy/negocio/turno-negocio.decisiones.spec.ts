@@ -1471,8 +1471,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     nuevas: Record<number, CitaDeVerdad[]>,
   ) {
     const previas = historias.get(datos);
-    const citas = { ...previas, ...nuevas };
-    historias.set(datos, citas);
+    historias.set(datos, { ...previas, ...nuevas });
     if (previas) return datos;
     const antes = datos.appointment.findMany.getMockImplementation() as
       | ((q: unknown) => Promise<unknown[]>)
@@ -1490,7 +1489,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         const sedes = sedesDelWhere(w);
         return Promise.resolve(
           (ids as number[]).flatMap((u) =>
-            (citas[u] ?? [])
+            (historias.get(datos)?.[u] ?? [])
               .filter(
                 ([, sede, , , estado, inicio]) =>
                   !fuera.includes(estado) &&
@@ -6876,6 +6875,409 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         'Ese hueco es de otra sede: no lo prepares. Busca sus huecos con buscar_huecos con sede_id 6',
       );
       expect(memoriaFinal(m).propuesta).toBeNull();
+    });
+  });
+
+  describe('undécima ronda · el servicio de siempre, por decisión del dueño', () => {
+    /** Los seis servicios de la demo, con su precio y su duración de verdad. */
+    const SERVICIOS: Record<
+      number,
+      { es: string; en: string; importe: number; duracion: number }
+    > = {
+      191: { es: 'Corte de pelo', en: 'Haircut', importe: 18, duracion: 30 },
+      192: {
+        es: 'Color y mechas',
+        en: 'Color and highlights',
+        importe: 55,
+        duracion: 90,
+      },
+      193: {
+        es: 'Manicura semipermanente',
+        en: 'Gel manicure',
+        importe: 25,
+        duracion: 45,
+      },
+      194: {
+        es: 'Pedicura spa',
+        en: 'Spa pedicure',
+        importe: 30,
+        duracion: 50,
+      },
+      195: {
+        es: 'Tratamiento facial',
+        en: 'Facial treatment',
+        importe: 40,
+        duracion: 60,
+      },
+      196: {
+        es: 'Masaje relajante',
+        en: 'Relaxing massage',
+        importe: 45,
+        duracion: 60,
+      },
+    };
+    /** El catálogo de verdad: los seis en las dos sedes, cada uno con los dos de su sede. */
+    function conElCatalogo(datos: ReturnType<typeof datosDemo>) {
+      const filas = Object.entries(SERVICIOS).flatMap(([id, sv]) =>
+        Object.entries(EQUIPO).map(([pro, p]) => ({
+          sedeId: p.sedeId,
+          serviceId: Number(id),
+          profesional: { id: Number(pro), nombre: p.nombre },
+          service: {
+            translations: [
+              { language: 'es', name: sv.es },
+              { language: 'en', name: sv.en },
+            ],
+            prices: [
+              { amount: sv.importe, duration: sv.duracion, currency: 'EUR' },
+            ],
+          },
+          sede: {
+            nombre: p.sedeId === 5 ? 'Demo Centro' : 'Demo Playa',
+            empresa: { country: { moneda: 'EUR' } },
+          },
+        })),
+      );
+      datos.serviceSedeProfesional.findMany.mockImplementation(
+        ({ where }: { where: unknown }) => {
+          const ids = sedesDelWhere(where);
+          return Promise.resolve(
+            filas.filter((r) => !ids || ids.includes(r.sedeId)),
+          );
+        },
+      );
+      return datos;
+    }
+    /** La agenda de ese día con el servicio que se busca (su nombre y su duración). */
+    function agendaDeServicios(dia: string, libres: Array<[number, number]>) {
+      return {
+        buscarHuecos: jest.fn(
+          (a: {
+            sedeId: number;
+            servicioId: number;
+            fecha?: string | null;
+            profesionalId?: number | null;
+            soloInicioMin?: number;
+            idioma?: string;
+          }) => {
+            const sv = SERVICIOS[a.servicioId];
+            const elDia = a.fecha ?? dia;
+            const huecos = (elDia === dia ? libres : [])
+              .filter(([, pro]) => EQUIPO[pro].sedeId === a.sedeId)
+              .filter(
+                ([, pro]) => a.profesionalId == null || pro === a.profesionalId,
+              )
+              .filter(
+                ([min]) => a.soloInicioMin == null || min === a.soloInicioMin,
+              )
+              .map(([min, pro]) => ({
+                dia: elDia,
+                inicioMin: min,
+                profesionalId: pro,
+                profesional: EQUIPO[pro].nombre,
+                tramos: [
+                  {
+                    servicioId: a.servicioId,
+                    duracion: sv.duracion,
+                    inicio: enMadrid(elDia, min),
+                    fin: enMadrid(elDia, min + sv.duracion),
+                  },
+                ],
+              }));
+            const tarifa = {
+              importe: sv.importe,
+              duracion: sv.duracion,
+              moneda: 'EUR',
+            };
+            return Promise.resolve({
+              ok: true as const,
+              sede: {
+                id: a.sedeId,
+                nombre: a.sedeId === 5 ? 'Demo Centro' : 'Demo Playa',
+                direccion: null,
+              },
+              zona: 'Europe/Madrid',
+              servicio: {
+                id: a.servicioId,
+                nombre: a.idioma === 'en' ? sv.en : sv.es,
+                tarifa,
+                tarifas: [tarifa],
+              },
+              extra: null,
+              diaPedido: elDia,
+              dia: elDia,
+              huecos,
+              libresEseDia: huecos.length,
+              otrosDias: [],
+            });
+          },
+        ),
+      };
+    }
+    const MARINA = { id: 127, nombre: 'Marina Nunez' };
+    /** La demo con el catálogo de verdad, las citas de verdad y Marina Nunez (nueva) en la cartera. */
+    function demo() {
+      const datos = conElCatalogo(
+        conHistoria(conElena(datosDemo()), {
+          43: CITAS_DE_DAVID,
+          [MARINA.id]: [[971, 6, 191, 27, 'CANCELLED', '2027-01-13T16:00:00Z']],
+        }),
+      );
+      const deLaCartera = datos.users.findMany.getMockImplementation() as
+        | ((q: { where: unknown }) => Promise<unknown[]>)
+        | undefined;
+      datos.users.findMany.mockImplementation((q: { where: unknown }) =>
+        JSON.stringify(q.where).includes(`"contains":"${MARINA.nombre}"`)
+          ? Promise.resolve([
+              {
+                id: MARINA.id,
+                email: 'cliente127@bookmydemo.es',
+                UserData: { name: MARINA.nombre, phone: '+34 600 000 127' },
+                _count: { Appointment: 0 },
+              },
+            ])
+          : (deLaCartera?.(q) ?? Promise.resolve([])),
+      );
+      return datos;
+    }
+    /** El lunes 11 a las 17:00: Lucia en Demo Centro y Paula en Demo Playa. */
+    const agendaDel11 = () =>
+      agendaDeServicios('2027-01-11', [
+        [1020, 25],
+        [1020, 27],
+      ]);
+    const A_LAS_17 = { fecha: '2027-01-11', hora_preferida: '17:00' };
+    const resumenes = (m: Montaje) => auditoria(m).map((u) => u.resumen);
+    const D3732 =
+      'Busca huecos para David Ortiz el lunes 11 de enero por la tarde y se lo reservas a las 17';
+
+    it('vivo 25/12 · 3732 → 3734 · «Busca huecos para David Ortiz el lunes 11 de enero por la tarde y se lo reservas a las 17»: sin servicio en el mensaje, el suyo de siempre (la manicura, en Demo Centro, donde se la hace); el corte no vale', async () => {
+      const m = montar({ datos: demo(), agenda: agendaDel11() });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', { ...A_LAS_17, sede_id: 5, servicio_id: 191 }),
+        )
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', { ...A_LAS_17, sede_id: 5, servicio_id: 193 }),
+        )
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: refDelHueco(
+                loQueVioElModelo(m),
+                '17:00',
+                'Lucia Fernandez',
+              ),
+              cliente_ref: 'k1',
+            }),
+          ),
+        )
+        .mockResolvedValue(texto('He preparado la reserva de David.'));
+
+      await escribe(m, D3732, memoriaNegocioVacia(), undefined, {
+        sesion: DUENO,
+      });
+
+      expect(resumenes(m)).toContain(
+        'huecos: sin servicio en el mensaje, el de siempre del cliente 43 es el 193, no el 191',
+      );
+      const vistos = loQueVioElModelo(m);
+      expect(vistos[1].error).toBe(
+        'Para «David Ortiz» el mensaje no dice el servicio, así que es el suyo de siempre: «Manicura semipermanente» (servicio_id 193). Busca con servicio_id 193 y sede_id 5 («Demo Centro», donde suele venir). No le preguntes el servicio: díselo («Manicura semipermanente, su servicio de siempre»).',
+      );
+      /* a la agenda no llega el corte */
+      expect(m.agenda.buscarHuecos).not.toHaveBeenCalledWith(
+        expect.objectContaining({ servicioId: 191 }),
+      );
+      expect(vistos[2].de_siempre).toEqual({
+        sede: 'Demo Centro',
+        servicio: 'Manicura semipermanente',
+      });
+      expect(String(vistos[2].nota)).toContain(
+        'son los de siempre, «Manicura semipermanente» en «Demo Centro», donde suele venir',
+      );
+      expect(String(vistos[2].nota)).toContain('prepara ya la reserva');
+      const final = memoriaFinal(m);
+      expect(final.propuesta?.reserva).toEqual(
+        expect.objectContaining({
+          sedeId: 5,
+          dia: '2027-01-11',
+          hora: '17:00',
+        }),
+      );
+      expect(final.propuesta?.reserva?.tramo).toEqual(
+        expect.objectContaining({ servicioId: 193, profesionalId: 25 }),
+      );
+      expect(final.propuesta?.deSiempre).toEqual({
+        sede: true,
+        servicio: true,
+      });
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+    });
+
+    it('3732 · si el modelo busca un servicio que no es («cita»), buscar_servicio le da el suyo de siempre y dónde, y que no pregunte', async () => {
+      const m = montar({ datos: demo(), agenda: agendaDel11() });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+        .mockResolvedValueOnce(pide('buscar_servicio', { texto: 'cita' }))
+        .mockResolvedValue(texto('Te busco su manicura.'));
+
+      await escribe(m, D3732, memoriaNegocioVacia(), undefined, {
+        sesion: DUENO,
+      });
+
+      const vio = loQueVioElModelo(m)[1];
+      expect(vio.servicio_de_siempre).toEqual({
+        cliente: 'k1',
+        servicio_id: 193,
+        nombre: 'Manicura semipermanente',
+        sede_id: 5,
+        sede: 'Demo Centro',
+      });
+      expect(String(vio.nota)).toContain(
+        'para «David Ortiz» es el suyo de siempre, «Manicura semipermanente» (servicio_id 193), en «Demo Centro» (sede_id 5), donde suele venir.',
+      );
+      expect(String(vio.nota)).toContain('No le preguntes qué servicio');
+    });
+
+    it('sin un servicio de siempre (Elena Soto: tantas manicuras como tratamientos faciales): no se busca nada; que pregunte qué servicio', async () => {
+      const m = montar({
+        datos: demo(),
+        agenda: agendaDeServicios('2027-01-15', [[600, 25]]),
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Elena Soto' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2027-01-15',
+            hora_preferida: '10:00',
+          }),
+        )
+        .mockResolvedValue(texto('¿Qué servicio le reservo a Elena Soto?'));
+
+      await escribe(
+        m,
+        'Resérvale a Elena Soto el viernes 15 de enero a las 10',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(loQueVioElModelo(m)[1].error).toBe(
+        'Para «Elena Soto» el mensaje no dice el servicio y no tiene uno de siempre (no se ha hecho uno más que los otros): no busques ni prepares nada. Pregúntale de tú qué servicio, en una frase: «¿Qué servicio le reservo a Elena Soto?».',
+      );
+      expect(resumenes(m)).toContain(
+        'huecos: sin servicio en el mensaje y el cliente 42 no tiene uno de siempre: que pregunte',
+      );
+      expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+      expect(memoriaFinal(m).propuesta).toBeNull();
+    });
+
+    it('cliente nuevo (Marina Nunez) sin servicio ni sede en el mensaje: una sola pregunta por las dos cosas', async () => {
+      const m = montar({ datos: demo(), agenda: agendaDel11() });
+      m.openai.chat
+        .mockResolvedValueOnce(
+          pide('buscar_cliente', { texto: 'Marina Nunez' }),
+        )
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', { ...A_LAS_17, sede_id: 5, servicio_id: 191 }),
+        )
+        .mockResolvedValue(texto('¿Qué le reservo?'));
+
+      await escribe(
+        m,
+        'Resérvale a Marina Nunez el lunes 11 de enero a las 17',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(loQueVioElModelo(m)[1].error).toBe(
+        'Para «Marina Nunez» el mensaje no dice el servicio y no tiene uno de siempre (no tiene citas en tus sedes de los últimos 6 meses): no busques ni prepares nada. Pregúntale de tú qué servicio y en qué sede, en una frase: «¿Qué servicio le reservo a Marina Nunez, y en qué sede: Demo Centro o Demo Playa?».',
+      );
+      expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['un tinte', 192, 'Color y mechas'],
+      ['las uñas', 193, 'Manicura semipermanente'],
+    ])(
+      'control · «Resérvale a David Ortiz %s…» dice un servicio (aunque no se llame así): vale lo que busque el modelo, y solo la sede sale de lo de siempre',
+      async (dicho, servicio_id, nombre) => {
+        const m = montar({ datos: demo(), agenda: agendaDel11() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'David Ortiz' }),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              ...A_LAS_17,
+              sede_id: servicio_id === 193 ? 5 : 6,
+              servicio_id,
+            }),
+          )
+          .mockResolvedValue(texto('Te dejo sus huecos.'));
+
+        await escribe(
+          m,
+          `Resérvale a David Ortiz ${dicho} el lunes 11 de enero a las 17`,
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        const vio = loQueVioElModelo(m)[1];
+        expect(vio.error).toBeUndefined();
+        expect(vio.de_siempre).toEqual({
+          sede: servicio_id === 193 ? 'Demo Centro' : 'Demo Playa',
+        });
+        expect(JSON.stringify(vio)).not.toContain('su servicio de siempre');
+        expect(String(vio.nota)).not.toContain(nombre + ', su servicio');
+      },
+    );
+
+    it('el admin de Demo Centro: su sede no cambia; solo el servicio sale de lo de siempre (sus manicuras en Demo Centro)', async () => {
+      const m = montar({ datos: demo(), agenda: agendaDel11() });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', { ...A_LAS_17, sede_id: 5, servicio_id: 191 }),
+        )
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', { ...A_LAS_17, sede_id: 5, servicio_id: 193 }),
+        )
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: refDelHueco(
+                loQueVioElModelo(m),
+                '17:00',
+                'Lucia Fernandez',
+              ),
+              cliente_ref: 'k1',
+            }),
+          ),
+        )
+        .mockResolvedValue(texto('He preparado la reserva de David.'));
+
+      await escribe(
+        m,
+        'Resérvale a David Ortiz el lunes 11 de enero a las 17',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: ADMIN_CENTRO },
+      );
+
+      expect(loQueVioElModelo(m)[1].error).toBe(
+        'Para «David Ortiz» el mensaje no dice el servicio, así que es el suyo de siempre: «Manicura semipermanente» (servicio_id 193). Busca con servicio_id 193. No le preguntes el servicio: díselo («Manicura semipermanente, su servicio de siempre»).',
+      );
+      const final = memoriaFinal(m);
+      expect(final.propuesta?.reserva?.sedeId).toBe(5);
+      expect(final.propuesta?.reserva?.tramo.servicioId).toBe(193);
+      expect(final.propuesta?.deSiempre).toEqual({ servicio: true });
     });
   });
 });
