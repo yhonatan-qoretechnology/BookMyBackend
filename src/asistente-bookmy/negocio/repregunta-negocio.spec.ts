@@ -700,6 +700,32 @@ describe('quiereConfirmarNegocio (undécima ronda)', () => {
     expect(quiereConfirmarNegocio(dijo, reserva)).toBe(true);
   });
 
+  /* R8B-5: más formas claras de querer que salga una reserva. */
+  it.each([
+    'Resérvala y dime qué citas hay mañana en la de la playa',
+    'Perfecto, resérvasela. Y dime qué citas hay mañana en la de la playa',
+    'Book it and tell me what appointments there are tomorrow at the playa one',
+    'Sí por favor y dime qué citas hay mañana en la de la playa',
+    'De acuerdo, y dime qué citas hay mañana en la de la playa',
+    'Perfecto',
+  ])('R8B-5 · «%s» quería confirmarla', (dijo) => {
+    expect(quiereConfirmarNegocio(dijo, reserva)).toBe(true);
+  });
+
+  it.each([
+    'No la reserves todavía',
+    'No estoy de acuerdo',
+    'Resérvale otra a Luis',
+    "Don't book it yet",
+  ])('R8B-5 · «%s» no', (dijo) => {
+    expect(quiereConfirmarNegocio(dijo, reserva)).toBe(false);
+  });
+
+  it('R8B-5 · «resérvala» o «book it» solo en una reserva', () => {
+    expect(quiereConfirmarNegocio('Resérvala', cancelacion)).toBe(false);
+    expect(quiereConfirmarNegocio('Book it', cancelacion)).toBe(false);
+  });
+
   it.each([
     'Dime qué citas hay mañana en la de la playa',
     'Si tienes hueco en la de la playa, dímelo',

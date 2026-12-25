@@ -367,13 +367,25 @@ const QUE_SI = /\bque\s+(?:si|vale|ok)\b/;
 /** Una orden de que salga: «confírmala», «adelante», «hazlo», «go ahead». */
 const ORDEN_DE_CONFIRMAR =
   /\b(?:confirm\w*|adelante|hazlo|go\s+ahead|do\s+it)\b/;
+/**
+ * Otro «sí» claro (R8B-5): «Sí por favor…», o al empezar «De acuerdo, …»
+ * o «Perfecto, …» («No estoy de acuerdo» no empieza así).
+ */
+const SI_DE_OTRA_MANERA = new RegExp(
+  String.raw`(?:^|[^\p{L}\p{N}])${SI}\s+(?:por\s+favor|porfa|porfi|please)(?![\p{L}\p{N}])|^[^\p{L}\p{N}]*(?:de\s+acuerdo|perfect[oa]?)(?![\p{L}\p{N}])`,
+  'u',
+);
+/** Que salga una reserva: «resérvala», «resérvasela», «book it» (no «resérvale otra a Luis», R8B-5). */
+const ORDEN_DE_RESERVARLA = /\b(?:reservala|reservasela|book\s+it)\b/;
 
 /**
  * ¿Lo que escribió quería que la propuesta saliera? Un «sí» claro para
  * la puerta, un «sí» con solo signos detrás («Sí, confírmala. Y dime…»,
- * «Sí 👍»), «que sí» («Marta dice que sí y confirma») o una orden que no
- * niega («confírmala», «adelante»; «cancélala» en una cancelación). «Si
- * puedes…», «no la confirmes» o «reserva otra», no. Solo para decirlo
+ * «Sí 👍»), «Sí por favor», «De acuerdo, …» o «Perfecto, …» al empezar,
+ * «que sí» («Marta dice que sí y confirma») o una orden que no niega
+ * («confírmala», «adelante»; «resérvala» o «book it» en una reserva,
+ * R8B-5; «cancélala» en una cancelación). «Si puedes…», «no la
+ * confirmes» o «reserva otra», no. Solo para decirlo
  * cuando su tarjeta vuelve («Aún no la he confirmado.», undécima ronda,
  * 3699 y 3727): la puerta del «sí» no lo mira.
  */
@@ -396,8 +408,10 @@ export function quiereConfirmarNegocio(
   );
   return (
     SI_SUELTO.test(t) ||
+    SI_DE_OTRA_MANERA.test(t) ||
     QUE_SI.test(t) ||
     ORDEN_DE_CONFIRMAR.test(t) ||
+    (propuesta.tipo === 'RESERVA' && ORDEN_DE_RESERVARLA.test(t)) ||
     (propuesta.tipo === 'CANCELACION' && PALABRAS_DE_CANCELAR.test(t))
   );
 }

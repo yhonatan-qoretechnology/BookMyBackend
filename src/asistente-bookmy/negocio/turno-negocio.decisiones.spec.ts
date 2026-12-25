@@ -6463,6 +6463,23 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         'Dime qué citas hay mañana en la de la playa',
         `${SEDE_AJENA} ${OTRA_VEZ_ELENA}`,
       ],
+      /* R8B-5: otras formas claras de querer que salga */
+      [
+        'Resérvala y dime qué citas hay mañana en la de la playa',
+        `${SEDE_AJENA} Aún no la he confirmado. ${OTRA_VEZ_ELENA}`,
+      ],
+      [
+        'Perfecto, resérvasela. Y dime qué citas hay mañana en la de la playa',
+        `${SEDE_AJENA} Aún no la he confirmado. ${OTRA_VEZ_ELENA}`,
+      ],
+      [
+        'Sí por favor y dime qué citas hay mañana en la de la playa',
+        `${SEDE_AJENA} Aún no la he confirmado. ${OTRA_VEZ_ELENA}`,
+      ],
+      [
+        'De acuerdo, y dime qué citas hay mañana en la de la playa',
+        `${SEDE_AJENA} Aún no la he confirmado. ${OTRA_VEZ_ELENA}`,
+      ],
     ])(
       '3699 · admin, la reserva de Elena pendiente: «%s» dice que aún no la ha confirmado solo si había un «sí», y no confirma nada',
       async (dijo, dira) => {
@@ -6493,6 +6510,35 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         expect(memoriaFinal(m).propuesta?.ref).toBe('p1');
       },
     );
+
+    it("R8B-5 · admin, la reserva de Elena pendiente: «Book it and tell me what appointments there are tomorrow at the playa one» dice «I haven't confirmed it yet.» y no confirma nada", async () => {
+      const dijo =
+        'Book it and tell me what appointments there are tomorrow at the playa one';
+      const m = montar({
+        datos: conElena(datosDemo()),
+        agenda: agendaDemo('2027-01-15', [[600, 25]]),
+        historial: [
+          {
+            rol: 'assistant',
+            texto: TEXTO_DE_ELENA,
+            tarjetas: [{ tipo: 'resumen', propuesta: 'p1' }],
+          },
+          { rol: 'user', texto: dijo, tarjetas: null },
+        ],
+      });
+      m.openai.chat.mockResolvedValue(texto('Done.'));
+
+      const r = await escribe(m, dijo, conElenaPendiente(), undefined, {
+        sesion: ADMIN_CENTRO,
+      });
+
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+      expect(r.mensaje.texto).toContain("I haven't confirmed it yet.");
+      expect(r.mensaje.tarjetas).toEqual([
+        expect.objectContaining({ tipo: 'resumen', propuesta: 'p1' }),
+      ]);
+      expect(memoriaFinal(m).propuesta?.ref).toBe('p1');
+    });
 
     /* Undécima ronda, 4b (3726 → 3727): «Marta dice que sí y confirma»
        justo tras su tarjeta es lo que cuenta de Marta, no el «sí» de quien
