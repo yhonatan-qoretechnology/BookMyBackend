@@ -3007,14 +3007,24 @@ export class HerramientasNegocioService {
     hoy: string,
   ): boolean {
     const sedes = t.sesion.alcance.sedes;
+    const clientes = t.ctx.clientes.map((c) => c.nombre);
     /* el trozo nombra ese servicio: «un corte» con «Corte de pelo» */
     const nombraElServicio = (trozo: string, servicio: string) =>
       encajaServicio(servicio, trozo, true);
     return pide.reservas.some((r) => {
       if (r.hora !== h.hora) return false;
       if (r.dia && !cuadraConElDia(r.dia, h.dia, null, hoy)) return false;
-      const nombradas = sedes.filter((s) => nombraLaSede(r.texto, s, sedes));
-      if (nombradas.length && !nombradas.some((s) => s.id === h.sedeId)) {
+      /* Otra sede, solo si el trozo la nombra como un sitio y la del hueco
+         no sale de ninguna forma, como en cuadraConSuReserva: «…, que luego
+         se va a la playa» no es Demo Playa (vivo 25/12, 3768-3769: sin el
+         empujón, el modelo preguntó «¿Preparo la reserva?»). */
+      const laDice = sedes.some(
+        (s) => s.id === h.sedeId && nombraLaSede(r.texto, s, sedes),
+      );
+      if (
+        sedesNombradasComoUnSitio(r.texto, sedes, clientes).length &&
+        !laDice
+      ) {
         return false;
       }
       const otros = t.ctx.servicios.filter(

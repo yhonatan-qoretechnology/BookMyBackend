@@ -6898,6 +6898,56 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     });
   });
 
+  /* Undécima ronda, 4a (vivo 25/12, 3768 → 3769): la hora libre de la
+     búsqueda solo empujaba a preparar «ya» la reserva si el trozo no
+     nombraba otra sede, y para eso bastaba «playa» suelta: con «…, que
+     luego se va a la playa» no salió el empujón y el modelo preguntó
+     «¿Preparo la reserva?». Ahora solo cuenta una sede nombrada como un
+     sitio (como en la búsqueda, R6A-8 y R7A-3). */
+  it.each([
+    'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que luego se va a la playa',
+    'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que el sábado se va a Playa del Carmen',
+  ])(
+    'vivo 25/12 · 3768 → 3769 · «%s»: la hora libre en Demo Centro empuja a preparar ya su reserva',
+    async (dijo) => {
+      const m = montar({
+        datos: conElena(datosDemo()),
+        agenda: agendaDemo('2027-01-15', [[600, 25]]),
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Elena Soto' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2027-01-15',
+            hora_preferida: '10:00',
+          }),
+        )
+        .mockResolvedValue(
+          texto(
+            'El viernes 15 de enero a las 10:00 está libre para el corte de Elena Soto en Demo Centro. ¿Preparo la reserva?',
+          ),
+        );
+
+      await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+        sesion: DUENO,
+      });
+
+      const vio = loQueVioElModelo(m)[1];
+      expect(vio.error).toBeUndefined();
+      expect(vio.hora_pedida_libre).toEqual(
+        expect.objectContaining({
+          hora: '10:00',
+          profesional: 'Lucia Fernandez',
+        }),
+      );
+      expect(String(vio.nota)).toContain(
+        'prepara ya la reserva con preparar_reserva, ese hueco y k1',
+      );
+    },
+  );
+
   describe('undécima ronda · el servicio de siempre, por decisión del dueño', () => {
     /** Los seis servicios de la demo, con su precio y su duración de verdad. */
     const SERVICIOS: Record<

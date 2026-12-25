@@ -6236,6 +6236,42 @@ describe('HerramientasNegocioService · reservar a uno y huecos para otro en el 
     }
   });
 
+  /* Undécima ronda, 4a (3768): la sede de la reserva de Ana solo cuenta
+     nombrada como un sitio. «La del centro» sí lo es: la búsqueda de David
+     a esa hora en Norte no es la de Ana (como R6A-5 con «en Centro»). */
+  it('undécima ronda · «… en la del centro y busca huecos para David… en Norte»: la búsqueda de David a la hora de Ana no empuja a preparar la de Ana', async () => {
+    const { servicio, agenda, prisma } = montar();
+    prisma.serviceSedeProfesional.findMany.mockResolvedValue([
+      relacion(21, 11, [['es', 'Corte']], 3),
+      relacion(30, 11, [['es', 'Corte']], 4),
+    ]);
+    const base = agendaCon([[960, 30]], '2026-12-28');
+    agenda.buscarHuecos.mockResolvedValue({
+      ...base,
+      sede: { id: 4, nombre: 'Norte', direccion: null },
+    });
+    const ctx = memoriaConLosDos();
+    ctx.propuesta = null;
+
+    const r = await servicio.ejecutar(
+      'buscar_huecos',
+      {
+        sede_id: 4,
+        servicio_id: 11,
+        fecha: '2026-12-28',
+        hora_preferida: '16:00',
+      },
+      turnoDe(ctx, {
+        mensaje:
+          'Resérvale a Ana Molina un corte el lunes 28 a las 16:00 en la del centro y busca huecos para David Ortiz ese día en Norte',
+      }),
+    );
+
+    expect(r.datos.error).toBeUndefined();
+    expect(r.datos.hora_pedida_libre).toBeUndefined();
+    expect(r.datos.nota).not.toContain('prepara ya');
+  });
+
   it('«¿Hay hueco el viernes a las 10 para Ana?» solo pide huecos: no empuja a preparar (S4)', async () => {
     const { servicio } = montar();
     const ctx = memoriaConAnaYHueco();
