@@ -19,6 +19,8 @@ import {
   encajaServicio,
   esAgendaGeneral,
   HerramientasNegocioService,
+  loDeSiempreDe,
+  sedeDeSiempre,
   sedeQuePideElMensaje,
   sedesNombradasComoUnSitio,
   sedesQueExcluyeElMensaje,
@@ -182,6 +184,30 @@ const relacion = (
   },
 });
 
+/**
+ * Lo de siempre de Ana López (40) y Luis Gil (30), por defecto (undécima
+ * ronda): sus cortes en Centro. El dueño de estas pruebas tiene dos sedes,
+ * y una reserva nueva en que no se dice la sede va a la de siempre del
+ * cliente (si no tiene una, pregunta): aquí es Centro, donde ya buscaban.
+ */
+const CITAS_DE_SIEMPRE = [40, 40, 30].map((userId) => ({
+  userId,
+  sedeId: 3,
+  serviceId: 11,
+  profesionalId: 21,
+  profesional: { nombre: 'Lucía' },
+  service: { translations: [{ language: 'es', name: 'Corte' }] },
+}));
+
+/** Las citas que lee appointment.findMany: lo de siempre (userId.in) o nada. */
+const citasPorDefecto = (q?: { where?: { userId?: unknown } }) => {
+  const u = q?.where?.userId as { in?: unknown } | undefined;
+  const ids = Array.isArray(u?.in) ? (u.in as number[]) : null;
+  return Promise.resolve(
+    ids ? CITAS_DE_SIEMPRE.filter((c) => ids.includes(c.userId)) : [],
+  );
+};
+
 function montar() {
   const prisma = {
     sede: { findMany: jest.fn().mockResolvedValue([]) },
@@ -198,7 +224,7 @@ function montar() {
     },
     appointment: {
       findFirst: jest.fn().mockResolvedValue(CITA_LEIDA),
-      findMany: jest.fn().mockResolvedValue([]),
+      findMany: jest.fn().mockImplementation(citasPorDefecto),
     },
   };
   const agenda = {
@@ -2897,6 +2923,8 @@ describe('HerramientasNegocioService · buscar_cliente del admin de sede', () =>
       _count: { Appointment: 2 },
     };
     prisma.users.findMany.mockResolvedValue([ana]);
+    /* sin sus citas de siempre: aquí solo se mira la nota de la sede */
+    prisma.appointment.findMany.mockResolvedValue([]);
 
     const deSede = await servicio.ejecutar(
       'buscar_cliente',
@@ -7531,5 +7559,123 @@ describe('HerramientasNegocioService · un hueco_ref de una búsqueda anterior (
       'No conozco ese hueco_ref (h4): cada mensaje que busca huecos cambia la lista y solo valen los de sus búsquedas. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Los que valen ahora: h6 = mañana a las 12:00 con Pablo (2026-12-23; Corte en Centro; para mover la cita c5). Si el que quieres está ahí, prepara con su hueco_ref; si no, vuelve a buscar huecos con el cita_ref de la cita y esa hora (hora_preferida), y prepara con el hueco_ref nuevo.',
     );
     expect(r.resumen).toBe('preparar_cambio: hueco_ref desconocido');
+  });
+});
+
+/* ── Undécima ronda: lo de siempre, por decisión del dueño ───────────── */
+
+describe('HerramientasNegocioService · lo de siempre: la sede donde suele venir (undécima ronda)', () => {
+  /* Ana (k1) en foco desde el turno 1; ahora es el 3 */
+  const conAnaDeAntes = (): MemoriaNegocio => {
+    const ctx = memoriaConAnaYHueco();
+    ctx.clientes[0].turno = 1;
+    ctx.huecos = [];
+    return ctx;
+  };
+
+  /** Las citas que cuentan: [sede, servicio], como las lee lo habitual. */
+  const de = (citas: Array<[number, number]>) =>
+    loDeSiempreDe(citas.map(([sedeId, serviceId]) => ({ sedeId, serviceId })));
+
+  it('gana la sede de sus citas de ese servicio; si nunca se lo ha hecho o empatan, la de todas; con empate en todo, ninguna', () => {
+    /* David Ortiz (43) en la demo: 4 manicuras (193), 3 en Demo Centro (5);
+       3 cortes (191), 2 en Demo Playa (6); con todo, 6 en Demo Playa y 4 en
+       Demo Centro. */
+    const david = de([
+      [6, 196],
+      [6, 191],
+      [5, 193],
+      [5, 191],
+      [6, 195],
+      [5, 193],
+      [6, 193],
+      [6, 194],
+      [6, 191],
+      [5, 193],
+    ]);
+    expect(david.citas).toBe(10);
+    expect(david.servicioId).toBe(193);
+    expect(david.sedeId).toBe(6);
+    expect(sedeDeSiempre(david, 193)).toBe(5);
+    expect(sedeDeSiempre(david, 191)).toBe(6);
+    /* el masaje (196) solo en Demo Playa; uno que nunca se hizo, la de todas */
+    expect(sedeDeSiempre(david, 196)).toBe(6);
+    expect(sedeDeSiempre(david, 192)).toBe(6);
+
+    const empate = de([
+      [5, 191],
+      [6, 191],
+    ]);
+    expect(empate.servicioId).toBe(191);
+    expect(empate.sedeId).toBeNull();
+    expect(sedeDeSiempre(empate, 191)).toBeNull();
+    expect(de([]).citas).toBe(0);
+    expect(sedeDeSiempre(de([]), 191)).toBeNull();
+  });
+
+  it('preparar_reserva con un hueco sin cliente: si el mensaje nombra a su profesional, la sede está dicha; si no, y no tiene citas, pregunta en cuál', async () => {
+    const { servicio, prisma } = montar();
+    /* Ana sin citas y un catálogo que no la tiene a ella: solo queda el
+       nombre del profesional del hueco */
+    prisma.appointment.findMany.mockResolvedValue([]);
+    prisma.profesional.findMany.mockResolvedValue([]);
+    prisma.serviceSedeProfesional.findMany.mockResolvedValue([relacion(22)]);
+    const ctx = conAnaDeAntes();
+    ctx.huecos = [hueco('h4', '10:00')];
+
+    const sin = await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h4', cliente_ref: 'k1' },
+      turnoDe(ctx, { turno: 3, mensaje: 'para Ana López, la de las 10:00' }),
+    );
+    expect(sin.datos.error).toBe(
+      'Para «Ana López» el mensaje no dice la sede y no tiene una de siempre (no tiene citas en tus sedes de los últimos 6 meses): no busques ni prepares nada. Pregúntale de tú en qué sede, en una frase: «¿En qué sede le reservo a Ana López: Centro o Norte?».',
+    );
+    expect(sin.resumen).toBe(
+      'preparar_reserva: sin sede en el mensaje y el cliente 40 no tiene una de siempre: que pregunte',
+    );
+    expect(ctx.propuesta).toBeNull();
+
+    const con = await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h4', cliente_ref: 'k1' },
+      turnoDe(ctx, {
+        turno: 3,
+        mensaje: 'para Ana López, la de las 10:00 con Lucía',
+      }),
+    );
+    expect(con.datos.error).toBeUndefined();
+    expect(ctx.propuesta?.clienteId).toBe(40);
+    expect(ctx.propuesta?.deSiempre).toBeUndefined();
+  });
+
+  it('si no se pueden leer sus citas o el catálogo, no se aplica: se prepara como antes', async () => {
+    const { servicio, prisma } = montar();
+    prisma.serviceSedeProfesional.findMany.mockRejectedValue(
+      new Error('caída'),
+    );
+    prisma.appointment.findMany.mockResolvedValue([]);
+    const ctx = conAnaDeAntes();
+    ctx.huecos = [hueco('h4', '10:00')];
+
+    const r = await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h4', cliente_ref: 'k1' },
+      turnoDe(ctx, { turno: 3, mensaje: 'para Ana López, la de las 10:00' }),
+    );
+    expect(r.datos.error).toBeUndefined();
+    expect(ctx.propuesta?.clienteId).toBe(40);
+
+    const { servicio: otro, prisma: sinCitas } = montar();
+    sinCitas.appointment.findMany.mockRejectedValue(new Error('caída'));
+    const ctx2 = conAnaDeAntes();
+    ctx2.huecos = [hueco('h4', '10:00')];
+    const r2 = await otro.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h4', cliente_ref: 'k1' },
+      turnoDe(ctx2, { turno: 3, mensaje: 'para Ana López, la de las 10:00' }),
+    );
+    expect(r2.datos.error).toBeUndefined();
+    expect(ctx2.propuesta?.clienteId).toBe(40);
   });
 });
