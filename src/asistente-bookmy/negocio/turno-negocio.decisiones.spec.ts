@@ -5511,6 +5511,196 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         expect.objectContaining({ sedeId: 5, hora: '16:00' }),
       );
     });
+
+    /** La cita de Ana Molina del lunes 28 a las 10:30 con Lucia, en Demo Centro (la 926). */
+    const CITA_DE_ANA = {
+      id: 926,
+      sedeId: 5,
+      serviceId: 191,
+      profesionalId: 25,
+      duracion: 30,
+      estado: AppointmentStatus.PENDING,
+      horaInicio: new Date('2026-12-28T09:30:00.000Z'),
+      userId: 36,
+      profesional: { nombre: 'Lucia Fernandez' },
+      service: {
+        translations: [{ language: 'es', name: 'Corte de pelo' }],
+      },
+      sede: { nombre: 'Demo Centro' },
+      user: {
+        email: 'cliente36@bookmydemo.es',
+        UserData: { name: 'Ana Molina', phone: '+34 600 000 36' },
+      },
+    };
+
+    /* R7A-5: al mover, el sede_id del modelo se cambiaba en silencio por
+       el de la cita: «pásala a la de la playa» salía como un cambio dentro
+       de Demo Centro y con otro profesional. */
+    it('R7A-5 · el dueño, con la cita de Ana del lunes 28 en Demo Centro ya vista: «Pásala a la de la playa, a la misma hora»: ningún cambio en Demo Centro; el error dice que una cita no se pasa a otra sede', async () => {
+      const datos = datosDemo();
+      datos.appointment.findFirst.mockResolvedValue(CITA_DE_ANA);
+      const m = montar({
+        datos,
+        agenda: agendaDemo('2026-12-28', [
+          [630, 26],
+          [630, 27],
+        ]),
+      });
+      const ctx = memoriaNegocioVacia();
+      ctx.clientes.push({
+        ref: 'k1',
+        ...ANA_MOLINA,
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      });
+      ctx.citas.push({
+        ref: 'c1',
+        id: 926,
+        sedeId: 5,
+        clienteId: 36,
+        clienteNombre: 'Ana Molina',
+        resumen:
+          'Corte de pelo de Ana Molina en Demo Centro, 2026-12-28 a las 10:30 con Lucia Fernandez (Pendiente)',
+        turno: 1,
+        modificable: true,
+        servicioId: 191,
+        inicio: '2026-12-28T09:30:00.000Z',
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            cita_ref: 'c1',
+            sede_id: 6,
+            fecha: '2026-12-28',
+            hora_preferida: '10:30',
+          }),
+        )
+        .mockImplementationOnce(() => {
+          const h = (loQueVioElModelo(m).slice(-1)[0]?.huecos ?? []) as Array<{
+            ref: string;
+            hora: string;
+          }>;
+          const ref = h.find((x) => x.hora === '10:30')?.ref;
+          return Promise.resolve(
+            ref
+              ? pide('preparar_cambio', { cita_ref: 'c1', hueco_ref: ref })
+              : texto(
+                  'Las citas no se pueden pasar de una sede a otra. ¿Quieres que la cancele y te reserve en Demo Playa?',
+                ),
+          );
+        })
+        .mockResolvedValue(texto('He preparado el cambio.'));
+
+      await escribe(
+        m,
+        'Pásala a la de la playa, a la misma hora',
+        ctx,
+        undefined,
+        {
+          sesion: DUENO,
+        },
+      );
+
+      const visto = loQueVioElModelo(m)[0];
+      expect(String(visto.error)).toContain(
+        'Una cita no se puede pasar a otra sede: la de «Ana Molina» es en «Demo Centro» y el mensaje pide «Demo Playa».',
+      );
+      expect(auditoria(m).map((u) => u.resumen)).toContain(
+        'huecos: la cita 926 es de la sede 5 y el mensaje pide la 6',
+      );
+      expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+      expect(memoriaFinal(m).propuesta).toBeNull();
+      expect(m.acciones.mover).not.toHaveBeenCalled();
+    });
+
+    it('R7A-5 · de control: «Pásala a las 11, en la del centro» con la cita en Demo Centro sí busca el cambio', async () => {
+      const datos = datosDemo();
+      datos.appointment.findFirst.mockResolvedValue(CITA_DE_ANA);
+      const m = montar({
+        datos,
+        agenda: agendaDemo('2026-12-28', [[660, 25]]),
+      });
+      const ctx = memoriaNegocioVacia();
+      ctx.citas.push({
+        ref: 'c1',
+        id: 926,
+        sedeId: 5,
+        clienteId: 36,
+        clienteNombre: 'Ana Molina',
+        resumen:
+          'Corte de pelo de Ana Molina en Demo Centro, 2026-12-28 a las 10:30 con Lucia Fernandez (Pendiente)',
+        turno: 1,
+        modificable: true,
+        servicioId: 191,
+        inicio: '2026-12-28T09:30:00.000Z',
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            cita_ref: 'c1',
+            fecha: '2026-12-28',
+            hora_preferida: '11:00',
+          }),
+        )
+        .mockResolvedValue(texto('Hay hueco a las 11:00.'));
+
+      await escribe(m, 'Pásala a las 11, en la del centro', ctx, undefined, {
+        sesion: DUENO,
+      });
+
+      expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+        expect.objectContaining({ sedeId: 5 }),
+      );
+    });
+
+    /* R7A-7: al mover, la sede nombrada (adonde la quiere llevar) filtraba
+       la agenda del cliente y su cita de Demo Centro no se veía. */
+    it.each([
+      ['sin fecha', {}],
+      ['con la fecha del 28', { fecha: '2026-12-28' }],
+    ])(
+      'R7A-7 · el dueño «Pasa la cita de Ana Molina del lunes 28 a la de la playa, a la misma hora» y el modelo mira su agenda %s: se ve su cita de Demo Centro',
+      async (_, extra) => {
+        const datos = datosDemo();
+        datos.appointment.findMany.mockImplementation(
+          ({ where }: { where: unknown }) => {
+            const ids = sedesDelWhere(where);
+            return Promise.resolve(
+              !ids || ids.includes(5) ? [CITA_DE_ANA] : [],
+            );
+          },
+        );
+        const m = montar({
+          datos,
+          agenda: agendaDemo('2026-12-28', [[630, 27]]),
+        });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'Ana Molina' }),
+          )
+          .mockResolvedValueOnce(
+            pide('agenda', { cliente_ref: 'k1', ...extra }),
+          )
+          .mockResolvedValue(texto('Ana tiene la cita del lunes 28.'));
+
+        await escribe(
+          m,
+          'Pasa la cita de Ana Molina del lunes 28 a la de la playa, a la misma hora',
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        const deLaAgenda = loQueVioElModelo(m).slice(-1)[0];
+        const citas = (deLaAgenda.citas ?? []) as Array<{ hora?: string }>;
+        expect(citas.length).toBe(1);
+        expect(JSON.stringify(deLaAgenda)).toContain('10:30');
+        expect(JSON.stringify(deLaAgenda.nota)).not.toContain(
+          'no busques huecos para moverla',
+        );
+      },
+    );
   });
 });
 

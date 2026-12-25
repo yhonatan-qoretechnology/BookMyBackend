@@ -4310,6 +4310,26 @@ export class HerramientasNegocioService {
           `huecos: la cita ${recordada.id} no es la del día o la hora del mensaje`,
         );
       }
+      /* Mover no cambia la sede: «pásala a la de la playa» con la cita en
+         Demo Centro no se busca en silencio en su sede (R7A-5). Que lo
+         diga y ofrezca cancelarla y reservar allí. */
+      const otraSede = sedeQuePideElMensaje(
+        t.mensaje ?? '',
+        a.sedes,
+        this.clientesConocidos(t),
+      );
+      if (otraSede && otraSede.id !== leida.cita.sedeId) {
+        const suya =
+          sedeDelAlcance(a, leida.cita.sedeId)?.nombre ?? leida.cita.datos.sede;
+        return error(
+          `Una cita no se puede pasar a otra sede: la de ${nombreEntreComillas(leida.cita.cliente.nombre)} es en ${nombreEntreComillas(suya)} y el mensaje pide ${nombreEntreComillas(otraSede.nombre)}. Díselo así y, si quiere ir a ${nombreEntreComillas(otraSede.nombre)}, ofrécele cancelar esta cita y reservarle allí una nueva (cada cosa con su tarjeta y su «sí»). No prepares ningún cambio.${
+            aplicada
+              ? ' Si lo que pide ahora es una reserva nueva allí, busca con reserva_nueva: true.'
+              : ''
+          }`,
+          `huecos: la cita ${leida.cita.id} es de la sede ${leida.cita.sedeId} y el mensaje pide la ${otraSede.id}`,
+        );
+      }
       cita = leida.cita;
       deQuien = ` (de ${nombreEntreComillas(cita.cliente.nombre)})`;
       /* Mover no cambia el servicio ni la sede: salen de la cita. */
@@ -5082,9 +5102,14 @@ export class HerramientasNegocioService {
       }
       /* Pide la agenda de una sede que nombra («¿qué citas hay en la de la
          playa?»): esa, la pase el modelo o no (prueba en vivo del 24/12,
-         3663). */
+         3663). Al mover la cita de un cliente, la sede que nombra es
+         adonde la quiere llevar, no dónde está: se miran todas (R7A-7). */
       const laQuePide = this.sedeQuePide(t);
-      if (laQuePide) una = laQuePide;
+      const adonde = !!laQuePide && !!cliente && pideMoverCita(t.mensaje);
+      if (adonde) {
+        if (una) ignorado.sede = una.nombre;
+        una = null;
+      } else if (laQuePide) una = laQuePide;
       else if (
         una &&
         a.sedes.length > 1 &&
