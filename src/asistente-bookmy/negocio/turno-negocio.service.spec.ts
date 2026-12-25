@@ -2627,6 +2627,45 @@ describe('ordenarTarjetasNegocio · las búsquedas de un mismo turno (vivo 24/12
     ).toEqual([deDavid, RESUMEN_P5]);
   });
 
+  /* Revisión de la décima ronda (R7B-6): la copia de la búsqueda de la
+     propuesta (el mismo uso y los mismos huecos) tampoco va. */
+  it('dos búsquedas iguales para Ana y la propuesta sale de la primera: no va ninguna; con otros huecos, la última sí', () => {
+    const conFirma = (
+      filas: Array<[string, string, string, string]>,
+    ): ReadonlyMap<string, { busqueda: string; uso: string; firma: string }> =>
+      new Map(
+        filas.map(([ref, busqueda, uso, firma]) => [
+          ref,
+          { busqueda, uso, firma },
+        ]),
+      );
+    const otraDeAna = deHuecos(['h6', 'h7']);
+    const iguales = conFirma([
+      ['h4', 'h4', 'cliente:36', '5|2027-01-11|16:00|25|191'],
+      ['h5', 'h4', 'cliente:36', '5|2027-01-11|17:00|26|191'],
+      ['h6', 'h6', 'cliente:36', '5|2027-01-11|16:00|25|191'],
+      ['h7', 'h6', 'cliente:36', '5|2027-01-11|17:00|26|191'],
+    ]);
+    expect(
+      ordenarTarjetasNegocio([deAna, otraDeAna, RESUMEN_P5], 'p5', () => null, {
+        deCadaHueco: iguales,
+        huecoDeLaPropuesta: 'h4',
+      }),
+    ).toEqual([RESUMEN_P5]);
+    const otras = conFirma([
+      ['h4', 'h4', 'cliente:36', '5|2027-01-11|16:00|25|191'],
+      ['h5', 'h4', 'cliente:36', '5|2027-01-11|17:00|26|191'],
+      ['h6', 'h6', 'cliente:36', '5|2027-01-12|16:00|25|191'],
+      ['h7', 'h6', 'cliente:36', '5|2027-01-12|17:00|26|191'],
+    ]);
+    expect(
+      ordenarTarjetasNegocio([deAna, otraDeAna, RESUMEN_P5], 'p5', () => null, {
+        deCadaHueco: otras,
+        huecoDeLaPropuesta: 'h4',
+      }),
+    ).toEqual([otraDeAna, RESUMEN_P5]);
+  });
+
   it('sin saber de qué búsqueda es ninguna tarjeta, como siempre (la última)', () => {
     expect(
       ordenarTarjetasNegocio([deAna, deDavid], null, () => null, {

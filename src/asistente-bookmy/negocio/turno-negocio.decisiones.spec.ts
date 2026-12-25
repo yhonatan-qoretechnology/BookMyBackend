@@ -6200,6 +6200,62 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         expect(final.propuesta?.reserva?.tramo.profesionalId).toBe(25);
       },
     );
+
+    /* R7B-6: el modelo hizo dos buscar_huecos iguales y preparó con el
+       hueco del primero: la copia salía como otra tarjeta de huecos al
+       lado de la propuesta («al elegirlo, esta reserva se descarta») y el
+       «sí» siguiente ya no confirmaba (como en la 3607). */
+    it('R7B-6 · un solo cliente, dos búsquedas iguales y la reserva con un hueco de la primera: sale solo la propuesta y el «sí» la confirma', async () => {
+      const dijo =
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00';
+      const m = montar({ datos: datosDemo(), agenda: agendaDeEnero() });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+        .mockResolvedValueOnce(
+          pideVarias([
+            ['buscar_huecos', DEL_11_A_LAS_16],
+            ['buscar_huecos', DEL_11_A_LAS_16],
+          ]),
+        )
+        .mockImplementationOnce(() => {
+          const vistos = loQueVioElModelo(m);
+          const delPrimero = vistos[vistos.length - 2].huecos as Array<{
+            ref: string;
+            hora: string;
+          }>;
+          return Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: delPrimero.find((h) => h.hora === '16:00')?.ref,
+              cliente_ref: 'k1',
+            }),
+          );
+        })
+        .mockResolvedValue(texto('He preparado la reserva de Ana.'));
+
+      const r = await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+        sesion: DUENO,
+      });
+
+      /* la de los clientes (de buscar_cliente) y la propuesta, sin huecos */
+      expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual([
+        'clientes',
+        'resumen',
+      ]);
+      expect(r.mensaje.texto).not.toContain('esta reserva se descarta');
+      expect(r.mensaje.texto).toMatch(/¿La confirmo\? \(o pulsa Confirmar\)$/);
+      const tras = memoriaFinal(m);
+      expect(tras.propuesta?.reserva?.hora).toBe('16:00');
+
+      const m2 = otroTurno('sí', r, agendaDeEnero());
+      m2.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', { ref: tras.propuesta?.ref }))
+        .mockResolvedValue(texto('Hecho.'));
+      await escribe(m2, 'sí', comoJson(tras), undefined, {
+        sesion: DUENO,
+        turnos: 3,
+      });
+      expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

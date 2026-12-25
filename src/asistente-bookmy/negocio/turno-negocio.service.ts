@@ -233,10 +233,19 @@ export interface HuecosDelTurno {
    * De cada hueco que vale (los de ctx.huecos: todas las búsquedas del
    * turno), su búsqueda y para qué es: mover una cita, una reserva para un
    * cliente o sin cliente (S4). Con esto, de cada uso va la última
-   * búsqueda, con todas sus tarjetas.
+   * búsqueda, con todas sus tarjetas. `firma`, lo que es el hueco (sede,
+   * día, hora, profesional y servicio): dos búsquedas con las mismas son
+   * la misma (R7B-6).
    */
-  deCadaHueco?: ReadonlyMap<string, { busqueda: string; uso: string }>;
+  deCadaHueco?: ReadonlyMap<
+    string,
+    { busqueda: string; uso: string; firma?: string }
+  >;
 }
+
+/** Lo que es un hueco, sin su ref: dos búsquedas iguales dan los mismos. */
+const firmaDelHueco = (h: HuecoNegocio): string =>
+  [h.sedeId, h.dia, h.hora, h.profesionalId, h.tramo.servicioId].join('|');
 
 /** Para qué es un hueco: mover una cita, una reserva para un cliente o sin cliente. */
 const usoDelHueco = (h: HuecoNegocio): string =>
@@ -257,7 +266,11 @@ function huecosDelTurno(
     deCadaHueco: new Map(
       ctx.huecos.map((h) => [
         h.ref,
-        { busqueda: h.busqueda ?? 'antes', uso: usoDelHueco(h) },
+        {
+          busqueda: h.busqueda ?? 'antes',
+          uso: usoDelHueco(h),
+          firma: firmaDelHueco(h),
+        },
       ]),
     ),
   };
@@ -420,10 +433,34 @@ function conLasBusquedasDelTurno(
     const suya = deLa(t);
     if (suya) ultimaDe.set(suya.uso, suya.busqueda);
   }
-  const elegida = huecos.huecoDeLaPropuesta
-    ? mapa.get(huecos.huecoDeLaPropuesta)?.busqueda
+  const deLaElegida = huecos.huecoDeLaPropuesta
+    ? mapa.get(huecos.huecoDeLaPropuesta)
     : undefined;
-  const van = new Set([...ultimaDe.values()].filter((b) => b !== elegida));
+  const elegida = deLaElegida?.busqueda;
+  /* Lo que trae cada búsqueda (sus huecos sin las refs); sin la firma de
+     alguno, no se sabe (null). */
+  const firmaDe = (busqueda: string): string | null => {
+    const suyas = [...mapa.values()].filter((v) => v.busqueda === busqueda);
+    return suyas.every((v) => v.firma)
+      ? suyas
+          .map((v) => v.firma)
+          .sort()
+          .join(',')
+      : null;
+  };
+  const firmaElegida = elegida ? firmaDe(elegida) : null;
+  /* Una copia de la búsqueda de la propuesta (el mismo uso y los mismos
+     huecos: el modelo buscó dos veces lo mismo) tampoco va: ya está
+     elegido, y a su lado el «sí» no confirmaría (R7B-6). */
+  const esCopia = (uso: string, busqueda: string) =>
+    !!firmaElegida &&
+    uso === deLaElegida?.uso &&
+    firmaDe(busqueda) === firmaElegida;
+  const van = new Set(
+    [...ultimaDe.entries()]
+      .filter(([uso, b]) => b !== elegida && !esCopia(uso, b))
+      .map(([, b]) => b),
+  );
   const lasQueVan = deHuecos.filter((t) => {
     const suya = deLa(t);
     return !!suya && van.has(suya.busqueda);
