@@ -12211,6 +12211,108 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
               expect(m.acciones.darDeAlta).not.toHaveBeenCalled();
             },
           );
+
+          /* R9C-3 (alto, de f223856): tras tocar el corte de las 10:00 con
+             Marco, la lista cerrada de B4 tomaba por «otra cosa» palabras
+             de quien solo dice para quién es: un gracias, un verbo, un
+             tratamiento, «it» o «de la mañana». No salía el error de B4 y
+             la nueva búsqueda del modelo con la manicura de siempre de
+             David seguía: la tarjeta proponía la manicura (193), no el
+             corte (191) que tocó. */
+          it.each([
+            ['Es para el Sr. Ortiz', DUENO],
+            ['Mil gracias, es para David Ortiz', DUENO],
+            ['Agéndaselo a David Ortiz', DUENO],
+            ['Ese hueco va a ser para David Ortiz', DUENO],
+            ['Es para David Ortiz, a las 10 de la mañana', DUENO],
+            ['De acuerdo, es para David Ortiz', DUENO],
+            ['Muy bien, para David Ortiz', ADMIN_CENTRO],
+            ['Buenos días, es para David Ortiz', ADMIN_CENTRO],
+            ['Es para David Ortiz, a las 10 en punto', DUENO],
+            ['Can you book it for David Ortiz?', DUENO_EN],
+            ['Reserve it for David Ortiz', DUENO_EN],
+            ['Alright, it is for David Ortiz', DUENO_EN],
+            ['Thanks a lot, it is for David Ortiz', DUENO_EN],
+            ['Please book it for David Ortiz at 10 in the morning', DUENO_EN],
+          ] as const)(
+            'R9C-3 · tras tocar el corte de Marco, «%s» y el modelo busca su manicura de siempre: sale el error de B4 y se prepara el corte que tocó',
+            async (mensaje, sesion) => {
+              const { m } = await trasTocarElDeMarco(
+                sesion,
+                mensaje,
+                MANICURA_CON_MARCO,
+                MARCO_A_LAS_10,
+              );
+
+              expect(lePidioPrepararlo(m)).toHaveLength(1);
+              expect(laPropuesta(m)).toEqual(EL_QUE_TOCO);
+              expect(m.acciones.reservar).not.toHaveBeenCalled();
+            },
+          );
+
+          /* R9C-3, de control: con esas mismas palabras, lo que pide otra
+             cosa sigue buscándose (lo que dice otra cosa se mira antes que
+             la lista): se le prepara lo que pide, no el hueco que tocó. */
+          it.each([
+            [
+              'Mil gracias, es para David Ortiz, pero en la playa',
+              DUENO,
+              EN_LA_PLAYA_A_LAS_10,
+              CON_PAULA,
+              EN_LA_PLAYA,
+            ],
+            [
+              'Muy bien, para David Ortiz, pero más tarde',
+              ADMIN_CENTRO,
+              A_LAS_11,
+              MARCO_A_LAS_11,
+              LAS_11,
+            ],
+            [
+              'Agéndaselo a David Ortiz, pero con la otra',
+              ADMIN_CENTRO,
+              EN_EL_CENTRO_A_LAS_10,
+              CON_LUCIA,
+              LUCIA,
+            ],
+            [
+              'De acuerdo, es para David Ortiz, una hora después',
+              DUENO,
+              A_LAS_11,
+              MARCO_A_LAS_11,
+              LAS_11,
+            ],
+            [
+              'Can you book it for David Ortiz, but not with Marco?',
+              DUENO_EN,
+              EN_EL_CENTRO_A_LAS_10,
+              CON_LUCIA,
+              LUCIA,
+            ],
+            [
+              'Alright, it is for David Ortiz, but an hour later',
+              DUENO_EN,
+              A_LAS_11,
+              MARCO_A_LAS_11,
+              LAS_11,
+            ],
+          ] as const)(
+            'R9C-3 · de control: tras tocar el corte de Marco, «%s»: se busca lo que pide y se le prepara eso',
+            async (mensaje, sesion, busqueda, elige, esperado) => {
+              const { m } = await trasTocarElDeMarco(
+                sesion,
+                mensaje,
+                busqueda,
+                elige,
+              );
+
+              expect(lePidioPrepararlo(m)).toEqual([]);
+              expect(laPropuesta(m)).toEqual(
+                expect.objectContaining({ dia: '2027-01-12', ...esperado }),
+              );
+              expect(m.acciones.reservar).not.toHaveBeenCalled();
+            },
+          );
         });
       });
     });

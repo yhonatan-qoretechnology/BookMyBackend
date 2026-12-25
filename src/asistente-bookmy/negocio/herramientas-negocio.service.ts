@@ -1167,9 +1167,27 @@ function nombraAUnProfesional(
  * lo que ya es ese hueco (su día, su hora, su profesional, su sede y su
  * servicio), el mensaje no pide otra cosa (pideOtraCosaQueElHueco, B4).
  * Cualquier otra («pero», «no», «sin», «tarde», «semana», «playa»,
- * «siempre», «but», «later»), sí (revisión R9A-1 a R9A-3 y R9B-1).
+ * «siempre», «but», «later»), sí (revisión R9A-1 a R9A-3 y R9B-1). Lo que
+ * dice otra cosa (DICE_OTRA_COSA) se mira antes, así que la lista también
+ * lleva cortesías, verbos de reservar, pronombres y tratamientos («Mil
+ * gracias», «Agéndaselo», «va a ser», «el Sr. Ortiz», «Can you book it»,
+ * «Reserve it», «Alright»: revisión R9C-3).
  */
 const SOLO_DICE_PARA_QUIEN = new Set([
+  ...'mil muchisimas muchisimo acuerdo muy bien estupendo estupenda fenomenal guay excelente super buenos que hora'.split(
+    ' ',
+  ),
+  ...'alright all right awesome excellent lovely nice cheers lot very much pls plz ty time'.split(
+    ' ',
+  ),
+  ...'agendaselo agendasela agendar agendarlo agendarla agendarle agendarselo agendarsela agendas preparaselo preparasela preparar prepararlo prepararla prepararle prepararselo prepararsela preparas reservar reservarlo reservarla reservarle reservarselo reservarsela reservas apuntar apuntarlo apuntarla apuntarle apuntarselo apuntarsela apuntas poner ponerlo ponerla ponerle ponerselo ponersela pones guardale guardalo guardala guardaselo guardasela guardar guardarlo guardarla guardas metele metelo metela meteselo metesela hazle hazlo hazla haz hacer hacerle puedes podrias puede podria quiero ser sea seria'.split(
+    ' ',
+  ),
+  ...'reserve reserved booked schedule scheduled get make set up hold save give can could would will shall do want like to be going gonna i we d ll ve m'.split(
+    ' ',
+  ),
+  ...'se selo sela me te nos ella he she they his their us'.split(' '),
+  ...'sr sra srta sres sras d dna dr dra senorita miss sir madam'.split(' '),
   'es',
   'era',
   'sera',
@@ -1505,12 +1523,55 @@ const HORAS_CON_LETRA = new Map([
 ]);
 
 /**
- * ¿Dice el texto solo lo que ya es ese hueco, para ese cliente? Cada
- * palabra es de SOLO_DICE_PARA_QUIEN, del nombre del cliente, del
- * profesional, de la sede o del servicio del hueco (`nombres`, con sus
- * traducciones), su día de la semana, su mes, «hoy» o «mañana» si lo es,
- * o un número suyo (la hora, los minutos, el día o el año: «a las 10»,
- * «a las diez y media», «10h», «12th», «10 am»).
+ * Lo que dice otra cosa que el hueco que ya eligió, sea cual sea el resto
+ * del mensaje: un «pero» o un «no», otro u otra, que lo cambie o lo
+ * prefiera, antes o después, más tarde o más temprano, el mediodía, otra
+ * semana u otro mes («but», «not», «another», «later», «next», «week»).
+ * Se mira antes que la lista SOLO_DICE_PARA_QUIEN (revisión R9C-3).
+ */
+const DICE_OTRA_COSA =
+  /\b(?:pero|sino|aunque|sin|ni|no|nunca|but|not|nor|never|without|instead|rather|except|unless|otro|otra|otros|otras|other|others|another|different|distint[oa]s?|diferentes?|cambi\w*|change\w*|else|mejor|better|prefier\w*|prefer\w*|antes|despues|luego|tarde|temprano|pronto|siguiente|proxim[oa]s?|viene|later|earlier|sooner|before|after|next|following|mas|more|menos|less|mediodia|noon|midday|semana|semanas|mes|meses|week|weeks|month|months|weekend|finde)\b/;
+
+/**
+ * El texto sin tildes ni mayúsculas y sin lo que no dice nada del hueco:
+ * los saludos («buenos días», «good morning»), «en punto», «o'clock» y lo
+ * que es de su misma hora («de la mañana» a las 10, «de la tarde» a las
+ * 5, «in the morning»), revisión R9C-3.
+ */
+function sinLoQueNoCambiaElHueco(texto: string, hh: number): string {
+  const frases = [
+    String.raw`buen(?:os|as)\s+(?:dias|tardes|noches)`,
+    String.raw`good\s+(?:morning|afternoon|evening)`,
+    String.raw`en\s+punto`,
+    String.raw`o'?\s*clock`,
+    ...(hh < 12
+      ? [String.raw`de\s+la\s+manana`, String.raw`in\s+the\s+morning`]
+      : []),
+    ...(hh >= 12 && hh < 21
+      ? [String.raw`de\s+la\s+tarde`, String.raw`in\s+the\s+afternoon`]
+      : []),
+    ...(hh >= 19
+      ? [
+          String.raw`de\s+la\s+noche`,
+          String.raw`in\s+the\s+evening`,
+          String.raw`at\s+night`,
+        ]
+      : []),
+    ...(hh === 12 || hh === 13 ? [String.raw`del\s+mediodia`] : []),
+  ];
+  return normalizarClave(texto)
+    .replace(/[’‘]/g, "'")
+    .replace(new RegExp(String.raw`\b(?:${frases.join('|')})\b`, 'g'), ' ');
+}
+
+/**
+ * ¿Dice el texto solo lo que ya es ese hueco, para ese cliente? Nada que
+ * diga otra cosa (DICE_OTRA_COSA) y, sin lo que no cambia el hueco
+ * (sinLoQueNoCambiaElHueco), cada palabra es de SOLO_DICE_PARA_QUIEN, del
+ * nombre del cliente, del profesional, de la sede o del servicio del hueco
+ * (`nombres`, con sus traducciones), su día de la semana, su mes, «hoy» o
+ * «mañana» si lo es, o un número suyo (la hora, los minutos, el día o el
+ * año: «a las 10», «a las diez y media», «10h», «12th», «10 am»).
  */
 function soloDiceElHueco(
   texto: string,
@@ -1522,8 +1583,10 @@ function soloDiceElHueco(
   const [hh, mm] = h.hora.split(':').map(Number);
   const horas = new Set([hh, hh > 12 ? hh - 12 : hh === 0 ? 12 : hh]);
   const numeros = new Set([...horas, mm, dia, anio]);
+  const limpio = sinLoQueNoCambiaElHueco(texto, hh);
+  if (DICE_OTRA_COSA.test(limpio)) return false;
   /* «a la una», «at one»: «una» y «one» también son «una cita», «that one». */
-  if (/\b(?:a la una|at one)\b/.test(normalizarClave(texto)) && !horas.has(1)) {
+  if (/\b(?:a la una|at one)\b/.test(limpio) && !horas.has(1)) {
     return false;
   }
   const suyas = new Set([
@@ -1541,7 +1604,7 @@ function soloDiceElHueco(
     'hrs',
     hh < 12 ? 'am' : 'pm',
   ]);
-  return palabrasSueltas(texto).every((w) => {
+  return palabrasSueltas(limpio).every((w) => {
     if (suyas.has(w)) return true;
     const enLetra = HORAS_CON_LETRA.get(w);
     if (enLetra !== undefined) return horas.has(enLetra);
@@ -4996,10 +5059,22 @@ export class HerramientasNegocioService {
     const m = t.mensaje;
     if (typeof m !== 'string') return false;
     const hoy = diaEnZona(new Date(), zonaPrincipal(t.sesion));
-    if (diasDelMensaje(m).some((d) => !cuadraConElDia(d, h.dia, h.hora, hoy))) {
+    const dias = diasDelMensaje(m);
+    if (dias.some((d) => !cuadraConElDia(d, h.dia, h.hora, hoy))) {
       return true;
     }
-    if (horaYDiaDelMensaje(m, t.idioma).franja) return true;
+    /* Una franja es otra cosa, salvo la de su misma hora dicha con ella
+       («at 10 in the morning», «a las 5 de la tarde»: revisión R9C-3). */
+    const franja = horaYDiaDelMensaje(m, t.idioma).franja;
+    const hh = Number(h.hora.slice(0, 2));
+    const suFranja = franja
+      ? /manana|morning/.test(normalizarClave(franja))
+        ? hh < 12
+        : /tarde|afternoon/.test(franja)
+          ? hh >= 12 && hh < 21
+          : hh >= 19
+      : false;
+    if (franja && !(suFranja && dias.some((d) => d.hora))) return true;
     const delServicio = ((await this.catalogoDeSusSedes(t)) ?? [])
       .filter((g) => g.servicioId === h.tramo.servicioId)
       .flatMap((g) => [g.nombre, ...g.nombres]);
