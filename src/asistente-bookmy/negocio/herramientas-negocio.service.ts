@@ -2534,6 +2534,7 @@ export class HerramientasNegocioService {
     b: BusquedaDelPedido,
   ): boolean {
     const sedes = t.sesion.alcance.sedes;
+    const clientes = t.ctx.clientes.map((c) => c.nombre);
     const soloHora = { diaSemana: null, numero: null, relativo: null };
     return pide.reservas.some((r) => {
       if (
@@ -2546,8 +2547,17 @@ export class HerramientasNegocioService {
       if (r.dia && b.fecha && !cuadraConElDia(r.dia, b.fecha, null, b.hoy)) {
         return false;
       }
-      const nombradas = sedes.filter((s) => nombraLaSede(r.texto, s, sedes));
-      if (nombradas.length && !nombradas.some((s) => s.id === b.sedeId)) {
+      /* Su sede, si el trozo la nombra como un sitio y la de la búsqueda
+         no sale de ninguna forma: «… a las 16:00, que luego se va a la
+         playa» no es Demo Playa, y la búsqueda de las 16:00 en Demo Centro
+         es la suya (3612 dentro de 3606), no la de David. */
+      const laDice = sedes.some(
+        (s) => s.id === b.sedeId && nombraLaSede(r.texto, s, sedes),
+      );
+      if (
+        sedesNombradasComoUnSitio(r.texto, sedes, clientes).length &&
+        !laDice
+      ) {
         return false;
       }
       const otros = t.ctx.servicios.filter(
