@@ -16,6 +16,7 @@ import { RELACION_RESERVABLE } from '../servicios/catalogo.service';
 import { SesionNegocio, TarjetaNegocio } from './asistente-negocio.tipos';
 import { HERRAMIENTAS_NEGOCIO } from './herramientas-negocio';
 import {
+  diceUnaSedeParaLaReserva,
   encajaServicio,
   esAgendaGeneral,
   HerramientasNegocioService,
@@ -7291,6 +7292,43 @@ describe('HerramientasNegocioService · la sede de los huecos de un cliente nomb
     expect(sedesNombradasComoUnSitio(mensaje, DEMO).map((s) => s.id)).toEqual(
       ids,
     );
+  });
+
+  /* Revisión de la undécima ronda (R8B-1, R8B-2, R8A-8): para lo de
+     siempre basta con que diga una sede, aunque no la nombre como un sitio;
+     «que luego se va a la playa» sigue sin decirla. */
+  it.each([
+    ['Resérvale a Ana Molina un corte el martes a las 10 en el centro', true],
+    ['Resérvale a Elena Soto un corte el martes a las 10 en la playa', true],
+    ['Resérvale a Ana Molina un corte, pero no en la playa', true],
+    ['…, que no sea en la playa', true],
+    ['…, en la playa no', true],
+    ['Book Ana a cut on Tuesday at 10 at the playa', true],
+    ['En la playa', true],
+    ['playa', true],
+    ['centro, porfa', true],
+    ['Demo Playa', true],
+    ['La primera', true],
+    ['la segunda sede', true],
+    ['en la de la playa', true],
+    [
+      'Resérvale a Ana Molina un corte mañana a las 10, que luego se va a la playa',
+      false,
+    ],
+    [
+      'Resérvale a Elena Soto un corte el viernes a las 10, que el sábado se va a Playa del Carmen',
+      false,
+    ],
+    ['un día de playa', false],
+    ['Resérvale a Ana Molina un corte el martes a las 10', false],
+    ['Sí', false],
+    ['la primera hora del martes', false],
+  ])('diceUnaSedeParaLaReserva «%s»: %s', (mensaje, dice) => {
+    expect(diceUnaSedeParaLaReserva(mensaje, DEMO, ['Ana Molina'])).toBe(dice);
+  });
+
+  it('diceUnaSedeParaLaReserva: con una sola sede, nunca', () => {
+    expect(diceUnaSedeParaLaReserva('en la playa', [DEMO[1]])).toBe(false);
   });
 
   const buscarParaAna = async (mensajeAnterior: string) => {

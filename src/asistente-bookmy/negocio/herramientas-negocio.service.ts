@@ -1283,6 +1283,109 @@ export function sedesQueExcluyeElMensaje<
   );
 }
 
+/** Lo que va delante de «el/la» y una palabra de la sede para decirla: «en el centro», «at the playa». */
+const ANTES_DEL_ARTICULO = new Set(['en', 'in', 'at']);
+const ARTICULOS = new Set(['la', 'el', 'las', 'los', 'the']);
+
+/** Lo que acompaña a una respuesta que solo dice la sede: «pues en la playa», «centro, porfa». */
+const RELLENO_DE_LA_RESPUESTA = new Set([
+  'pues',
+  'vale',
+  'ok',
+  'okay',
+  'si',
+  'mejor',
+  'sede',
+  'local',
+  'porfa',
+  'favor',
+  'gracias',
+  'please',
+  'thanks',
+  'one',
+  'branch',
+  'location',
+]);
+
+/** La respuesta que solo dice el orden de la sede en la pregunta: «la primera», «the second one». */
+const SOLO_EL_ORDEN =
+  /^(?:(?:pues|vale|ok|mejor|en|si)\s+)*(?:(?:la|el|the)\s+)?(?:primera|primero|segunda|segundo|tercera|tercero|ultima|ultimo|first|second|third|last)(?:\s+(?:sede|opcion|one|option|branch|location))?(?:\s+(?:porfa|por favor|please|gracias|thanks))?$/;
+
+/**
+ * ¿Dice el mensaje una sede para la reserva, aunque no la nombre como un
+ * sitio (revisión de la undécima ronda: R8B-1, R8B-2 y R8A-8)? Lo de
+ * sedesNombradasComoUnSitio, sedesQueExcluyeElMensaje y «la otra sede»,
+ * y además una palabra suya tras «en el», «en la», «at the» o «in the»
+ * («en el centro», «en la playa», «pero no en la playa»), una respuesta
+ * que solo dice la sede («playa», «En la playa», «centro, porfa») o su
+ * orden en la pregunta («la primera», «la segunda»). Solo para lo de
+ * siempre: si cuenta de más, vale la sede que eligió el modelo, como
+ * antes de la undécima ronda; si cuenta de menos, se forzaría otra.
+ * «Que luego se va a la playa» sigue sin decirla (3744, 3766 y 3768).
+ */
+export function diceUnaSedeParaLaReserva<
+  S extends { id: number; nombre: string },
+>(
+  mensaje: string,
+  sedes: S[],
+  /** los nombres de los clientes que ya conoce el chat */
+  clientes: string[] = [],
+): boolean {
+  if (sedes.length < 2) return false;
+  if (
+    sedesNombradasComoUnSitio(mensaje, sedes, clientes).length > 0 ||
+    sedesQueExcluyeElMensaje(mensaje, sedes, clientes).length > 0 ||
+    nombraOtraSede(mensaje)
+  ) {
+    return true;
+  }
+  const escritas = escritasDe(mensaje);
+  const fuera = dentroDeNombres(
+    escritas,
+    clientes.filter((c) => palabrasDe(c).length >= 2),
+  );
+  const suyas = new Set(sedes.flatMap((s) => palabrasDeLaSede(s, sedes)));
+  const trasEnEl = escritas.some(
+    (w, i) =>
+      i >= 2 &&
+      !fuera.has(i) &&
+      suyas.has(w.clave) &&
+      w.junta &&
+      escritas[i - 1].junta &&
+      ARTICULOS.has(escritas[i - 1].clave) &&
+      ANTES_DEL_ARTICULO.has(escritas[i - 2].clave),
+  );
+  if (trasEnEl) return true;
+  const deLasSedes = new Set(sedes.flatMap((s) => palabrasDe(s.nombre)));
+  const llenas = llenasDe(escritas, fuera)
+    .map((i) => escritas[i].clave)
+    .filter((c) => !RELLENO_DE_LA_RESPUESTA.has(c));
+  if (
+    llenas.length > 0 &&
+    llenas.every((c) => deLasSedes.has(c)) &&
+    llenas.some((c) => suyas.has(c))
+  ) {
+    return true;
+  }
+  return SOLO_EL_ORDEN.test(escritas.map((w) => w.clave).join(' '));
+}
+
+/**
+ * Un «sí» suelto («Sí», «vale», «ok, allí», «sí, por favor»): contesta a
+ * la pregunta de antes sin cambiar nada (R8A-8).
+ */
+const SI_A_LA_PREGUNTA =
+  /^(?:si|vale|ok|okay|okey|claro|venga|dale|perfecto|adelante|de acuerdo|yes|yep|sure)(?:\s+(?:si|vale|ok|claro|perfecto|alli|ahi|mismo|en esa|sede|entonces|porfa|por favor|gracias|please|thanks|there))*$/;
+
+function esUnSiALaPregunta(mensaje: string | null | undefined): boolean {
+  if (!mensaje) return false;
+  return SI_A_LA_PREGUNTA.test(
+    normalizarClave(mensaje)
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim(),
+  );
+}
+
 /**
  * La nota para el modelo cuando el mensaje del admin de una sede lleva una
  * palabra suelta de otra sede de su empresa que no la nombra como un sitio
@@ -3613,10 +3716,12 @@ export class HerramientasNegocioService {
 
   /**
    * ¿Dicen dónde? Una sede nombrada como un sitio, una que excluyen, «la
-   * otra sede» o un profesional del negocio (que la fija: los del
-   * negocio, los ya vistos, los del catálogo `todos` y `otros`, como el
-   * del hueco que se prepara). «Que luego se va a la playa» no lo dice
-   * (R6A-8).
+   * otra sede», una dicha en minúscula con su artículo («en el centro»,
+   * «pero no en la playa»), una respuesta que solo la dice («playa», «la
+   * primera»: diceUnaSedeParaLaReserva, R8B-1, R8B-2 y R8A-8) o un
+   * profesional del negocio (que la fija: los del negocio, los ya vistos,
+   * los del catálogo `todos` y `otros`, como el del hueco que se
+   * prepara). «Que luego se va a la playa» no lo dice (R6A-8).
    */
   private async dicenLaSede(
     t: TurnoHerramientasNegocio,
@@ -3626,13 +3731,9 @@ export class HerramientasNegocioService {
   ): Promise<boolean> {
     const a = t.sesion.alcance;
     const clientes = this.clientesConocidos(t);
-    const comoUnSitio = dichos.some(
-      (d) =>
-        sedesNombradasComoUnSitio(d, a.sedes, clientes).length > 0 ||
-        sedesQueExcluyeElMensaje(d, a.sedes, clientes).length > 0 ||
-        nombraOtraSede(d),
-    );
-    if (comoUnSitio) return true;
+    if (dichos.some((d) => diceUnaSedeParaLaReserva(d, a.sedes, clientes))) {
+      return true;
+    }
     const profesionales = [
       ...(await this.nombresDeProfesionales(t)),
       ...t.ctx.profesionales.map((p) => p.nombre),
@@ -3860,6 +3961,16 @@ export class HerramientasNegocioService {
       }
       if (suya.id !== p.sedeId) {
         const loHacen = todos.filter((g) => g.servicioId === p.servicioId);
+        /* Un «sí» suelto a la pregunta de abajo («… no se hace X: ¿se lo
+           reservo en Demo Centro?») acepta una sede que lo hace: no se
+           vuelve a preguntar (R8A-8). No es la de siempre: no se dice. */
+        if (
+          !loHacen.some((g) => g.sedeId === suya.id) &&
+          loHacen.some((g) => g.sedeId === p.sedeId) &&
+          esUnSiALaPregunta(t.mensaje)
+        ) {
+          return hecho();
+        }
         if (!loHacen.some((g) => g.sedeId === suya.id)) {
           const servicio = loHacen[0]?.nombre ?? 'ese servicio';
           const otras = [...new Set(loHacen.map((g) => g.sede))];
