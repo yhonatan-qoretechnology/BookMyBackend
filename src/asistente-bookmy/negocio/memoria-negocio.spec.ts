@@ -2250,6 +2250,61 @@ describe('revisión R6A-2: nombrar el hueco ya elegido al decir para quién es n
   });
 });
 
+/* Revisión de la décima ronda (R7B-10): pedir huecos sin decir «huecos». */
+describe('revisión R7B-10: «búscale hora», «a qué hora puede venir» o «búscale lo de siempre» son pedir huecos', () => {
+  const conDavid = (): MemoriaNegocio => {
+    const ctx = memoriaNegocioVacia();
+    ctx.clientes = [
+      {
+        ref: 'k2',
+        id: 43,
+        nombre: 'David Ortiz',
+        contacto: '…043',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      },
+    ];
+    return ctx;
+  };
+
+  it.each([
+    'Búscale hora a David Ortiz el martes 12 para un corte',
+    'Busca cita para David Ortiz el martes',
+    'Mira a qué hora puede venir David Ortiz el martes 12',
+    'Mira cuándo puede venir David Ortiz el martes',
+    '¿A qué hora le viene bien a David Ortiz el martes?',
+    'Búscale a David Ortiz lo de siempre el martes 12',
+    'David Ortiz: find him a time on Tuesday',
+    'When can David Ortiz come on Tuesday?',
+  ])('«%s»: pide huecos', (texto) => {
+    expect(loQuePideParaElCliente(conDavid(), texto, 43, false)).toEqual(
+      expect.objectContaining({ reserva: false, soloHuecos: true }),
+    );
+  });
+
+  it.each([
+    'Busca la cita de David Ortiz del martes',
+    'Dime cuándo es la cita de David Ortiz',
+    'Mira la hora de la cita de David Ortiz',
+  ])('«%s»: no es pedir huecos', (texto) => {
+    expect(loQuePideParaElCliente(conDavid(), texto, 43, false)).toEqual(
+      expect.objectContaining({ reserva: false, soloHuecos: false }),
+    );
+  });
+
+  it('«Dale hora a David Ortiz el martes a las 10»: es reservar', () => {
+    expect(
+      loQuePideParaElCliente(
+        conDavid(),
+        'Dale hora a David Ortiz el martes a las 10',
+        43,
+        false,
+      ),
+    ).toEqual(expect.objectContaining({ reserva: true, soloHuecos: false }));
+  });
+});
+
 describe('revisión R6A-3: un tratamiento delante del apellido («Mrs Nunez», «la Sra Nunez», «Don Vidal») no es otro nombre', () => {
   /* Con M2 (6e78209), el tratamiento con mayúscula contaba como «otro
      nombre delante» y Clara Nunez pasaba a ser otra persona. */

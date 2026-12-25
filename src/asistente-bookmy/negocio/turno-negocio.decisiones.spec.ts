@@ -6256,6 +6256,64 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       });
       expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
     });
+
+    /* R7B-10: la vuelta de más y la línea final solo salían si el trozo
+       de David decía «huecos», «libre» o «disponible». Con «búscale hora»,
+       «a qué hora puede venir», «cuándo puede venir» o «búscale … lo de
+       siempre», lo de David se perdía sin decirlo. El modelo prepara lo de
+       Ana y no hace nada para David, ni en la vuelta de más. */
+    it.each([
+      'búscale hora a David Ortiz el martes 12 para un corte',
+      'mira a qué hora puede venir David Ortiz el martes 12 a cortarse el pelo',
+      'mira cuándo puede venir David Ortiz el martes 12 para un corte',
+      'búscale a David Ortiz lo de siempre el martes 12',
+    ])(
+      'R7B-10 · «… en Demo Centro y %s»: la vuelta de más le busca lo de David y, sin nada, sale la línea de lo que falta',
+      async (deDavid) => {
+        const m = montar({ datos: conLaManicura(), agenda: agendaDeEnero() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pideVarias([
+              ['buscar_cliente', { texto: 'Ana Molina' }],
+              ['buscar_cliente', { texto: 'David Ortiz' }],
+            ]),
+          )
+          .mockResolvedValueOnce(pide('buscar_huecos', DEL_11_A_LAS_16))
+          .mockImplementationOnce(() =>
+            Promise.resolve(
+              pide('preparar_reserva', {
+                hueco_ref: refDelHueco(
+                  loQueVioElModelo(m),
+                  '16:00',
+                  'Lucia Fernandez',
+                ),
+                cliente_ref: 'k1',
+              }),
+            ),
+          )
+          .mockResolvedValue(texto('He preparado la reserva de Ana.'));
+
+        const r = await escribe(
+          m,
+          `Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y ${deDavid}`,
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        const nota = notasDeSistema(m).find((x) =>
+          x.startsWith('Falta lo de «David Ortiz»'),
+        );
+        expect(nota).toBeDefined();
+        expect(nota).not.toContain('usa el de lo de «Ana Molina»');
+        if (deDavid.includes('lo de siempre')) {
+          expect(nota).toContain('lo_habitual');
+        }
+        expect(r.mensaje.texto).toMatch(/Lo de David Ortiz aún no está: /);
+        expect(memoriaFinal(m).propuesta?.clienteId).toBe(36);
+        expect(m.acciones.reservar).not.toHaveBeenCalled();
+      },
+    );
   });
 });
 

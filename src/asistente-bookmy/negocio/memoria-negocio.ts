@@ -2887,6 +2887,23 @@ const PIDE_HUECOS =
   /\b(?:hueco|huecos|disponibilidad|disponible|disponibles|libre|libres|slot|slots|opening|openings|availability|available|free)\b/;
 
 /**
+ * Huecos, dicho de otra manera (R7B-10): «búscale hora», «busca cita para
+ * David», «a qué hora puede venir», «cuándo puede venir», «búscale lo de
+ * siempre», «find him a time», «when can he come». «Busca la cita de
+ * David» no: esa ya está.
+ */
+const PIDE_HUECOS_DICHO = new RegExp(
+  [
+    String.raw`\b(?:buscale|buscales|buscame|busca|mirale|mira)\s+(?:una\s+|alguna\s+|otra\s+)?(?:hora|horas|cita|turno)\b(?!\s+(?:de|del)\b)`,
+    String.raw`\ba\s+que\s+horas?\s+(?:puede|podria|pueden|podrian|le\s+(?:viene|va|cuadra|vendria))\b`,
+    String.raw`\bcuando\s+(?:puede|podria|pueden|podrian|le\s+(?:viene|va|cuadra))\b`,
+    String.raw`\b(?:buscale|buscales|busca|mirale|mira)\b.*\b(?:lo\s+de\s+siempre|lo\s+habitual|como\s+siempre)\b`,
+    String.raw`\bfind\s+(?:him|her|them)\s+(?:a\s+)?(?:time|slot|spot|appointment|the\s+usual)\b`,
+    String.raw`\b(?:when|what\s+time)\s+(?:can|could)\s+(?:\S+\s+){1,3}?(?:come|make\s+it)\b`,
+  ].join('|'),
+);
+
+/**
  * El hueco ya elegido, nombrado al decir para quién es: «ese hueco es
  * para David», «el hueco de las 10 es para…», «that slot is for…», «the
  * slot's for…». Eso no es pedir huecos (R6A-2): se quita antes de mirar
@@ -2960,7 +2977,10 @@ export function pedidosDelMensaje(
       texto: crudo,
       clientes,
       reserva,
-      huecos: !reserva && PIDE_HUECOS.test(normal.replace(HUECO_ELEGIDO, ' ')),
+      huecos:
+        !reserva &&
+        (PIDE_HUECOS.test(normal.replace(HUECO_ELEGIDO, ' ')) ||
+          PIDE_HUECOS_DICHO.test(normal)),
       hora: dicho.hora,
       dia: dicho.dia,
     });
