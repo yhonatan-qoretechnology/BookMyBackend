@@ -5741,8 +5741,18 @@ describe('HerramientasNegocioService · buscar_cliente con una errata y lo de si
         { sede_id: 3, nombre: 'Centro', veces: 3 },
         { sede_id: 4, nombre: 'Norte', veces: 1 },
       ],
+      /* junto: el servicio, la sede donde más se lo hace y con quien (R8A-9) */
+      lo_de_siempre: {
+        servicio_id: 11,
+        servicio: 'Corte',
+        sede_id: 3,
+        sede: 'Centro',
+        profesional_id: 21,
+        profesional: 'Lucía',
+      },
     });
     expect(r.datos.nota).toContain('Si te pide «lo de siempre»');
+    expect(r.datos.nota).toContain('Úsalo junto, no el primero de cada lista');
     /* de su alcance y sin las anuladas */
     const lectura = (
       prisma.appointment.findMany.mock.calls[0] as unknown[]

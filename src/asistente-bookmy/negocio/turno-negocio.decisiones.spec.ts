@@ -8822,6 +8822,121 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         expect(memoriaFinal(m).propuesta).toBeNull();
       });
 
+      /* R8A-9: «lo de siempre» y la regla dan lo mismo: el servicio que
+         más se hace, en la sede donde más se lo hace y con quien más se lo
+         hace allí (lo_de_siempre), no el primero de cada lista. */
+      it('R8A-9 · «Resérvale a David Ortiz lo de siempre el lunes 11 de enero a las 17»: su manicura en Demo Centro con Marco Ruiz, no con Ivan Torres en Demo Playa', async () => {
+        const m = montar({
+          datos: demo(),
+          agenda: agendaDeServicios('2027-01-11', [
+            [1020, 25],
+            [1020, 26],
+            [1020, 27],
+            [1020, 28],
+          ]),
+        });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'David Ortiz' }),
+          )
+          /* lo que hizo el modelo: el primero de cada lista de lo_habitual */
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              ...A_LAS_17,
+              sede_id: 6,
+              servicio_id: 193,
+              profesional_id: 28,
+            }),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              ...A_LAS_17,
+              sede_id: 5,
+              servicio_id: 193,
+              profesional_id: 26,
+            }),
+          )
+          .mockImplementationOnce(() =>
+            Promise.resolve(
+              pide('preparar_reserva', {
+                hueco_ref: refDelHueco(
+                  loQueVioElModelo(m),
+                  '17:00',
+                  'Marco Ruiz',
+                ),
+                cliente_ref: 'k1',
+              }),
+            ),
+          )
+          .mockResolvedValue(texto('He preparado la reserva.'));
+
+        const r = await escribe(
+          m,
+          'Resérvale a David Ortiz lo de siempre el lunes 11 de enero a las 17',
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        const vistos = loQueVioElModelo(m);
+        const [david] = vistos[0].clientes as Array<Record<string, unknown>>;
+        expect(
+          (david.lo_habitual as Record<string, unknown>).lo_de_siempre,
+        ).toEqual({
+          servicio_id: 193,
+          servicio: 'Manicura semipermanente',
+          sede_id: 5,
+          sede: 'Demo Centro',
+          profesional_id: 26,
+          profesional: 'Marco Ruiz',
+        });
+        expect(String(vistos[0].nota)).toContain('lo_de_siempre');
+        expect(deLoDeSiempre(m)).toEqual([
+          'huecos: sin sede en el mensaje, la de siempre del cliente 43 es la 5, no la 6',
+        ]);
+        expect(m.agenda.buscarHuecos).not.toHaveBeenCalledWith(
+          expect.objectContaining({ sedeId: 6 }),
+        );
+        expect(r.mensaje.texto).toBe(
+          'He preparado la reserva de Manicura semipermanente, su servicio de siempre, para David Ortiz, el lunes 11 de enero a las 17:00 con Marco Ruiz en Demo Centro, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
+        );
+        const final = memoriaFinal(m);
+        expect(final.propuesta?.reserva?.tramo).toEqual(
+          expect.objectContaining({ servicioId: 193, profesionalId: 26 }),
+        );
+        expect(final.propuesta?.deSiempre).toEqual({
+          sede: true,
+          servicio: true,
+        });
+      });
+
+      it('R8A-9 · «lo de siempre» de alguien sin citas (nuevo): no se pregunta por la regla, como antes (el modelo pregunta qué le hace)', async () => {
+        const m = montar({ datos: demo(), agenda: agendaDel12() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'Marina Nunez' }),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              sede_id: 5,
+              servicio_id: 191,
+              fecha: '2027-01-12',
+              hora_preferida: '10:00',
+            }),
+          )
+          .mockResolvedValue(texto('Tiene hueco.'));
+
+        await escribe(
+          m,
+          'Búscale a Marina Nunez lo de siempre el martes 12 de enero a las 10',
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        expect(deLoDeSiempre(m)).toEqual([]);
+      });
+
       /* R8A-4: «a cut» dice el servicio (Haircut), como «un corte» en
          español; la sede, sin decirla, la de sus cortes (Demo Playa). */
       it.each([

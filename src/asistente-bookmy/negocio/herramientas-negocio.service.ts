@@ -398,6 +398,11 @@ interface SinDecir {
   servicio: boolean;
   /** «reservo» si le pide reservar; si solo pide huecos, «busco» */
   verbo: 'reservo' | 'busco';
+  /**
+   * pide «lo de siempre» (R8A-9): vale lo de siempre si lo tiene; si no,
+   * no se pregunta aquí (el modelo pregunta qué le hace, como antes)
+   */
+  loDeSiempre?: boolean;
 }
 
 /**
@@ -874,6 +879,13 @@ const ORDENES_Y_RELLENO = new Set([
   'called',
   'client',
   'customer',
+  /* «lo de siempre», «lo habitual», «the usual»: pide lo de siempre, no
+     dice un servicio (R8A-9) */
+  'siempre',
+  'habitual',
+  'costumbre',
+  'usual',
+  'always',
 ]);
 
 /**
@@ -2913,7 +2925,7 @@ export class HerramientasNegocioService {
             : 'Varios clientes, enseñados en una tarjeta: pregunta cuál es (sin repetir sus contactos completos).'
         }${
           habitual.size
-            ? ' Si te pide «lo de siempre» (o lo habitual), es su lo_habitual: lo que más se ha hecho en los últimos 6 meses (servicio, profesional y sede, con sus ids). Usa el primero de cada lista; si no lo tiene o no está claro, pregúntale de tú qué le hacéis. Nunca uses el servicio ni la sede de lo que se habló antes con otro cliente.'
+            ? ' Si te pide «lo de siempre» (o lo habitual), es el lo_de_siempre de su lo_habitual: el servicio que más se ha hecho en los últimos 6 meses, en la sede donde más se lo hace y con quien más se lo hace allí (con sus ids). Úsalo junto, no el primero de cada lista; si no lo tiene, pregúntale de tú qué le hacéis. Nunca uses el servicio ni la sede de lo que se habló antes con otro cliente.'
             : ''
         }${a.sedeFija != null ? ` ${soloSuSede(a)}` : ''}`,
       },
@@ -3549,7 +3561,7 @@ export class HerramientasNegocioService {
       (x) => suSede || !x.startsWith('sede_id'),
     );
     const nota = loDeSiempre
-      ? `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}) y pide lo de siempre. Búscaselos ahora con buscar_huecos con su lo_habitual (el servicio, el profesional y la sede que te dio buscar_cliente): ${dondeLoDeSiempre.join('; ')}. Si no tiene lo_habitual, pregúntale de tú, en una frase, qué servicio le busca («¿Qué servicio le busco a ${suyo.nombre}?»). No uses el de ${deLoDelOtro}. Son solo huecos: no le prepares la reserva.`
+      ? `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}) y pide lo de siempre. Búscaselos ahora con buscar_huecos con el lo_de_siempre de su lo_habitual (el servicio, la sede y el profesional juntos que te dio buscar_cliente): ${dondeLoDeSiempre.join('; ')}. Si no tiene lo_habitual, pregúntale de tú, en una frase, qué servicio le busca («¿Qué servicio le busco a ${suyo.nombre}?»). No uses el de ${deLoDelOtro}. Son solo huecos: no le prepares la reserva.`
       : conOtrasPalabras
         ? `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}), con un servicio dicho con otras palabras. Búscalo con buscar_servicio con lo que dice y, si sale uno claro, sus huecos con buscar_huecos: ${donde.join('; ')}. Si no sale ninguno claro, pregúntale de tú, en una frase, qué servicio le busca («¿Qué servicio le busco a ${suyo.nombre}?»). No uses el de ${deLoDelOtro}. Son solo huecos: no le prepares la reserva.`
         : queServicio
@@ -4007,9 +4019,9 @@ export class HerramientasNegocioService {
    * sigue con el mensaje del alta, R8A-7), con el cliente nombrado en
    * este mensaje o en el anterior (loNombraElMensaje) y pedidos para él
    * solo: con trozos para varios clientes sigue lo de la décima ronda
-   * (R6A-5, R7B-*), y con «lo de siempre» o «con el mismo» también (su
-   * lo_habitual, R7B-2), como al preguntar quién está libre (A3) o pedir
-   * mover una cita. Tampoco con dos clientes en un mismo trozo («a Ana
+   * (R6A-5, R7B-*), y con «con el mismo» también (su lo_habitual, R7B-2),
+   * como al preguntar quién está libre (A3) o pedir mover una cita. Con
+   * «lo de siempre», sí: es lo mismo que la regla, si lo tiene (R8A-9). Tampoco con dos clientes en un mismo trozo («a Ana
    * Molina y a Elena Soto», R8A-2), cuando copia lo del otro cliente del
    * mensaje anterior («Y a Ana también», R8A-1), tras «¿quién está
    * libre…?» (el hueco que enseñó es el que elige, R8A-3) ni al mover,
@@ -4036,7 +4048,6 @@ export class HerramientasNegocioService {
         (d) =>
           this.pideParaVariosEn(t, d) ||
           clientesMencionados(t.ctx, d).length > 1 ||
-          pideLoDeSiempre(d) ||
           pideElMismoProfesional(d),
       ) ||
       preguntaQuienEstaLibre(mensaje) ||
@@ -4056,7 +4067,12 @@ export class HerramientasNegocioService {
     const reserva = dichos.some((d) =>
       pedidosDelMensaje(t.ctx, d).some((x) => x.reserva),
     );
-    return { sede, servicio, verbo: reserva ? 'reservo' : 'busco' };
+    return {
+      sede,
+      servicio,
+      verbo: reserva ? 'reservo' : 'busco',
+      ...(dichos.some((d) => pideLoDeSiempre(d)) ? { loDeSiempre: true } : {}),
+    };
   }
 
   /**
@@ -4149,6 +4165,8 @@ export class HerramientasNegocioService {
       todos.find((g) => g.servicioId === id) ?? null;
     if (miraServicio) {
       const suyo = l.servicioId != null ? servicioDe(l.servicioId) : null;
+      /* «lo de siempre» sin uno de siempre: aquí no se pregunta (R8A-9) */
+      if (!suyo && sin.loDeSiempre) return hecho();
       if (!suyo) {
         const porQue =
           pocas ??
@@ -4190,6 +4208,7 @@ export class HerramientasNegocioService {
     if (miraSede) {
       const s = sedeDeSiempre(l, p.servicioId);
       const suya = s != null ? sedeDelAlcance(a, s) : null;
+      if (!suya && sin.loDeSiempre) return hecho();
       if (!suya) {
         const porQue = pocas ?? 'no va más a una que a otra';
         const pregunta: PreguntaDeSiempreNegocio = {
@@ -4214,6 +4233,9 @@ export class HerramientasNegocioService {
           loHacen.some((g) => g.sedeId === p.sedeId) &&
           esUnSiALaPregunta(t.mensaje)
         ) {
+          return hecho();
+        }
+        if (!loHacen.some((g) => g.sedeId === suya.id) && sin.loDeSiempre) {
           return hecho();
         }
         if (!loHacen.some((g) => g.sedeId === suya.id)) {
@@ -4913,11 +4935,51 @@ export class HerramientasNegocioService {
         }
         contar(sedes, f.sedeId, sedeDelAlcance(a, f.sedeId)?.nombre ?? '');
       }
+      /* Lo de siempre, junto (R8A-9): el servicio que más se hace, en la
+         sede donde más se lo hace y con quien más se lo hace allí, como la
+         regla de la reserva (loDeSiempreDe y sedeDeSiempre); no el primero
+         de cada lista, que puede no ir junto. */
+      const l = loDeSiempreDe(suyas);
+      const sedeSuya =
+        l.servicioId != null ? sedeDeSiempre(l, l.servicioId) : null;
+      const quien =
+        l.servicioId != null && sedeSuya != null
+          ? elQueMasSale(
+              suyas
+                .filter(
+                  (f) =>
+                    f.serviceId === l.servicioId &&
+                    f.sedeId === sedeSuya &&
+                    typeof f.profesionalId === 'number',
+                )
+                .map((f) => f.profesionalId),
+            )
+          : null;
+      const loDeSiempre =
+        l.servicioId != null
+          ? {
+              servicio_id: l.servicioId,
+              servicio: servicios.get(l.servicioId)?.nombre ?? '',
+              ...(sedeSuya != null
+                ? {
+                    sede_id: sedeSuya,
+                    sede: sedes.get(sedeSuya)?.nombre ?? '',
+                  }
+                : {}),
+              ...(quien != null
+                ? {
+                    profesional_id: quien,
+                    profesional: profesionales.get(quien)?.nombre ?? '',
+                  }
+                : {}),
+            }
+          : null;
       habitual.set(id, {
         citas_miradas: suyas.length,
         servicios: top(servicios, 'servicio_id'),
         profesionales: top(profesionales, 'profesional_id'),
         sedes: top(sedes, 'sede_id'),
+        ...(loDeSiempre ? { lo_de_siempre: loDeSiempre } : {}),
       });
     }
     return habitual;
