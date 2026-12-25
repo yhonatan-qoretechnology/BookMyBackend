@@ -1973,7 +1973,9 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
   busca lo que pide, sin la regla.
 - **El admin de sede**: solo se le aplica el servicio, porque su sede es fija.
 - **«Lo de siempre»** dicho por el dueño da lo mismo que la regla
-  (`lo_habitual.lo_de_siempre` de `buscar_cliente`).
+  (`lo_habitual.lo_de_siempre` de `buscar_cliente`), también tras elegir un
+  hueco o preguntar quién está libre: su servicio de siempre manda sobre el
+  del hueco o el de la pregunta.
 - **Si falla la base de datos** al leer las citas o el catálogo, la reserva
   sigue sin la regla.
 

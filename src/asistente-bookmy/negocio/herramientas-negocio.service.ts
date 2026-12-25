@@ -4395,13 +4395,16 @@ export class HerramientasNegocioService {
    * justo tras preguntar «¿quién está libre…?» (en este mensaje, o en el
    * anterior si la pregunta va dos mensajes atrás: R8A-3), y este mensaje
    * nombra a ese cliente y a nadie más. Su servicio, su sede y su
-   * profesional ya los eligió: lo de siempre no los cambia. Null si no.
+   * profesional ya los eligió: lo de siempre no los cambia. Null si no, o
+   * si este mensaje pide «lo de siempre»: lo que dice ahora manda sobre el
+   * servicio del hueco (revisión R9A-4).
    */
   private huecoQueEligio(
     t: TurnoHerramientasNegocio,
     c: ClienteRecordado,
   ): HuecoNegocio | null {
     if (typeof t.mensaje !== 'string' || !t.mensaje.trim()) return null;
+    if (pideLoDeSiempre(t.mensaje)) return null;
     const nombra = personasDelMensaje(t.ctx, t.mensaje);
     if (
       nombra.otraPersona ||
@@ -4647,7 +4650,10 @@ export class HerramientasNegocioService {
           pideElMismoProfesional(d),
       ) ||
       preguntaQuienEstaLibre(mensaje) ||
-      preguntaQuienEstaLibre(t.mensajeAnterior) ||
+      /* tras «¿quién está libre…?», «Resérvale a David lo de siempre a
+         las 10 con Marco» pide lo de siempre (revisión R9A-4) */
+      (preguntaQuienEstaLibre(t.mensajeAnterior) &&
+        !pideLoDeSiempre(mensaje)) ||
       (!pideReservaNueva(mensaje) &&
         pideMoverEnContexto(t.ctx, mensaje, t.turno))
     ) {
@@ -4658,7 +4664,13 @@ export class HerramientasNegocioService {
       a.sedeFija == null &&
       a.sedes.length >= 2 &&
       !(await this.dicenLaSede(t, dichos, todos, profesionales));
-    const servicio = !(await this.dicenElServicio(t, dichos, todos));
+    /* «lo de siempre» en este mensaje manda sobre el servicio que dijo el
+       anterior («¿quién está libre… para un corte?», revisión R9A-4) */
+    const servicio = !(await this.dicenElServicio(
+      t,
+      pideLoDeSiempre(mensaje) ? [mensaje] : dichos,
+      todos,
+    ));
     if (!sede && !servicio) return null;
     const reserva = dichos.some((d) =>
       pedidosDelMensaje(t.ctx, d).some((x) => x.reserva),
@@ -7538,9 +7550,13 @@ export class HerramientasNegocioService {
        (sin cliente), como en buscar_huecos: si el mensaje no dice la sede
        o el servicio, los de siempre; salvo si lo tocó él en su tarjeta (y
        se le preguntó para quién es, R6A-2) o lo elige justo tras
-       preguntar «¿quién está libre…?» (R8A-3): eso ya lo eligió. */
+       preguntar «¿quién está libre…?» (R8A-3): eso ya lo eligió. Salvo
+       si ahora pide «lo de siempre»: eso manda (revisión R9A-4). */
     let deSiempre: DeSiempre | null = null;
-    const loToco = hueco.tocado != null && hueco.tocado >= t.turno - 1;
+    const loToco =
+      hueco.tocado != null &&
+      hueco.tocado >= t.turno - 1 &&
+      !pideLoDeSiempre(t.mensaje);
     if (loToco) {
       deSiempre = null;
     } else if (hueco.clienteId === cliente.id) {

@@ -10443,12 +10443,12 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
          * una herramienta le da un hueco_ref, lo prepara; si le manda buscar
          * otro servicio («Busca con servicio_id N»), lo busca una vez con
          * `busqueda`; si no, prepara el hueco de esa hora con ese
-         * profesional que haya visto (o dice que no lo hay).
+         * profesional que haya visto (o `elige.ref`, o dice que no lo hay).
          */
         function obedece(
           m: Montaje,
           primeras: LlmChatResult[],
-          elige: { hora: string; profesional: string },
+          elige: { hora: string; profesional: string; ref?: string },
           busqueda: Record<string, unknown> = CORTE_CON_MARCO,
         ) {
           let i = 0;
@@ -10481,7 +10481,9 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
                 }),
               );
             }
-            const hueco = refDelHueco(vistos, elige.hora, elige.profesional);
+            const hueco =
+              refDelHueco(vistos, elige.hora, elige.profesional) ??
+              (error ? undefined : elige.ref);
             return Promise.resolve(
               hueco
                 ? pide('preparar_reserva', { hueco_ref: hueco, cliente_ref })
@@ -10795,6 +10797,142 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
             expect(m.acciones.reservar).not.toHaveBeenCalled();
           },
         );
+
+        /* R9A-4 (medio): «lo de siempre» dicho por el dueño tras elegir el
+           hueco (tocándolo, o por escrito tras «¿quién está libre…?»). Lo
+           que dice manda: su servicio de siempre (la manicura, 193) a esa
+           hora con ese profesional, no el corte del hueco, aunque el modelo
+           vuelva a buscar el corte. */
+        const SU_MANICURA = {
+          servicio: 193,
+          sede: 5,
+          profesional: 26,
+          dia: '2027-01-12',
+          hora: '10:00',
+        };
+        const MANICURA_CON_MARCO = { ...CORTE_CON_MARCO, servicio_id: 193 };
+        const MARCO_A_LAS_10 = { hora: '10:00', profesional: 'Marco Ruiz' };
+        it.each([
+          [
+            'Ese hueco es para David Ortiz, lo de siempre',
+            DUENO,
+            CORTE_CON_MARCO,
+          ],
+          [
+            'Ese hueco es para David Ortiz, lo de siempre',
+            DUENO,
+            MANICURA_CON_MARCO,
+          ],
+          ['Para David Ortiz, como siempre', ADMIN_CENTRO, CORTE_CON_MARCO],
+          [
+            'That slot is for David Ortiz, the usual',
+            DUENO_EN,
+            CORTE_CON_MARCO,
+          ],
+        ] as const)(
+          'R9A-4 · tras tocar el corte de Marco, «%s» (caso %#): su manicura de siempre a esa hora con Marco, no el corte',
+          async (mensaje, sesion, busqueda) => {
+            const { m } = await trasTocarElDeMarco(
+              sesion,
+              mensaje,
+              busqueda,
+              MARCO_A_LAS_10,
+            );
+
+            expect(lePidioPrepararlo(m)).toEqual([]);
+            expect(laPropuesta(m)).toEqual(SU_MANICURA);
+            expect(memoriaFinal(m).propuesta?.deSiempre).toEqual(
+              expect.objectContaining({ servicio: true }),
+            );
+            expect(m.acciones.reservar).not.toHaveBeenCalled();
+          },
+        );
+
+        it.each([
+          [
+            'Resérvale a David Ortiz lo de siempre a las 10 con Marco',
+            DUENO,
+            CORTE_CON_MARCO,
+          ],
+          [
+            'Resérvale a David Ortiz lo de siempre a las 10 con Marco',
+            DUENO,
+            MANICURA_CON_MARCO,
+          ],
+          [
+            'Book David Ortiz the usual at 10 with Marco',
+            DUENO_EN,
+            CORTE_CON_MARCO,
+          ],
+        ] as const)(
+          'R9A-4 · tras «¿quién está libre…?», «%s» (caso %#): su manicura de siempre a las 10 con Marco, no el corte',
+          async (mensaje, sesion, busqueda) => {
+            const pregunta =
+              sesion.idioma === 'en' ? QUIEN_ESTA_LIBRE_EN : QUIEN_ESTA_LIBRE;
+            const antes = await quienEstaLibre(sesion, pregunta);
+            const m = montar({
+              datos: demo(),
+              agenda: agendaDel12(),
+              historial: [
+                {
+                  rol: 'assistant',
+                  texto: antes.r.mensaje.texto ?? '',
+                  tarjetas: antes.r.mensaje.tarjetas,
+                },
+                { rol: 'user', texto: pregunta, tarjetas: null },
+              ],
+            });
+            obedece(
+              m,
+              [
+                pide('buscar_cliente', { texto: DAVID.nombre }),
+                pide('buscar_huecos', busqueda),
+              ],
+              MARCO_A_LAS_10,
+              busqueda,
+            );
+            await escribe(
+              m,
+              mensaje,
+              antes.tras as unknown as Prisma.JsonValue,
+              undefined,
+              { sesion, turnos: 1 },
+            );
+
+            expect(lePidioPrepararlo(m)).toEqual([]);
+            expect(laPropuesta(m)).toEqual(SU_MANICURA);
+            expect(m.acciones.reservar).not.toHaveBeenCalled();
+          },
+        );
+
+        it('R9A-4 · tras tocar el corte de Marco, «Ese hueco es para David Ortiz, lo de siempre» y el modelo prepara el que tocó: su manicura de siempre, no el corte', async () => {
+          const antes = await quienEstaLibre(DUENO);
+          const tocado = await tocaElDeMarco(DUENO, antes);
+          const m = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: tocado.historial,
+          });
+          obedece(
+            m,
+            [pide('buscar_cliente', { texto: DAVID.nombre })],
+            { ...MARCO_A_LAS_10, ref: antes.deMarco.ref },
+            MANICURA_CON_MARCO,
+          );
+          await escribe(
+            m,
+            'Ese hueco es para David Ortiz, lo de siempre',
+            tocado.tras as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion: DUENO, turnos: 2 },
+          );
+
+          expect(resumenes(m)).toContain(
+            'preparar_reserva: sin servicio en el mensaje, el de siempre del cliente 43 es el 193, no el 191',
+          );
+          expect(laPropuesta(m)).toEqual(SU_MANICURA);
+          expect(m.acciones.reservar).not.toHaveBeenCalled();
+        });
       });
     });
   });
