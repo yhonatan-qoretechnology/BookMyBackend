@@ -20,6 +20,7 @@ import {
   esAgendaGeneral,
   HerramientasNegocioService,
   sedeQuePideElMensaje,
+  sedesNombradasComoUnSitio,
   TurnoHerramientasNegocio,
 } from './herramientas-negocio.service';
 import {
@@ -7080,6 +7081,81 @@ describe('HerramientasNegocioService · la sede que pide el mensaje del dueño (
       expect(mirado.sin_filtrar_por).toBeUndefined();
     },
   );
+});
+
+describe('HerramientasNegocioService · la sede de los huecos de un cliente nombrado, solo si se nombra como un sitio (integración del 24/12)', () => {
+  /* Lo de 3633 (nadie pidió Demo Playa para David) con lo de 3612 («que
+     luego se va a la playa» no es una sede): la regla de la sede de esa
+     búsqueda solo cuenta las sedes nombradas como un sitio, y no para una
+     que el mensaje también dice. */
+  const DEMO = [
+    { id: 5, nombre: 'Demo Centro' },
+    { id: 6, nombre: 'Demo Playa' },
+  ];
+
+  it.each([
+    [
+      'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos para David Ortiz el martes 12',
+      [5],
+    ],
+    ['búscale en Demo Centro o en la de la playa', [5, 6]],
+    [
+      'Resérvale a Ana Molina un corte mañana a las 10, que luego se va a la playa',
+      [],
+    ],
+    ['Elena está en la playa: resérvale el viernes a las 12', []],
+  ])('«%s»: %j', (mensaje, ids) => {
+    expect(sedesNombradasComoUnSitio(mensaje, DEMO).map((s) => s.id)).toEqual(
+      ids,
+    );
+  });
+
+  const buscarParaAna = async (mensajeAnterior: string) => {
+    const m = montar();
+    const r = await m.servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 3, servicio_id: 11, fecha: '2026-12-23' },
+      turnoDe(memoriaConAnaYHueco(), {
+        mensaje: '¿Y lo de Ana López?',
+        mensajeAnterior,
+      }),
+    );
+    return { ...m, r };
+  };
+
+  it('«¿Y lo de Ana López?» tras «… que luego va al norte»: se busca en Centro', async () => {
+    const { r, agenda } = await buscarParaAna(
+      'Resérvale a Ana López un corte mañana, que luego va al norte',
+    );
+
+    expect(r.datos.error).toBeUndefined();
+    expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({ sedeId: 3 }),
+    );
+  });
+
+  it('tras «… en la del norte o en el centro»: Centro también vale', async () => {
+    const { r, agenda } = await buscarParaAna(
+      'Búscale huecos a Ana López mañana para un corte en la del norte o en el centro',
+    );
+
+    expect(r.datos.error).toBeUndefined();
+    expect(agenda.buscarHuecos).toHaveBeenCalledWith(
+      expect.objectContaining({ sedeId: 3 }),
+    );
+  });
+
+  it('tras «… en la del norte»: en Centro no se busca y el error dice Norte (como en 3633)', async () => {
+    const { r, agenda } = await buscarParaAna(
+      'Resérvale a Ana López un corte mañana en la del norte',
+    );
+
+    expect(String(r.datos.error)).toContain(
+      'Para «Ana López» nadie ha pedido «Centro»: los mensajes dicen «Norte» = sede_id 4',
+    );
+    expect(r.resumen).toBe('huecos: nadie pidió la sede 3 para el cliente 40');
+    sinLlamadas(agenda.buscarHuecos);
+  });
 });
 
 describe('HerramientasNegocioService · mover a un día de la semana que puede ser dos (M5)', () => {

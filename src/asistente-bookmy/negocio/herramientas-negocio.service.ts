@@ -900,6 +900,31 @@ export function sedeQuePideElMensaje<S extends { id: number; nombre: string }>(
 }
 
 /**
+ * Las sedes que el mensaje nombra como un sitio (nombraLaSedeComoUnSitio),
+ * sin lo que va dentro del nombre de un cliente conocido (2 palabras o
+ * más). A diferencia de sedeQuePideElMensaje, pueden ser varias: «en Demo
+ * Centro» y «la de la playa», las dos; «que luego se va a la playa»,
+ * ninguna.
+ */
+export function sedesNombradasComoUnSitio<
+  S extends { id: number; nombre: string },
+>(
+  mensaje: string,
+  sedes: S[],
+  /** los nombres de los clientes que ya conoce el chat */
+  clientes: string[] = [],
+): S[] {
+  const escritas = escritasDe(mensaje);
+  const fuera = dentroDeNombres(
+    escritas,
+    clientes.filter((c) => palabrasDe(c).length >= 2),
+  );
+  return sedes.filter((s) =>
+    nombraLaSedeComoUnSitio(escritas, s, sedes, fuera),
+  );
+}
+
+/**
  * La nota para el modelo cuando el mensaje del admin de una sede lleva una
  * palabra suelta de otra sede de su empresa que no la nombra como un sitio
  * («que luego se va a la playa», «está en la playa»): puede ser esa sede o
@@ -2799,17 +2824,27 @@ export class HerramientasNegocioService {
         resumen: `huecos: nadie pidió el servicio ${servicioId} para el cliente ${p.cliente.id}`,
       };
     }
-    const nombradas = a.sedes.filter((s) =>
-      dichos.some((d) => nombraLaSede(d, s, a.sedes)),
+    /* Las que nombran como un sitio («en Demo Centro», «la de la playa»),
+       como en sedeQuePideElMensaje: «que luego se va a la playa» no pide
+       Demo Playa (3612, R6A-8). Y solo si la de la búsqueda no sale de
+       ninguna forma («la de la playa o en el centro»: las dos valen). */
+    const clientes = [
+      ...t.ctx.clientes.map((c) => c.nombre),
+      ...(t.ctx.propuesta?.clienteNombre
+        ? [t.ctx.propuesta.clienteNombre]
+        : []),
+    ];
+    const comoUnSitio = new Set(
+      dichos.flatMap((d) =>
+        sedesNombradasComoUnSitio(d, a.sedes, clientes).map((s) => s.id),
+      ),
     );
+    const nombradas = a.sedes.filter((s) => comoUnSitio.has(s.id));
+    const laDicen = dichos.some((d) => nombraLaSede(d, p.sede, a.sedes));
     const sedeSuya =
       suReserva?.sedeId === p.sede.id ||
       susHuecos.some((h) => h.sedeId === p.sede.id);
-    if (
-      nombradas.length &&
-      !nombradas.some((s) => s.id === p.sede.id) &&
-      !sedeSuya
-    ) {
+    if (nombradas.length && !laDicen && !sedeSuya) {
       return {
         error: `Para ${nombre} nadie ha pedido ${nombreEntreComillas(p.sede.nombre)}: los mensajes dicen ${listaDeIds(
           nombradas.map((s) => ({ id: s.id, nombre: s.nombre })),
