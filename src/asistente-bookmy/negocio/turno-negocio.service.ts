@@ -1826,7 +1826,10 @@ export class TurnoNegocioService {
           /* Pedía algo para otro cliente que nombra y el turno no le da
              nada (ni sus huecos ni una pregunta por él que se vaya a ver):
              una vuelta más con lo que falta, una sola y si queda tiempo
-             (vivo 24/12, H1: 3629, 3681). */
+             (vivo 24/12, H1: 3629, 3681). Y si cabe: la búsqueda y la
+             respuesta son dos vueltas más; en la última, la búsqueda no se
+             haría y saldría el texto del corte (R7B-7). Si no cabe, la
+             línea fija lo dice. */
           const falta =
             accion || completado
               ? null
@@ -1836,7 +1839,7 @@ export class TurnoNegocioService {
                 );
           if (
             falta?.nota &&
-            vuelta < MAX_VUELTAS &&
+            vuelta < MAX_VUELTAS - 1 &&
             Date.now() - entrada.inicio <= PRESUPUESTO_TURNO_MS
           ) {
             completado = true;

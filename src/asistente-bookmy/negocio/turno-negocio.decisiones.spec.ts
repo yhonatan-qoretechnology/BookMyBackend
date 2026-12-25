@@ -4889,6 +4889,58 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         );
       },
     );
+
+    /* R7B-7: la vuelta de más se daba aunque no quedara sitio para usarla:
+       con la respuesta en la vuelta 7, la búsqueda de la 8 no se hacía y
+       salía «Esto me está llevando demasiado tiempo». */
+    it('R7B-7 · la respuesta llega en la vuelta 7: no hay vuelta de más (no cabe), sin el texto del corte y con la línea de lo que falta', async () => {
+      const m = montar({ datos: datosDemo(), agenda: agendaDeEnero() });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+        .mockResolvedValueOnce(pide('buscar_servicio', { texto: 'corte' }))
+        .mockResolvedValueOnce(pide('buscar_huecos', DEL_11_A_LAS_16))
+        .mockResolvedValueOnce(
+          pide('buscar_servicio', { texto: 'corte de pelo' }),
+        )
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: refDelHueco(
+                loQueVioElModelo(m),
+                '16:00',
+                'Lucia Fernandez',
+              ),
+              cliente_ref: 'k1',
+            }),
+          ),
+        )
+        .mockResolvedValueOnce(texto('He preparado la reserva de Ana.'))
+        /* si hubiera vuelta de más (la 8), haría lo que dice la nota */
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2027-01-11',
+          }),
+        )
+        .mockResolvedValue(texto('Te dejo los huecos de David.'));
+
+      const r = await escribe(m, S4_DEL_11, memoriaNegocioVacia(), undefined, {
+        sesion: DUENO,
+      });
+
+      expect(m.openai.chat).toHaveBeenCalledTimes(7);
+      expect(r.mensaje.texto).not.toContain('paro aquí');
+      expect(r.mensaje.texto).toMatch(
+        /^He preparado la reserva de Corte de pelo para Ana Molina/,
+      );
+      expect(r.mensaje.texto).toMatch(/Lo de David Ortiz aún no está/);
+      expect(auditoria(m).map((u) => u.resumen)).not.toContain(
+        'faltaba lo del cliente 43: una vuelta más',
+      );
+      expect(memoriaFinal(m).propuesta?.clienteId).toBe(36);
+    });
   });
 });
 
