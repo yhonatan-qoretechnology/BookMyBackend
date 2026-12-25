@@ -11465,6 +11465,106 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           expect(nota).toContain(`su cita ${c.refDe(978)} = Corte de pelo`);
           expect(nota).not.toContain(`${c.refDe(976) ?? 'c?'} = `);
         });
+
+        /* Revisión H3 (medio; vivo 3946-3947): al «sí» de los dos pasos
+           salió la reserva de Demo Playa y, con ella, la tarjeta de sus
+           citas y huecos de Demo Centro «para mover la cita de Ana Molina:
+           elige uno… al elegirlo, esta reserva se descarta». En el turno
+           del primer paso no se ofrece moverla dentro de su sede: la
+           respuesta es solo su reserva nueva. */
+        it('MV · H3 · vivo 3946 → 3947 · al «sí» de los dos pasos el modelo mira su agenda, busca huecos para mover la 976 en Demo Centro y prepara la de Demo Playa (como entonces): esa búsqueda no se hace y la respuesta es solo el primer paso', async () => {
+          jest.setSystemTime(LA_NOCHE);
+          const c = laConversacion();
+          await laReservaDeLa976(c);
+          await losDosPasosDeAna(c);
+          const suRef = c.refDe(976);
+
+          const { m, r, tras } = await c.turno('sí', (m) => {
+            m.openai.chat
+              .mockResolvedValueOnce(pide('agenda', { cliente_ref: c.deAna() }))
+              .mockResolvedValueOnce(
+                pide('agenda', { cliente_ref: c.deAna(), fecha: EL_14 }),
+              )
+              .mockResolvedValueOnce(
+                pide('buscar_servicio', { texto: 'corte' }),
+              )
+              .mockResolvedValueOnce(
+                pide('buscar_huecos', {
+                  cita_ref: suRef,
+                  fecha: EL_14,
+                  hora_preferida: '12:00',
+                }),
+              )
+              .mockResolvedValueOnce(
+                pide('buscar_huecos', {
+                  sede_id: 6,
+                  servicio_id: 191,
+                  fecha: EL_14,
+                  hora_preferida: '12:00',
+                  reserva_nueva: true,
+                }),
+              )
+              .mockImplementationOnce(() =>
+                Promise.resolve(
+                  pide('preparar_reserva', {
+                    hueco_ref: refDelHueco(
+                      loQueVioElModelo(m),
+                      '12:00',
+                      'Paula Gomez',
+                    ),
+                    cliente_ref: c.deAna(),
+                  }),
+                ),
+              )
+              .mockResolvedValue(
+                texto(
+                  'He preparado la reserva en Demo Playa. También te dejo huecos para mover la cita de Ana Molina en Demo Centro.',
+                ),
+              );
+          });
+
+          expect(resumenes(m)).toContain(
+            'huecos: la cita 976 se lleva a la sede 6 (primer paso), no se busca para moverla',
+          );
+          expect(String(loQueVioElModelo(m)[3].error)).toContain(
+            'busca en «Demo Playa» con sede_id 6 y reserva_nueva: true',
+          );
+          expect(tras.huecos.some((h) => h.citaId === 976)).toBe(false);
+          expect(tras.propuesta).toEqual(
+            expect.objectContaining({ tipo: 'RESERVA', llevaLaCita: 976 }),
+          );
+          expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['resumen']);
+          expect(r.mensaje.texto).toBe(PRIMER_PASO_DE_ANA);
+          expect(m.acciones.reservar).not.toHaveBeenCalled();
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        });
+
+        it('MV · H3 · de control: tras pedir moverla dentro de su sede («Muévela a las 12:30, en Demo Centro»), los huecos para moverla sí se buscan', async () => {
+          jest.setSystemTime(LA_NOCHE);
+          const c = laConversacion();
+          await laReservaDeLa976(c);
+          const suRef = c.refDe(976);
+
+          const { m, tras } = await c.turno(
+            'Muévela a las 12:30, en Demo Centro',
+            (m) => {
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('buscar_huecos', {
+                    cita_ref: suRef,
+                    fecha: EL_14,
+                    hora_preferida: '12:30',
+                  }),
+                )
+                .mockResolvedValue(texto('¿Te va bien alguna de estas?'));
+            },
+          );
+
+          expect(
+            resumenes(m).some((x) => x.endsWith('· para mover la cita 976')),
+          ).toBe(true);
+          expect(tras.propuesta).toBeNull();
+        });
       });
 
       /* Revisión de la duodécima ronda (R9A y R9B, verificada el 25/12):

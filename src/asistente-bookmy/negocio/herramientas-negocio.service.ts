@@ -4964,6 +4964,18 @@ export class HerramientasNegocioService {
     sedeId: number,
     servicioId: number,
   ): CitaRecordada | null {
+    if (this.sedeAdondeLaLleva(t)?.id !== sedeId) return null;
+    return this.suCitaDeOtraSede(t, c, sedeId, servicioId);
+  }
+
+  /**
+   * La sede adonde el mensaje anterior pedía llevar una cita, si este es
+   * el «sí» suelto a sus dos pasos: este turno es el primer paso, su
+   * reserva nueva allí (M1). Null si no es eso.
+   */
+  private sedeAdondeLaLleva(
+    t: TurnoHerramientasNegocio,
+  ): SedeDelAlcance | null {
     const anterior = t.mensajeAnterior;
     if (!esUnSiALaPregunta(t.mensaje) || typeof anterior !== 'string') {
       return null;
@@ -4980,13 +4992,11 @@ export class HerramientasNegocioService {
     ) {
       return null;
     }
-    const adonde = sedeAdondeMoverLaCita(
+    return sedeAdondeMoverLaCita(
       anterior,
       t.sesion.alcance.sedes,
       this.clientesConocidos(t),
     );
-    if (adonde?.id !== sedeId) return null;
-    return this.suCitaDeOtraSede(t, c, sedeId, servicioId);
   }
 
   /**
@@ -6685,6 +6695,20 @@ export class HerramientasNegocioService {
         return error(
           `Una cita no se puede pasar a otra sede: la de ${nombreEntreComillas(leida.cita.cliente.nombre)} es en ${nombreEntreComillas(suya)} y el mensaje pide ${otra}. Díselo así y, si quiere ir a ${otra}, dile que son dos pasos, cada uno con su tarjeta y su «sí»: primero se le reserva allí una nueva y, cuando esté confirmada, se cancela esta (así no se queda sin cita si allí no hay hueco). Nunca una sola pregunta de sí o no para las dos cosas: pregunta solo por el primer paso, de tú, por ejemplo: «Una cita no se puede pasar de una sede a otra. Si quieres que vaya a ${otraEnLaFrase}, son dos pasos, cada uno con su tarjeta y tu “sí”: primero le busco hueco allí y te preparo la reserva nueva y, cuando la confirmes, te preparo la cancelación de esta cita. ¿Le busco hueco en ${otraEnLaFrase}?». No canceles esta cita ni prepares ningún cambio: si te dice que sí, busca en ${otra} con reserva_nueva: true.`,
           `huecos: la cita ${leida.cita.id} es de la sede ${leida.cita.sedeId} y el mensaje pide la ${otraSede.id}`,
+        );
+      }
+      /* El «sí» a los dos pasos de llevar esta cita a otra sede: este
+         turno es el primer paso, la reserva nueva allí. No se buscan
+         huecos para moverla dentro de la suya: al elegir uno, esa reserva
+         se descartaría (vivo 25/12, 3946-3947; revisión H3). */
+      const adonde = this.sedeAdondeLaLleva(t);
+      if (adonde && adonde.id !== leida.cita.sedeId) {
+        const suya =
+          sedeDelAlcance(a, leida.cita.sedeId)?.nombre ?? leida.cita.datos.sede;
+        const alli = nombreEntreComillas(adonde.nombre);
+        return error(
+          `Te dijo que sí a llevar esta cita a ${alli}: este turno es el primer paso, la reserva nueva allí. No busques huecos para moverla en ${nombreEntreComillas(suya)} (al elegir uno, la reserva nueva se descartaría): busca en ${alli} con sede_id ${adonde.id} y reserva_nueva: true y prepara allí la reserva. La cancelación de esta cita va después, con su tarjeta y su «sí».`,
+          `huecos: la cita ${leida.cita.id} se lleva a la sede ${adonde.id} (primer paso), no se busca para moverla`,
         );
       }
       cita = leida.cita;

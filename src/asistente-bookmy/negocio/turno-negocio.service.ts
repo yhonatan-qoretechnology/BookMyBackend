@@ -2021,6 +2021,26 @@ export class TurnoNegocioService {
       );
     }
 
+    /* El turno del primer paso de llevar una cita a otra sede (su reserva
+       nueva allí, preparada ahora): la respuesta es solo esa reserva. Ni
+       la tarjeta de citas con esa cita ni huecos para moverla dentro de
+       su sede: al elegir uno, la reserva nueva se descartaría (vivo 25/12,
+       3946-3947; revisión H3). */
+    const primerPaso = propuestaVigente(ctx);
+    const lleva =
+      primerPaso?.turno === turno ? (primerPaso.llevaLaCita ?? null) : null;
+    if (lleva != null) {
+      const sobra = (x: TarjetaNegocio) =>
+        (x.tipo === 'citas' && x.citas.some((c) => c.id === lleva)) ||
+        (x.tipo === 'huecos' &&
+          x.huecos.some(
+            (h) => ctx.huecos.find((c) => c.ref === h.ref)?.citaId === lleva,
+          ));
+      for (let i = tarjetas.length - 1; i >= 0; i--) {
+        if (sobra(tarjetas[i])) tarjetas.splice(i, 1);
+      }
+    }
+
     /* Cortado (por tiempo o por vueltas): un texto fijo que encaje con lo
        que pasó y todas las tarjetas que ya hay (lo hecho nunca se pierde),
        con qué es cada una (S4, L08).
