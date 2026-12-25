@@ -2930,6 +2930,10 @@ export class HerramientasNegocioService {
         g.nombres.some((n) => encajaServicio(n, texto, true)),
       ) ?? null;
     const suServicio = nombra(trozo.texto);
+    /* Dice algo que puede ser un servicio y no sale tal cual en el
+       catálogo («uñas», «un tinte»): no es que no diga ninguno (R7B-9). */
+    const conOtrasPalabras =
+      !suServicio && this.diceAlgoComoUnServicio(t, trozo.texto, new Map());
     /* lo del otro: su reserva preparada o su búsqueda de este turno */
     const p = t.ctx.propuesta;
     const reservaDelOtro =
@@ -2957,9 +2961,13 @@ export class HerramientasNegocioService {
     if ((t.huecosBuscadosPara ?? []).includes(suyo.id)) {
       return { clienteId: suyo.id, nota: null, linea };
     }
-    /* su sede, si la nombra; si no, la de lo del otro (se dice) */
-    const suSede =
-      a.sedes.find((s) => nombraLaSede(trozo.texto, s, a.sedes)) ?? null;
+    /* su sede, si la nombra como un sitio («que luego se va a la playa»
+       no: R7A-6); si no, la de lo del otro (se dice) */
+    const suSede = sedeQuePideElMensaje(
+      trozo.texto,
+      a.sedes,
+      this.clientesConocidos(t),
+    );
     const sedeDelOtro = reservaDelOtro
       ? (sedeDelAlcance(a, reservaDelOtro.sedeId) ?? null)
       : huecoDelOtro
@@ -2981,12 +2989,14 @@ export class HerramientasNegocioService {
     ].filter((x): x is string => !!x);
     const queServicio = servicio
       ? `servicio_id ${servicio.id} (${nombreEntreComillas(servicio.nombre)}, el que dice para él)`
-      : servicioDelOtro
+      : servicioDelOtro && !conOtrasPalabras
         ? `servicio_id ${servicioDelOtro.id}: para él no dice servicio, así que usa el de ${deLoDelOtro} (${nombreEntreComillas(servicioDelOtro.nombre)}) y dilo así al contestar; si no encaja, pregúntale de tú qué servicio le busca`
         : null;
-    const nota = queServicio
-      ? `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}) y en este turno aún no le has buscado ninguno. Búscaselos ahora con buscar_huecos: ${[...donde, queServicio].join('; ')}. Son solo huecos: no le prepares la reserva; elegirá uno en su tarjeta.`
-      : `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}), pero no dice de qué servicio. Pregúntale de tú, en una frase, qué servicio le busca («¿Qué servicio le busco a ${suyo.nombre}?»); no busques ni prepares nada para él.`;
+    const nota = conOtrasPalabras
+      ? `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}), con un servicio dicho con otras palabras. Búscalo con buscar_servicio con lo que dice y, si sale uno claro, sus huecos con buscar_huecos: ${donde.join('; ')}. Si no sale ninguno claro, pregúntale de tú, en una frase, qué servicio le busca («¿Qué servicio le busco a ${suyo.nombre}?»). No uses el de ${deLoDelOtro}. Son solo huecos: no le prepares la reserva.`
+      : queServicio
+        ? `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}) y en este turno aún no le has buscado ninguno. Búscaselos ahora con buscar_huecos: ${[...donde, queServicio].join('; ')}. Son solo huecos: no le prepares la reserva; elegirá uno en su tarjeta.`
+        : `Falta lo de ${nombre} (${suyo.ref}): el mensaje también te pide huecos para él (${nombreEntreComillas(trozo.texto, 200)}), pero no dice de qué servicio. Pregúntale de tú, en una frase, qué servicio le busca («¿Qué servicio le busco a ${suyo.nombre}?»); no busques ni prepares nada para él.`;
     return { clienteId: suyo.id, nota, linea };
   }
 
@@ -3285,6 +3295,8 @@ export class HerramientasNegocioService {
         ...profesionales.values(),
       ].flatMap((n) => palabrasDe(n)),
     );
+    /* «uñas» sin la tilde es «unas», que no cuenta: se mira tal cual */
+    if (/(?<![\p{L}\p{N}])uñas(?![\p{L}\p{N}])/iu.test(texto)) return true;
     return palabrasDe(texto).some(
       (w) =>
         w.length >= 4 &&

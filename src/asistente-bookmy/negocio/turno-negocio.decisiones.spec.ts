@@ -5792,6 +5792,99 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           .map((t) => (t as { sede?: string }).sede),
       ).toEqual(['Demo Centro', 'Demo Playa']);
     });
+
+    /* R7A-6: la sede de la nota de la vuelta de más contaba cualquier
+       palabra de una sede del trozo de David («que luego se va a la
+       playa» le daba Demo Playa). */
+    it('R7A-6 · «… en Demo Centro y busca huecos para David Ortiz ese día, que luego se va a la playa», sin nada para David: la vuelta de más lo busca en Demo Centro, la sede de lo de Ana', async () => {
+      const m = montar({
+        datos: datosDemo(),
+        agenda: agendaDemoDias({
+          '2027-01-11': [...LIBRES_DE_ENERO, [600, 27], [660, 27]],
+        }),
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(
+          pideVarias([
+            ['buscar_cliente', { texto: 'Ana Molina' }],
+            ['buscar_cliente', { texto: 'David Ortiz' }],
+          ]),
+        )
+        .mockResolvedValueOnce(pide('buscar_huecos', DEL_11_A_LAS_16))
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: refDelHueco(
+                loQueVioElModelo(m),
+                '16:00',
+                'Lucia Fernandez',
+              ),
+              cliente_ref: 'k1',
+            }),
+          ),
+        )
+        .mockResolvedValueOnce(texto('He preparado la reserva de Ana.'))
+        /* la vuelta de más: hace lo que dice la nota */
+        .mockImplementationOnce(() => {
+          const nota =
+            notasDeSistema(m).find((x) => x.startsWith('Falta lo de')) ?? '';
+          return Promise.resolve(
+            pide('buscar_huecos', {
+              sede_id: nota.includes('sede_id 6') ? 6 : 5,
+              servicio_id: 191,
+              fecha: '2027-01-11',
+            }),
+          );
+        })
+        .mockResolvedValue(texto('Te dejo los huecos de David.'));
+
+      await escribe(
+        m,
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos para David Ortiz ese día, que luego se va a la playa',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      const nota = notasDeSistema(m).find((x) => x.startsWith('Falta lo de'));
+      expect(nota).toContain(
+        'sede_id 5 («Demo Centro», la de lo de «Ana Molina»)',
+      );
+      expect(nota).not.toContain('Demo Playa');
+      expect(huecosDeDavid(m).length).toBeGreaterThan(0);
+      expect(huecosDeDavid(m).every((h) => h.sedeId === 5)).toBe(true);
+    });
+
+    /* R7B-9: «uñas» o «un tinte» no salen tal cual en el catálogo, y la
+       nota decía «para él no dice servicio» y empujaba el corte de Ana. */
+    it.each([
+      [
+        'uñas',
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos de uñas para David Ortiz el martes 12',
+      ],
+      [
+        'un tinte',
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos para un tinte para David Ortiz el martes 12',
+      ],
+    ])(
+      'R7B-9 · David pide «%s» y el modelo no le busca nada: la nota no le da el corte de Ana y la línea pregunta qué servicio',
+      async (_, dijo) => {
+        const m = montar({ datos: conLaManicura(), agenda: agendaDeEnero() });
+        anaPreparadaY(m, []);
+
+        const r = await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+          sesion: DUENO,
+        });
+
+        const nota = notasDeSistema(m).find((x) => x.startsWith('Falta lo de'));
+        expect(nota).toContain('con un servicio dicho con otras palabras');
+        expect(nota).not.toContain('usa el de lo de «Ana Molina»');
+        expect(nota).not.toContain('para él no dice servicio');
+        expect(r.mensaje.texto).toMatch(
+          /Lo de David Ortiz aún no está: dime qué servicio le busco\.$/,
+        );
+      },
+    );
   });
 });
 
