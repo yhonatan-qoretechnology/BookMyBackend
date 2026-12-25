@@ -380,6 +380,29 @@ function conPocasCitas(l: LoDeSiempre): string | null {
   return null;
 }
 
+/** Por qué no tiene un servicio de siempre, para decírselo al modelo. */
+function porQueSinServicioDeSiempre(l: LoDeSiempre): string {
+  return (
+    conPocasCitas(l) ??
+    (l.servicioId != null
+      ? 'el de siempre ya no se puede reservar en tus sedes'
+      : 'no se ha hecho uno más que los otros')
+  );
+}
+
+/**
+ * A la reserva nueva de un cliente no le dicen el servicio y no tiene uno
+ * de siempre: que no busque nada y que pregunte, en una frase (con la
+ * sede, si también falta: una sola pregunta).
+ */
+function errorSinServicioDeSiempre(
+  nombre: string,
+  porQue: string,
+  pregunta: PreguntaDeSiempreNegocio,
+): string {
+  return `Para ${nombreEntreComillas(nombre)} el mensaje no dice el servicio y no tiene uno de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú qué servicio${pregunta.sedes.length ? ' y en qué sede' : ''}, en una frase: «${textoNegocioPreguntaDeSiempre(pregunta, 'es')}».`;
+}
+
 /**
  * La sede de siempre para ese servicio: la que gana en sus citas de ese
  * servicio (los cortes de Ana, 5 a 0 en Demo Playa; las manicuras de
@@ -2569,7 +2592,22 @@ export class HerramientasNegocioService {
     t: TurnoHerramientasNegocio,
   ): Promise<ResultadoNegocio> {
     const texto = str(args.texto, 80);
-    if (!texto) return error('Falta texto: qué servicio busca.');
+    if (!texto) {
+      /* Sin texto porque el mensaje no dice el servicio (vivo 25/12, 3852):
+         si su cliente no tiene uno de siempre, la pregunta, y con la sede
+         si también falta (NU2). */
+      const falta = await this.preguntaSinServicioDeSiempre(t);
+      if (!falta) return error('Falta texto: qué servicio busca.');
+      t.preguntaDeSiempre = falta.pregunta;
+      return error(
+        errorSinServicioDeSiempre(
+          falta.cliente.nombre,
+          falta.porQue,
+          falta.pregunta,
+        ),
+        `buscar_servicio: sin servicio en el mensaje y el cliente ${falta.cliente.id} no tiene uno de siempre: que pregunte`,
+      );
+    }
     const a = t.sesion.alcance;
     const pedida = num(args.sede_id);
     if (pedida != null && !sedeDelAlcance(a, pedida)) {
@@ -2600,6 +2638,15 @@ export class HerramientasNegocioService {
       const suyo = sinServicio
         ? await this.servicioDeSiempreSinDecir(t, todos)
         : null;
+      /* Sin uno de siempre y sin sede de siempre tampoco: una sola
+         pregunta por las dos cosas (NU2). Con la sede de siempre (o el
+         admin de sede), la del servicio, como antes. */
+      const falta =
+        sinServicio && !suyo
+          ? await this.preguntaSinServicioDeSiempre(t)
+          : null;
+      const lasDos = falta?.pregunta.sedes.length ? falta : null;
+      if (lasDos) t.preguntaDeSiempre = lasDos.pregunta;
       return {
         datos: {
           servicios: [],
@@ -2624,13 +2671,17 @@ export class HerramientasNegocioService {
                     ? `, en ${nombreEntreComillas(suyo.sede.nombre)} (sede_id ${suyo.sede.id}), donde suele venir`
                     : ''
                 }. Busca sus huecos con buscar_huecos con ese servicio_id. No le preguntes qué servicio: díselo («${suyo.servicio.nombre}, su servicio de siempre»). No le digas que no encuentras ese servicio ni que no existe.`
-              : this.notaSinServicio(t, texto)
+              : lasDos
+                ? `El mensaje no dice qué servicio (${nombreEntreComillas(texto)} no es un servicio que haya dicho): no le digas que no encuentras ese servicio ni que no existe. ${errorSinServicioDeSiempre(lasDos.cliente.nombre, lasDos.porQue, lasDos.pregunta)}`
+                : this.notaSinServicio(t, texto)
             : nombres.length
               ? `No hay ningún servicio así en tus sedes. Dile cuáles hay (en hay_en_tus_sedes) y pregunta cuál quiere.`
               : 'Tus sedes no tienen ningún servicio que se pueda reservar ahora mismo.',
         },
         tarjetas: [],
-        resumen: `buscar_servicio: ninguno (${todos.length} en el alcance)`,
+        resumen: lasDos
+          ? `buscar_servicio: sin servicio en el mensaje y el cliente ${lasDos.cliente.id} no tiene uno de siempre: que pregunte`
+          : `buscar_servicio: ninguno (${todos.length} en el alcance)`,
       };
     }
     const elegidos = encajan.slice(0, MAX_SERVICIOS);
@@ -2741,6 +2792,64 @@ export class HerramientasNegocioService {
       cliente,
       servicio,
       sede: s != null ? (sedeDelAlcance(a, s) ?? null) : null,
+    };
+  }
+
+  /**
+   * La pregunta de lo de siempre cuando a la reserva nueva del cliente del
+   * mensaje no le dicen el servicio y no tiene uno de siempre (duodécima
+   * ronda, NU2; vivo 25/12, 3815 y 3852): el cliente es el de
+   * servicioDeSiempreSinDecir. Si tampoco le dicen la sede y no tiene una
+   * de siempre (un cliente nuevo), las dos cosas en una sola pregunta, como
+   * en loDeSiempreEnLaReserva; al admin de sede, solo el servicio. Con
+   * «lo de siempre» (R8A-9), o si la conversación ya le fijó algo (su
+   * reserva pendiente, sus huecos), no se pregunta. Null si no.
+   */
+  private async preguntaSinServicioDeSiempre(
+    t: TurnoHerramientasNegocio,
+  ): Promise<{
+    cliente: ClienteRecordado;
+    pregunta: PreguntaDeSiempreNegocio;
+    porQue: string;
+  } | null> {
+    const enEste = clientesMencionados(t.ctx, t.mensaje);
+    const nombrados = enEste.length
+      ? enEste
+      : clientesMencionados(t.ctx, t.mensajeAnterior);
+    const cliente =
+      nombrados.length === 1
+        ? t.ctx.clientes.find((c) => c.id === nombrados[0])
+        : undefined;
+    if (!cliente) return null;
+    const catalogo = await this.catalogoDeSusSedes(t);
+    if (!catalogo) return null;
+    const sin = await this.sinDecirParaLaReserva(t, cliente, catalogo);
+    if (!sin?.servicio || sin.loDeSiempre) return null;
+    const pendiente = propuestaVigente(t.ctx);
+    if (
+      (pendiente?.tipo === 'RESERVA' && pendiente.clienteId === cliente.id) ||
+      t.ctx.huecos.some((h) => h.citaId == null && h.clienteId === cliente.id)
+    ) {
+      return null;
+    }
+    const l = await this.loDeSiempreDelCliente(t, cliente.id);
+    if (!l) return null;
+    if (
+      l.servicioId != null &&
+      catalogo.some((g) => g.servicioId === l.servicioId)
+    ) {
+      return null;
+    }
+    const yLaSede = sin.sede && l.sedeId == null;
+    return {
+      cliente,
+      porQue: porQueSinServicioDeSiempre(l),
+      pregunta: {
+        nombre: cliente.nombre,
+        verbo: sin.verbo,
+        servicio: true,
+        sedes: yLaSede ? t.sesion.alcance.sedes.map((x) => x.nombre) : [],
+      },
     };
   }
 
@@ -2917,6 +3026,21 @@ export class HerramientasNegocioService {
             coincide ?? (email ? 'email' : 'telefono'),
           )
         : '';
+    /* NU2: el único cliente, para una reserva nueva sin servicio ni sede
+       en el mensaje y sin nada de siempre. Si el modelo pregunta ya, solo
+       el servicio, el texto fijo pregunta las dos cosas (turno-negocio). */
+    const elUnico = recordados.length === 1 ? recordados[0].c : null;
+    if (
+      elUnico &&
+      pedidosDelMensaje(t.ctx, t.mensaje).some(
+        (x) => (x.reserva || x.huecos) && x.clientes.includes(elUnico.id),
+      )
+    ) {
+      const falta = await this.preguntaSinServicioDeSiempre(t);
+      if (falta?.pregunta.sedes.length && falta.cliente.id === elUnico.id) {
+        t.preguntaDeSiempre = falta.pregunta;
+      }
+    }
     const tarjeta: TarjetaClientes = {
       tipo: 'clientes',
       titulo: tituloClientes(t.idioma),
@@ -4358,11 +4482,6 @@ export class HerramientasNegocioService {
       /* «lo de siempre» sin uno de siempre: aquí no se pregunta (R8A-9) */
       if (!suyo && sin.loDeSiempre) return hecho();
       if (!suyo) {
-        const porQue =
-          pocas ??
-          (l.servicioId != null
-            ? 'el de siempre ya no se puede reservar en tus sedes'
-            : 'no se ha hecho uno más que los otros');
         /* sin sede de siempre tampoco (un cliente nuevo), las dos cosas en
            una sola pregunta */
         const yLaSede = sin.sede && l.sedeId == null;
@@ -4374,7 +4493,11 @@ export class HerramientasNegocioService {
         };
         t.preguntaDeSiempre = pregunta;
         return {
-          error: `Para ${nombre} el mensaje no dice el servicio y no tiene uno de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú qué servicio${yLaSede ? ' y en qué sede' : ''}, en una frase: «${textoNegocioPreguntaDeSiempre(pregunta, 'es')}».`,
+          error: errorSinServicioDeSiempre(
+            c.nombre,
+            porQueSinServicioDeSiempre(l),
+            pregunta,
+          ),
           resumen: `${de}: sin servicio en el mensaje y el cliente ${c.id} no tiene uno de siempre: que pregunte`,
         };
       }

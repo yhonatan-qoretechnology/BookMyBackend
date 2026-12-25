@@ -2766,8 +2766,10 @@ describe('HerramientasNegocioService · buscar_servicio y ver_negocio', () => {
       expect(r.datos.servicios).toEqual([]);
       expect(r.datos.sin_servicio_en_el_mensaje).toBe(true);
       expect(r.datos.nota).toContain('El mensaje no dice qué servicio');
+      /* aquí David no tiene citas, como uno nuevo: tampoco hay sede de
+         siempre, así que va en la misma pregunta (duodécima ronda, NU2) */
       expect(r.datos.nota).toContain(
-        '«¿Qué servicio le reservo a David Ortiz?»',
+        '«¿Qué servicio le reservo a David Ortiz, y en qué sede: Centro o Norte?»',
       );
       expect(r.datos.nota).not.toContain('No hay ningún servicio así');
       expect(r.datos.hay_en_tus_sedes).toEqual(['Corte', 'Pedicura spa']);

@@ -6,6 +6,7 @@ import { TarjetaNegocio } from './asistente-negocio.tipos';
 import { PropuestaNegocio } from './memoria-negocio';
 import { botonDelPanelNegocio } from '../logica/negocio/botones-negocio';
 import {
+  conLaPreguntaDeSiempreNegocio,
   diaDeLaFechaNegocio,
   fechaDeLaCitaAlDia,
   frasesDeLasTarjetasNegocio,
@@ -1966,4 +1967,54 @@ describe('R8A-7: la pregunta de lo de siempre a un cliente nuevo (la del modelo 
       ).toBe(frase);
     },
   );
+});
+
+/* Duodécima ronda, NU2 (vivo 25/12, 3852 → 3853): el modelo pregunta solo
+   el servicio a una clienta nueva; su pregunta pasa a ser la de las dos
+   cosas, sin perder lo que dijo antes. */
+describe('conLaPreguntaDeSiempreNegocio · la pregunta de las dos cosas', () => {
+  const LAS_DOS = {
+    nombre: 'Marina Nunez',
+    verbo: 'reservo' as const,
+    servicio: true,
+    sedes: ['Demo Centro', 'Demo Playa'],
+  };
+  const ES =
+    '¿Qué servicio le reservo a Marina Nunez, y en qué sede: Demo Centro o Demo Playa?';
+  const EN =
+    'Which service should I book for Marina Nunez, and at which location: Demo Centro or Demo Playa?';
+
+  it.each([
+    ['es', '¿Qué servicio quieres reservarle a Marina Nunez?', ES],
+    [
+      'es',
+      'He encontrado a Marina Nunez. ¿Qué servicio quieres reservarle?',
+      `He encontrado a Marina Nunez. ${ES}`,
+    ],
+    [
+      'es',
+      'Dime qué servicio le reservo.',
+      `Dime qué servicio le reservo. ${ES}`,
+    ],
+    ['es', '¿En qué sede, Demo Centro o Demo Playa?', ES],
+    ['en', 'Which service would you like to book for Marina Nunez?', EN],
+    [
+      'en',
+      'I found Marina Nunez. Is it for 10.30 or another service?',
+      `I found Marina Nunez. ${EN}`,
+    ],
+  ] as const)('(%s) «%s» → «%s»', (idioma, delModelo, esperado) => {
+    expect(conLaPreguntaDeSiempreNegocio(delModelo, LAS_DOS, idioma)).toBe(
+      esperado,
+    );
+  });
+
+  it.each([
+    'Vale: ¿qué servicio le reservo a Marina Nuñez, y en qué sede, Demo Centro o Demo Playa?',
+    'Which service, and at Demo Centro or Demo Playa?',
+  ])('si ya pregunta las dos cosas, se queda tal cual: «%s»', (delModelo) => {
+    expect(conLaPreguntaDeSiempreNegocio(delModelo, LAS_DOS, 'es')).toBe(
+      delModelo,
+    );
+  });
 });

@@ -129,6 +129,7 @@ import {
   sinReferenciasNegocio,
 } from './saneado-negocio';
 import {
+  conLaPreguntaDeSiempreNegocio,
   ParaLosHuecos,
   pideAlgoMasQueElAlta,
   sinLosHuecosDeLaPropuesta,
@@ -2109,6 +2110,35 @@ export class TurnoNegocioService {
     if (noEsta) {
       const aviso = textoDeLaQueYaNoEsta(noEsta, idioma);
       textoLimpio = fijo ? `${aviso} ${textoLimpio}` : aviso;
+    }
+
+    /* Duodécima ronda (NU2; vivo 25/12, 3852 → 3855): a un cliente sin
+       servicio ni sede de siempre, si el mensaje no dice ninguno de los
+       dos, una sola pregunta por las dos cosas. Si el turno no hizo,
+       preparó ni enseñó nada más (solo la tarjeta de ese cliente) y el
+       modelo no pregunta las dos («¿Qué servicio quieres reservarle a
+       Marina Nunez?»), su pregunta es la que se le dio, fija (como tras
+       confirmar su alta, R8A-7). */
+    const preguntaDeSiempre = turnoHerramientas.preguntaDeSiempre;
+    if (
+      preguntaDeSiempre?.servicio &&
+      preguntaDeSiempre.sedes.length >= 2 &&
+      !cortado &&
+      !fijo &&
+      !noEsta &&
+      !ejecutada &&
+      !yaHechas.length &&
+      tarjetas.every(
+        (x) =>
+          x.tipo === 'clientes' &&
+          x.clientes.every((c) => c.nombre === preguntaDeSiempre.nombre),
+      )
+    ) {
+      textoLimpio = conLaPreguntaDeSiempreNegocio(
+        textoLimpio,
+        preguntaDeSiempre,
+        idioma,
+      );
     }
 
     /* Nunca se dice que algo está hecho o preparado sin respaldo: si aun

@@ -1669,6 +1669,38 @@ export function textoNegocioPreguntaDeSiempre(
 }
 
 /**
+ * El texto del modelo con la pregunta de lo de siempre entera (duodécima
+ * ronda, NU2): si ya pregunta las dos cosas (dice el servicio y nombra
+ * todas sus sedes, sin mirar tildes ni mayúsculas), tal cual; si acaba en
+ * una pregunta («¿Qué servicio quieres reservarle a Marina Nunez?»), esa
+ * se cambia por la fija, sin perder lo de antes; si no, la fija va detrás.
+ */
+export function conLaPreguntaDeSiempreNegocio(
+  texto: string,
+  p: PreguntaDeSiempreNegocio,
+  idioma: Idioma,
+): string {
+  const plano = (x: string) =>
+    x
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .toLowerCase();
+  const dicho = plano(texto);
+  if (/servic/.test(dicho) && p.sedes.every((s) => dicho.includes(plano(s)))) {
+    return texto;
+  }
+  const fija = textoNegocioPreguntaDeSiempre(p, idioma);
+  const t = texto.trim();
+  if (!t.endsWith('?')) return t ? `${t} ${fija}` : fija;
+  /* la última pregunta empieza en su «¿» o, sin él, tras la frase de antes */
+  const cuerpo = t.slice(0, -1);
+  const abre = cuerpo.lastIndexOf('¿');
+  const tras = /[\s\S]*[.!?](?=\s)/.exec(cuerpo)?.[0].length ?? 0;
+  const antes = t.slice(0, abre >= 0 ? abre : tras).trim();
+  return antes ? `${antes} ${fija}` : fija;
+}
+
+/**
  * Tras confirmar un alta que pedía algo más, si en ese turno no quedó
  * nada preparado ni huecos para elegir: lo demás no se da por seguido, se
  * dice qué viene ahora (R6B-3).

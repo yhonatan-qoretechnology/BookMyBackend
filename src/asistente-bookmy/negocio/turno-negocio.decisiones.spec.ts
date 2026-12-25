@@ -5059,10 +5059,13 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(JSON.stringify(delServicio)).not.toContain(
         'No hay ningún servicio así',
       );
-      expect(JSON.stringify(delServicio)).toContain(
-        '¿Qué servicio le reservo a David Ortiz?',
-      );
-      expect(r.mensaje.texto).toBe('¿Qué servicio le reservo a David Ortiz?');
+      /* aquí David no tiene citas, como uno nuevo: tampoco hay sede de
+         siempre, así que va en la misma pregunta, y el texto es el fijo
+         (duodécima ronda, NU2) */
+      const LAS_DOS =
+        '¿Qué servicio le reservo a David Ortiz, y en qué sede: Demo Centro o Demo Playa?';
+      expect(JSON.stringify(delServicio)).toContain(LAS_DOS);
+      expect(r.mensaje.texto).toBe(LAS_DOS);
       expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
       expect(memoriaFinal(m).propuesta).toBeNull();
       expect(m.acciones.reservar).not.toHaveBeenCalled();
@@ -9624,6 +9627,261 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           ),
         );
       });
+
+      /* NU2 (medio), 3815 y 3852 → 3853: «Resérvale a Marina Nunez el
+         martes 12 de enero a las 10» (nueva: sin servicio ni sede de
+         siempre, y el mensaje no dice ninguna de las dos). El modelo busca
+         el servicio sin texto («Falta texto: qué servicio busca.») y
+         pregunta solo el servicio; en el turno siguiente, «Un corte», la
+         sede (3854 → 3855): dos preguntas. Tiene que ser una, sea cual sea
+         la herramienta que llame. */
+      const MARINA_SIN_SERVICIO =
+        'Resérvale a Marina Nunez el martes 12 de enero a las 10';
+      const UNA_PREGUNTA = {
+        es: '¿Qué servicio le reservo a Marina Nunez, y en qué sede: Demo Centro o Demo Playa?',
+        en: 'Which service should I book for Marina Nunez, and at which location: Demo Centro or Demo Playa?',
+      };
+      const NUEVA = 'no tiene citas en tus sedes de los últimos 6 meses';
+      const errorDeLaPregunta = (
+        nombre: string,
+        porQue: string,
+        pregunta: string,
+        yLaSede: boolean,
+      ) =>
+        `Para «${nombre}» el mensaje no dice el servicio y no tiene uno de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú qué servicio${yLaSede ? ' y en qué sede' : ''}, en una frase: «${pregunta}».`;
+
+      it.each([
+        ['sin texto, como en la 3852', {}],
+        ['con un texto que no es un servicio («cita»)', { texto: 'cita' }],
+      ] as const)(
+        'NU2 · (es) el modelo llama a buscar_servicio %s y pregunta solo el servicio: una sola pregunta por el servicio y la sede, sin preparar nada',
+        async (_como, args) => {
+          const m = montar({ datos: demo(), agenda: agendaDel12() });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_cliente', { texto: MARINA.nombre }),
+            )
+            .mockResolvedValueOnce(pide('buscar_servicio', args))
+            .mockResolvedValue(
+              texto('¿Qué servicio quieres reservarle a Marina Nunez?'),
+            );
+
+          const r = await escribe(
+            m,
+            MARINA_SIN_SERVICIO,
+            memoriaNegocioVacia(),
+            undefined,
+            { sesion: DUENO },
+          );
+
+          /* sin texto, en el error; con «cita», en la nota */
+          expect(JSON.stringify(loQueVioElModelo(m)[1])).toContain(
+            errorDeLaPregunta(MARINA.nombre, NUEVA, UNA_PREGUNTA.es, true),
+          );
+          expect(resumenes(m)).toContain(
+            'buscar_servicio: sin servicio en el mensaje y el cliente 127 no tiene uno de siempre: que pregunte',
+          );
+          expect(r.mensaje.texto).toBe(UNA_PREGUNTA.es);
+          expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+          expect(memoriaFinal(m).propuesta).toBeNull();
+        },
+      );
+
+      it('NU2 · (en) «Book Marina Nunez on Tuesday 12 January at 10»: buscar_servicio sin texto y el modelo pregunta solo el servicio: una sola pregunta, en inglés', async () => {
+        const m = montar({ datos: demo(), agenda: agendaDel12() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: MARINA.nombre }),
+          )
+          .mockResolvedValueOnce(pide('buscar_servicio', {}))
+          .mockResolvedValue(
+            texto('Which service would you like to book for Marina Nunez?'),
+          );
+
+        const r = await escribe(
+          m,
+          'Book Marina Nunez on Tuesday 12 January at 10',
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: { ...DUENO, idioma: 'en' } },
+        );
+
+        expect(String(loQueVioElModelo(m)[1].error)).toContain(UNA_PREGUNTA.es);
+        expect(r.mensaje.texto).toBe(UNA_PREGUNTA.en);
+        expect(memoriaFinal(m).propuesta).toBeNull();
+      });
+
+      it('NU2 · el modelo no llama a nada más que a buscar_cliente y pregunta solo el servicio: también una sola pregunta', async () => {
+        const m = montar({ datos: demo(), agenda: agendaDel12() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: MARINA.nombre }),
+          )
+          .mockResolvedValue(
+            texto('¿Qué servicio quieres reservarle a Marina Nunez?'),
+          );
+
+        const r = await escribe(
+          m,
+          MARINA_SIN_SERVICIO,
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        expect(r.mensaje.texto).toBe(UNA_PREGUNTA.es);
+        expect(r.mensaje.tarjetas.map((x) => x.tipo)).toEqual(['clientes']);
+        expect(memoriaFinal(m).propuesta).toBeNull();
+      });
+
+      it('NU2 · el modelo busca huecos y, tras el error, pregunta solo el servicio: la pregunta que se le dio, entera', async () => {
+        const m = montar({ datos: demo(), agenda: agendaDel12() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: MARINA.nombre }),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              sede_id: 5,
+              servicio_id: 191,
+              fecha: '2027-01-12',
+              hora_preferida: '10:00',
+            }),
+          )
+          .mockResolvedValue(texto('¿Qué le reservo a Marina?'));
+
+        const r = await escribe(
+          m,
+          MARINA_SIN_SERVICIO,
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        expect(loQueVioElModelo(m)[1].error).toBe(
+          errorDeLaPregunta(MARINA.nombre, NUEVA, UNA_PREGUNTA.es, true),
+        );
+        expect(r.mensaje.texto).toBe(UNA_PREGUNTA.es);
+      });
+
+      it('NU2 · con una frase delante de su pregunta, la frase se queda y la pregunta es la de las dos cosas', async () => {
+        const m = montar({ datos: demo(), agenda: agendaDel12() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: MARINA.nombre }),
+          )
+          .mockResolvedValueOnce(pide('buscar_servicio', {}))
+          .mockResolvedValue(
+            texto('Marina Nunez es nueva. ¿Qué servicio quieres reservarle?'),
+          );
+
+        const r = await escribe(
+          m,
+          MARINA_SIN_SERVICIO,
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        expect(r.mensaje.texto).toBe(
+          `Marina Nunez es nueva. ${UNA_PREGUNTA.es}`,
+        );
+      });
+
+      it('NU2 · de control: si el turno también enseña a otro cliente (su tarjeta), el texto del modelo se queda', async () => {
+        const m = montar({ datos: demo(), agenda: agendaDel12() });
+        const SUYO =
+          'He encontrado a las dos. ¿Qué servicio quieres reservarle a Marina?';
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: MARINA.nombre }),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'Ana Molina' }),
+          )
+          .mockResolvedValue(texto(SUYO));
+
+        const r = await escribe(
+          m,
+          `${MARINA_SIN_SERVICIO} y búscame también a Ana Molina`,
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        /* la tarjeta que queda es la de Ana: el texto no es solo de Marina */
+        expect(JSON.stringify(r.mensaje.tarjetas)).toContain('Ana Molina');
+        expect(r.mensaje.texto).toBe(SUYO);
+      });
+
+      /* NU2, de control: con la pregunta entera del modelo, su texto vale
+         tal cual; Elena (con sede de siempre y sin servicio de siempre),
+         solo el servicio; el admin de sede, nunca la sede. */
+      it('NU2 · de control: si el modelo ya pregunta las dos cosas, su texto se queda', async () => {
+        const m = montar({ datos: demo(), agenda: agendaDel12() });
+        const SUYA =
+          'Vale. ¿Qué servicio le reservo a Marina Nunez, y en qué sede: Demo Centro o Demo Playa?';
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: MARINA.nombre }),
+          )
+          .mockResolvedValueOnce(pide('buscar_servicio', {}))
+          .mockResolvedValue(texto(SUYA));
+
+        const r = await escribe(
+          m,
+          MARINA_SIN_SERVICIO,
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        expect(r.mensaje.texto).toBe(SUYA);
+      });
+
+      it.each([
+        [
+          'Elena Soto, con el dueño (sede de siempre, sin servicio de siempre)',
+          DUENO,
+          ELENA.nombre,
+          'no se ha hecho uno más que los otros',
+        ],
+        [
+          'Marina Nunez, con el admin de Demo Centro (su sede es fija)',
+          ADMIN_CENTRO,
+          MARINA.nombre,
+          NUEVA,
+        ],
+      ] as const)(
+        'NU2 · de control: %s: buscar_servicio sin texto da solo la pregunta del servicio, y el texto del modelo se queda',
+        async (_quien, sesion, nombre, porQue) => {
+          const m = montar({ datos: demo(), agenda: agendaDel12() });
+          const SOLO_EL_SERVICIO = `¿Qué servicio quieres reservarle a ${nombre}?`;
+          m.openai.chat
+            .mockResolvedValueOnce(pide('buscar_cliente', { texto: nombre }))
+            .mockResolvedValueOnce(pide('buscar_servicio', {}))
+            .mockResolvedValue(texto(SOLO_EL_SERVICIO));
+
+          const r = await escribe(
+            m,
+            `Resérvale a ${nombre} el martes 12 de enero a las 10`,
+            memoriaNegocioVacia(),
+            undefined,
+            { sesion },
+          );
+
+          expect(loQueVioElModelo(m)[1].error).toBe(
+            errorDeLaPregunta(
+              nombre,
+              porQue,
+              `¿Qué servicio le reservo a ${nombre}?`,
+              false,
+            ),
+          );
+          expect(r.mensaje.texto).toBe(SOLO_EL_SERVICIO);
+          expect(memoriaFinal(m).propuesta).toBeNull();
+        },
+      );
     });
   });
 });
