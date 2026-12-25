@@ -7246,7 +7246,9 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(final.propuesta?.deSiempre).toBeUndefined();
     });
 
-    it('un hueco sin cliente («¿quién está libre…?») en Demo Centro no se prepara para Ana sin decirlo: que busque en Demo Playa', async () => {
+    /* (Revisión R8A-3: si el mensaje anterior preguntaba quién está libre,
+       el hueco que se le enseñó es el que elige y vale; ver «R8A-3».) */
+    it('un hueco sin cliente de antes en Demo Centro (sin «¿quién está libre…?» en el mensaje anterior) no se prepara para Ana sin decirlo: que busque en Demo Playa', async () => {
       const m = montar({ datos: conLasCitas(), agenda: agendaDel12() });
       const sinCliente = memoriaNegocioVacia();
       sinCliente.contador = 3;
@@ -8204,6 +8206,286 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           'He preparado la reserva de Manicura semipermanente para Ana Molina, el martes 12 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
         );
         expect(m2.acciones.reservar).not.toHaveBeenCalled();
+      });
+
+      /* R8A-1: «también» y «otro igual» copian lo dicho para el otro
+         cliente en el mensaje anterior; ese mensaje no se quita. */
+      it.each([
+        [
+          'Resérvale a Marta Reyes un corte el martes 12 de enero a las 10 en Demo Centro',
+          'Y a Ana Molina también',
+          'Ana Molina',
+          DUENO,
+        ],
+        [
+          'Resérvale a Marta Reyes un corte el martes 12 de enero a las 10 en Demo Centro',
+          'Y otro igual para Ana Molina',
+          'Ana Molina',
+          DUENO,
+        ],
+        [
+          'Resérvale a Marta Reyes un corte el martes 12 de enero a las 10',
+          'Y a David Ortiz también',
+          'David Ortiz',
+          DUENO,
+        ],
+        [
+          'Resérvale a Marta Reyes un corte el martes 12 de enero a las 10',
+          'Y a David Ortiz también',
+          'David Ortiz',
+          ADMIN_CENTRO,
+        ],
+      ])(
+        'R8A-1 · tras «%s», «%s»: se busca lo mismo (el corte en Demo Centro) para %s, sin lo de siempre',
+        async (antes, ahora, cliente, sesion) => {
+          const ctx = conocido(MARTA);
+          const m = montar({
+            datos: todaLaDemo(),
+            agenda: agendaDel12(),
+            historial: [
+              {
+                rol: 'assistant',
+                texto:
+                  'He preparado la reserva de Corte de pelo para Marta Reyes, el martes 12 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+                tarjetas: [],
+              },
+              { rol: 'user', texto: antes, tarjetas: null },
+            ],
+          });
+          buscaYPrepara(m, { cliente, sedes: [5], ref: 'k2' });
+
+          await escribe(m, ahora, ctx, undefined, { sesion, turnos: 3 });
+
+          expect(deLoDeSiempre(m)).toEqual([]);
+          const final = memoriaFinal(m);
+          expect(final.propuesta?.reserva?.sedeId).toBe(5);
+          expect(final.propuesta?.reserva?.tramo.servicioId).toBe(191);
+          expect(final.propuesta?.deSiempre).toBeUndefined();
+        },
+      );
+
+      it('R8A-2 · «Resérvale a Ana Molina y a Elena Soto un corte el martes 12 de enero a las 10»: con dos clientes en el mensaje no se mira; la de Ana va junto a la de Elena, en Demo Centro', async () => {
+        const m = montar({
+          datos: todaLaDemo(),
+          agenda: agendaDeServicios('2027-01-12', [
+            [600, 25],
+            [600, 26],
+            [600, 27],
+          ]),
+        });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'Ana Molina' }),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'Elena Soto' }),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              sede_id: 5,
+              servicio_id: 191,
+              fecha: '2027-01-12',
+              hora_preferida: '10:00',
+            }),
+          )
+          .mockImplementationOnce(() =>
+            Promise.resolve(
+              pide('preparar_reserva', {
+                hueco_ref: refDelHueco(
+                  loQueVioElModelo(m),
+                  '10:00',
+                  'Lucia Fernandez',
+                ),
+                cliente_ref: 'k1',
+              }),
+            ),
+          )
+          .mockResolvedValue(texto('He preparado la reserva de Ana.'));
+
+        await escribe(
+          m,
+          'Resérvale a Ana Molina y a Elena Soto un corte el martes 12 de enero a las 10',
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        expect(deLoDeSiempre(m)).toEqual([]);
+        const final = memoriaFinal(m);
+        expect(final.propuesta).toEqual(
+          expect.objectContaining({ tipo: 'RESERVA', clienteId: 36 }),
+        );
+        expect(final.propuesta?.reserva?.sedeId).toBe(5);
+        expect(final.propuesta?.deSiempre).toBeUndefined();
+      });
+
+      it('R8A-3 · tras «¿Quién está libre el martes 12 de enero a las 10 para un corte?» (A3), «Pues resérvaselo a Ana Molina» elige ese hueco: se prepara con Lucia en Demo Centro, como si lo hubiera tocado', async () => {
+        const ctx = memoriaNegocioVacia();
+        ctx.contador = 2;
+        ctx.huecos = [
+          {
+            ref: 'h2',
+            sedeId: 5,
+            sede: 'Demo Centro',
+            dia: '2027-01-12',
+            hora: '10:00',
+            profesionalId: 25,
+            profesional: 'Lucia Fernandez',
+            citaId: null,
+            clienteId: null,
+            turno: 2,
+            tramo: {
+              servicioId: 191,
+              servicio: 'Corte de pelo',
+              profesionalId: 25,
+              profesional: 'Lucia Fernandez',
+              inicio: enMadrid('2027-01-12', 600).toISOString(),
+              fin: enMadrid('2027-01-12', 630).toISOString(),
+              duracion: 30,
+              importe: 18,
+              moneda: 'EUR',
+            },
+          },
+        ];
+        const m = montar({
+          datos: todaLaDemo(),
+          agenda: agendaDel12(),
+          historial: [
+            {
+              rol: 'assistant',
+              texto:
+                'El martes 12 de enero a las 10:00 está libre Lucia Fernandez en Demo Centro.',
+              tarjetas: [],
+            },
+            {
+              rol: 'user',
+              texto:
+                '¿Quién está libre el martes 12 de enero a las 10 para un corte?',
+              tarjetas: null,
+            },
+          ],
+        });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'Ana Molina' }),
+          )
+          .mockResolvedValueOnce(
+            pide('preparar_reserva', { hueco_ref: 'h2', cliente_ref: 'k3' }),
+          )
+          .mockResolvedValue(texto('He preparado la reserva.'));
+
+        const r = await escribe(
+          m,
+          'Pues resérvaselo a Ana Molina',
+          ctx,
+          undefined,
+          {
+            sesion: DUENO,
+            turnos: 3,
+          },
+        );
+
+        expect(deLoDeSiempre(m)).toEqual([]);
+        expect(r.mensaje.texto).toBe(
+          'He preparado la reserva de Corte de pelo para Ana Molina, el martes 12 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+        );
+        const final = memoriaFinal(m);
+        expect(final.propuesta?.reserva?.sedeId).toBe(5);
+        expect(final.propuesta?.deSiempre).toBeUndefined();
+      });
+
+      /* R8A-6: «mejor el…» o «cámbiale…» sin una cita que mover no apagan
+         lo de siempre (pideMoverEnContexto, como en buscar_huecos). */
+      it.each([
+        'Resérvale a Ana Molina un corte, mejor el martes 12 de enero a las 10',
+        'Resérvale a Ana Molina un corte el martes 12 de enero a las 10, cámbiale el día si no hay',
+      ])(
+        'R8A-6 (a) · «%s» sin ninguna cita que mover: lo de siempre mira (la de Ana es Demo Playa)',
+        async (dijo) => {
+          const m = montar({ datos: todaLaDemo(), agenda: agendaDel12() });
+          buscaYPrepara(m, { cliente: 'Ana Molina', sedes: [5, 6] });
+
+          await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+            sesion: DUENO,
+          });
+
+          expect(deLoDeSiempre(m)).toEqual([
+            'huecos: sin sede en el mensaje, la de siempre del cliente 36 es la 6, no la 5',
+          ]);
+          const final = memoriaFinal(m);
+          expect(final.propuesta?.reserva?.sedeId).toBe(6);
+          expect(final.propuesta?.deSiempre).toEqual({ sede: true });
+        },
+      );
+
+      it('R8A-6 (b) · con la reserva de Ana pendiente en Demo Playa (lo de siempre), «Mejor el miércoles 13 a las 10» no la pasa a Demo Centro sin decir nada', async () => {
+        const ctx = conocido(ANA_MOLINA);
+        ctx.contador = 3;
+        ctx.propuesta = {
+          ref: 'p3',
+          tipo: 'RESERVA',
+          turno: 2,
+          expiraEn: '2026-12-22T09:15:00.000Z',
+          clienteId: 36,
+          clienteNombre: 'Ana Molina',
+          cliente: { id: 36, nombre: 'Ana Molina', contacto: '…36' },
+          reserva: {
+            sedeId: 6,
+            sede: 'Demo Playa',
+            direccion: null,
+            dia: '2027-01-12',
+            hora: '10:00',
+            tramo: {
+              servicioId: 191,
+              servicio: 'Corte de pelo',
+              profesionalId: 27,
+              profesional: 'Paula Gomez',
+              inicio: enMadrid('2027-01-12', 600).toISOString(),
+              fin: enMadrid('2027-01-12', 630).toISOString(),
+              duracion: 30,
+              importe: 18,
+              moneda: 'EUR',
+            },
+            notas: null,
+          },
+          deSiempre: { sede: true },
+        };
+        const m = montar({
+          datos: todaLaDemo(),
+          agenda: agendaDeServicios('2027-01-13', [
+            [600, 25],
+            [600, 27],
+          ]),
+          historial: [
+            {
+              rol: 'assistant',
+              texto:
+                'He preparado la reserva de Corte de pelo para Ana Molina, el martes 12 de enero a las 10:00 con Paula Gomez en Demo Playa, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
+              tarjetas: [],
+            },
+            {
+              rol: 'user',
+              texto:
+                'Resérvale a Ana Molina un corte el martes 12 de enero a las 10',
+              tarjetas: null,
+            },
+          ],
+        });
+        buscaYPrepara(m, { sedes: [5, 6], fecha: '2027-01-13' });
+
+        await escribe(m, 'Mejor el miércoles 13 a las 10', ctx, undefined, {
+          sesion: DUENO,
+          turnos: 3,
+        });
+
+        expect(deLoDeSiempre(m)).toEqual([
+          'huecos: sin sede en el mensaje, la de siempre del cliente 36 es la 6, no la 5',
+        ]);
+        const final = memoriaFinal(m);
+        expect(final.propuesta?.reserva).toEqual(
+          expect.objectContaining({ sedeId: 6, dia: '2027-01-13' }),
+        );
+        expect(final.propuesta?.deSiempre).toEqual({ sede: true });
       });
     });
   });

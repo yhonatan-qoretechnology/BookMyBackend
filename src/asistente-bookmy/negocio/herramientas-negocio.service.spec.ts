@@ -7709,7 +7709,9 @@ describe('HerramientasNegocioService · lo de siempre: la sede donde suele venir
     prisma.serviceSedeProfesional.findMany.mockResolvedValue([relacion(22)]);
     const ctx = conAnaDeAntes();
     ctx.huecos = [hueco('h4', '10:00')];
-    const antes = '¿Quién está libre mañana a las 10 para un corte?';
+    /* una búsqueda sin más (tras «¿quién está libre…?», el hueco que
+       enseñó ya es el que elige: la prueba de R8A-3, más abajo) */
+    const antes = '¿Qué hay libre mañana a las 10 para un corte?';
 
     const sin = await servicio.ejecutar(
       'preparar_reserva',
@@ -7738,6 +7740,28 @@ describe('HerramientasNegocioService · lo de siempre: la sede donde suele venir
       }),
     );
     expect(con.datos.error).toBeUndefined();
+    expect(ctx.propuesta?.clienteId).toBe(40);
+    expect(ctx.propuesta?.deSiempre).toBeUndefined();
+  });
+
+  it('R8A-3 · tras «¿quién está libre…?», el hueco que enseñó es el que elige, como si lo tocara: no se pregunta la sede ni se mira lo de siempre', async () => {
+    const { servicio, prisma } = montar();
+    prisma.appointment.findMany.mockResolvedValue([]);
+    prisma.profesional.findMany.mockResolvedValue([]);
+    prisma.serviceSedeProfesional.findMany.mockResolvedValue([relacion(22)]);
+    const ctx = conAnaDeAntes();
+    ctx.huecos = [hueco('h4', '10:00')];
+
+    const r = await servicio.ejecutar(
+      'preparar_reserva',
+      { hueco_ref: 'h4', cliente_ref: 'k1' },
+      turnoDe(ctx, {
+        turno: 3,
+        mensaje: 'para Ana López, la de las 10:00',
+        mensajeAnterior: '¿Quién está libre mañana a las 10 para un corte?',
+      }),
+    );
+    expect(r.datos.error).toBeUndefined();
     expect(ctx.propuesta?.clienteId).toBe(40);
     expect(ctx.propuesta?.deSiempre).toBeUndefined();
   });

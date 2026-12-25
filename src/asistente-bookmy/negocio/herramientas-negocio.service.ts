@@ -1370,6 +1370,10 @@ export function diceUnaSedeParaLaReserva<
   return SOLO_EL_ORDEN.test(escritas.map((w) => w.clave).join(' '));
 }
 
+/** «También», «otro igual», «lo mismo», «same», «too»: copia lo de antes (R8A-1). */
+const COPIA_LO_DE_ANTES =
+  /\b(?:tambien|igual|iguales|lo mismo|same|too|as well)\b/;
+
 /**
  * Mover una cita «a la playa» o «al centro»: el verbo de mover (y quizá
  * «la cita»), y detrás «a la», «a el», «al» o «to the» con una palabra.
@@ -3731,6 +3735,26 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * ¿Copia este mensaje lo del otro cliente del mensaje anterior? «Y a Ana
+   * Molina también», «Y otro igual para Ana Molina», «lo mismo para
+   * David», «same for David» tras un mensaje con pedidos solo de otros:
+   * vale lo que se pidió o se le preparó a ese otro, y lo de siempre no se
+   * mira (R8A-1).
+   */
+  private copiaLoDelOtro(
+    t: TurnoHerramientasNegocio,
+    c: ClienteRecordado,
+  ): boolean {
+    const { mensaje, mensajeAnterior } = t;
+    return (
+      typeof mensaje === 'string' &&
+      typeof mensajeAnterior === 'string' &&
+      COPIA_LO_DE_ANTES.test(normalizarClave(mensaje)) &&
+      this.esSoloDeOtros(t, mensajeAnterior, c.id)
+    );
+  }
+
+  /**
    * Los mensajes que cuentan para la reserva de ese cliente: este y el
    * anterior (al que contesta), sin los que solo traen pedidos de otros
    * clientes (R7B-5).
@@ -3810,7 +3834,13 @@ export class HerramientasNegocioService {
    * solo: con trozos para varios clientes sigue lo de la décima ronda
    * (R6A-5, R7B-*), y con «lo de siempre» o «con el mismo» también (su
    * lo_habitual, R7B-2), como al preguntar quién está libre (A3) o pedir
-   * mover una cita. Null si no aplica o no falta nada.
+   * mover una cita. Tampoco con dos clientes en un mismo trozo («a Ana
+   * Molina y a Elena Soto», R8A-2), cuando copia lo del otro cliente del
+   * mensaje anterior («Y a Ana también», R8A-1), tras «¿quién está
+   * libre…?» (el hueco que enseñó es el que elige, R8A-3) ni al mover,
+   * como en buscar_huecos: si no pide reservar y hay una cita que mover
+   * (pideMoverEnContexto; «mejor el…» solo, no, R8A-6).
+   * Null si no aplica o no falta nada.
    */
   private async sinDecirParaLaReserva(
     t: TurnoHerramientasNegocio,
@@ -3821,17 +3851,21 @@ export class HerramientasNegocioService {
     const mensaje = t.mensaje;
     if (typeof mensaje !== 'string' || !mensaje.trim()) return null;
     if (!this.loNombraElMensaje(t, c)) return null;
+    if (this.copiaLoDelOtro(t, c)) return null;
     const dichos = this.dichosParaLaReserva(t, c);
     if (
       !dichos.length ||
       dichos.some(
         (d) =>
           this.pideParaVariosEn(t, d) ||
+          clientesMencionados(t.ctx, d).length > 1 ||
           pideLoDeSiempre(d) ||
           pideElMismoProfesional(d),
       ) ||
       preguntaQuienEstaLibre(mensaje) ||
-      pideMoverCita(mensaje)
+      preguntaQuienEstaLibre(t.mensajeAnterior) ||
+      (!pideReservaNueva(mensaje) &&
+        pideMoverEnContexto(t.ctx, mensaje, t.turno))
     ) {
       return null;
     }
@@ -6618,10 +6652,10 @@ export class HerramientasNegocioService {
        lo que salió de ahí, salvo lo que este mensaje dice ahora (una sede,
        un profesional o un servicio: entonces no se dice «donde suele
        venir» ni «su servicio de siempre»). Uno que no se buscó para él
-       (sin cliente, «¿quién está libre…?»), como en buscar_huecos: si el
-       mensaje no dice la sede o el servicio, los de siempre; salvo si lo
-       tocó él en su tarjeta (y se le preguntó para quién es, R6A-2): eso
-       ya lo eligió. */
+       (sin cliente), como en buscar_huecos: si el mensaje no dice la sede
+       o el servicio, los de siempre; salvo si lo tocó él en su tarjeta (y
+       se le preguntó para quién es, R6A-2) o lo elige justo tras
+       preguntar «¿quién está libre…?» (R8A-3): eso ya lo eligió. */
     let deSiempre: DeSiempre | null = null;
     const loToco = hueco.tocado != null && hueco.tocado >= t.turno - 1;
     if (loToco) {
