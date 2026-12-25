@@ -112,6 +112,7 @@ import {
   olvidarCitaAMover,
   olvidarMoverPedido,
   OtraCitaDelCliente,
+  palabraQueNoEsPersona,
   palabrasParecidas,
   paraNadieEnConcreto,
   PedidoDelMensaje,
@@ -262,6 +263,18 @@ export interface TurnoHerramientasNegocio {
    * nombre («Pepa» que da Josefa por su email). E1 no los rechaza (R5M-07).
    */
   nombresBuscados?: Array<{ palabras: string[]; ids: number[] }>;
+  /**
+   * Los nombres que buscar_cliente buscó en este turno sin dar con nadie
+   * (sus palabras, como en nombresBuscados): ya se buscaron, así que la
+   * guarda de R9A-8 no vuelve a mandar buscarlos (revisión R9C-1).
+   */
+  nombresSinCliente?: string[][];
+  /**
+   * Ya se le mandó en este turno buscar antes al cliente de la reserva
+   * (R9A-8): otra búsqueda de huecos del turno no se para (revisión R9C-1:
+   * un aviso por turno, sin bucle).
+   */
+  avisoBuscarAntesAlCliente?: boolean;
   /**
    * Los clientes cuya reserva del mensaje ya se buscó en este turno, con
    * su hora libre («… resérvale a Ana un corte a las 16:00…»): otra
@@ -1330,22 +1343,106 @@ const palabrasSueltas = (texto: string) =>
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 
+/** Los días y los meses abreviados, sin tildes, en los dos idiomas («Tue», «Jan», «mié.», «ene.»). */
+const DIAS_Y_MESES_ABREVIADOS = new Set([
+  ...'lun mar mie jue vie sab dom mon tue tues wed thu thur thurs fri sat sun'.split(
+    ' ',
+  ),
+  ...'ene feb abr may jun jul ago sep sept set oct nov dic jan apr aug dec'.split(
+    ' ',
+  ),
+]);
+
 /**
- * ¿Es un día, un mes o una sede, y no alguien? «for Tuesday», «for January
- * 12», «para Demo Centro» (revisión R9A-8: no se manda buscar antes a ese
- * cliente).
+ * Las fiestas y lo que se escribe con mayúscula para decir cuándo
+ * («para Navidad», «for Christmas», «para Fin de Año»), sin tildes.
+ * «Reyes» solo sola o con «Magos» (también es un nombre y un apellido).
  */
-function noEsAlguien(nombre: string, sedes: { nombre: string }[]): boolean {
+const FIESTAS = new Set(
+  'navidad navidades nochebuena nochevieja christmas xmas easter thanksgiving halloween carnaval carnavales pascua pascuas valentine valentines san fin puente'.split(
+    ' ',
+  ),
+);
+
+/**
+ * ¿Es un día, un mes, una fiesta, una sede o una palabra que no es de
+ * nadie, y no alguien? «for Tuesday», «for January 12», «para Demo
+ * Centro» (revisión R9A-8: no se manda buscar antes a ese cliente); «for
+ * Jan 12», «for Tue 12 Jan», «para Navidad» (revisión R9C-5). Un día o un
+ * mes abreviados, solo con una cifra o con otro día o mes detrás
+ * (`despues`: lo que sigue al nombre en el mensaje): «Jan Novak» es
+ * alguien.
+ */
+function noEsAlguien(
+  nombre: string,
+  sedes: { nombre: string }[],
+  despues = '',
+): boolean {
   const suyas = palabrasSueltas(nombre);
   const primera = suyas[0] ?? '';
+  const esDiaOMes = (w: string) =>
+    [...DIAS_DE_LA_SEMANA, ...MESES_DEL_ANO].some((x) => x.includes(w));
+  const siguiente =
+    suyas[1] ??
+    /^[.,]?\s*([\p{L}\p{N}]+)/u.exec(normalizarClave(despues))?.[1] ??
+    '';
   return (
-    [...DIAS_DE_LA_SEMANA, ...MESES_DEL_ANO].some((x) => x.includes(primera)) ||
+    esDiaOMes(primera) ||
     ['hoy', 'manana', 'today', 'tomorrow', 'tonight'].includes(primera) ||
+    (DIAS_Y_MESES_ABREVIADOS.has(primera) &&
+      (/^\d/.test(siguiente) ||
+        esDiaOMes(siguiente) ||
+        DIAS_Y_MESES_ABREVIADOS.has(siguiente))) ||
+    FIESTAS.has(primera) ||
+    (primera === 'reyes' && (suyas.length === 1 || suyas[1] === 'magos')) ||
+    palabraQueNoEsPersona(primera) ||
     sedes.some((s) => {
       const deLaSede = palabrasSueltas(s.nombre);
       return suyas.every((p) => deLaSede.includes(p));
     })
   );
+}
+
+/**
+ * ¿Es el nombre de uno de esos profesionales, entero, solo el de pila o
+ * un apellido? Todas sus palabras, de uno mismo: «Marco», «Marco Ruiz»,
+ * «Lucia»; no «Lucia Gomez», con palabras de dos (revisión R9C-1).
+ */
+function esDeUnProfesional(
+  nombre: string,
+  profesionales: readonly string[],
+): boolean {
+  const suyas = palabrasSueltas(nombre);
+  return (
+    suyas.length > 0 &&
+    profesionales.some((p) => {
+      const delPro = palabrasSueltas(p);
+      return suyas.every((w) => delPro.includes(w));
+    })
+  );
+}
+
+/**
+ * Los nombres con mayúscula detrás de «a», «para», «for» o «book» en un
+ * mensaje que pide una reserva («Resérvale a Marina Nunez…», «book Marco
+ * at 10», «for Tue 12 Jan»), con lo que les sigue: puede ser un cliente,
+ * pero también un profesional, un servicio, un día o una sede (R9A-8).
+ */
+function nombresDetrasDeLaReserva(
+  mensaje: string,
+): Array<{ nombre: string; desde: number; despues: string }> {
+  return [
+    ...mensaje.matchAll(
+      /\b(?:a|para|for|book)\s+(\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*)*)/gu,
+    ),
+  ].map((m) => {
+    const hasta = m.index + m[0].length;
+    return {
+      nombre: m[1],
+      desde: hasta - m[1].length,
+      despues: mensaje.slice(hasta),
+    };
+  });
 }
 
 /** Las horas dichas con letra, en los dos idiomas («a las diez», «at ten»). */
@@ -3333,6 +3430,10 @@ export class HerramientasNegocioService {
          Reyes). Se enseñan los parecidos de su cartera para preguntar,
          nunca se dice que no existe ni se ofrece el alta sin más (FL-03). */
       if (!email && !telefono && !/[@\d]/.test(texto)) {
+        const suyas = palabrasDeUnNombre(texto);
+        if (suyas.length) {
+          t.nombresSinCliente = [...(t.nombresSinCliente ?? []), suyas];
+        }
         const aproximados = await this.clientesAproximados(t, texto, select);
         if (aproximados) return aproximados;
       }
@@ -4350,6 +4451,91 @@ export class HerramientasNegocioService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * La guarda de R9A-8: el nombre de alguien que el chat aún no conoce, en
+   * un mensaje que pide una reserva sin decir el servicio («Resérvale a
+   * Marina Nunez el martes 12 a las 10»): que lo busque antes que los
+   * huecos. Null si no pide una reserva, si nombra a un cliente que ya
+   * conoce o si ya se le avisó en este turno (revisión R9C-1: sin bucle).
+   * Lo que va detrás de «a», «para», «for» o «book» no es ese cliente si
+   * es un profesional de sus sedes («book Marco at 10»), un servicio de su
+   * catálogo («a Haircut»), un día, un mes o una fiesta («for Jan 12»,
+   * «para Navidad»), una sede o alguien ya buscado en el turno; y el
+   * servicio también lo dicen la pregunta de antes («¿quién está libre…
+   * para un corte?») o los huecos sin cliente que acaba de ver (revisión
+   * R9C-1, R9C-2 y R9C-5).
+   */
+  private async alguienSinBuscar(
+    t: TurnoHerramientasNegocio,
+  ): Promise<string | null> {
+    const mensaje = t.mensaje;
+    if (
+      typeof mensaje !== 'string' ||
+      t.avisoBuscarAntesAlCliente ||
+      clientesMencionados(t.ctx, mensaje).length ||
+      !(
+        pedidosDelMensaje(t.ctx, mensaje).some((x) => x.reserva) ||
+        pideUnaCita(mensaje)
+      )
+    ) {
+      return null;
+    }
+    const sedes = t.sesion.alcance.sedes;
+    const nombres = nombresDetrasDeLaReserva(mensaje);
+    const quizas = nombres.filter(
+      (x) => !noEsAlguien(x.nombre, sedes, x.despues),
+    );
+    if (!quizas.length) return null;
+    const todos = await this.catalogoDeSusSedes(t);
+    if (!todos) return null;
+    const servicios = todos.flatMap((g) => [g.nombre, ...g.nombres]);
+    const esServicio = (n: string) =>
+      servicios.some((s) => encajaServicio(n, s));
+    const profesionales = [
+      ...todos.flatMap((g) => [...g.profesionales.values()]),
+      ...t.ctx.profesionales.map((p) => p.nombre),
+    ];
+    const buscados = [
+      ...(t.nombresBuscados ?? []).map((x) => x.palabras),
+      ...(t.nombresSinCliente ?? []),
+    ];
+    const yaBuscado = (n: string) => {
+      const suyas = palabrasDeUnNombre(n);
+      return (
+        suyas.length > 0 &&
+        buscados.some((b) => suyas.every((w) => b.includes(w)))
+      );
+    };
+    const aQuien = quizas.find(
+      (x) =>
+        !esServicio(x.nombre) &&
+        !esDeUnProfesional(x.nombre, profesionales) &&
+        !yaBuscado(x.nombre),
+    );
+    if (!aQuien) return null;
+    /* sin los nombres, salvo los de un servicio («Marina» podría parecerlo) */
+    let sinSusNombres = mensaje;
+    for (const x of [...nombres].reverse()) {
+      if (esServicio(x.nombre)) continue;
+      sinSusNombres = `${sinSusNombres.slice(0, x.desde)} ${sinSusNombres.slice(x.desde + x.nombre.length)}`;
+    }
+    const dichos = [
+      sinSusNombres,
+      ...(t.mensajeAnterior && preguntaQuienEstaLibre(t.mensajeAnterior)
+        ? [t.mensajeAnterior]
+        : []),
+      ...t.ctx.huecos
+        .filter(
+          (h) =>
+            h.turno === t.turno - 1 && h.clienteId == null && h.citaId == null,
+        )
+        .map((h) => h.tramo.servicio),
+    ];
+    return (await this.dicenElServicio(t, dichos, todos))
+      ? null
+      : aQuien.nombre;
   }
 
   /**
@@ -6376,34 +6562,17 @@ export class HerramientasNegocioService {
        a las 10»), buscada antes que el cliente y con un servicio que el
        mensaje no dice: lo ha elegido el modelo. Que busque antes al
        cliente: con él sale lo de siempre, o la pregunta por el servicio y
-       la sede si es nuevo (NU2). */
-    const aQuien =
-      !cita &&
-      !paraCliente &&
-      !sinNadie &&
-      !sinNombre &&
-      typeof t.mensaje === 'string' &&
-      !clientesMencionados(t.ctx, t.mensaje).length &&
-      (pedidosDelMensaje(t.ctx, t.mensaje).some((x) => x.reserva) ||
-        pideUnaCita(t.mensaje))
-        ? /\b(?:a|para|for|book)\s+(\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*)*)/u.exec(
-            t.mensaje,
-          )?.[1]
-        : undefined;
-    if (
-      aQuien &&
-      typeof t.mensaje === 'string' &&
-      !noEsAlguien(aQuien, t.sesion.alcance.sedes)
-    ) {
-      /* su nombre no es un servicio («Marina» podría parecerlo) */
-      const sinSuNombre = t.mensaje.replace(aQuien, ' ');
-      const todos = await this.catalogoDeSusSedes(t);
-      if (todos && !(await this.dicenElServicio(t, [sinSuNombre], todos))) {
-        return error(
-          `El mensaje pide una reserva para alguien que aún no has buscado (${nombreEntreComillas(aQuien)}) y no dice el servicio: busca primero al cliente con buscar_cliente (si no está, ofrece darlo de alta). No busques huecos de un servicio que no ha pedido.`,
-          'huecos: reserva para alguien que aún no se ha buscado, sin servicio en el mensaje: que busque antes al cliente',
-        );
-      }
+       la sede si es nuevo (NU2). Una vez por turno (alguienSinBuscar). */
+    const sinBuscar =
+      !cita && !paraCliente && !sinNadie && !sinNombre
+        ? await this.alguienSinBuscar(t)
+        : null;
+    if (sinBuscar) {
+      t.avisoBuscarAntesAlCliente = true;
+      return error(
+        `El mensaje pide una reserva para alguien que aún no has buscado (${nombreEntreComillas(sinBuscar)}) y no dice el servicio: busca primero al cliente con buscar_cliente (si no está, ofrece darlo de alta). No busques huecos de un servicio que no ha pedido.`,
+        'huecos: reserva para alguien que aún no se ha buscado, sin servicio en el mensaje: que busque antes al cliente',
+      );
     }
 
     /* Duodécima ronda (B4; vivo 25/12, 3820-3829): tocó un hueco sin

@@ -11643,6 +11643,231 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
             expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
           },
         );
+
+        /* Revisión R9C y la prueba en vivo del 25/12 por la noche. */
+        describe('revisión R9C · la prueba en vivo del 25/12 por la noche', () => {
+          const NO_BUSCA =
+            'huecos: reserva para alguien que aún no se ha buscado, sin servicio en el mensaje: que busque antes al cliente';
+          const CORTE_DEL_12 = {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2027-01-12',
+            hora_preferida: '10:00',
+          };
+          /** El historial tras «¿quién está libre…?» (turno 1): su respuesta y la pregunta. */
+          const trasQuienEstaLibre = (
+            antes: Awaited<ReturnType<typeof quienEstaLibre>>,
+            pregunta: string,
+          ): Historia => [
+            {
+              rol: 'assistant',
+              texto: antes.r.mensaje.texto ?? '',
+              tarjetas: antes.r.mensaje.tarjetas,
+            },
+            { rol: 'user', texto: pregunta, tarjetas: null },
+          ];
+
+          /* R9C-1 (alto, de d70d3a2): tras «¿quién está libre…?», el nombre
+             de un profesional detrás de «book» o de «a» se tomaba por un
+             cliente sin buscar, y el servicio de la pregunta de antes no
+             contaba: la búsqueda del corte con ese profesional se paraba y
+             el modelo buscaba a «Marco» como cliente. Un profesional de sus
+             sedes no es un cliente: se busca, y el modelo pregunta para
+             quién es. */
+          it.each([
+            ['OK, book Marco at 10', 'en', 26],
+            ['Please book Marco Ruiz at 10', 'en', 26],
+            ['Then book Lucia at 10', 'en', 25],
+            ['Ponme a Marco a las 10', 'es', 26],
+          ] as const)(
+            'R9C-1 · tras «¿quién está libre…?», «%s»: se buscan los huecos del corte con ese profesional, sin mandar buscarlo como cliente',
+            async (mensaje, idioma, profesional) => {
+              const sesion = idioma === 'en' ? DUENO_EN : DUENO;
+              const pregunta =
+                idioma === 'en' ? QUIEN_ESTA_LIBRE_EN : QUIEN_ESTA_LIBRE;
+              const antes = await quienEstaLibre(sesion, pregunta);
+              const m = montar({
+                datos: demo(),
+                agenda: agendaDel12(),
+                historial: trasQuienEstaLibre(antes, pregunta),
+              });
+              const PARA_QUIEN_ES =
+                idioma === 'en' ? 'Who is it for?' : '¿Para quién es?';
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('buscar_huecos', {
+                    ...CORTE_CON_MARCO,
+                    profesional_id: profesional,
+                  }),
+                )
+                .mockImplementationOnce(() => {
+                  /* si le dicen que busque antes al «cliente», lo busca */
+                  const e = loQueVioElModelo(m)[0]?.error;
+                  const quien =
+                    typeof e === 'string' ? /«([^»]+)»/.exec(e)?.[1] : null;
+                  return Promise.resolve(
+                    quien
+                      ? pide('buscar_cliente', { texto: quien })
+                      : texto(PARA_QUIEN_ES),
+                  );
+                })
+                .mockResolvedValue(texto(PARA_QUIEN_ES));
+
+              const r = await escribe(
+                m,
+                mensaje,
+                antes.tras as unknown as Prisma.JsonValue,
+                undefined,
+                { sesion, turnos: 1 },
+              );
+
+              expect(resumenes(m)).not.toContain(NO_BUSCA);
+              expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+              expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+                expect.objectContaining({
+                  sedeId: 5,
+                  servicioId: 191,
+                  profesionalId: profesional,
+                }),
+              );
+              expect(r.mensaje.texto).toBe(PARA_QUIEN_ES);
+            },
+          );
+
+          /* R9C-1: el servicio lo dijo la pregunta de antes («¿quién está
+             libre… para un corte?»): aunque nombre a alguien que aún no se
+             ha buscado, el modelo no lo eligió por su cuenta. Se busca. */
+          it('R9C-1 · tras «¿quién está libre… para un corte?», «Ponme a Pedro Lopez el de las 10 con Marco»: el servicio es el de la pregunta y los huecos se buscan', async () => {
+            const antes = await quienEstaLibre(DUENO, QUIEN_ESTA_LIBRE);
+            const m = montar({
+              datos: demo(),
+              agenda: agendaDel12(),
+              historial: trasQuienEstaLibre(antes, QUIEN_ESTA_LIBRE),
+            });
+            m.openai.chat
+              .mockResolvedValueOnce(pide('buscar_huecos', CORTE_CON_MARCO))
+              .mockResolvedValue(texto('No encuentro a Pedro Lopez.'));
+
+            await escribe(
+              m,
+              'Ponme a Pedro Lopez el de las 10 con Marco',
+              antes.tras as unknown as Prisma.JsonValue,
+              undefined,
+              { sesion: DUENO, turnos: 1 },
+            );
+
+            expect(resumenes(m)).not.toContain(NO_BUSCA);
+            expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+          });
+
+          /* R9C-2 y R9C-5 (alto y medio, de d70d3a2): sin cliente en el
+             mensaje, detrás de «a» o de «for» va el servicio con mayúscula
+             («a Haircut»), un día o un mes abreviados («for Jan 12», «for
+             Tue 12 Jan») o una fiesta («para Navidad»): la guarda los
+             tomaba por un cliente que buscar (y quitaba el servicio del
+             mensaje antes de mirarlo). Se buscan los huecos. */
+          it.each([
+            ['Book a Haircut for Tuesday 12 January at 10', DUENO_EN],
+            ['Book a Haircut on Tuesday 12 January at 10', DUENO_EN],
+            ['I need an appointment for Jan 12 at 10', DUENO_EN],
+            ['Book an appointment for Tue 12 Jan at 10', DUENO_EN],
+            ['Book an appointment for Tue. 12 Jan. at 10', DUENO_EN],
+            ['Reserva a las 10 del martes 12 de enero para Navidad', DUENO],
+            ['Necesito una cita para Mar 12 de enero a las 10', DUENO],
+            ['Necesito una cita para Reyes a las 10', DUENO],
+          ] as const)(
+            'R9C-2 · R9C-5 · «%s», sin nombrar a ningún cliente: los huecos se buscan',
+            async (mensaje, sesion) => {
+              const m = montar({ datos: demo(), agenda: agendaDel12() });
+              m.openai.chat
+                .mockResolvedValueOnce(pide('buscar_huecos', CORTE_DEL_12))
+                .mockResolvedValue(texto('¿Para quién es?'));
+
+              await escribe(m, mensaje, memoriaNegocioVacia(), undefined, {
+                sesion,
+              });
+
+              expect(resumenes(m)).not.toContain(NO_BUSCA);
+              expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+            },
+          );
+
+          /* De control (R9A-8 sigue): el nombre de alguien que el chat no
+             conoce, sin el servicio en el mensaje, también tras un
+             profesional, un día abreviado o una fiesta, o dicho con «book»
+             en minúscula: que lo busque antes. */
+          it.each([
+            ['Please book Pedro Lopez on Tuesday 12 January at 10', DUENO_EN],
+            [
+              'Please book Marco for Pedro Lopez on Tuesday 12 January at 10',
+              DUENO_EN,
+            ],
+            ['Book for Tuesday 12 January at 10 for Pedro Lopez', DUENO_EN],
+            ['Ponme a Marco a las 10 para Pedro Lopez', DUENO],
+            ['Ponme a Pedro Lopez el martes 12 de enero a las 10', DUENO],
+            ['Resérvale a Jan Novak el martes 12 de enero a las 10', DUENO],
+            ['Resérvale para Navidad a Pedro Lopez a las 10', DUENO],
+            [
+              'Resérvale a Pedro Lopez el martes 12 de enero a las 10',
+              ADMIN_CENTRO,
+            ],
+          ] as const)(
+            'R9A-8 · de control: «%s» nombra a alguien que aún no se ha buscado y no dice el servicio: que lo busque antes',
+            async (mensaje, sesion) => {
+              const m = montar({ datos: demo(), agenda: agendaDel12() });
+              m.openai.chat
+                .mockResolvedValueOnce(pide('buscar_huecos', CORTE_DEL_12))
+                .mockResolvedValue(
+                  texto('No encuentro a nadie con ese nombre.'),
+                );
+
+              await escribe(m, mensaje, memoriaNegocioVacia(), undefined, {
+                sesion,
+              });
+
+              expect(resumenes(m)[0]).toBe(NO_BUSCA);
+              expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+            },
+          );
+
+          /* R9C-1: la guarda no recuerda haber avisado. Tras buscar al
+             cliente (no está) o sin buscarlo, la siguiente búsqueda del
+             turno ya no se para: un aviso por turno, sin bucle. */
+          it.each([
+            [
+              'tras buscarlo (no está en su cartera)',
+              [pide('buscar_cliente', { texto: 'Pedro Lopez' })],
+            ],
+            ['sin buscarlo', []],
+          ] as const)(
+            'R9C-1 · «Resérvale a Pedro Lopez…», el modelo busca huecos, le dicen que busque antes al cliente y vuelve a buscar huecos %s: esa búsqueda se hace',
+            async (_como, entre) => {
+              const m = montar({ datos: demo(), agenda: agendaDel12() });
+              m.openai.chat.mockResolvedValueOnce(
+                pide('buscar_huecos', CORTE_DEL_12),
+              );
+              for (const x of entre) m.openai.chat.mockResolvedValueOnce(x);
+              m.openai.chat
+                .mockResolvedValueOnce(pide('buscar_huecos', CORTE_DEL_12))
+                .mockResolvedValue(
+                  texto('No encuentro a nadie con ese nombre.'),
+                );
+
+              await escribe(
+                m,
+                'Resérvale a Pedro Lopez el martes 12 de enero a las 10',
+                memoriaNegocioVacia(),
+                undefined,
+                { sesion: DUENO },
+              );
+
+              expect(resumenes(m).filter((x) => x === NO_BUSCA)).toHaveLength(
+                1,
+              );
+              expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+            },
+          );
+        });
       });
     });
   });

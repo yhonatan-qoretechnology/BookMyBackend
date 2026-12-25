@@ -1012,6 +1012,14 @@ const NO_ES_PERSONA = new Set([
 ]);
 
 /**
+ * ¿Es una palabra (sin tildes ni mayúsculas) que no es una persona, como
+ * «semana», «próxima», «next» o «tomorrow» (NO_ES_PERSONA)?
+ */
+export function palabraQueNoEsPersona(palabra: string): boolean {
+  return NO_ES_PERSONA.has(palabra);
+}
+
+/**
  * Las palabras de los profesionales y de los servicios ya vistos: «con
  * Lucía» habla de la profesional, no de una clienta que también se llame
  * Lucía.
