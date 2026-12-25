@@ -446,6 +446,50 @@ const palabrasDe = (texto: string) =>
     .filter((p) => p.length >= 2 && !PALABRAS_VACIAS.has(p));
 
 /**
+ * Palabras que no son de ningún servicio: el día, la hora, la reserva o
+ * el hueco («Busca huecos para David el lunes por la tarde»: buscar
+ * «tarde» no es buscar un servicio; vivo 24/12, 3641).
+ */
+const NO_SON_DE_UN_SERVICIO = new Set([
+  'servicio',
+  'servicios',
+  'cita',
+  'citas',
+  'reserva',
+  'reservas',
+  'hueco',
+  'huecos',
+  'hora',
+  'horas',
+  'dia',
+  'dias',
+  'semana',
+  'manana',
+  'tarde',
+  'noche',
+  'mediodia',
+  'hoy',
+  'lunes',
+  'martes',
+  'miercoles',
+  'jueves',
+  'viernes',
+  'sabado',
+  'domingo',
+  'service',
+  'services',
+  'appointment',
+  'booking',
+  'slot',
+  'slots',
+  'morning',
+  'afternoon',
+  'evening',
+  'today',
+  'tomorrow',
+]);
+
+/**
  * ¿Tiene cada palabra escrita una palabra parecida en el nombre, cada una
  * la suya («marta reyez» y «Marta Reyes»; «hugo serano» y «Hugo
  * Serrano»)? Ver palabrasParecidas.
@@ -1673,13 +1717,21 @@ export class HerramientasNegocioService {
 
     if (encajan.length === 0) {
       const nombres = [...new Set(todos.map((g) => g.nombre))].slice(0, 15);
+      /* El mensaje no dice qué servicio: no es que no lo haya, es que hay
+         que preguntarlo (vivo 24/12, 3641: «No encuentro un servicio con
+         ese nombre» cuando no había dicho ninguno). */
+      const sinServicio =
+        nombres.length > 0 && this.noDiceElServicio(t, texto, todos);
       return {
         datos: {
           servicios: [],
           hay_en_tus_sedes: nombres,
-          nota: nombres.length
-            ? `No hay ningún servicio así en tus sedes. Dile cuáles hay (en hay_en_tus_sedes) y pregunta cuál quiere.`
-            : 'Tus sedes no tienen ningún servicio que se pueda reservar ahora mismo.',
+          ...(sinServicio ? { sin_servicio_en_el_mensaje: true } : {}),
+          nota: sinServicio
+            ? this.notaSinServicio(t, texto)
+            : nombres.length
+              ? `No hay ningún servicio así en tus sedes. Dile cuáles hay (en hay_en_tus_sedes) y pregunta cuál quiere.`
+              : 'Tus sedes no tienen ningún servicio que se pueda reservar ahora mismo.',
         },
         tarjetas: [],
         resumen: `buscar_servicio: ninguno (${todos.length} en el alcance)`,
@@ -1720,6 +1772,54 @@ export class HerramientasNegocioService {
       tarjetas: [],
       resumen: `buscar_servicio: ${elegidos.length}${parecidos ? ' parecidos' : ''}`,
     };
+  }
+
+  /**
+   * ¿El mensaje (o el anterior, al que contesta) no dice qué servicio?
+   * Ninguno de sus servicios sale en ellos y lo buscado no es algo que
+   * digan, o solo es el día, la hora, la reserva o el nombre de un
+   * cliente («Busca huecos para David Ortiz el lunes 11 de enero por la
+   * tarde y se lo reservas a las 17», vivo 24/12, 3641). Sin mensaje (un
+   * botón), no se sabe: no.
+   */
+  private noDiceElServicio(
+    t: TurnoHerramientasNegocio,
+    texto: string,
+    todos: ServicioDeSede[],
+  ): boolean {
+    if (typeof t.mensaje !== 'string' || !t.mensaje.trim()) return false;
+    const dichos = [t.mensaje, t.mensajeAnterior ?? ''];
+    const nombraUno = todos.some((g) =>
+      [g.nombre, ...g.nombres].some((n) =>
+        dichos.some((d) => encajaServicio(n, d, true)),
+      ),
+    );
+    if (nombraUno) return false;
+    const deClientes = new Set(
+      t.ctx.clientes.flatMap((c) => palabrasDe(c.nombre)),
+    );
+    const dichas = new Set(dichos.flatMap((d) => palabrasDe(d)));
+    return palabrasDe(texto)
+      .filter((p) => !NO_SON_DE_UN_SERVICIO.has(p) && !deClientes.has(p))
+      .every((p) => !dichas.has(p));
+  }
+
+  /**
+   * La nota de buscar_servicio cuando el mensaje no dice qué servicio: que
+   * pregunte cuál («¿Qué servicio le reservo a David Ortiz?»), sin decir
+   * que no lo encuentra ni que no existe (vivo 24/12, 3641).
+   */
+  private notaSinServicio(t: TurnoHerramientasNegocio, texto: string): string {
+    const nombrados = clientesMencionados(t.ctx, t.mensaje);
+    const cliente =
+      nombrados.length === 1
+        ? t.ctx.clientes.find((c) => c.id === nombrados[0])
+        : undefined;
+    const verbo = pedidosDelMensaje(t.ctx, t.mensaje).some((p) => p.reserva)
+      ? 'reservo'
+      : 'busco';
+    const pregunta = `¿Qué servicio le ${verbo}${cliente ? ` a ${cliente.nombre}` : ''}?`;
+    return `El mensaje no dice qué servicio (${nombreEntreComillas(texto)} no es un servicio que haya dicho): no le digas que no encuentras ese servicio ni que no existe. Pregúntale de tú qué servicio es, en una frase: «${pregunta}». Si ayuda, dile cuáles hay (en hay_en_tus_sedes).`;
   }
 
   /* ── Clientes ─────────────────────────────────────────────── */

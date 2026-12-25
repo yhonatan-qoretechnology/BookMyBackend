@@ -2695,6 +2695,74 @@ describe('HerramientasNegocioService · agenda', () => {
 });
 
 describe('HerramientasNegocioService · buscar_servicio y ver_negocio', () => {
+  /* Prueba en vivo del 24/12 (3638-3641): «Busca huecos para David Ortiz
+     el lunes 11 de enero por la tarde y se lo reservas a las 17» no dice
+     servicio; buscar_servicio no encontró lo que buscó el modelo y la
+     respuesta fue «No encuentro un servicio con ese nombre». */
+  const SIN_SERVICIO =
+    'Busca huecos para David Ortiz el lunes 11 de enero por la tarde y se lo reservas a las 17';
+  const conDavid = () => {
+    const ctx = memoriaNegocioVacia();
+    ctx.clientes = [
+      {
+        ref: 'k1',
+        id: 43,
+        nombre: 'David Ortiz',
+        contacto: '…202',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 4,
+      },
+    ];
+    return ctx;
+  };
+
+  it.each(['tarde', 'David Ortiz', 'tinte'])(
+    'vivo 24/12 (3641) · el mensaje no dice servicio y busca «%s»: la nota lleva a preguntar qué servicio, no a «no hay ningún servicio así»',
+    async (buscado) => {
+      const { servicio, prisma } = montar();
+      prisma.serviceSedeProfesional.findMany.mockResolvedValue([
+        relacion(21, 11),
+        relacion(21, 15, [['es', 'Pedicura spa']]),
+      ]);
+
+      const r = await servicio.ejecutar(
+        'buscar_servicio',
+        { texto: buscado },
+        turnoDe(conDavid(), { mensaje: SIN_SERVICIO }),
+      );
+
+      expect(r.datos.servicios).toEqual([]);
+      expect(r.datos.sin_servicio_en_el_mensaje).toBe(true);
+      expect(r.datos.nota).toContain('El mensaje no dice qué servicio');
+      expect(r.datos.nota).toContain(
+        '«¿Qué servicio le reservo a David Ortiz?»',
+      );
+      expect(r.datos.nota).not.toContain('No hay ningún servicio así');
+      expect(r.datos.hay_en_tus_sedes).toEqual(['Corte', 'Pedicura spa']);
+    },
+  );
+
+  it('vivo 24/12 (3641) · si el mensaje sí nombra un servicio que no hay, se dice que no lo hay, como siempre', async () => {
+    const { servicio, prisma } = montar();
+    prisma.serviceSedeProfesional.findMany.mockResolvedValue([
+      relacion(21, 11),
+    ]);
+
+    const r = await servicio.ejecutar(
+      'buscar_servicio',
+      { texto: 'depilación láser' },
+      turnoDe(conDavid(), {
+        mensaje: 'Resérvale a David Ortiz una depilación láser el lunes',
+      }),
+    );
+
+    expect(r.datos.sin_servicio_en_el_mensaje).toBeUndefined();
+    expect(r.datos.nota).toBe(
+      'No hay ningún servicio así en tus sedes. Dile cuáles hay (en hay_en_tus_sedes) y pregunta cuál quiere.',
+    );
+  });
+
   it('encuentra un servicio por cualquiera de sus nombres (también su traducción)', async () => {
     const { servicio, prisma } = montar();
     prisma.serviceSedeProfesional.findMany.mockResolvedValue([
