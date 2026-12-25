@@ -4394,10 +4394,12 @@ export class HerramientasNegocioService {
    * el anterior (tocado, como en preparar_reserva) o lo eligió por escrito
    * justo tras preguntar «¿quién está libre…?» (en este mensaje, o en el
    * anterior si la pregunta va dos mensajes atrás: R8A-3), y este mensaje
-   * nombra a ese cliente y a nadie más. Su servicio, su sede y su
-   * profesional ya los eligió: lo de siempre no los cambia. Null si no, o
-   * si este mensaje pide «lo de siempre»: lo que dice ahora manda sobre el
-   * servicio del hueco (revisión R9A-4).
+   * nombra a ese cliente y a nadie más. O al revés: tras la pregunta, el
+   * mensaje anterior dijo para quién («Para David Ortiz») y este elige el
+   * hueco sin nombrar a nadie («El de las 10 con Marco», revisión R9A-5).
+   * Su servicio, su sede y su profesional ya los eligió: lo de siempre no
+   * los cambia. Null si no, o si este mensaje pide «lo de siempre»: lo
+   * que dice ahora manda sobre el servicio del hueco (revisión R9A-4).
    */
   private huecoQueEligio(
     t: TurnoHerramientasNegocio,
@@ -4406,22 +4408,36 @@ export class HerramientasNegocioService {
     if (typeof t.mensaje !== 'string' || !t.mensaje.trim()) return null;
     if (pideLoDeSiempre(t.mensaje)) return null;
     const nombra = personasDelMensaje(t.ctx, t.mensaje);
-    if (
-      nombra.otraPersona ||
-      nombra.clientes.length !== 1 ||
-      nombra.clientes[0] !== c.id
-    ) {
+    if (nombra.otraPersona || nombra.clientes.some((id) => id !== c.id)) {
       return null;
     }
     const libres = t.ctx.huecos.filter(
       (h) => h.citaId == null && h.clienteId == null && !h.pidioMover,
     );
+    const desde = (turno: number) =>
+      libres.filter((h) => h.turno != null && h.turno >= turno);
+    if (!nombra.clientes.length) {
+      const anterior = t.mensajeAnterior;
+      if (
+        typeof anterior !== 'string' ||
+        !preguntaQuienEstaLibre(t.mensajeAntesDelAnterior)
+      ) {
+        return null;
+      }
+      const antes = personasDelMensaje(t.ctx, anterior);
+      if (
+        antes.otraPersona ||
+        antes.clientes.length !== 1 ||
+        antes.clientes[0] !== c.id
+      ) {
+        return null;
+      }
+      return this.elHuecoQueNombra(t, t.mensaje, desde(t.turno - 2));
+    }
     const tocado = libres
       .filter((h) => h.tocado != null && h.tocado >= t.turno - 1)
       .sort((x, y) => (y.tocado ?? 0) - (x.tocado ?? 0))[0];
     if (tocado) return tocado;
-    const desde = (turno: number) =>
-      libres.filter((h) => h.turno != null && h.turno >= turno);
     if (preguntaQuienEstaLibre(t.mensajeAnterior)) {
       return this.elHuecoQueNombra(t, t.mensaje, desde(t.turno - 1));
     }

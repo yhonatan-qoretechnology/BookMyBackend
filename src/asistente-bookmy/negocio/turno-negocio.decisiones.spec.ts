@@ -10933,6 +10933,106 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           expect(laPropuesta(m)).toEqual(SU_MANICURA);
           expect(m.acciones.reservar).not.toHaveBeenCalled();
         });
+
+        /* R9A-5 (medio): el orden al revés. Tras «¿quién está libre…?»,
+           primero el cliente («Para David Ortiz»; el modelo pregunta con
+           quién) y luego el hueco por escrito («El de las 10 con Marco»,
+           «Con Marco»). Ese hueco ya lo eligió: su corte, no la manicura
+           de siempre, prepare el modelo ese hueco o vuelva a buscar. */
+        async function trasDecirParaQuien(
+          sesion: SesionNegocio,
+          pregunta: string,
+          paraQuien: string,
+          cual: string,
+        ) {
+          const antes = await quienEstaLibre(sesion, pregunta);
+          const h1: Historia = [
+            {
+              rol: 'assistant',
+              texto: antes.r.mensaje.texto ?? '',
+              tarjetas: antes.r.mensaje.tarjetas,
+            },
+            { rol: 'user', texto: pregunta, tarjetas: null },
+          ];
+          const m2 = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: h1,
+          });
+          m2.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_cliente', { texto: DAVID.nombre }),
+            )
+            .mockResolvedValue(texto(cual));
+          await escribe(
+            m2,
+            paraQuien,
+            antes.tras as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion, turnos: 1 },
+          );
+          return {
+            antes,
+            tras: memoriaFinal(m2),
+            historial: [
+              { rol: 'assistant', texto: cual, tarjetas: [] },
+              { rol: 'user', texto: paraQuien, tarjetas: null },
+              ...h1,
+            ] as Historia,
+          };
+        }
+        it.each([
+          [
+            'el admin de Demo Centro',
+            'El de las 10 con Marco',
+            false,
+            ADMIN_CENTRO,
+          ],
+          ['el dueño', 'El de las 10 con Marco', false, DUENO],
+          ['el dueño', 'Con Marco', false, DUENO],
+          ['el dueño', 'El de las 10 con Marco', true, DUENO],
+          ['el dueño, en inglés', 'The one at 10 with Marco', false, DUENO_EN],
+          ['el dueño, en inglés', 'The one at 10 with Marco', true, DUENO_EN],
+        ] as const)(
+          'R9A-5 · %s: «¿quién está libre…?», «Para David Ortiz» y luego «%s» (vuelve a buscar: %s): el corte de ese hueco, no la manicura',
+          async (_quien, elige, buscaOtraVez, sesion) => {
+            const en = sesion.idioma === 'en';
+            const dicho = await trasDecirParaQuien(
+              sesion,
+              en ? QUIEN_ESTA_LIBRE_EN : QUIEN_ESTA_LIBRE,
+              en ? 'For David Ortiz' : 'Para David Ortiz',
+              en
+                ? 'Who would you like the 10:00 with for David Ortiz?'
+                : '¿Con quién quieres el de las 10:00 para David Ortiz?',
+            );
+            const m = montar({
+              datos: demo(),
+              agenda: agendaDel12(),
+              historial: dicho.historial,
+            });
+            obedece(
+              m,
+              [
+                pide('buscar_cliente', { texto: DAVID.nombre }),
+                ...(buscaOtraVez
+                  ? [pide('buscar_huecos', CORTE_CON_MARCO)]
+                  : []),
+              ],
+              { ...MARCO_A_LAS_10, ref: dicho.antes.deMarco.ref },
+            );
+            await escribe(
+              m,
+              elige,
+              dicho.tras as unknown as Prisma.JsonValue,
+              undefined,
+              { sesion, turnos: 2 },
+            );
+
+            expect(laPropuesta(m)).toEqual(EL_QUE_TOCO);
+            expect(memoriaFinal(m).propuesta?.deSiempre ?? null).toBeNull();
+            expect(m.acciones.reservar).not.toHaveBeenCalled();
+          },
+        );
       });
     });
   });
