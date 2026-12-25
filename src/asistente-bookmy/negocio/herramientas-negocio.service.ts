@@ -2397,6 +2397,24 @@ function diaConNombre(dia: string): string {
   return `${NOMBRES_DE_DIAS[diaSemanaDeDia(dia)]} ${Number(dia.slice(8, 10))} (${dia})`;
 }
 
+/**
+ * El día de la cita de la que habla el mensaje («su cita del jueves 14 de
+ * enero») si cae más allá de los próximos MAX_DIAS_AGENDA días, los que
+ * mira la agenda de un cliente sin fecha. Null si no dice ninguno o si
+ * cae dentro (revisión H2).
+ */
+function diaDeSuCitaMasAlla(
+  mensaje: string | null | undefined,
+  hoy: string,
+): string | null {
+  const dicho = citaQueDice(mensaje);
+  const posibles = dicho ? diasQuePuedeSer(dicho, hoy) : [];
+  const fin = sumarDias(hoy, MAX_DIAS_AGENDA - 1);
+  return posibles.length && !posibles.some((d) => d >= hoy && d <= fin)
+    ? posibles[0]
+    : null;
+}
+
 /** Para preguntar: «lunes 28» en el mes de hoy y, si no, «lunes 4 de enero». */
 function diaParaPreguntar(dia: string, hoy: string): string {
   return dia.slice(0, 7) === hoy.slice(0, 7)
@@ -7581,15 +7599,24 @@ export class HerramientasNegocioService {
     const zona = sedes[0]?.zona ?? zonaPrincipal(t.sesion);
     const hoy = diaEnZona(new Date(), zona);
     const fechaDada = str(args.fecha, 40);
-    const desde = fechaDada ? resolverFecha(fechaDada, hoy) : hoy;
+    const hastaDada = str(args.hasta, 40);
+    /* Las de un cliente sin fecha, y el mensaje dice el día de la cita de
+       la que habla («su cita del jueves 14 de enero») más allá de los
+       próximos 14 días: se mira ese día, lo pida el modelo o no. Nunca
+       «no tiene cita» de un día que no se miró (vivo 25/12, 3934-3935;
+       revisión H2). */
+    const suDia =
+      cliente && !fechaDada && !hastaDada
+        ? diaDeSuCitaMasAlla(t.mensaje, hoy)
+        : null;
+    const desde = fechaDada ? resolverFecha(fechaDada, hoy) : (suDia ?? hoy);
     if (!desde) {
       return error(
         `No entiendo la fecha «${fechaDada}». Usa YYYY-MM-DD, «hoy», «mañana» o un día de la semana.`,
       );
     }
-    const hastaDada = str(args.hasta, 40);
     /* Las citas de un cliente sin fecha: los próximos 14 días, no solo hoy. */
-    const deUnCliente = !!cliente && !fechaDada && !hastaDada;
+    const deUnCliente = !!cliente && !fechaDada && !hastaDada && !suDia;
     let hasta = hastaDada
       ? resolverFecha(hastaDada, desde)
       : deUnCliente
@@ -7734,7 +7761,7 @@ export class HerramientasNegocioService {
     if (
       filas.length === 0 &&
       cliente &&
-      (fechaDada || hastaDada) &&
+      (fechaDada || hastaDada || suDia) &&
       hasta >= hoy &&
       desde <= sumarDias(hoy, MAX_DIAS_AGENDA)
     ) {
@@ -7789,6 +7816,10 @@ export class HerramientasNegocioService {
       modificable: v.modificable,
       servicioId: v.servicioId,
       inicio: v.inicio,
+      /* la reservada o movida aquí lo sigue siendo mientras siga en pie */
+      ...(v.modificable && t.ctx.citas.some((c) => c.id === v.id && c.hechaAqui)
+        ? { hechaAqui: true as const }
+        : {}),
     }));
     /* Las que aún se usan (la que quiere mover, la de los huecos para
        moverla, la de la propuesta) y las de otra agenda de este mismo
@@ -7806,11 +7837,29 @@ export class HerramientasNegocioService {
     /* la que se ofreció cancelar tras el primer paso (R9C-4) */
     const ofrecida = cancelacionOfrecidaVigente(t.ctx, t.turno);
     if (ofrecida) enUso.add(ofrecida.citaId);
+    /* Las que se reservaron o movieron en esta conversación y no salen
+       ahora (otro día, otra sede u otro profesional): las de este cliente,
+       si siguen en pie, se le dicen con su cita_ref, para que no diga que
+       no tiene ninguna (revisión H2). */
+    const deAqui: CitaRecordada[] = [];
+    if (cliente) {
+      for (const c of t.ctx.citas) {
+        if (
+          c.hechaAqui &&
+          c.clienteId === cliente.id &&
+          !nuevas.some((n) => n.id === c.id) &&
+          (typeof c.inicio !== 'string' || Date.parse(c.inicio) > ahora) &&
+          (await this.sigueEnPie(c.id))
+        ) {
+          deAqui.push(c);
+        }
+      }
+    }
     t.ctx.citas = [
       ...nuevas,
       ...t.ctx.citas.filter(
         (c) =>
-          (enUso.has(c.id) || c.turno === t.turno) &&
+          (enUso.has(c.id) || c.turno === t.turno || c.hechaAqui) &&
           !nuevas.some((n) => n.id === c.id),
       ),
     ];
@@ -7886,6 +7935,10 @@ export class HerramientasNegocioService {
           }
         : {}),
       ...(deUnCliente ? { sin_fecha: 'los próximos 14 días' } : {}),
+      ...(suDia ? { sin_fecha: 'el día de su cita que dice el mensaje' } : {}),
+      ...(deAqui.length
+        ? { de_esta_conversacion: deAqui.map((c) => c.ref) }
+        : {}),
       canceladas: conCanceladas ? 'incluidas' : 'no',
       ...(ignorado.cliente || ignorado.sede || ignorado.profesional
         ? {
@@ -7930,7 +7983,19 @@ export class HerramientasNegocioService {
     }`;
     const sinFecha = deUnCliente
       ? ' Sin fecha: se miraron los próximos 14 días.'
-      : '';
+      : suDia
+        ? ` Sin fecha: el mensaje dice el día de su cita, el ${diaConNombre(suDia)}, y se miró ese día.`
+        : '';
+    const textoDeAqui =
+      deAqui.length === 1
+        ? ` En esta conversación se reservó o se movió su cita ${deAqui[0].ref} = ${deAqui[0].resumen}, que no sale en lo mirado: si te habla de esa («la que acabamos de reservar», su día o su hora), usa su cita_ref ${deAqui[0].ref} sin volver a buscarla. No digas que no tiene citas.`
+        : deAqui.length
+          ? ` En esta conversación se reservaron o se movieron sus citas ${deAqui
+              .map((c) => `${c.ref} = ${c.resumen}`)
+              .join(
+                '; ',
+              )}, que no salen en lo mirado: si te habla de una de esas, usa su cita_ref sin volver a buscarla. No digas que no tiene citas.`
+          : '';
     /* Sin citas suyas en lo pedido: sus próximas citas, aparte (sin los
        filtros de profesional ni de sede de lo pedido, que se dicen). */
     const textoPedido = `${
@@ -7967,7 +8032,7 @@ export class HerramientasNegocioService {
           ...rango,
           mirado,
           citas: [],
-          nota: `No hay citas en lo mirado: ${textoMirado}.${sinFecha}${fuera}${textoIgnorado}${pistaMover}${noNegar}`,
+          nota: `No hay citas en lo mirado: ${textoMirado}.${sinFecha}${fuera}${textoDeAqui}${textoIgnorado}${pistaMover}${noNegar}`,
         },
         tarjetas: [],
         resumen: `${resumen}: ninguna`,
@@ -8006,7 +8071,7 @@ export class HerramientasNegocioService {
           ...(fueraDeLoPedido ? { fuera_de_lo_pedido: true } : {}),
         })),
         hay_mas: hayMas,
-        nota: `Enseñadas en una tarjeta con los botones Cancelar y Mover (solo en las que aún se pueden cambiar). Mirado: ${textoMirado}.${sinFecha}${fuera}${textoIgnorado} Resume lo esencial.${hayMas ? ` Hay más de ${MAX_CITAS_AGENDA}: pide acotar por día, sede o profesional.` : ''}${pistaMover}${noNegar}`,
+        nota: `Enseñadas en una tarjeta con los botones Cancelar y Mover (solo en las que aún se pueden cambiar). Mirado: ${textoMirado}.${sinFecha}${fuera}${textoDeAqui}${textoIgnorado} Resume lo esencial.${hayMas ? ` Hay más de ${MAX_CITAS_AGENDA}: pide acotar por día, sede o profesional.` : ''}${pistaMover}${noNegar}`,
       },
       tarjetas: [tarjeta],
       resumen: `${resumen}: ${vistas.length}${hayMas ? '+' : ''} citas`,
@@ -9076,6 +9141,9 @@ export class HerramientasNegocioService {
       prueba: false,
       ...(p.cliente ? { cliente: p.cliente } : {}),
     };
+    /* La cancelada ya no es una cita de esta conversación en pie (H2). */
+    const recordada = t.ctx.citas.find((c) => c.id === p.citaId);
+    if (recordada) delete recordada.hechaAqui;
     await this.recordarEjecutada(t, p, cancelada);
     return {
       datos: {

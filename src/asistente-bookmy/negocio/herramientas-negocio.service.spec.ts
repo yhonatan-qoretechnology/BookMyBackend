@@ -5133,6 +5133,8 @@ describe('HerramientasNegocioService · la cita es la del día y la hora del men
       modificable: true,
       servicioId: 11,
       inicio: '2026-12-23T09:00:00.000Z',
+      /* reservada aquí: sigue con su cita_ref aunque otra agenda no la enseñe (H2) */
+      hechaAqui: true,
     });
   });
 

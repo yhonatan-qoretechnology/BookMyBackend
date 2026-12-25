@@ -199,6 +199,13 @@ export interface CitaRecordada {
   servicioId?: number;
   /** cuándo empieza (ISO): ordena las citas de varias agendas del turno */
   inicio?: string;
+  /**
+   * La reservó o la movió esta conversación: sigue en la memoria con su
+   * cita_ref aunque otra agenda no la enseñe («la que acabamos de
+   * reservar», revisión H2). Al cancelarla aquí deja de serlo. Sin el
+   * campo, no lo es.
+   */
+  hechaAqui?: true;
 }
 
 /** Lo que se enseña de una cita en las tarjetas de cancelar y mover. */
@@ -876,6 +883,7 @@ export function recordarCitaHecha(
   const cita: CitaRecordada = {
     ...c,
     ref: c.ref || ya?.ref || siguienteRefNegocio(ctx, 'c'),
+    hechaAqui: true,
   };
   ctx.citas = [cita, ...ctx.citas.filter((x) => x.id !== c.id)].slice(
     0,
@@ -4400,7 +4408,10 @@ export function notaDeContextoNegocio(
     memoria.push(
       `- Citas enseñadas: ${ctx.citas
         .slice(0, 20)
-        .map((c) => `${c.ref} = ${c.resumen}`)
+        .map(
+          (c) =>
+            `${c.ref} = ${c.resumen}${c.hechaAqui ? ' (la reservaste o la moviste en esta conversación)' : ''}`,
+        )
         .join('; ')}${ctx.citas.length > 20 ? '; …' : ''}.`,
     );
   }
