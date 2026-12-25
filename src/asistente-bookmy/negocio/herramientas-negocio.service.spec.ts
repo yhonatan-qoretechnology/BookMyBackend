@@ -6656,6 +6656,8 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
     'any slots at the playa branch tomorrow?',
     'the playa salon, please',
     'the playa shop on Friday',
+    "what's the playa schedule tomorrow?",
+    'any playa appointments on Monday?',
   ])(
     'prueba en vivo del 24/12 (3658, 3663) · «%s»: Demo Playa',
     async (mensaje) => {
@@ -6714,6 +6716,8 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
     'Resérvale a Ana Molina un corte el viernes, que el sábado tiene un día de playa',
     'ponle a las 10 que viene de la playa con prisa',
     'Elena está en la playa hasta el jueves: resérvale el viernes a las 12',
+    'Book Elena a haircut on Friday, she goes to the playa after',
+    'Book her at the playa on Friday',
     'resérvale un peinado de ondas de playa para la boda',
     'resérvale otra cita a Ana el viernes',
     'mejor otra hora, la otra no le va',

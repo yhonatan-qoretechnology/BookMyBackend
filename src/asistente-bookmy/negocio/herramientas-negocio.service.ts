@@ -508,7 +508,11 @@ const CABEZA_DE_UNA_SEDE = new Set([
   'equipo',
 ]);
 
-/** Lo que va justo detrás del nombre de un sitio en inglés: «the playa one», «the playa location». */
+/**
+ * Lo que va justo detrás del nombre de un sitio en inglés: «the playa
+ * one», «the playa location», «the playa schedule», «any playa
+ * appointments». «At the playa» no: es como «en la playa».
+ */
 const DETRAS_DE_UNA_SEDE = new Set([
   'one',
   'location',
@@ -518,6 +522,12 @@ const DETRAS_DE_UNA_SEDE = new Set([
   'store',
   'site',
   'venue',
+  'studio',
+  'schedule',
+  'calendar',
+  'appointments',
+  'bookings',
+  'team',
 ]);
 
 /** «La otra sede», «el otro local», «the other location», «another branch». */
