@@ -1127,12 +1127,267 @@ function nombraAUnProfesional(
 }
 
 /**
- * Pide otra cosa que el hueco que eligió, sin decir cuál: «otro día»,
- * «otra hora», «con otro», «another time», «with someone else»
- * (pideOtraCosaQueElHueco, B4). Sobre el texto sin tildes ni mayúsculas.
+ * Las palabras de quien solo dice para quién es el hueco que ya eligió
+ * («Ese hueco es para David Ortiz», «Vale, resérvaselo a David Ortiz,
+ * gracias», «That slot is for David Ortiz», «It's for David Ortiz,
+ * thanks»), sin tildes ni mayúsculas. Con ellas, el nombre del cliente y
+ * lo que ya es ese hueco (su día, su hora, su profesional, su sede y su
+ * servicio), el mensaje no pide otra cosa (pideOtraCosaQueElHueco, B4).
+ * Cualquier otra («pero», «no», «sin», «tarde», «semana», «playa»,
+ * «siempre», «but», «later»), sí (revisión R9A-1 a R9A-3 y R9B-1).
  */
-const OTRA_COSA_QUE_EL_HUECO =
-  /\b(?:otr[oa]s?\s+(?:dia|hora|sede|servicio|profesional|persona|peluquer[oa])|con\s+otr[oa]s?\b|(?:another|other|different)\s+(?:day|time|location|branch|service|stylist|professional)|with\s+(?:someone|somebody|another)\b)/;
+const SOLO_DICE_PARA_QUIEN = new Set([
+  'es',
+  'era',
+  'sera',
+  'va',
+  'para',
+  'pa',
+  'ese',
+  'esa',
+  'eso',
+  'este',
+  'esta',
+  'esto',
+  'aquel',
+  'aquella',
+  'mismo',
+  'misma',
+  'hueco',
+  'cita',
+  'reserva',
+  'turno',
+  'nombre',
+  'un',
+  'uno',
+  'una',
+  'el',
+  'la',
+  'lo',
+  'los',
+  'las',
+  'le',
+  'de',
+  'del',
+  'a',
+  'al',
+  'en',
+  'con',
+  'y',
+  'e',
+  'si',
+  'vale',
+  'ok',
+  'okey',
+  'okay',
+  'perfecto',
+  'perfecta',
+  'genial',
+  'gracias',
+  'porfa',
+  'porfi',
+  'por',
+  'favor',
+  'pues',
+  'entonces',
+  'bueno',
+  'venga',
+  'listo',
+  'claro',
+  'hola',
+  'buenas',
+  'oye',
+  'mira',
+  'muchas',
+  'porfavor',
+  'xfa',
+  'cliente',
+  'mi',
+  'senor',
+  'senora',
+  'don',
+  'dona',
+  'reservale',
+  'reservalo',
+  'reservala',
+  'reservaselo',
+  'reservasela',
+  'ponle',
+  'ponlo',
+  'ponla',
+  'ponselo',
+  'ponsela',
+  'apuntale',
+  'apuntalo',
+  'apuntala',
+  'apuntaselo',
+  'apuntasela',
+  'agendale',
+  'agendalo',
+  'agendala',
+  'dale',
+  'daselo',
+  'dasela',
+  'preparale',
+  'preparalo',
+  'preparala',
+  'that',
+  'this',
+  'the',
+  'same',
+  'one',
+  'slot',
+  'appointment',
+  'booking',
+  'name',
+  'is',
+  'it',
+  'its',
+  's',
+  'for',
+  'at',
+  'on',
+  'with',
+  'and',
+  'yes',
+  'yeah',
+  'yep',
+  'sure',
+  'great',
+  'perfect',
+  'cool',
+  'fine',
+  'good',
+  'please',
+  'thanks',
+  'thank',
+  'you',
+  'so',
+  'then',
+  'book',
+  'put',
+  'in',
+  'down',
+  'him',
+  'her',
+  'them',
+  'go',
+  'ahead',
+  'hi',
+  'hello',
+  'hey',
+  'thx',
+  'client',
+  'customer',
+  'my',
+  'mr',
+  'mrs',
+  'ms',
+]);
+
+/** Los días de la semana y los meses, sin tildes, en los dos idiomas (0 = domingo; 0 = enero). */
+const DIAS_DE_LA_SEMANA = [
+  ['domingo', 'sunday'],
+  ['lunes', 'monday'],
+  ['martes', 'tuesday'],
+  ['miercoles', 'wednesday'],
+  ['jueves', 'thursday'],
+  ['viernes', 'friday'],
+  ['sabado', 'saturday'],
+];
+const MESES_DEL_ANO = [
+  ['enero', 'january'],
+  ['febrero', 'february'],
+  ['marzo', 'march'],
+  ['abril', 'april'],
+  ['mayo', 'may'],
+  ['junio', 'june'],
+  ['julio', 'july'],
+  ['agosto', 'august'],
+  ['septiembre', 'setiembre', 'september'],
+  ['octubre', 'october'],
+  ['noviembre', 'november'],
+  ['diciembre', 'december'],
+];
+
+/** Todas las palabras de un texto, sin tildes ni mayúsculas (también las cortas). */
+const palabrasSueltas = (texto: string) =>
+  normalizarClave(texto)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+
+/** Las horas dichas con letra, en los dos idiomas («a las diez», «at ten»). */
+const HORAS_CON_LETRA = new Map([
+  ['dos', 2],
+  ['tres', 3],
+  ['cuatro', 4],
+  ['cinco', 5],
+  ['seis', 6],
+  ['siete', 7],
+  ['ocho', 8],
+  ['nueve', 9],
+  ['diez', 10],
+  ['once', 11],
+  ['doce', 12],
+  ['two', 2],
+  ['three', 3],
+  ['four', 4],
+  ['five', 5],
+  ['six', 6],
+  ['seven', 7],
+  ['eight', 8],
+  ['nine', 9],
+  ['ten', 10],
+  ['eleven', 11],
+  ['twelve', 12],
+]);
+
+/**
+ * ¿Dice el texto solo lo que ya es ese hueco, para ese cliente? Cada
+ * palabra es de SOLO_DICE_PARA_QUIEN, del nombre del cliente, del
+ * profesional, de la sede o del servicio del hueco (`nombres`, con sus
+ * traducciones), su día de la semana, su mes, «hoy» o «mañana» si lo es,
+ * o un número suyo (la hora, los minutos, el día o el año: «a las 10»,
+ * «a las diez y media», «10h», «12th», «10 am»).
+ */
+function soloDiceElHueco(
+  texto: string,
+  h: HuecoNegocio,
+  nombres: readonly string[],
+  hoy: string,
+): boolean {
+  const [anio, mes, dia] = h.dia.split('-').map(Number);
+  const [hh, mm] = h.hora.split(':').map(Number);
+  const horas = new Set([hh, hh > 12 ? hh - 12 : hh === 0 ? 12 : hh]);
+  const numeros = new Set([...horas, mm, dia, anio]);
+  /* «a la una», «at one»: «una» y «one» también son «una cita», «that one». */
+  if (/\b(?:a la una|at one)\b/.test(normalizarClave(texto)) && !horas.has(1)) {
+    return false;
+  }
+  const suyas = new Set([
+    ...SOLO_DICE_PARA_QUIEN,
+    ...nombres.flatMap((n) => palabrasSueltas(n)),
+    ...(DIAS_DE_LA_SEMANA[diaSemanaDeDia(h.dia)] ?? []),
+    ...(MESES_DEL_ANO[mes - 1] ?? []),
+    ...(h.dia === hoy ? ['hoy', 'today'] : []),
+    ...(h.dia === sumarDias(hoy, 1) ? ['manana', 'tomorrow'] : []),
+    ...(h.dia === sumarDias(hoy, 2) ? ['pasado', 'manana'] : []),
+    ...(mm === 30 ? ['media', 'half'] : []),
+    ...(mm === 15 ? ['cuarto', 'quarter'] : []),
+    'h',
+    'hs',
+    'hrs',
+    hh < 12 ? 'am' : 'pm',
+  ]);
+  return palabrasSueltas(texto).every((w) => {
+    if (suyas.has(w)) return true;
+    const enLetra = HORAS_CON_LETRA.get(w);
+    if (enLetra !== undefined) return horas.has(enLetra);
+    const n = /^(\d{1,4})(h|hs|hrs|am|pm|st|nd|rd|th)?$/.exec(w);
+    if (!n || !numeros.has(Number(n[1]))) return false;
+    return n[2] === 'am' ? hh < 12 : n[2] === 'pm' ? hh >= 12 : true;
+  });
+}
 
 /** «Demo Centro o Demo Playa», «A, B o C». */
 function listaConO(nombres: readonly string[]): string {
@@ -4218,15 +4473,20 @@ export class HerramientasNegocioService {
 
   /**
    * ¿Pide este mensaje algo que no es ese hueco? Otro día u otra hora
-   * («Para David Ortiz, pero a las 11»), una franja, un servicio que no
-   * es el suyo (o algo que puede serlo), otra sede (o que no sea en la
-   * suya), otro profesional, o lo pide sin decir cuál («otro día», «con
-   * otro»: OTRA_COSA_QUE_EL_HUECO). Entonces se busca lo que pide, sin lo
-   * de siempre: el hueco ya dijo el servicio y la sede (B4).
+   * («Para David Ortiz, pero a las 11»), una franja, o cualquier palabra
+   * que no sea de quien solo dice para quién es (soloDiceElHueco): otro
+   * servicio, otra sede o que no sea en la suya («pero en la playa»,
+   * «pero no en el centro»), otro profesional o que no sea con el suyo
+   * («no con Marco», «sin Marco», «con la otra»), o la hora o el día
+   * dichos de otra forma («una hora después», «más tarde», «la semana que
+   * viene», «but the next day»). Entonces se busca lo que pide, sin lo de
+   * siempre: el hueco ya dijo el servicio y la sede (B4; revisión R9A-1 a
+   * R9A-3 y R9B-1).
    */
   private async pideOtraCosaQueElHueco(
     t: TurnoHerramientasNegocio,
     h: HuecoNegocio,
+    cliente: { nombre: string },
   ): Promise<boolean> {
     const m = t.mensaje;
     if (typeof m !== 'string') return false;
@@ -4235,36 +4495,17 @@ export class HerramientasNegocioService {
       return true;
     }
     if (horaYDiaDelMensaje(m, t.idioma).franja) return true;
-    if (OTRA_COSA_QUE_EL_HUECO.test(normalizarClave(m))) return true;
-    const a = t.sesion.alcance;
-    const clientes = this.clientesConocidos(t);
-    if (
-      sedesNombradasComoUnSitio(m, a.sedes, clientes).some(
-        (s) => s.id !== h.sedeId,
-      ) ||
-      sedesQueExcluyeElMensaje(m, a.sedes, clientes).some(
-        (s) => s.id === h.sedeId,
-      ) ||
-      nombraOtraSede(m)
-    ) {
-      return true;
-    }
-    const todos = (await this.catalogoDeSusSedes(t)) ?? [];
-    const delHueco = todos
+    const delServicio = ((await this.catalogoDeSusSedes(t)) ?? [])
       .filter((g) => g.servicioId === h.tramo.servicioId)
       .flatMap((g) => [g.nombre, ...g.nombres]);
-    if (
-      !delHueco.some((n) => encajaServicio(n, m, true)) &&
-      (await this.dicenElServicio(t, [m], todos))
-    ) {
-      return true;
-    }
-    const otros = [
-      ...(await this.nombresDeProfesionales(t)),
-      ...t.ctx.profesionales.map((p) => p.nombre),
-    ].filter((n) => n !== h.profesional);
-    const noSon = [...clientes, ...a.sedes.map((s) => s.nombre), h.profesional];
-    return nombraAUnProfesional(m, otros, noSon);
+    const suyos = [
+      cliente.nombre,
+      h.profesional,
+      h.sede,
+      h.tramo.servicio,
+      ...delServicio,
+    ];
+    return !soloDiceElHueco(m, h, suyos, hoy);
   }
 
   /**
@@ -5999,7 +6240,7 @@ export class HerramientasNegocioService {
       if (
         elegido &&
         !dichos.includes(elegido.ref) &&
-        !(await this.pideOtraCosaQueElHueco(t, elegido))
+        !(await this.pideOtraCosaQueElHueco(t, elegido, paraCliente))
       ) {
         dichos.push(elegido.ref);
         return error(

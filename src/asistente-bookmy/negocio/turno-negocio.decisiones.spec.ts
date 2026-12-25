@@ -10407,6 +10407,395 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           );
         });
       });
+
+      /* Revisión de la duodécima ronda (R9A y R9B, verificada el 25/12):
+         cada hallazgo con su entrada, en un turno entero, sobre la demo de
+         la empresa 3 y las citas de verdad de dev. */
+      describe('revisión de la duodécima ronda · R9A y R9B', () => {
+        const DUENO_EN = { ...DUENO, idioma: 'en' as const };
+        /** Lo que se le preparó al final (o null): servicio, sede, profesional, día y hora. */
+        const laPropuesta = (m: Montaje) => {
+          const r = memoriaFinal(m).propuesta?.reserva;
+          return r
+            ? {
+                servicio: r.tramo.servicioId,
+                sede: r.sedeId,
+                profesional: r.tramo.profesionalId,
+                dia: r.dia,
+                hora: r.hora,
+              }
+            : null;
+        };
+        /** El hueco que tocó: el corte del martes 12 a las 10:00 con Marco en Demo Centro. */
+        const EL_QUE_TOCO = {
+          servicio: 191,
+          sede: 5,
+          profesional: 26,
+          dia: '2027-01-12',
+          hora: '10:00',
+        };
+        /** Las veces que buscar_huecos le mandó preparar el hueco que ya eligió (B4). */
+        const lePidioPrepararlo = (m: Montaje) =>
+          resumenes(m).filter((x) => /que ya eligió: que lo prepare$/.test(x));
+
+        /**
+         * El modelo que hace lo que le dicen: primero `primeras`; luego, si
+         * una herramienta le da un hueco_ref, lo prepara; si le manda buscar
+         * otro servicio («Busca con servicio_id N»), lo busca una vez con
+         * `busqueda`; si no, prepara el hueco de esa hora con ese
+         * profesional que haya visto (o dice que no lo hay).
+         */
+        function obedece(
+          m: Montaje,
+          primeras: LlmChatResult[],
+          elige: { hora: string; profesional: string },
+          busqueda: Record<string, unknown> = CORTE_CON_MARCO,
+        ) {
+          let i = 0;
+          let otraVez = false;
+          m.openai.chat.mockImplementation(() => {
+            if (i < primeras.length) return Promise.resolve(primeras[i++]);
+            const vistos = loQueVioElModelo(m);
+            const ultimo = vistos[vistos.length - 1] ?? {};
+            const cliente_ref = refDelCliente(vistos, DAVID.nombre) ?? 'k1';
+            if (ultimo.propuesta) {
+              return Promise.resolve(texto('He preparado la reserva.'));
+            }
+            const error = typeof ultimo.error === 'string' ? ultimo.error : '';
+            const elegido = /hueco_ref (h\d+)/.exec(error)?.[1];
+            if (elegido) {
+              return Promise.resolve(
+                pide('preparar_reserva', { hueco_ref: elegido, cliente_ref }),
+              );
+            }
+            const otro =
+              /Busca (?:sus huecos )?con (?:buscar_huecos con )?servicio_id (\d+)/.exec(
+                error,
+              )?.[1];
+            if (otro && !otraVez) {
+              otraVez = true;
+              return Promise.resolve(
+                pide('buscar_huecos', {
+                  ...busqueda,
+                  servicio_id: Number(otro),
+                }),
+              );
+            }
+            const hueco = refDelHueco(vistos, elige.hora, elige.profesional);
+            return Promise.resolve(
+              hueco
+                ? pide('preparar_reserva', { hueco_ref: hueco, cliente_ref })
+                : texto('No hay ese hueco.'),
+            );
+          });
+        }
+
+        /** 3820 → 3826 y luego `mensaje`: el modelo busca a David y hace `busqueda`. */
+        async function trasTocarElDeMarco(
+          sesion: SesionNegocio,
+          mensaje: string,
+          busqueda: Record<string, unknown>,
+          elige: { hora: string; profesional: string },
+        ) {
+          const pregunta =
+            sesion.idioma === 'en' ? QUIEN_ESTA_LIBRE_EN : QUIEN_ESTA_LIBRE;
+          const antes = await quienEstaLibre(sesion, pregunta);
+          const tocado = await tocaElDeMarco(sesion, antes, pregunta);
+          const m = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: tocado.historial,
+          });
+          obedece(
+            m,
+            [
+              pide('buscar_cliente', { texto: DAVID.nombre }),
+              pide('buscar_huecos', busqueda),
+            ],
+            elige,
+            busqueda,
+          );
+          const r = await escribe(
+            m,
+            mensaje,
+            tocado.tras as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion, turnos: 2 },
+          );
+          return { m, r, antes };
+        }
+
+        /* R9A-1, R9A-2, R9A-3 y R9B-1 (altos): tras tocar el hueco de Marco,
+           un mensaje que nombra a David y pide otra cosa que ese hueco: la
+           sede en minúscula («en la playa», «no en el centro»), que no sea
+           con Marco («no con Marco», «sin Marco», «con la otra»), o la hora
+           o el día dichos de otra forma («una hora después», «más tarde»,
+           «el día siguiente», «la semana que viene», «no a las 10»).
+           pideOtraCosaQueElHueco no los veía, y el error de B4 le mandaba
+           preparar justo el hueco que descartaba. Se busca lo que pide. */
+        const EN_LA_PLAYA_A_LAS_10 = {
+          sede_id: 6,
+          servicio_id: 191,
+          fecha: '2027-01-12',
+          hora_preferida: '10:00',
+        };
+        const EN_EL_CENTRO_A_LAS_10 = { ...EN_LA_PLAYA_A_LAS_10, sede_id: 5 };
+        const A_LAS_11 = { ...CORTE_CON_MARCO, hora_preferida: '11:00' };
+        const CON_PAULA = { hora: '10:00', profesional: 'Paula Gomez' };
+        const CON_LUCIA = { hora: '10:00', profesional: 'Lucia Fernandez' };
+        const MARCO_A_LAS_11 = { hora: '11:00', profesional: 'Marco Ruiz' };
+        const EN_LA_PLAYA = { sede: 6, profesional: 27, hora: '10:00' };
+        const LUCIA = { sede: 5, profesional: 25, hora: '10:00' };
+        const LAS_11 = { sede: 5, profesional: 26, hora: '11:00' };
+        it.each([
+          [
+            'R9A-1',
+            'Ese hueco es para David Ortiz, pero en la playa',
+            DUENO,
+            EN_LA_PLAYA_A_LAS_10,
+            CON_PAULA,
+            EN_LA_PLAYA,
+          ],
+          [
+            'R9A-1',
+            'Ese hueco es para David Ortiz, pero no en el centro',
+            DUENO,
+            EN_LA_PLAYA_A_LAS_10,
+            CON_PAULA,
+            EN_LA_PLAYA,
+          ],
+          [
+            'R9A-2',
+            'Ese hueco es para David Ortiz, pero no con Marco',
+            ADMIN_CENTRO,
+            EN_EL_CENTRO_A_LAS_10,
+            CON_LUCIA,
+            LUCIA,
+          ],
+          [
+            'R9A-2',
+            'Ese hueco es para David Ortiz, pero que no sea con Marco',
+            ADMIN_CENTRO,
+            EN_EL_CENTRO_A_LAS_10,
+            CON_LUCIA,
+            LUCIA,
+          ],
+          [
+            'R9A-2',
+            'Ese hueco es para David Ortiz, pero sin Marco',
+            ADMIN_CENTRO,
+            EN_EL_CENTRO_A_LAS_10,
+            CON_LUCIA,
+            LUCIA,
+          ],
+          [
+            'R9A-2',
+            'Ese hueco es para David Ortiz, pero con la otra',
+            ADMIN_CENTRO,
+            EN_EL_CENTRO_A_LAS_10,
+            CON_LUCIA,
+            LUCIA,
+          ],
+          [
+            'R9A-2',
+            'That slot is for David Ortiz, but not with Marco',
+            DUENO_EN,
+            EN_EL_CENTRO_A_LAS_10,
+            CON_LUCIA,
+            LUCIA,
+          ],
+          [
+            'R9A-3',
+            'Ese hueco es para David Ortiz, pero una hora después',
+            DUENO,
+            A_LAS_11,
+            MARCO_A_LAS_11,
+            LAS_11,
+          ],
+          [
+            'R9A-3',
+            'That slot is for David Ortiz, but an hour later',
+            DUENO_EN,
+            A_LAS_11,
+            MARCO_A_LAS_11,
+            LAS_11,
+          ],
+          [
+            'R9B-1',
+            'Para David Ortiz, pero más tarde',
+            ADMIN_CENTRO,
+            A_LAS_11,
+            MARCO_A_LAS_11,
+            LAS_11,
+          ],
+          [
+            'R9B-1',
+            'Para David Ortiz, ¿hay algo más tarde?',
+            ADMIN_CENTRO,
+            A_LAS_11,
+            MARCO_A_LAS_11,
+            LAS_11,
+          ],
+          [
+            'R9B-1',
+            'Para David Ortiz, pero no a las 10',
+            ADMIN_CENTRO,
+            A_LAS_11,
+            MARCO_A_LAS_11,
+            LAS_11,
+          ],
+          [
+            'R9B-1',
+            'Para David Ortiz, pero no con Marco',
+            ADMIN_CENTRO,
+            EN_EL_CENTRO_A_LAS_10,
+            CON_LUCIA,
+            LUCIA,
+          ],
+          [
+            'R9B-1',
+            'Para David Ortiz, pero sin Marco',
+            ADMIN_CENTRO,
+            EN_EL_CENTRO_A_LAS_10,
+            CON_LUCIA,
+            LUCIA,
+          ],
+          [
+            'R9B-1',
+            'Para David Ortiz, a las once',
+            ADMIN_CENTRO,
+            A_LAS_11,
+            MARCO_A_LAS_11,
+            LAS_11,
+          ],
+          [
+            'R9B-1',
+            'For David Ortiz at eleven',
+            DUENO_EN,
+            A_LAS_11,
+            MARCO_A_LAS_11,
+            LAS_11,
+          ],
+        ] as const)(
+          '%s · tras tocar el hueco de Marco, «%s»: se busca lo que pide y se le prepara eso, no el hueco que tocó',
+          async (_id, mensaje, sesion, busqueda, elige, esperado) => {
+            const { m } = await trasTocarElDeMarco(
+              sesion,
+              mensaje,
+              busqueda,
+              elige,
+            );
+
+            expect(lePidioPrepararlo(m)).toEqual([]);
+            expect(laPropuesta(m)).toEqual(
+              expect.objectContaining({ dia: '2027-01-12', ...esperado }),
+            );
+            expect(m.acciones.reservar).not.toHaveBeenCalled();
+          },
+        );
+
+        /* Lo mismo con otro día, otra semana, otro mes o el mediodía: se
+           busca lo que pide (ese día no hay huecos en la agenda de la
+           prueba, o no a esa hora) y nunca se prepara el hueco que tocó. */
+        it.each([
+          [
+            'R9A-3',
+            'Ese hueco es para David Ortiz, pero el día siguiente',
+            ADMIN_CENTRO,
+            { ...CORTE_CON_MARCO, fecha: '2027-01-13' },
+          ],
+          [
+            'R9A-3',
+            'Ese hueco es para David Ortiz, pero la semana que viene',
+            DUENO,
+            { ...CORTE_CON_MARCO, fecha: '2027-01-19' },
+          ],
+          [
+            'R9A-3',
+            'Ese hueco es para David Ortiz, pero al mediodía',
+            DUENO,
+            { ...CORTE_CON_MARCO, hora_preferida: '12:00' },
+          ],
+          [
+            'R9A-3',
+            'That slot is for David Ortiz, but the next day',
+            DUENO_EN,
+            { ...CORTE_CON_MARCO, fecha: '2027-01-13' },
+          ],
+          [
+            'R9B-1',
+            'Para David Ortiz, mejor la semana que viene',
+            ADMIN_CENTRO,
+            { ...CORTE_CON_MARCO, fecha: '2027-01-19' },
+          ],
+          [
+            'R9B-1',
+            'Para David Ortiz, pero en febrero',
+            ADMIN_CENTRO,
+            { ...CORTE_CON_MARCO, fecha: '2027-02-09' },
+          ],
+          [
+            'R9B-1',
+            'Para David Ortiz, pero al mediodía',
+            ADMIN_CENTRO,
+            { ...CORTE_CON_MARCO, hora_preferida: '12:00' },
+          ],
+        ] as const)(
+          '%s · tras tocar el hueco de Marco, «%s»: se busca lo que pide y no se le prepara el hueco que tocó',
+          async (_id, mensaje, sesion, busqueda) => {
+            const { m } = await trasTocarElDeMarco(sesion, mensaje, busqueda, {
+              hora: busqueda.hora_preferida,
+              profesional: 'Marco Ruiz',
+            });
+
+            expect(lePidioPrepararlo(m)).toEqual([]);
+            expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+              expect.objectContaining({
+                sedeId: 5,
+                servicioId: 191,
+                fecha: busqueda.fecha,
+                horaPreferida: busqueda.hora_preferida,
+              }),
+            );
+            expect(laPropuesta(m)).not.toEqual(EL_QUE_TOCO);
+            expect(m.acciones.reservar).not.toHaveBeenCalled();
+          },
+        );
+
+        /* De control: si solo dice para quién es (con lo que ya es ese
+           hueco, o con una muletilla), el error de B4 sigue saliendo y se
+           prepara el hueco que tocó, sin buscar otra vez. */
+        it.each([
+          ['Vale, ese hueco es para David Ortiz, gracias', ADMIN_CENTRO],
+          ['Es para David Ortiz, el martes 12 a las 10', DUENO],
+          ['Ese corte es para David Ortiz', DUENO],
+          ['Resérvaselo a David Ortiz, porfa', DUENO],
+          ["It's for David Ortiz, thanks", DUENO_EN],
+          [
+            'Para el cliente David Ortiz, a las diez con Marco en Demo Centro',
+            DUENO,
+          ],
+          [
+            'Hola, resérvale el corte del 12 de enero a las 10:00 a David Ortiz',
+            DUENO,
+          ],
+          ['Book that one for David Ortiz at 10 am, please', DUENO_EN],
+        ] as const)(
+          'B4 · de control: tras tocar el hueco de Marco, «%s» solo dice para quién es: se prepara ese hueco',
+          async (mensaje, sesion) => {
+            const { m } = await trasTocarElDeMarco(
+              sesion,
+              mensaje,
+              CORTE_CON_MARCO,
+              { hora: '10:00', profesional: 'Marco Ruiz' },
+            );
+
+            expect(lePidioPrepararlo(m)).toHaveLength(1);
+            expect(laPropuesta(m)).toEqual(EL_QUE_TOCO);
+            expect(m.acciones.reservar).not.toHaveBeenCalled();
+          },
+        );
+      });
     });
   });
 });
