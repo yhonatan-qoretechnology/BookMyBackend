@@ -11,6 +11,20 @@
 #   Aplicar de verdad:                APLICAR=si bash scripts/aplicar-migraciones-pendientes.sh
 #
 # Se puede volver a ejecutar: lo que ya este aplicado se salta.
+#
+# Sin colgarse detras de otra transaccion: cada migracion espera como mucho
+# ESPERA_BLOQUEO (5 s) a que otra conexion suelte una tabla (lock_timeout).
+# Mientras espera frena las escrituras en esa tabla (users, empresas,
+# sedes...), asi que no se le deja esperar mas. Si salta el limite, esa
+# migracion se deshace entera (tambien su fila en _prisma_migrations), el
+# script para y lo dice. Basta con volver a lanzarlo en un rato, mejor en
+# una hora de poco trafico.
+#
+# Las de octubre ya estan en produccion (saldran como «ya aplicada»).
+# Las tres ultimas tienen que estar ANTES de desplegar un backend que las
+# traiga: el codigo de Platino lee empresas.platino, el del Asistente
+# Bookmy sus tablas asistente_* y el del asistente del negocio (panel) sus
+# columnas nuevas y la tabla asistente_negocios.
 # ============================================================================
 set -euo pipefail
 
@@ -22,7 +36,13 @@ PENDIENTES=(
   20261008130000_stock_e_insumos
   20261008140000_insumo_objetivo
   20261018173435_add_acceso_usuario
+  20261123200000_asistente_bookmy
+  20261211120000_platino_y_centro_documental
+  20261222120000_asistente_negocio
 )
+
+# Lo maximo que una migracion espera a que otra conexion suelte una tabla.
+ESPERA_BLOQUEO='5s'
 
 rojo()  { printf '\033[31m%s\033[0m\n' "$*"; }
 verde() { printf '\033[32m%s\033[0m\n' "$*"; }
@@ -126,21 +146,60 @@ if [ -n "$OTRAS" ]; then
 fi
 
 # ---- Aviso si los objetos ya existen sin estar apuntados -------------------
-HUERFANOS="$(psql "$DATABASE_URL" -qtA -c "
-  SELECT string_agg(t, ', ') FROM (
-    SELECT 'tabla ' || tablename AS t FROM pg_tables
-     WHERE schemaname='public' AND tablename IN ('insumos','stock_sede','solicitudes_inventario','solicitud_items')
-    UNION ALL
-    SELECT 'columna empresa_kyc.documento_numero' FROM information_schema.columns
-     WHERE table_name='empresa_kyc' AND column_name='documento_numero'
-    UNION ALL
-    SELECT 'columna insumos.max_por_defecto' FROM information_schema.columns
-     WHERE table_name='insumos' AND column_name='max_por_defecto'
-  ) s;")"
-if [ -n "$HUERFANOS" ] && [ ${#A_APLICAR[@]} -gt 0 ]; then
-  rojo "AVISO: estos objetos YA existen en la base:"
-  echo "  $HUERFANOS"
-  echo "  Si alguna de las migraciones pendientes los crea, fallara y se deshara sola."
+# Solo se miran los objetos de las migraciones que siguen pendientes: los de
+# las ya aplicadas existen, como debe ser.
+objetos_de() {
+  case "$1" in
+    20261008120000_kyc_numero_documento) echo "
+      SELECT 'columna empresa_kyc.documento_numero' FROM information_schema.columns
+       WHERE table_name='empresa_kyc' AND column_name='documento_numero'" ;;
+    20261008130000_stock_e_insumos) echo "
+      SELECT 'tabla ' || tablename FROM pg_tables
+       WHERE schemaname='public' AND tablename IN ('insumos','stock_sede','solicitudes_inventario','solicitud_items')" ;;
+    20261008140000_insumo_objetivo) echo "
+      SELECT 'columna insumos.max_por_defecto' FROM information_schema.columns
+       WHERE table_name='insumos' AND column_name='max_por_defecto'" ;;
+    20261018173435_add_acceso_usuario) echo "
+      SELECT 'tabla accesos_usuario' FROM pg_tables
+       WHERE schemaname='public' AND tablename = 'accesos_usuario'" ;;
+    20261123200000_asistente_bookmy) echo "
+      SELECT 'tabla ' || tablename FROM pg_tables
+       WHERE schemaname='public' AND tablename IN ('asistente_bookmy_config','asistente_preferencias',
+         'asistente_conversaciones','asistente_mensajes','asistente_reservas')" ;;
+    20261211120000_platino_y_centro_documental) echo "
+      SELECT 'tabla documentos_contables' FROM pg_tables
+       WHERE schemaname='public' AND tablename = 'documentos_contables'
+      UNION ALL
+      SELECT 'columna empresas.' || column_name FROM information_schema.columns
+       WHERE table_name='empresas' AND column_name IN ('platino','platino_hasta')
+      UNION ALL
+      SELECT 'tipo TipoDocumentoContable' FROM pg_type WHERE typname = 'TipoDocumentoContable'" ;;
+    20261222120000_asistente_negocio) echo "
+      SELECT 'tabla asistente_negocios' FROM pg_tables
+       WHERE schemaname='public' AND tablename = 'asistente_negocios'
+      UNION ALL
+      SELECT 'columna ' || table_name || '.' || column_name FROM information_schema.columns
+       WHERE (table_name='asistente_bookmy_config' AND column_name IN ('activo_negocios','tope_negocio_dia'))
+          OR (table_name='asistente_conversaciones' AND column_name IN ('empresa_id','sede_id'))
+          OR (table_name='asistente_reservas' AND column_name IN ('origen','tipo','creada_por_id','empresa_id'))" ;;
+  esac
+}
+HUERFANOS=""
+if [ ${#A_APLICAR[@]} -gt 0 ]; then
+  for m in "${A_APLICAR[@]}"; do
+    CONSULTA_OBJ="$(objetos_de "$m")"
+    [ -n "$CONSULTA_OBJ" ] || continue
+    HALLADOS="$(psql "$DATABASE_URL" -qtA -c "SELECT string_agg(t, ', ') FROM ($CONSULTA_OBJ) AS s(t);")"
+    if [ -n "$HALLADOS" ]; then
+      HUERFANOS="${HUERFANOS:+$HUERFANOS
+}  $m: $HALLADOS"
+    fi
+  done
+fi
+if [ -n "$HUERFANOS" ]; then
+  rojo "AVISO: estos objetos de migraciones pendientes YA existen en la base:"
+  echo "$HUERFANOS"
+  echo "  Esa migracion fallara y se deshara sola. Averigua quien los creo antes de seguir."
   echo
 fi
 
@@ -160,7 +219,8 @@ if [ "${APLICAR:-}" != "si" ]; then
 fi
 
 # ---- Aplicar ---------------------------------------------------------------
-echo "Aplicando ${#A_APLICAR[@]} migracion(es). Cada una en su transaccion."
+echo "Aplicando ${#A_APLICAR[@]} migracion(es). Cada una en su transaccion,"
+echo "sin esperar mas de $ESPERA_BLOQUEO a que otra conexion suelte una tabla."
 echo
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -170,7 +230,15 @@ for m in "${A_APLICAR[@]}"; do
   SUMA="$(sha256sum "$SQL" | cut -d' ' -f1)"
   COMBINADO="$TMP/$m.sql"
 
-  cat "$SQL" > "$COMBINADO"
+  # Lo primero de la transaccion: el limite de espera. SET LOCAL vale solo
+  # para esta transaccion (--single-transaction la abre antes del fichero).
+  cat > "$COMBINADO" <<EOF
+-- Como mucho $ESPERA_BLOQUEO esperando a que otra conexion suelte una tabla.
+-- Si no la suelta, todo se deshace y el script se puede repetir.
+SET LOCAL lock_timeout = '$ESPERA_BLOQUEO';
+
+EOF
+  cat "$SQL" >> "$COMBINADO"
   cat >> "$COMBINADO" <<EOF
 
 -- Apunta la migracion en el registro de Prisma, dentro de la misma
@@ -183,7 +251,9 @@ VALUES
 EOF
 
   printf '  %-42s ' "$m"
-  if psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 --single-transaction -f "$COMBINADO" >"$TMP/$m.log" 2>&1; then
+  # VERBOSITY=verbose: el error sale con su codigo (55P03 si salta el
+  # lock_timeout), en cualquier idioma del servidor.
+  if psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -v VERBOSITY=verbose --single-transaction -f "$COMBINADO" >"$TMP/$m.log" 2>&1; then
     verde "OK"
   else
     rojo "FALLO (nada de esta migracion se ha aplicado)"
@@ -192,6 +262,13 @@ EOF
     sed 's/^/  /' "$TMP/$m.log"
     echo
     rojo "Me paro aqui. Las anteriores si quedaron aplicadas."
+    if grep -qE '55P03|lock timeout' "$TMP/$m.log"; then
+      echo "  Otra conexion tenia bloqueada una tabla mas de $ESPERA_BLOQUEO y no se ha esperado mas:"
+      echo "  esta migracion no ha cambiado nada. Vuelve a lanzar el script en un rato, mejor"
+      echo "  en una hora de poco trafico. Lo ya aplicado se salta."
+    else
+      echo "  Cuando este arreglado, vuelve a lanzar el script: lo ya aplicado se salta."
+    fi
     exit 1
   fi
 done
@@ -199,14 +276,12 @@ done
 # ---- Comprobacion final ----------------------------------------------------
 echo
 echo "Comprobando..."
+LISTA="$(printf "'%s'," "${PENDIENTES[@]}")"; LISTA="${LISTA%,}"
 psql "$DATABASE_URL" -q -c "
   SELECT migration_name AS migracion,
          to_char(finished_at, 'YYYY-MM-DD HH24:MI') AS aplicada
     FROM \"_prisma_migrations\"
-   WHERE migration_name IN ('20261008120000_kyc_numero_documento',
-                            '20261008130000_stock_e_insumos',
-                            '20261008140000_insumo_objetivo',
-                            '20261018173435_add_acceso_usuario')
+   WHERE migration_name IN ($LISTA)
    ORDER BY migration_name;"
 
 psql "$DATABASE_URL" -q -c "
@@ -219,8 +294,30 @@ psql "$DATABASE_URL" -q -c "
   UNION ALL
   SELECT 'columnas nuevas', count(*) FROM information_schema.columns
    WHERE (table_name='empresa_kyc' AND column_name='documento_numero')
-      OR (table_name='insumos'     AND column_name='max_por_defecto');"
+      OR (table_name='insumos'     AND column_name='max_por_defecto')
+  UNION ALL
+  SELECT 'tablas del asistente', count(*) FROM pg_tables
+   WHERE schemaname='public' AND tablename IN ('asistente_bookmy_config','asistente_preferencias',
+     'asistente_conversaciones','asistente_mensajes','asistente_reservas')
+  UNION ALL
+  SELECT 'fila de configuracion del asistente', count(*) FROM \"asistente_bookmy_config\"
+  UNION ALL
+  SELECT 'centro documental y columnas de platino', count(*) FROM (
+    SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename = 'documentos_contables'
+    UNION ALL
+    SELECT 1 FROM information_schema.columns
+     WHERE table_name='empresas' AND column_name IN ('platino','platino_hasta')) p
+  UNION ALL
+  SELECT 'asistente del negocio (tabla y columnas)', count(*) FROM (
+    SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename = 'asistente_negocios'
+    UNION ALL
+    SELECT 1 FROM information_schema.columns
+     WHERE (table_name='asistente_bookmy_config' AND column_name IN ('activo_negocios','tope_negocio_dia'))
+        OR (table_name='asistente_conversaciones' AND column_name IN ('empresa_id','sede_id'))
+        OR (table_name='asistente_reservas' AND column_name IN ('origen','tipo','creada_por_id','empresa_id'))) n;"
 
 echo
-verde "Listo. Esperado: 4 tablas de stock, 1 de accesos y 2 columnas."
+verde "Listo. Esperado: 4 tablas de stock, 1 de accesos, 2 columnas, 5 tablas del asistente,"
+verde "1 fila de configuracion del asistente, 3 de platino (tabla y 2 columnas) y 9 del"
+verde "asistente del negocio (tabla y 8 columnas)."
 echo "Ahora ya se puede desplegar el backend."

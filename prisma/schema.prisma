@@ -52,6 +52,13 @@ model Users {
   referidoClientePor                                ReferidoCliente[]       @relation("ReferidoClienteInvitado")
   cuponesCliente                                    CuponCliente[]
   documentosContables                               DocumentoContable[]
+  /// Asistente Bookmy: si lo tiene encendido y sus conversaciones.
+  asistentePreferencia                              AsistentePreferencia?
+  asistenteConversaciones                           AsistenteConversacion[]
+  /// Asistente del panel: lo que confirmó como usuario del panel y los
+  /// interruptores de negocio que cambió como SUPER_ADMIN.
+  asistenteReservasCreadas                          AsistenteReserva[]
+  asistenteNegociosCambiados                        AsistenteNegocio[]
 
   @@index([email])
   @@map("users")
@@ -417,6 +424,10 @@ model Empresa {
   cuponesCliente           CuponCliente[]
   avisosUsoPro      AvisoUsoPro[]
   documentosContables DocumentoContable[]
+  /// Asistente Bookmy en el panel: conversaciones, acciones y su interruptor.
+  asistenteConversaciones AsistenteConversacion[]
+  asistenteReservas       AsistenteReserva[]
+  asistenteNegocio        AsistenteNegocio?
 
   @@map("empresas")
 }
@@ -617,6 +628,8 @@ model Sede {
   gastos                 Gasto[]
   existencias            StockSede[]
   solicitudesInventario  SolicitudInventario[]
+  /// Conversaciones del asistente del panel de un admin de esta sede.
+  asistenteConversaciones AsistenteConversacion[]
 
   // Antes no existía ningún constraint real detrás del catch de P2002 en
   // SedeService.create() — por eso las duplicaba sin avisar (ver seedSedes()
@@ -803,6 +816,8 @@ model Appointment {
   extensionDeId     Int?
   extensionDe       Appointment?         @relation("AppointmentExtensiones", fields: [extensionDeId], references: [id], onDelete: SetNull)
   extensiones       Appointment[]        @relation("AppointmentExtensiones")
+  /// La cita se reservó desde el chat del Asistente Bookmy (con su recordatorio).
+  asistenteReserva  AsistenteReserva?
 
   // Antes era @@unique: una cita cancelada conserva su horaInicio y
   // bloqueaba crear otra (p. ej. la extensión) a esa misma hora. Los
@@ -2199,4 +2214,186 @@ model DocumentoContable {
   @@index([empresaId, venceEl])
   @@index([empresaId, sha256])
   @@map("documentos_contables")
+}
+
+// ── Asistente Bookmy ──────────────────────────────────────────
+// Chatbot de reservas con dos caras:
+//  · En la app, para los clientes (rol CLIENT): busca servicios, ofrece
+//    huecos reales, sugiere un extra según el historial y reserva con
+//    confirmación. El cliente lo enciende o lo apaga desde la app
+//    (AsistentePreferencia).
+//  · En el panel, para el dueño (COMPANY_ADMIN) y el admin de sede
+//    (BRANCH_ADMIN) con Pro o Platino: reserva, cancela y mueve citas de
+//    sus clientes y da de alta clientes (canal NEGOCIO).
+// El SUPER_ADMIN solo lo gobierna desde el panel (AsistenteBookmyConfig,
+// AsistenteNegocio): ya no hay modo prueba. Los demás roles no pueden
+// usarlo. Ver src/asistente-bookmy y docs/asistente-bookmy.md.
+
+/// Configuración global del asistente. Una sola fila (id = 1), como
+/// ConfigMembresia.
+model AsistenteBookmyConfig {
+  id             Int      @id @default(1)
+  /// Interruptor general: apagado, la app no se lo enseña a nadie.
+  activo         Boolean  @default(true)
+  nombre         String   @default("Asistente Bookmy") @db.VarChar(60)
+  /// Primer mensaje del chat, antes de que el usuario escriba.
+  saludo         String   @default("¡Hola! Soy tu Asistente Bookmy. Dime qué quieres reservar y te busco hueco.") @db.VarChar(400)
+  /// Botones de arranque del chat (máximo 4).
+  sugerencias    String[] @default([])
+  /// Texto libre que se suma a las instrucciones: promos, avisos, tono.
+  indicaciones   String?  @db.VarChar(1500)
+  /// Mensajes por usuario y día (día UTC), de 1 a 1000. Cuenta todos los
+  /// canales.
+  topeUsuarioDia Int      @default(80) @map("tope_usuario_dia")
+  /// Mensajes de toda la plataforma por día (día UTC, canales APP y
+  /// NEGOCIO), de 1 a 1.000.000: el freno del gasto.
+  topeDiario     Int      @default(5000) @map("tope_diario")
+  /// Interruptor del asistente del panel en TODOS los negocios. `activo`
+  /// sigue siendo el de la app.
+  activoNegocios Boolean  @default(true) @map("activo_negocios")
+  /// Mensajes por negocio y día (día UTC): los del canal NEGOCIO de todos
+  /// los usuarios de esa empresa, de 1 a 10.000.
+  topeNegocioDia Int      @default(300) @map("tope_negocio_dia")
+  /// Días que se guardan las conversaciones antes de borrarse solas (de 7
+  /// a 3650).
+  diasRetencion  Int      @default(90) @map("dias_retencion")
+  /// Modelo concreto, sin espacios. Null = ASISTENTE_BOOKMY_MODEL y, si
+  /// tampoco está, el del proveedor (ANTHROPIC_MODEL / OPENAI_MODEL).
+  modelo         String?  @db.VarChar(80)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("asistente_bookmy_config")
+}
+
+/// Si el usuario tiene el asistente encendido en su app. Sin fila =
+/// apagado (ACTIVO_POR_DEFECTO en config.service.ts): cada cliente lo
+/// activa en la app. El backend siempre guarda `activo`: el @default no
+/// se usa.
+model AsistentePreferencia {
+  userId    Int      @id @map("user_id")
+  activo    Boolean  @default(true)
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      Users    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("asistente_preferencias")
+}
+
+model AsistenteConversacion {
+  id        String   @id @default(uuid())
+  userId    Int      @map("user_id")
+  /// APP (cliente) | NEGOCIO (dueño o admin de sede desde el panel) |
+  /// PRUEBA (antiguo: el SUPER_ADMIN probaba desde el panel sin reservar
+  /// de verdad; ya no se crean)
+  canal     String   @default("APP") @db.VarChar(12)
+  /// Canal NEGOCIO: la empresa del panel. Null en la app.
+  empresaId Int?     @map("empresa_id")
+  /// Canal NEGOCIO con un admin de sede: su sede. Null en los demás.
+  sedeId    Int?     @map("sede_id")
+  /// Abierta hasta que el usuario empieza otra.
+  abierta   Boolean  @default(true)
+  /// Turnos empezados (uno por mensaje del usuario). Se sube al empezar el
+  /// turno con un cerrojo optimista sobre `turnos` y `contexto`: un turno a
+  /// la vez por conversación (ver contexto.enCurso). También dice si una
+  /// propuesta se enseñó en un turno anterior antes de confirmarla.
+  turnos    Int      @default(0)
+  /// Citas creadas desde esta conversación.
+  reservas  Int      @default(0)
+  /// Memoria corta del chat (huecos ofrecidos, propuesta pendiente, perfil
+  /// del cliente) y la marca del turno en curso (enCurso, con caducidad).
+  /// Solo la lee y la escribe el backend.
+  contexto  Json?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      Users    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  empresa   Empresa? @relation(fields: [empresaId], references: [id], onDelete: SetNull)
+  sede      Sede?    @relation(fields: [sedeId], references: [id], onDelete: SetNull)
+  mensajes  AsistenteMensaje[]
+  reservasHechas AsistenteReserva[]
+
+  @@index([userId, abierta])
+  @@index([updatedAt])
+  @@index([empresaId, updatedAt])
+  @@map("asistente_conversaciones")
+}
+
+model AsistenteMensaje {
+  id             Int      @id @default(autoincrement())
+  conversacionId String   @map("conversacion_id")
+  /// user | assistant
+  rol            String   @db.VarChar(12)
+  texto          String?
+  /// Tarjetas que acompañan al mensaje (huecos, resumen, confirmación…)
+  tarjetas       Json?
+  /// Herramientas que usó el asistente para responder (auditoría).
+  herramientas   Json?
+  modelo         String?  @db.VarChar(80)
+  tokensEntrada  Int?     @map("tokens_entrada")
+  tokensSalida   Int?     @map("tokens_salida")
+  /// El modelo no respondió y se contestó con el texto de reserva.
+  error          Boolean  @default(false)
+  createdAt      DateTime @default(now()) @map("created_at")
+  conversacion   AsistenteConversacion @relation(fields: [conversacionId], references: [id], onDelete: Cascade)
+
+  @@index([conversacionId, id])
+  @@index([createdAt, rol])
+  @@map("asistente_mensajes")
+}
+
+/// Cada cita creada desde el chat, con su recordatorio. Desde el panel
+/// (origen NEGOCIO) también cada cancelación, cambio y alta de cliente.
+model AsistenteReserva {
+  id                    Int       @id @default(autoincrement())
+  /// La cita creada (tipo RESERVA). Es única: una fila por cita. Las
+  /// filas CANCELACION, CAMBIO y ALTA_CLIENTE van sin cita (null), para
+  /// no chocar con la fila de la reserva de esa misma cita.
+  appointmentId         Int?      @unique @map("appointment_id")
+  conversacionId        String?   @map("conversacion_id")
+  /// El CLIENTE de la cita (nunca el usuario del panel que la hizo).
+  userId                Int       @map("user_id")
+  importe               Float
+  moneda                String    @default("EUR") @db.VarChar(3)
+  /// APP (el cliente con el asistente de la app) | NEGOCIO (el panel)
+  origen                String    @default("APP") @db.VarChar(12)
+  /// RESERVA | CANCELACION | CAMBIO | ALTA_CLIENTE. Las de la app,
+  /// siempre RESERVA.
+  tipo                  String    @default("RESERVA") @db.VarChar(16)
+  /// Origen NEGOCIO: el usuario del panel que lo confirmó.
+  creadaPorId           Int?      @map("creada_por_id")
+  /// La empresa de la cita (o del cliente dado de alta).
+  empresaId             Int?      @map("empresa_id")
+  /// Es el extra que sugirió el asistente (va pegado a otra cita).
+  esExtra               Boolean   @default(false) @map("es_extra")
+  /// Cuándo se envía el recordatorio. Si el aviso de la app no se pudo
+  /// guardar, se aplaza 10 minutos para reintentarlo.
+  recordatorioPara      DateTime? @map("recordatorio_para")
+  /// PENDIENTE | ENVIADO | OMITIDO. Antes de enviarlo se reclama pasándolo
+  /// de PENDIENTE a ENVIADO; si el aviso de la app no se pudo guardar,
+  /// vuelve a PENDIENTE. El correo es best-effort y no se reintenta.
+  /// FALLIDO solo queda en filas antiguas.
+  recordatorioEstado    String    @default("PENDIENTE") @map("recordatorio_estado") @db.VarChar(12)
+  recordatorioEnviadoEn DateTime? @map("recordatorio_enviado_en")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  appointment           Appointment?           @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  conversacion          AsistenteConversacion? @relation(fields: [conversacionId], references: [id], onDelete: SetNull)
+  creadaPor             Users?                 @relation(fields: [creadaPorId], references: [id], onDelete: SetNull)
+  empresa               Empresa?               @relation(fields: [empresaId], references: [id], onDelete: SetNull)
+
+  @@index([recordatorioEstado, recordatorioPara])
+  @@index([createdAt])
+  @@index([empresaId, createdAt])
+  @@map("asistente_reservas")
+}
+
+/// Interruptor del asistente del panel para un negocio concreto (lo
+/// cambia el SUPER_ADMIN). Sin fila = encendido.
+model AsistenteNegocio {
+  empresaId        Int      @id @map("empresa_id")
+  activo           Boolean  @default(true)
+  /// El SUPER_ADMIN que lo cambió por última vez.
+  actualizadoPorId Int?     @map("actualizado_por_id")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+  empresa          Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  actualizadoPor   Users?   @relation(fields: [actualizadoPorId], references: [id], onDelete: SetNull)
+
+  @@map("asistente_negocios")
 }

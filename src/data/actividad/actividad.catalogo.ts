@@ -58,6 +58,11 @@ export const RUTAS_IGNORADAS = [
   '/ChatMessage',
   '/chat',
   '/assistant',
+  /* El asistente de voz vive en /api/assistant: tampoco es actividad. */
+  '/api/assistant',
+  /* Asistente Bookmy: el chat de la app y su configuración en el panel
+     no son actividad del negocio. */
+  '/asistente-bookmy',
   '/contacto',
   '/payments/stripe/webhook',
   '/entity-view',

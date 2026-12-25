@@ -10,6 +10,7 @@ import { AssistantToolDefinition } from '../assistant-tools';
 import { AssistantMessageDto } from '../dto/assistant-chat.dto';
 import {
   LlmChatResult,
+  LlmOpcionesChat,
   LlmProvider,
   LlmToolCall,
 } from './llm-provider.interface';
@@ -52,11 +53,14 @@ export class AnthropicProvider implements LlmProvider {
     messages: AssistantMessageDto[],
     tools: AssistantToolDefinition[],
     toolsEnabled: boolean,
+    opciones?: LlmOpcionesChat,
   ): Promise<LlmChatResult> {
-    const systemPrompt = messages
+    const systemMessages = messages
       .filter((m) => m.role === 'system')
-      .map((m) => m.content)
-      .join('\n\n');
+      .map((m) => m.content ?? '')
+      .filter((c) => c.length > 0);
+    const systemPrompt = systemMessages.join('\n\n');
+    const modelo = opciones?.modelo || this.model;
 
     const anthropicMessages = messages
       .filter((m) => m.role !== 'system')
@@ -102,18 +106,38 @@ export class AnthropicProvider implements LlmProvider {
       });
 
     const body: Record<string, unknown> = {
-      model: this.model,
-      max_tokens: 1024,
+      model: modelo,
+      max_tokens: opciones?.maxTokens ?? 1024,
       system: systemPrompt || undefined,
       messages: anthropicMessages,
     };
 
+    /* Con caché: el primer mensaje de sistema (las instrucciones fijas)
+       va en su propio bloque marcado, y el resto (lo que cambia en cada
+       turno) detrás, sin marcar, para no invalidarla. */
+    if (opciones?.cachearPrompt && systemMessages.length > 0) {
+      body.system = systemMessages.map((text, i) =>
+        i === 0
+          ? { type: 'text', text, cache_control: { type: 'ephemeral' } }
+          : { type: 'text', text },
+      );
+    }
+
     if (toolsEnabled && tools.length > 0) {
-      body.tools = tools.map((tool) => ({
+      body.tools = tools.map((tool, i) => ({
         name: tool.name,
         description: tool.description,
         input_schema: tool.parameters,
+        ...(opciones?.cachearPrompt && i === tools.length - 1
+          ? { cache_control: { type: 'ephemeral' } }
+          : {}),
       }));
+      if (opciones?.herramientaObligatoria) {
+        body.tool_choice = {
+          type: 'tool',
+          name: opciones.herramientaObligatoria,
+        };
+      }
     }
 
     try {
@@ -155,11 +179,24 @@ export class AnthropicProvider implements LlmProvider {
             ? 'length'
             : 'stop';
 
+      const usage = response.data?.usage;
+
       return {
         content: textContent.length > 0 ? textContent : null,
         toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
         finishReason,
-        model: response.data?.model ?? this.model,
+        model: response.data?.model ?? modelo,
+        ...(usage
+          ? {
+              usage: {
+                entrada:
+                  (usage.input_tokens ?? 0) +
+                  (usage.cache_creation_input_tokens ?? 0) +
+                  (usage.cache_read_input_tokens ?? 0),
+                salida: usage.output_tokens ?? 0,
+              },
+            }
+          : {}),
       };
     } catch (error: any) {
       this.logger.error(

@@ -242,6 +242,10 @@ export class MailService {
     boton?: { texto: string; url: string };
     /** Con `cid`, la imagen va dentro del correo (<img src="cid:…">) en vez de como adjunto suelto. */
     adjuntos?: { filename: string; content: Buffer; contentType: string; cid?: string }[];
+    /** Pie del correo. Sin él: «Recibes este correo porque tu negocio usa Bookmy.» */
+    pie?: string;
+    /** Idioma del correo (atributo lang). Sin él: 'es'. */
+    idioma?: 'es' | 'en';
   }) {
     const template = Handlebars.compile(await this.loadTemplate('generico.hbs'));
     await this.transporter.sendMail({
@@ -252,6 +256,8 @@ export class MailService {
         parrafos: params.mensaje.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean),
         cuerpoHtml: params.html,
         boton: params.boton,
+        pie: params.pie,
+        idioma: params.idioma,
       }),
       ...(params.adjuntos?.length && { attachments: params.adjuntos }),
     });

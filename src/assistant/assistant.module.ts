@@ -38,5 +38,8 @@ import { OpenAiProvider } from './providers/openai.provider';
     AssistantThrottlerGuard,
     AssistantToolExecutorService,
   ],
+  /* El Asistente Bookmy (src/asistente-bookmy) habla con los mismos
+     proveedores: una sola integración con cada API y las mismas claves. */
+  exports: [OpenAiProvider, AnthropicProvider],
 })
 export class AssistantModule {}
