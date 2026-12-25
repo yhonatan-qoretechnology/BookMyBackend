@@ -6630,6 +6630,123 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
     await expect(servicio.sedeAjenaDelMensaje(DEMO, null)).resolves.toBeNull();
     sinLlamadas(prisma.sede.findMany);
   });
+
+  /* Prueba en vivo del 24/12 (X1 y X2, msgs 3658 y 3663): el admin de Demo
+     Centro dijo «en la de la playa», en minúsculas, y el turno siguió con el
+     modelo (la reserva y la agenda salieron en Demo Centro). Las formas de
+     siempre de señalar una sede por una palabra suya la nombran. */
+  it.each([
+    'Resérvale a Elena Soto un masaje relajante en la de la playa el viernes 15 de enero a las 12',
+    '¿qué citas hay en la de la playa el lunes 28?',
+    'pásala a la de playa',
+    '¿y el de la playa?',
+    'mira las de la PLAYA',
+    'resérvale en la sede de la playa',
+    'resérvale en la sede playa',
+    'la sede de playa, ¿qué tiene mañana?',
+    'en el local de la playa',
+    'en el salón de la playa',
+    'en la tienda de la playa',
+    'en la peluquería de la playa',
+    'en el centro de la playa',
+    '¿cómo va la agenda de la playa el lunes?',
+    'Book her in at the playa one on Friday',
+    'what about the playa location?',
+    'any slots at the playa branch tomorrow?',
+    'the playa salon, please',
+    'the playa shop on Friday',
+  ])(
+    'prueba en vivo del 24/12 (3658, 3663) · «%s»: Demo Playa',
+    async (mensaje) => {
+      const { servicio } = montarDemo();
+
+      await expect(
+        servicio.sedeAjenaDelMensaje(DEMO, mensaje),
+      ).resolves.toEqual({
+        id: 4,
+        nombre: 'Demo Playa',
+      });
+    },
+  );
+
+  it('prueba en vivo del 24/12 · «la del centro» del admin de Demo Centro es la suya: ninguna', async () => {
+    const { servicio } = montarDemo();
+
+    await expect(
+      servicio.sedeAjenaDelMensaje(DEMO, 'resérvale en la del centro'),
+    ).resolves.toBeNull();
+  });
+
+  it.each([
+    '¿qué citas hay en la otra sede el lunes 28?',
+    'resérvale en el otro local',
+    'mira las otras sedes',
+    'Book her at the other location on Friday',
+    'any slots at another branch?',
+  ])(
+    'prueba en vivo del 24/12 · «%s»: para el admin de una sede, la otra sede es una de fuera (Demo Playa)',
+    async (mensaje) => {
+      const { servicio } = montarDemo();
+
+      await expect(
+        servicio.sedeAjenaDelMensaje(DEMO, mensaje),
+      ).resolves.toEqual({ id: 4, nombre: 'Demo Playa' });
+    },
+  );
+
+  it('prueba en vivo del 24/12 · «la otra sede» con su empresa de una sola sede: ninguna', async () => {
+    const { servicio, prisma } = montar();
+    prisma.sede.findMany.mockResolvedValue([{ id: 3, nombre: 'Demo Centro' }]);
+
+    await expect(
+      servicio.sedeAjenaDelMensaje(DEMO, '¿qué citas hay en la otra sede?'),
+    ).resolves.toBeNull();
+  });
+
+  /* Lo que se queda fuera: la palabra de la sede como palabra común (la
+     playa de verdad), sin lo que nombra una sede delante. «Que luego se va a
+     la playa» (3612) sigue siendo una reserva en Demo Centro (R6A-8). «En la
+     playa», «a la playa» o «de la playa» solos son la playa: si el mensaje sí
+     pedía esa sede, lo cubre la nota para el modelo (no el cierre). */
+  it.each([
+    'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que luego se va a la playa',
+    'Resérvale a Ana Molina un corte el viernes, que el sábado tiene un día de playa',
+    'ponle a las 10 que viene de la playa con prisa',
+    'Elena está en la playa hasta el jueves: resérvale el viernes a las 12',
+    'resérvale un peinado de ondas de playa para la boda',
+    'resérvale otra cita a Ana el viernes',
+    'mejor otra hora, la otra no le va',
+  ])('prueba en vivo del 24/12 · «%s»: ninguna', async (mensaje) => {
+    const { servicio } = montarDemo();
+
+    await expect(
+      servicio.sedeAjenaDelMensaje(DEMO, mensaje),
+    ).resolves.toBeNull();
+  });
+
+  it('prueba en vivo del 24/12 · una sede de una sola palabra («Sol») también tiene que ir escrita como un sitio: «que hace sol» no es esa sede', async () => {
+    const { servicio, prisma } = montar();
+    prisma.sede.findMany.mockResolvedValue([
+      { id: 3, nombre: 'Demo Centro' },
+      { id: 4, nombre: 'Sol' },
+    ]);
+
+    await expect(
+      servicio.sedeAjenaDelMensaje(
+        DEMO,
+        'Resérvale a Ana un corte el viernes, que hace sol',
+      ),
+    ).resolves.toBeNull();
+    for (const mensaje of [
+      '¿qué hay mañana en sol?',
+      'resérvale en Sol',
+      'la de sol',
+    ]) {
+      await expect(
+        servicio.sedeAjenaDelMensaje(DEMO, mensaje),
+      ).resolves.toEqual({ id: 4, nombre: 'Sol' });
+    }
+  });
 });
 
 describe('HerramientasNegocioService · mover a un día de la semana que puede ser dos (M5)', () => {

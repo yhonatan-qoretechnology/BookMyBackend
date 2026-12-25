@@ -2729,6 +2729,43 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
     expect(m.acciones.reservar).not.toHaveBeenCalled();
   });
 
+  /* Prueba en vivo del 24/12 (X1, 3658-3660; X2, 3663-3665): el admin de
+     Demo Centro nombró la otra sede como se dice, «en la de la playa», y el
+     turno siguió con el modelo: la reserva se preparó en Demo Centro sin
+     decir nada y la agenda fue la de Demo Centro. */
+  it.each([
+    'Resérvale a Elena Soto un masaje relajante en la de la playa el viernes 15 de enero a las 12',
+    '¿qué citas hay en la de la playa el lunes 28?',
+  ])(
+    'prueba en vivo del 24/12 · el admin de Demo Centro pide «%s»: el texto de la sede ajena, sin el modelo ni nada de Demo Playa',
+    async (dijo) => {
+      const m = montar({
+        datos: datosDemo(),
+        agenda: agendaDemo('2027-01-15', [[720, 27]]),
+      });
+
+      const r = await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+        sesion: ADMIN_CENTRO,
+      });
+
+      expect(r.mensaje.texto).toBe(
+        'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Demo Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.',
+      );
+      expect(r.mensaje.tarjetas).toEqual([]);
+      expect(m.openai.chat).not.toHaveBeenCalled();
+      expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+      expect(m.datos.appointment.findMany).not.toHaveBeenCalled();
+      expect(auditoria(m)).toEqual([
+        {
+          herramienta: 'alcance',
+          resumen: 'el mensaje nombra la sede 6, fuera del alcance: no se mira',
+        },
+      ]);
+      expect(memoriaFinal(m).propuesta).toBeNull();
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+    },
+  );
+
   /* L22 (3539-3549): el cambio de Carlos Vidal (cita 962, masaje del
      martes 12 de enero de las 17:00 a las 18:00 con Paula Gomez en Demo
      Playa), enseñado con su tarjeta en la 3539. */

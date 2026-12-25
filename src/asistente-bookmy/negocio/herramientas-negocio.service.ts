@@ -461,13 +461,12 @@ export function encajaServicio(
 }
 
 /**
- * Lo que va justo antes del nombre de un sitio: «en Playa», «la agenda de
- * Playa», «pásala a Playa», «at Playa» (R6A-8).
+ * Lo que va justo antes del nombre de un sitio: «en Playa», «pásala a
+ * Playa», «at Playa» (R6A-8). «De» y «del», solo con lo que nombra una sede
+ * delante (CABEZA_DE_UNA_SEDE): «un día de playa» no es una sede.
  */
 const ANTES_DE_UNA_SEDE = new Set([
   'en',
-  'de',
-  'del',
   'desde',
   'a',
   'sede',
@@ -476,6 +475,54 @@ const ANTES_DE_UNA_SEDE = new Set([
   'from',
   'to',
 ]);
+
+/**
+ * Lo que señala una sede delante de «de» o «del» y una palabra suya: «la de
+ * la playa», «el del centro», «la sede de playa», «el local de la playa»,
+ * «la agenda de la playa» (prueba en vivo del 24/12, 3658 y 3663). Otra
+ * cosa delante no la señala: «viene de la playa», «un día de playa».
+ */
+const CABEZA_DE_UNA_SEDE = new Set([
+  'la',
+  'el',
+  'las',
+  'los',
+  'sede',
+  'sedes',
+  'local',
+  'salon',
+  'tienda',
+  'peluqueria',
+  'centro',
+  'sucursal',
+  'establecimiento',
+  'estudio',
+  'agenda',
+  'cita',
+  'citas',
+  'reserva',
+  'reservas',
+  'hueco',
+  'huecos',
+  'horario',
+  'equipo',
+]);
+
+/** Lo que va justo detrás del nombre de un sitio en inglés: «the playa one», «the playa location». */
+const DETRAS_DE_UNA_SEDE = new Set([
+  'one',
+  'location',
+  'branch',
+  'salon',
+  'shop',
+  'store',
+  'site',
+  'venue',
+]);
+
+/** «La otra sede», «el otro local», «the other location», «another branch». */
+const OTRA_SEDE =
+  /\b(?:otra|otro|otras|otros|other|another)\s+(?:sede|sedes|local|locales|salon|salones|tienda|tiendas|peluqueria|peluquerias|centro|centros|sucursal|sucursales|establecimiento|location|locations|branch|branches|salons|shop|shops|store|stores|venue)\b/;
 
 /**
  * ¿Nombra el mensaje esta sede? Su nombre entero o una palabra suya de 4
@@ -495,6 +542,139 @@ export function nombraLaSede(
   );
   return suyas.some(
     (p) => p.length >= 4 && !deOtras.has(p) && texto.includes(` ${p} `),
+  );
+}
+
+/** Una palabra del mensaje: sin tildes ni mayúsculas, y si empezaba por mayúscula. */
+interface Escrita {
+  clave: string;
+  mayuscula: boolean;
+}
+
+const escritasDe = (mensaje: string): Escrita[] =>
+  [...mensaje.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({
+    clave: normalizarClave(m[0]),
+    mayuscula: /^\p{Lu}/u.test(m[0]),
+  }));
+
+/** Las posiciones de las palabras que cuentan para un nombre (sin las vacías), menos las de `fuera`. */
+const llenasDe = (escritas: Escrita[], fuera: Set<number>): number[] =>
+  escritas.flatMap((w, i) =>
+    !fuera.has(i) && w.clave.length >= 2 && !PALABRAS_VACIAS.has(w.clave)
+      ? [i]
+      : [],
+  );
+
+/**
+ * Las posiciones de cada vez que sale entero uno de esos nombres, palabra a
+ * palabra y sin contar las vacías («Ana de la Fuente»): lo que está dentro
+ * del nombre de la sede suya o de un cliente no nombra otra sede (R6B-2).
+ */
+function dentroDeNombres(escritas: Escrita[], nombres: string[]): Set<number> {
+  const llenas = llenasDe(escritas, new Set());
+  const dentro = new Set<number>();
+  for (const nombre of nombres) {
+    const suyas = palabrasDe(nombre);
+    if (!suyas.length) continue;
+    for (let k = 0; k + suyas.length <= llenas.length; k++) {
+      const trozo = llenas.slice(k, k + suyas.length);
+      if (suyas.every((p, j) => escritas[trozo[j]].clave === p)) {
+        trozo.forEach((i) => dentro.add(i));
+      }
+    }
+  }
+  return dentro;
+}
+
+/**
+ * ¿Está la palabra de la posición i escrita como el nombre de un sitio?
+ * Tras «en», «desde», «a», «sede», «in», «at», «from» o «to»; con
+ * mayúscula y no pegada a otra con mayúscula («Playa», no «Ana Playa»);
+ * tras «de» o «del» con lo que señala una sede delante («la de la playa»,
+ * «la del centro», «la sede de playa», «el local de la playa»); o delante
+ * de «one», «location», «branch»… («the playa one»). Lo que señala la sede
+ * delante de «de» se apunta en `cabezas` («centro» en «el centro de la
+ * playa» no es otra sede).
+ */
+function comoUnSitio(
+  escritas: Escrita[],
+  i: number,
+  cabezas?: Set<number>,
+): boolean {
+  const w = escritas[i];
+  const antes = escritas[i - 1];
+  if (antes && ANTES_DE_UNA_SEDE.has(antes.clave)) return true;
+  if (w.mayuscula && !antes?.mayuscula) return true;
+  if (DETRAS_DE_UNA_SEDE.has(escritas[i + 1]?.clave ?? '')) return true;
+  /* «de la playa», «de playa», «del centro» */
+  const articulo =
+    !!antes && ['la', 'el', 'las', 'los'].includes(antes.clave) ? 1 : 0;
+  const de = escritas[i - 1 - articulo]?.clave;
+  const cabeza = i - 2 - articulo;
+  if (
+    (de === 'de' || (de === 'del' && !articulo)) &&
+    CABEZA_DE_UNA_SEDE.has(escritas[cabeza]?.clave ?? '')
+  ) {
+    cabezas?.add(cabeza);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Las palabras de una sede que la señalan solas: las suyas de 4 letras o
+ * más que no están en el nombre de las otras («Playa» en «Demo Playa» frente
+ * a «Demo Centro»), o su nombre si es de una palabra («Sol»).
+ */
+function palabrasDeLaSede(
+  sede: { id: number; nombre: string },
+  sedes: Array<{ id: number; nombre: string }>,
+): string[] {
+  const suyas = palabrasDe(sede.nombre);
+  if (suyas.length === 1) return suyas;
+  const deOtras = new Set(
+    sedes.filter((s) => s.id !== sede.id).flatMap((s) => palabrasDe(s.nombre)),
+  );
+  return suyas.filter((p) => p.length >= 4 && !deOtras.has(p));
+}
+
+/** ¿Sale su nombre entero, de dos palabras o más, fuera de `fuera`? */
+function saleSuNombreEntero(
+  escritas: Escrita[],
+  sede: { nombre: string },
+  fuera: Set<number>,
+): boolean {
+  const suyas = palabrasDe(sede.nombre);
+  const llenas = llenasDe(escritas, fuera);
+  for (let k = 0; suyas.length >= 2 && k + suyas.length <= llenas.length; k++) {
+    if (suyas.every((p, j) => escritas[llenas[k + j]].clave === p)) return true;
+  }
+  return false;
+}
+
+/**
+ * ¿Nombra el mensaje esa sede como un sitio? (R6A-8; prueba en vivo del
+ * 24/12, 3658 y 3663) Su nombre entero si es de dos palabras o más; si no,
+ * una palabra que la señala sola (palabrasDeLaSede) escrita como un sitio
+ * (comoUnSitio): «en playa», «Playa», «la de la playa», «la sede de
+ * playa», «el local de la playa», «the playa one». «Que luego se va a la
+ * playa», «un día de playa» o «está en la playa» no la nombran. Sin tildes
+ * ni mayúsculas; lo que está en `fuera` no cuenta.
+ */
+function nombraLaSedeComoUnSitio(
+  escritas: Escrita[],
+  sede: { id: number; nombre: string },
+  sedes: Array<{ id: number; nombre: string }>,
+  fuera: Set<number>,
+  cabezas?: Set<number>,
+): boolean {
+  if (saleSuNombreEntero(escritas, sede, fuera)) return true;
+  const suyas = palabrasDeLaSede(sede, sedes);
+  return escritas.some(
+    (w, i) =>
+      !fuera.has(i) &&
+      suyas.includes(w.clave) &&
+      comoUnSitio(escritas, i, cabezas),
   );
 }
 
@@ -1152,13 +1332,14 @@ export class HerramientasNegocioService {
 
   /**
    * La sede de su empresa que nombra el mensaje y no es de su alcance: el
-   * admin de Demo Centro que pide una reserva «en Demo Playa». Su nombre
-   * entero o una palabra suya que no esté en las otras (nombraLaSede), sin
-   * tildes ni mayúsculas; lo que es el nombre de una sede suya no cuenta
-   * («Centro» dentro de «Centro Norte»), ni lo que va dentro del nombre de
-   * un cliente que ya conoce el chat («Marta Toledo» no es «Bookmy
-   * Toledo»: R6B-2). Para el dueño (todas sus sedes) o sin mensaje, null y
-   * sin leer nada (sede-H1).
+   * admin de Demo Centro que pide una reserva «en Demo Playa» o «en la de
+   * la playa». Su nombre entero o una palabra que la señala sola escrita
+   * como un sitio (nombraLaSedeComoUnSitio), sin tildes ni mayúsculas; lo
+   * que es el nombre de una sede suya no cuenta («Centro» dentro de
+   * «Centro Norte»), ni lo que va dentro del nombre de un cliente que ya
+   * conoce el chat («Marta Toledo» no es «Bookmy Toledo»: R6B-2). «La otra
+   * sede» o «the other location» también es una de fuera. Para el dueño
+   * (todas sus sedes) o sin mensaje, null y sin leer nada (sede-H1).
    */
   async sedeAjenaDelMensaje(
     sesion: SesionNegocio,
@@ -1172,57 +1353,25 @@ export class HerramientasNegocioService {
       where: { empresaId: a.empresaId },
       select: { id: true, nombre: true },
     });
-    let texto = ` ${palabrasDe(mensaje).join(' ')} `;
-    for (const suya of a.sedes) {
-      const nombre = palabrasDe(suya.nombre).join(' ');
-      if (nombre) texto = texto.split(` ${nombre} `).join(' ');
-    }
-    /* Solo nombres de dos palabras o más: uno suelto puede ser la sede. */
-    for (const cliente of clientes) {
-      const suyas = palabrasDe(cliente);
-      if (suyas.length >= 2) {
-        texto = texto.split(` ${suyas.join(' ')} `).join(' ');
-      }
-    }
-    /* Su nombre entero cuenta siempre. Una palabra suelta suya («playa»
-       de «Demo Playa»), solo escrita como el nombre de un sitio: tras
-       «en», «de», «a», «in», «at»…, o con mayúscula y no pegada a otra
-       con mayúscula («Ana Playa»). «Que luego se va a la playa» no
-       nombra ninguna sede (R6A-8). */
-    const escritas = [...mensaje.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({
-      clave: normalizarClave(m[0]),
-      mayuscula: /^\p{Lu}/u.test(m[0]),
-    }));
-    const comoUnSitio = (p: string) =>
-      escritas.some((w, i) => {
-        const antes = escritas[i - 1];
-        return (
-          w.clave === p &&
-          ((!!antes && ANTES_DE_UNA_SEDE.has(antes.clave)) ||
-            (w.mayuscula && !antes?.mayuscula))
-        );
-      });
-    return (
-      todas.find((s) => {
-        if (sedeDelAlcance(a, s.id) || !nombraLaSede(texto, s, todas)) {
-          return false;
-        }
-        const suyas = palabrasDe(s.nombre);
-        if (texto.includes(` ${suyas.join(' ')} `)) return true;
-        const deOtras = new Set(
-          todas
-            .filter((o) => o.id !== s.id)
-            .flatMap((o) => palabrasDe(o.nombre)),
-        );
-        return suyas.some(
-          (p) =>
-            p.length >= 4 &&
-            !deOtras.has(p) &&
-            texto.includes(` ${p} `) &&
-            comoUnSitio(p),
-        );
-      }) ?? null
+    const ajenas = todas
+      .filter((s) => !sedeDelAlcance(a, s.id))
+      .sort((x, y) => x.id - y.id);
+    const escritas = escritasDe(mensaje);
+    /* De los clientes, solo nombres de dos palabras o más: uno suelto
+       puede ser la sede. */
+    const fuera = dentroDeNombres(escritas, [
+      ...a.sedes.map((s) => s.nombre),
+      ...clientes.filter((c) => palabrasDe(c).length >= 2),
+    ]);
+    const nombrada = ajenas.find((s) =>
+      nombraLaSedeComoUnSitio(escritas, s, todas, fuera),
     );
+    if (nombrada) return nombrada;
+    /* «La otra sede»: para el admin de una sede, siempre una de fuera (la
+       primera, si hay varias); si su empresa no tiene otra, ninguna. */
+    return OTRA_SEDE.test(normalizarClave(mensaje))
+      ? (ajenas[0] ?? null)
+      : null;
   }
 
   private async verNegocio(
