@@ -357,6 +357,51 @@ export function noCambiaNadaNegocio(
   return !!para && esSuCliente(para[1].split(' '), propuesta.clienteNombre);
 }
 
+/** Un «sí» con solo signos o emojis detrás: «Sí, confírmala…», «Sí 👍», «vale.». */
+const SI_SUELTO = new RegExp(
+  String.raw`(?:^|[^\p{L}\p{N}])${SI}(?=\s*(?:[^\p{L}\p{N}\s]|$))`,
+  'u',
+);
+/** «que sí» de lo contado: «Marta dice que sí y confirma». */
+const QUE_SI = /\bque\s+(?:si|vale|ok)\b/;
+/** Una orden de que salga: «confírmala», «adelante», «hazlo», «go ahead». */
+const ORDEN_DE_CONFIRMAR =
+  /\b(?:confirm\w*|adelante|hazlo|go\s+ahead|do\s+it)\b/;
+
+/**
+ * ¿Lo que escribió quería que la propuesta saliera? Un «sí» claro para
+ * la puerta, un «sí» con solo signos detrás («Sí, confírmala. Y dime…»,
+ * «Sí 👍»), «que sí» («Marta dice que sí y confirma») o una orden que no
+ * niega («confírmala», «adelante»; «cancélala» en una cancelación). «Si
+ * puedes…», «no la confirmes» o «reserva otra», no. Solo para decirlo
+ * cuando su tarjeta vuelve («Aún no la he confirmado.», undécima ronda,
+ * 3699 y 3727): la puerta del «sí» no lo mira.
+ */
+export function quiereConfirmarNegocio(
+  mensaje: string | null,
+  propuesta: Pick<PropuestaNegocio, 'tipo' | 'clienteNombre'>,
+): boolean {
+  if (!mensaje) return false;
+  if (
+    esSoloUnSiNegocio(mensaje, {
+      tipo: propuesta.tipo,
+      clienteNombre: propuesta.clienteNombre,
+    })
+  ) {
+    return true;
+  }
+  const t = normalizarTexto(mensaje.normalize('NFKC')).replace(
+    NIEGA_CONFIRMAR,
+    ' ',
+  );
+  return (
+    SI_SUELTO.test(t) ||
+    QUE_SI.test(t) ||
+    ORDEN_DE_CONFIRMAR.test(t) ||
+    (propuesta.tipo === 'CANCELACION' && PALABRAS_DE_CANCELAR.test(t))
+  );
+}
+
 /** ¿La respuesta hace una pregunta abierta («¿Para cuándo quieres el tinte?»)? */
 const preguntaAbierta = (normal: string): boolean =>
   (normal.match(PREGUNTA) ?? []).some((q) => ABIERTA.test(q));

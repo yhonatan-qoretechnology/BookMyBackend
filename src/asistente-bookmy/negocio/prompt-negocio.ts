@@ -497,23 +497,44 @@ export function textoNegocioRepregunta(
     zona?: string | null;
     /** el idioma del panel (el de la cuenta): el de los botones (V10) */
     panel?: Idioma;
+    /**
+     * Lo que escribió quería que saliera y la puerta no lo tomó por un
+     * «sí» que vale: antes de la tarjeta se dice que aún no está hecha
+     * («Aún no la he confirmado.», undécima ronda, 3699 y 3727).
+     */
+    aunNo?: boolean;
   } = {},
 ): string {
   const confirmar = botonDelPanelNegocio('confirmar', idioma, extra.panel);
-  return (
-    textoDePropuestaNegocio({
-      tarjeta: extra.tarjeta ?? null,
-      propuesta: p,
-      idioma,
-      hoy,
-      zona: extra.zona ?? null,
-      modo: 'otra_vez',
-      panel: extra.panel,
-    }) ??
+  const fijo = textoDePropuestaNegocio({
+    tarjeta: extra.tarjeta ?? null,
+    propuesta: p,
+    idioma,
+    hoy,
+    zona: extra.zona ?? null,
+    modo: 'otra_vez',
+    panel: extra.panel,
+  });
+  const texto =
+    fijo ??
     (idioma === 'en'
       ? `Here's the proposal again. Shall I confirm it? (or press ${confirmar})`
-      : `Aquí tienes otra vez la propuesta. ¿La confirmo? (o pulsa ${confirmar})`)
-  );
+      : `Aquí tienes otra vez la propuesta. ¿La confirmo? (o pulsa ${confirmar})`);
+  if (!extra.aunNo) return texto;
+  /* como su pregunta: «¿La cancelo?», «¿Lo confirmo?» (el cambio),
+     «¿La confirmo?»; sin los datos, la de la propuesta */
+  const tipo = fijo ? p.tipo : null;
+  const aunNo =
+    idioma === 'en'
+      ? tipo === 'CANCELACION'
+        ? "I haven't cancelled it yet."
+        : "I haven't confirmed it yet."
+      : tipo === 'CANCELACION'
+        ? 'Aún no la he cancelado.'
+        : tipo === 'CAMBIO'
+          ? 'Aún no lo he confirmado.'
+          : 'Aún no la he confirmado.';
+  return `${aunNo} ${texto}`;
 }
 
 /* ── Textos de las tarjetas ────────────────────────────────── */

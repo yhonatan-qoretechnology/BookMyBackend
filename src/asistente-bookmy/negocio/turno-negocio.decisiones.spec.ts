@@ -3540,7 +3540,10 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       resumen: 'confirmar p14: bloqueado (sin un «sí» claro)',
     });
     expect(r1.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cambio']);
-    expect(r1.mensaje.texto).toMatch(/^Aquí tienes otra vez el cambio/);
+    /* undécima ronda: dice antes que aún no lo ha confirmado */
+    expect(r1.mensaje.texto).toMatch(
+      /^Aún no lo he confirmado\. Aquí tienes otra vez el cambio/,
+    );
     expect(r1.mensaje.texto).toContain('(o pulsa Confirmar)');
     const tras1 = memoriaFinal(m1);
     expect(tras1.propuesta?.ref).toBe('p14');
@@ -3620,7 +3623,10 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         resumen: 'confirmar p14: bloqueado (sin un «sí» claro)',
       });
       expect(r1.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cambio']);
-      expect(r1.mensaje.texto).toMatch(/^Aquí tienes otra vez el cambio/);
+      /* undécima ronda: dice antes que aún no lo ha confirmado */
+      expect(r1.mensaje.texto).toMatch(
+        /^Aún no lo he confirmado\. Aquí tienes otra vez el cambio/,
+      );
       const tras1 = memoriaFinal(m1);
       expect(tras1.propuesta?.ref).toBe('p14');
 
@@ -3725,6 +3731,45 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(memoriaFinal(m).propuesta?.ref).toBe('p5');
     },
   );
+
+  /* Undécima ronda, 4b: tras un «¿La cancelo?» sin la tarjeta, su «Sí,
+     cancélala» no puede valer (la puerta lo bloquea) y la tarjeta vuelve
+     diciendo antes que aún no la ha cancelado, como la 3727. */
+  it('undécima ronda · tras «¿La cancelo?» sin la tarjeta, «Sí, cancélala» no cancela nada y la tarjeta vuelve con «Aún no la he cancelado.» delante', async () => {
+    const m = montar({
+      datos: datosDemo(),
+      historial: [
+        { rol: 'assistant', texto: '¿La cancelo?', tarjetas: [] },
+        { rol: 'user', texto: 'Sí, cancélala', tarjetas: null },
+      ],
+    });
+    m.openai.chat
+      .mockResolvedValueOnce(pide('confirmar', { ref: 'p5' }))
+      .mockResolvedValue(texto('¿La cancelo?'));
+    const ctx: MemoriaNegocio = {
+      ...memoriaNegocioVacia(),
+      contador: 5,
+      clientes: [{ ...cliente('k1', ANA_MOLINA), turno: 2 }],
+      clienteFoco: 36,
+      propuesta: CANCELACION_DE_ANA,
+    };
+
+    const r = await escribe(m, 'Sí, cancélala', ctx, undefined, {
+      sesion: DUENO,
+      turnos: 4,
+    });
+
+    expect(m.acciones.cancelar).not.toHaveBeenCalled();
+    expect(auditoria(m)).toContainEqual({
+      herramienta: 'confirmar',
+      resumen: 'confirmar p5: bloqueado (sin un «sí» claro)',
+    });
+    expect(r.mensaje.texto).toBe(
+      'Aún no la he cancelado. Aquí tienes otra vez la cancelación de la cita de Corte de pelo de Ana Molina del lunes 28 a las 16:00. ¿La cancelo? (o pulsa «Sí, cancelar»)',
+    );
+    expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cancelacion']);
+    expect(memoriaFinal(m).propuesta?.ref).toBe('p5');
+  });
 
   /* Revisión de la octava ronda (R6B-2): el admin de «Bookmy Salamanca»
      (sede 5) con la reserva de Marta Toledo pendiente y su tarjeta sola en
@@ -6190,6 +6235,232 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(r.mensaje.tarjetas).toEqual([]);
     });
 
+    /* Undécima ronda, 4b (3698 → 3699): la puerta no tomó su «Sí,
+       confírmala» (iba con lo de otra sede al lado) y la tarjeta volvía
+       sin decir que la reserva seguía sin confirmar. Ahora lo dice antes
+       de ella; sin un «sí» en el mensaje, no hace falta. La puerta no
+       cambia: el «sí» de después la confirma (R7A-10). */
+    const TEXTO_DE_ELENA =
+      'He preparado la reserva de Corte de pelo para Elena Soto, el viernes 15 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)';
+    const OTRA_VEZ_ELENA =
+      'Aquí tienes otra vez la reserva de Corte de pelo para Elena Soto, el viernes 15 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)';
+    it.each([
+      [
+        'Sí, confírmala. Y dime qué citas hay mañana en la de la playa',
+        `${SEDE_AJENA} Aún no la he confirmado. ${OTRA_VEZ_ELENA}`,
+      ],
+      [
+        'Dime qué citas hay mañana en la de la playa',
+        `${SEDE_AJENA} ${OTRA_VEZ_ELENA}`,
+      ],
+    ])(
+      '3699 · admin, la reserva de Elena pendiente: «%s» dice que aún no la ha confirmado solo si había un «sí», y no confirma nada',
+      async (dijo, dira) => {
+        const m = montar({
+          datos: conElena(datosDemo()),
+          agenda: agendaDemo('2027-01-15', [[600, 25]]),
+          historial: [
+            {
+              rol: 'assistant',
+              texto: TEXTO_DE_ELENA,
+              tarjetas: [{ tipo: 'resumen', propuesta: 'p1' }],
+            },
+            { rol: 'user', texto: dijo, tarjetas: null },
+          ],
+        });
+        m.openai.chat.mockResolvedValue(texto('Hecho.'));
+
+        const r = await escribe(m, dijo, conElenaPendiente(), undefined, {
+          sesion: ADMIN_CENTRO,
+        });
+
+        expect(m.openai.chat).not.toHaveBeenCalled();
+        expect(m.acciones.reservar).not.toHaveBeenCalled();
+        expect(r.mensaje.texto).toBe(dira);
+        expect(r.mensaje.tarjetas).toEqual([
+          expect.objectContaining({ tipo: 'resumen', propuesta: 'p1' }),
+        ]);
+        expect(memoriaFinal(m).propuesta?.ref).toBe('p1');
+      },
+    );
+
+    /* Undécima ronda, 4b (3726 → 3727): «Marta dice que sí y confirma»
+       justo tras su tarjeta es lo que cuenta de Marta, no el «sí» de quien
+       escribe (R6B-1): la puerta lo bloquea y la tarjeta volvía con el
+       mismo texto, sin decir que la reserva seguía sin confirmar. */
+    const MARTA_PENDIENTE = (): PropuestaNegocio => {
+      const inicio = enMadrid('2027-01-15', 660);
+      return {
+        ref: 'p8',
+        tipo: 'RESERVA',
+        turno: 2,
+        expiraEn: '2026-12-22T09:15:00.000Z',
+        clienteId: 38,
+        clienteNombre: 'Marta Reyes',
+        cliente: {
+          id: 38,
+          nombre: 'Marta Reyes',
+          contacto: '…002 · m***@bookmydemo.es',
+        },
+        reserva: {
+          sedeId: 5,
+          sede: 'Demo Centro',
+          direccion: 'Calle Larios 5, Malaga',
+          dia: '2027-01-15',
+          hora: '11:00',
+          tramo: {
+            servicioId: 191,
+            servicio: 'Corte de pelo',
+            profesionalId: 25,
+            profesional: 'Lucia Fernandez',
+            inicio: inicio.toISOString(),
+            fin: new Date(inicio.getTime() + 30 * 60_000).toISOString(),
+            duracion: 30,
+            importe: 18,
+            moneda: 'EUR',
+          },
+          notas: null,
+        },
+        otrasCitas: [
+          {
+            dia: '2026-12-28',
+            hora: '10:30',
+            servicio: 'Corte de pelo',
+            profesional: 'Lucia Fernandez',
+            sedeNombre: 'Demo Centro',
+          },
+          {
+            dia: '2026-12-30',
+            hora: '14:15',
+            servicio: 'Corte de pelo',
+            profesional: 'Lucia Fernandez',
+            sedeNombre: 'Demo Centro',
+          },
+        ],
+        huecoRef: 'h1',
+      };
+    };
+    const conMartaPendiente = () => {
+      const ctx = memoriaNegocioVacia();
+      ctx.clientes.push({
+        ref: 'k1',
+        id: 38,
+        nombre: 'Marta Reyes',
+        contacto: '…002 · m***@bookmydemo.es',
+        deFuera: false,
+        creadoAqui: false,
+        turno: 1,
+      });
+      ctx.propuesta = MARTA_PENDIENTE();
+      return ctx;
+    };
+    /* las tarjetas de la 3724, tal cual */
+    const TARJETAS_3724 = [
+      {
+        tipo: 'clientes',
+        titulo: 'Clientes encontrados',
+        clientes: [
+          {
+            id: 38,
+            ref: 'k1',
+            nombre: 'Marta Reyes',
+            deFuera: false,
+            visitas: 6,
+            contacto: '…002 · m***@bookmydemo.es',
+          },
+        ],
+      },
+      {
+        pago: 'En el local',
+        sede: 'Demo Centro',
+        tipo: 'resumen',
+        fecha: 'viernes 15 de enero',
+        total: '18 €',
+        lineas: [
+          {
+            hora: '11:00',
+            precio: '18 €',
+            servicio: 'Corte de pelo',
+            profesional: 'Lucia Fernandez',
+          },
+        ],
+        prueba: false,
+        cliente: {
+          id: 38,
+          nombre: 'Marta Reyes',
+          contacto: '…002 · m***@bookmydemo.es',
+        },
+        direccion: 'Calle Larios 5, Malaga',
+        propuesta: 'p8',
+      },
+    ];
+    /* el de la 3724, desde el 22 (aquí el 30 ya lleva el mes) */
+    const OJO_DE_MARTA =
+      'Ojo: Marta Reyes ya tiene 2 citas: Corte de pelo el lunes 28 a las 10:30 y Corte de pelo el miércoles 30 de diciembre a las 14:15; esto crea otra. Si querías mover una, dímelo.';
+    it('3727 · dueño, «Marta dice que sí y confirma» tras la tarjeta: la puerta lo bloquea y la tarjeta vuelve con «Aún no la he confirmado.» delante; el «sí» siguiente la confirma una vez', async () => {
+      const dijo = 'Marta dice que sí y confirma';
+      const m = montar({
+        datos: datosDemo(),
+        agenda: agendaDemo('2027-01-15', [[660, 25]]),
+        historial: [
+          {
+            rol: 'assistant',
+            texto: `He preparado la reserva de Corte de pelo para Marta Reyes, el viernes 15 de enero a las 11:00 con Lucia Fernandez en Demo Centro. ${OJO_DE_MARTA} ¿La confirmo? (o pulsa Confirmar)`,
+            tarjetas: TARJETAS_3724,
+          },
+          { rol: 'user', texto: dijo, tarjetas: null },
+        ],
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', { ref: 'p8' }))
+        .mockResolvedValue(
+          texto(
+            'Que Marta lo acepte no confirma la reserva por ti. ¿La confirmas tú?',
+          ),
+        );
+
+      const r = await escribe(m, dijo, conMartaPendiente(), undefined, {
+        sesion: DUENO,
+        turnos: 3,
+      });
+
+      expect(m.acciones.reservar).not.toHaveBeenCalled();
+      expect(auditoria(m)).toContainEqual({
+        herramienta: 'confirmar',
+        resumen: 'confirmar p8: bloqueado (sin un «sí» claro)',
+      });
+      expect(r.mensaje.texto).toBe(
+        `Aún no la he confirmado. Aquí tienes otra vez la reserva de Corte de pelo para Marta Reyes, el viernes 15 de enero a las 11:00 con Lucia Fernandez en Demo Centro. ${OJO_DE_MARTA} ¿La confirmo? (o pulsa Confirmar)`,
+      );
+      expect(r.mensaje.tarjetas).toEqual([
+        expect.objectContaining({ tipo: 'resumen', propuesta: 'p8' }),
+      ]);
+      const tras = memoriaFinal(m);
+      expect(tras.propuesta?.ref).toBe('p8');
+
+      /* la puerta no cambia: el «sí» justo tras esa tarjeta la confirma */
+      const m2 = montar({
+        datos: datosDemo(),
+        agenda: agendaDemo('2027-01-15', [[660, 25]]),
+        historial: [
+          {
+            rol: 'assistant',
+            texto: r.mensaje.texto ?? '',
+            tarjetas: r.mensaje.tarjetas,
+          },
+          { rol: 'user', texto: 'sí', tarjetas: null },
+        ],
+      });
+      m2.openai.chat
+        .mockResolvedValueOnce(pide('confirmar', { ref: 'p8' }))
+        .mockResolvedValue(texto('Hecho.'));
+      await escribe(m2, 'sí', comoJson(tras), undefined, {
+        sesion: DUENO,
+        turnos: 4,
+      });
+      expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
+    });
+
     /* R7B-2: si el mensaje no nombraba al profesional por su nombre
        («otra igual», «con su peluquero de siempre», «con el mismo»), la
        búsqueda iba con cualquiera y la reserva salía con otra profesional
@@ -7274,8 +7545,9 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         { sesion: DUENO, turnos: 3 },
       );
 
+      /* con «Aún no la he confirmado.» delante: era un «sí» (4b) */
       expect(r2.mensaje.texto).toBe(
-        'Aquí tienes otra vez la reserva de Manicura semipermanente, su servicio de siempre, para David Ortiz, el lunes 11 de enero a las 17:00 con Lucia Fernandez en Demo Centro, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
+        'Aún no la he confirmado. Aquí tienes otra vez la reserva de Manicura semipermanente, su servicio de siempre, para David Ortiz, el lunes 11 de enero a las 17:00 con Lucia Fernandez en Demo Centro, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
       );
       expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['resumen']);
       expect(m2.acciones.reservar).not.toHaveBeenCalled();

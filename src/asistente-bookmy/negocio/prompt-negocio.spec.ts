@@ -651,6 +651,80 @@ describe('textoNegocioRepregunta', () => {
     );
   });
 
+  it('aunNo (undécima ronda, 3699 y 3727): delante, que aún no está hecha, con la forma de cada tipo y en los dos idiomas', () => {
+    const aunNo = { aunNo: true };
+    expect(
+      textoNegocioRepregunta(reserva('2026-12-23'), 'es', HOY, aunNo),
+    ).toBe(
+      'Aún no la he confirmado. Aquí tienes otra vez la reserva para Ana López, mañana a las 10:00 en Centro. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(textoNegocioRepregunta(cancelacion, 'es', HOY, aunNo)).toBe(
+      'Aún no la he cancelado. Aquí tienes otra vez la cancelación de la cita de Corte de Ana López de mañana a las 10:00. ¿La cancelo? (o pulsa «Sí, cancelar»)',
+    );
+    expect(textoNegocioRepregunta(cambio('2026-12-25'), 'es', HOY, aunNo)).toBe(
+      'Aún no lo he confirmado. Aquí tienes otra vez el cambio de la cita de Corte de Ana López: pasa de mañana a las 10:00 con Lucía al viernes 25 a las 17:00 con Marcos. ¿Lo confirmo? (o pulsa Confirmar)',
+    );
+    expect(textoNegocioRepregunta(alta, 'es', HOY, aunNo)).toBe(
+      'Aún no la he confirmado. Aquí tienes otra vez el alta de Luis Gil con el teléfono …222 y el email l***@x.es. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(
+      textoNegocioRepregunta(reserva('2026-12-23'), 'en', HOY, aunNo),
+    ).toBe(
+      "I haven't confirmed it yet. Here's Ana López's booking again, for tomorrow at 10:00 at Centro. Shall I confirm it? (or press Confirm)",
+    );
+    expect(textoNegocioRepregunta(cancelacion, 'en', HOY, aunNo)).toBe(
+      "I haven't cancelled it yet. Here's the cancellation of Ana López's Corte appointment again, tomorrow at 10:00. Shall I cancel it? (or press \"Yes, cancel\")",
+    );
+    expect(textoNegocioRepregunta(cambio('2026-12-25'), 'en', HOY, aunNo)).toBe(
+      "I haven't confirmed it yet. Here's the change to Ana López's Corte appointment again: from tomorrow at 10:00 with Lucía to Friday 25 at 17:00 with Marcos. Shall I confirm it? (or press Confirm)",
+    );
+    /* la que no se sabe leer: la pregunta de siempre, con lo mismo delante */
+    const rara = {
+      ...cambio('2026-12-25'),
+      tipo: 'OTRA',
+    } as unknown as PropuestaNegocio;
+    expect(textoNegocioRepregunta(rara, 'es', HOY, aunNo)).toBe(
+      'Aún no la he confirmado. Aquí tienes otra vez la propuesta. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(textoNegocioRepregunta(rara, 'en', HOY, aunNo)).toBe(
+      "I haven't confirmed it yet. Here's the proposal again. Shall I confirm it? (or press Confirm)",
+    );
+    /* sin él, como siempre */
+    expect(
+      textoNegocioRepregunta(reserva('2026-12-23'), 'es', HOY, {
+        aunNo: false,
+      }),
+    ).toBe(
+      'Aquí tienes otra vez la reserva para Ana López, mañana a las 10:00 en Centro. ¿La confirmo? (o pulsa Confirmar)',
+    );
+  });
+
+  it('aunNo: el filtro de afirmaciones de verdad tampoco ve nada hecho en «Aún no la he confirmado»', () => {
+    const casos: Array<[PropuestaNegocio, string]> = [
+      [reserva('2026-12-23'), 'resumen'],
+      [cancelacion, 'cancelacion'],
+      [cambio('2026-12-25'), 'cambio'],
+      [alta, 'alta_cliente'],
+    ];
+    for (const [p, tipo] of casos) {
+      for (const idioma of ['es', 'en'] as const) {
+        const texto = textoNegocioRepregunta(p, idioma, HOY, { aunNo: true });
+        const respaldo: RespaldoNegocio = {
+          idioma,
+          hoy: HOY,
+          tarjetas: [tarjeta({ tipo, propuesta: p.ref })],
+          herramientas: [],
+          pendiente: { tipo: p.tipo, clienteNombre: p.clienteNombre },
+          ejecutada: null,
+        };
+        expect([texto, afirmacionNegocioSinRespaldo(texto, respaldo)]).toEqual([
+          texto,
+          null,
+        ]);
+      }
+    }
+  });
+
   it('el filtro de afirmaciones de verdad no ve nada hecho en ellas (van con su tarjeta)', () => {
     const casos: Array<[PropuestaNegocio, string]> = [
       [reserva('2026-12-23'), 'resumen'],

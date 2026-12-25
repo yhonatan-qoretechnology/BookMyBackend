@@ -2308,13 +2308,16 @@ describe('turno del chat del negocio · el «sí» que vuelve a pedir', () => {
 
     expect(r.mensaje.tarjetas).toEqual([RESUMEN_P5]);
     /* Nunca el texto del modelo: una pregunta fija que solo nombra lo
-       que enseña la tarjeta (esta propuesta no trae día ni hora). */
+       que enseña la tarjeta (esta propuesta no trae día ni hora). Con su
+       «ok», dice antes que aún no la ha confirmado (undécima ronda). */
     expect(r.mensaje.texto).toBe(
-      textoNegocioRepregunta(propuesta(), 'es', '2026-12-22'),
+      textoNegocioRepregunta(propuesta(), 'es', '2026-12-22', {
+        aunNo: true,
+      }),
     );
     /* (el texto exacto es de prompt-negocio: aquí, lo que nombra) */
     expect(r.mensaje.texto).toContain(
-      'Aquí tienes otra vez la reserva para Ana López. ¿La confirmo?',
+      'Aún no la he confirmado. Aquí tienes otra vez la reserva para Ana López. ¿La confirmo?',
     );
     expect(mensajeGuardado(m).herramientas).toContainEqual({
       herramienta: 'revisión',
@@ -2347,6 +2350,7 @@ describe('turno del chat del negocio · el «sí» que vuelve a pedir', () => {
     expect(r.mensaje.texto).toBe(
       textoNegocioRepregunta(propuesta(), 'en', '2026-12-22', {
         panel: 'es',
+        aunNo: true,
       }),
     );
     expect(r.mensaje.texto).toMatch(/\(or press "Confirmar"\)$/);

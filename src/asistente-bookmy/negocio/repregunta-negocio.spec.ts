@@ -22,6 +22,7 @@ import { avisoAltaCliente, pagoEnElLocal } from './prompt-negocio';
 import {
   idiomaDeLaTarjetaNegocio,
   noCambiaNadaNegocio,
+  quiereConfirmarNegocio,
   TARJETA_DE_PROPUESTA,
   tarjetaQueFaltaNegocio,
   vuelveAPedirElSiNegocio,
@@ -669,6 +670,54 @@ describe('lo contado del cliente en la lista cerrada (octava ronda)', () => {
         confirmarBloqueado: true,
       }),
     ).toBe(false);
+  });
+});
+
+/* Undécima ronda (25/12, 3699 y 3727): cuando la puerta para un «sí» que
+   no vale, la tarjeta vuelve diciendo antes que aún no está hecha. Esto
+   solo ve si lo que escribió quería que saliera; la puerta no lo mira. */
+describe('quiereConfirmarNegocio (undécima ronda)', () => {
+  const reserva = { tipo: 'RESERVA' as const, clienteNombre: 'Marta Reyes' };
+  const cancelacion = {
+    tipo: 'CANCELACION' as const,
+    clienteNombre: 'Ana Molina',
+  };
+
+  it.each([
+    'Sí, confírmala. Y dime qué citas hay mañana en la de la playa',
+    'Marta dice que sí y confirma',
+    'Marta confirmó',
+    'sí',
+    'Sí 👍',
+    '¿Sí?',
+    'vale.',
+    'De acuerdo',
+    'confírmala',
+    'adelante',
+    'Yes, confirm it. And tell me what is on tomorrow at the beach one',
+    'go ahead',
+  ])('«%s» quería confirmarla', (dijo) => {
+    expect(quiereConfirmarNegocio(dijo, reserva)).toBe(true);
+  });
+
+  it.each([
+    'Dime qué citas hay mañana en la de la playa',
+    'Si tienes hueco en la de la playa, dímelo',
+    'No la confirmes todavía',
+    "Don't confirm it yet",
+    'gracias',
+    'No, espera',
+    'Resérvale otra a Luis',
+    'Cancela la de Luis',
+  ])('«%s» no', (dijo) => {
+    expect(quiereConfirmarNegocio(dijo, reserva)).toBe(false);
+  });
+
+  it('en una cancelación, «cancélala» también; sin mensaje (un botón), nunca', () => {
+    expect(quiereConfirmarNegocio('Sí, cancélala', cancelacion)).toBe(true);
+    expect(quiereConfirmarNegocio('anúlala ya', cancelacion)).toBe(true);
+    expect(quiereConfirmarNegocio('no la canceles', cancelacion)).toBe(false);
+    expect(quiereConfirmarNegocio(null, reserva)).toBe(false);
   });
 });
 

@@ -107,6 +107,7 @@ import {
   tipoDeLoHecho,
 } from './prompt-negocio';
 import {
+  quiereConfirmarNegocio,
   TARJETA_DE_PROPUESTA,
   tarjetaQueFaltaNegocio,
   vuelveAPedirElSiNegocio,
@@ -1384,13 +1385,20 @@ export class TurnoNegocioService {
         convId,
         turno,
         ctx,
+        /* con su «sí» en el mensaje, dice antes que aún no la ha
+           confirmado (undécima ronda, 3699) */
         texto:
           pendiente && suya
             ? `${ajena} ${textoNegocioRepregunta(
                 pendiente,
                 idioma,
                 diaEnZona(new Date(), zonaDeSuSede),
-                { tarjeta: suya, zona: zonaDeSuSede, panel: sesion.idioma },
+                {
+                  tarjeta: suya,
+                  zona: zonaDeSuSede,
+                  panel: sesion.idioma,
+                  aunNo: quiereConfirmarNegocio(texto, pendiente),
+                },
               )}`
             : ajena,
         tarjetas: suya ? [suya] : [],
@@ -2193,12 +2201,21 @@ export class TurnoNegocioService {
         /* con lo que solo informa al lado, si lo había (FD-09) */
         mostradas = [suya, ...mostradas];
         /* Lo dice igual que la tarjeta que vuelve (sus fechas, ya de hoy),
-           en el idioma del turno, como ella. */
+           en el idioma del turno, como ella. Si quería que saliera (la
+           puerta paró su confirmar, o lo que escribió era un «sí»), dice
+           antes que aún no está hecha (undécima ronda, 3727). */
         textoLimpio = textoNegocioRepregunta(
           pendiente,
           idioma,
           diaEnZona(new Date(), zonaDeSuSede),
-          { tarjeta: suya, zona: zonaDeSuSede, panel: sesion.idioma },
+          {
+            tarjeta: suya,
+            zona: zonaDeSuSede,
+            panel: sesion.idioma,
+            aunNo:
+              confirmarBloqueado ||
+              quiereConfirmarNegocio(accion ? null : texto, pendiente),
+          },
         );
       }
     }
