@@ -191,8 +191,9 @@ const relacion = (
  * ronda): sus cortes en Centro. El dueño de estas pruebas tiene dos sedes,
  * y una reserva nueva en que no se dice la sede va a la de siempre del
  * cliente (si no tiene una, pregunta): aquí es Centro, donde ya buscaban.
+ * Dos cada uno: con una sola visita no hay «de siempre» (R8A-12).
  */
-const CITAS_DE_SIEMPRE = [40, 40, 30].map((userId) => ({
+const CITAS_DE_SIEMPRE = [40, 40, 30, 30].map((userId) => ({
   userId,
   sedeId: 3,
   serviceId: 11,
@@ -7698,6 +7699,60 @@ describe('HerramientasNegocioService · lo de siempre: la sede donde suele venir
     expect(sedeDeSiempre(empate, 191)).toBeNull();
     expect(de([]).citas).toBe(0);
     expect(sedeDeSiempre(de([]), 191)).toBeNull();
+  });
+
+  it('R8A-12 y R8B-3 · con una sola visita, o sin ninguna ya pasada (solo citas por venir), no hay nada de siempre', () => {
+    const AHORA = Date.parse('2026-12-22T09:00:00Z');
+    const una = loDeSiempreDe(
+      [{ sedeId: 6, serviceId: 196, horaInicio: '2026-07-25T10:00:00Z' }],
+      AHORA,
+    );
+    expect(una).toEqual(
+      expect.objectContaining({ servicioId: null, sedeId: null, citas: 1 }),
+    );
+    expect(una.vino).toBe(true);
+    expect(sedeDeSiempre(una, 196)).toBeNull();
+
+    const porVenir = loDeSiempreDe(
+      [
+        { sedeId: 5, serviceId: 193, horaInicio: '2026-12-29T09:30:00Z' },
+        { sedeId: 5, serviceId: 193, horaInicio: '2027-01-05T09:30:00Z' },
+      ],
+      AHORA,
+    );
+    expect(porVenir).toEqual(
+      expect.objectContaining({ servicioId: null, sedeId: null, citas: 2 }),
+    );
+    expect(porVenir.vino).toBe(false);
+
+    /* una ya pasada y otra por venir, las dos iguales: esa es la de siempre */
+    const dos = loDeSiempreDe(
+      [
+        { sedeId: 5, serviceId: 193, horaInicio: '2026-12-29T09:30:00Z' },
+        { sedeId: 5, serviceId: 193, horaInicio: '2026-11-10T09:30:00Z' },
+      ],
+      AHORA,
+    );
+    expect(dos.servicioId).toBe(193);
+    expect(sedeDeSiempre(dos, 193)).toBe(5);
+  });
+
+  it('R8A-11 · las citas de lo habitual no cuentan las que solo alargan otra (extensionDeId)', async () => {
+    const { servicio, prisma } = montar();
+    const ctx = conAnaDeAntes();
+    await servicio.ejecutar(
+      'buscar_huecos',
+      { sede_id: 4, servicio_id: 11, cliente_ref: 'k1' },
+      turnoDe(ctx, { turno: 3, mensaje: 'Búscale a Ana López un corte' }),
+    );
+    const wheres = (
+      prisma.appointment.findMany.mock.calls as unknown as Array<
+        [{ where?: unknown } | undefined]
+      >
+    ).map(([q]) => q?.where);
+    expect(wheres).toContainEqual(
+      expect.objectContaining({ userId: { in: [40] }, extensionDeId: null }),
+    );
   });
 
   it('preparar_reserva con un hueco sin cliente: si el mensaje nombra a su profesional, la sede está dicha; si no, y no tiene citas, pregunta en cuál', async () => {

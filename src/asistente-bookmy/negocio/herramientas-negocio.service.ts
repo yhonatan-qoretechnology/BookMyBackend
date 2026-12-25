@@ -273,6 +273,8 @@ export interface TurnoHerramientasNegocio {
 export interface CitaDeLoHabitual {
   sedeId: number;
   serviceId: number;
+  /** cuándo es (sin ella, cuenta como ya pasada) */
+  horaInicio?: Date | string | null;
 }
 
 /** Una cita de lo habitual, como la lee la base de datos. */
@@ -290,9 +292,11 @@ interface FilaDeLoHabitual extends CitaDeLoHabitual {
  * sede o el servicio (undécima ronda, decisión del dueño: «usa la sede y
  * el servicio donde más va ese cliente, y lo dice»), de sus citas de lo
  * habitual: los últimos MESES_LO_HABITUAL meses, sin las anuladas ni en
- * las que no vino (las hechas y las pendientes o confirmadas, pasadas o
- * próximas: nada da por hechas las pasadas). Cada cosa, solo si gana una:
- * con un empate, ninguna.
+ * las que no vino, ni las que solo alargan otra (las hechas y las
+ * pendientes o confirmadas, pasadas o próximas: nada da por hechas las
+ * pasadas). Cada cosa, solo si gana una: con un empate, ninguna. Y solo
+ * si ha venido alguna vez (una cita ya pasada, R8B-3) y tiene al menos
+ * MIN_CITAS_DE_SIEMPRE: con una sola visita no hay «de siempre» (R8A-12).
  */
 export interface LoDeSiempre {
   /** el servicio que más se ha hecho */
@@ -303,7 +307,12 @@ export interface LoDeSiempre {
   sedeDelServicio: Map<number, number | null>;
   /** cuántas citas se miraron (0: cliente nuevo) */
   citas: number;
+  /** si alguna ya pasó (si no, aún no ha venido: solo tiene citas por venir) */
+  vino: boolean;
 }
+
+/** Las citas que hacen falta para que algo sea «de siempre» (R8A-12). */
+const MIN_CITAS_DE_SIEMPRE = 2;
 
 /** El que más sale, si gana uno solo; sin ninguno o con un empate, null. */
 function elQueMasSale(ids: readonly number[]): number | null {
@@ -315,22 +324,47 @@ function elQueMasSale(ids: readonly number[]): number | null {
 }
 
 /** Lo de siempre de un cliente, de sus citas de lo habitual (ver LoDeSiempre). */
-export function loDeSiempreDe(citas: readonly CitaDeLoHabitual[]): LoDeSiempre {
+export function loDeSiempreDe(
+  citas: readonly CitaDeLoHabitual[],
+  ahora = Date.now(),
+): LoDeSiempre {
+  const vino = citas.some(
+    (c) => c.horaInicio == null || new Date(c.horaInicio).getTime() < ahora,
+  );
+  const cuenta = vino && citas.length >= MIN_CITAS_DE_SIEMPRE;
   const sedeDelServicio = new Map<number, number | null>();
-  for (const servicioId of new Set(citas.map((c) => c.serviceId))) {
-    sedeDelServicio.set(
-      servicioId,
-      elQueMasSale(
-        citas.filter((c) => c.serviceId === servicioId).map((c) => c.sedeId),
-      ),
-    );
+  if (cuenta) {
+    for (const servicioId of new Set(citas.map((c) => c.serviceId))) {
+      sedeDelServicio.set(
+        servicioId,
+        elQueMasSale(
+          citas.filter((c) => c.serviceId === servicioId).map((c) => c.sedeId),
+        ),
+      );
+    }
   }
   return {
-    servicioId: elQueMasSale(citas.map((c) => c.serviceId)),
-    sedeId: elQueMasSale(citas.map((c) => c.sedeId)),
+    servicioId: cuenta ? elQueMasSale(citas.map((c) => c.serviceId)) : null,
+    sedeId: cuenta ? elQueMasSale(citas.map((c) => c.sedeId)) : null,
     sedeDelServicio,
     citas: citas.length,
+    vino,
   };
+}
+
+/**
+ * Por qué no tiene nada «de siempre» con tan pocas citas: ninguna, solo
+ * por venir o una sola visita. Null si tiene bastantes.
+ */
+function conPocasCitas(l: LoDeSiempre): string | null {
+  if (l.citas === 0) {
+    return `no tiene citas en tus sedes de los últimos ${MESES_LO_HABITUAL} meses`;
+  }
+  if (!l.vino) return 'aún no ha venido: solo tiene citas por venir';
+  if (l.citas < MIN_CITAS_DE_SIEMPRE) {
+    return `solo ha venido una vez en los últimos ${MESES_LO_HABITUAL} meses`;
+  }
+  return null;
 }
 
 /**
@@ -4105,7 +4139,8 @@ export class HerramientasNegocioService {
     if (!l) return hecho();
 
     const nombre = nombreEntreComillas(c.nombre);
-    const nuevo = `no tiene citas en tus sedes de los últimos ${MESES_LO_HABITUAL} meses`;
+    /* sin citas, solo por venir o con una sola visita: como uno nuevo */
+    const pocas = conPocasCitas(l);
     const enPreparar = p.herramienta === 'preparar_reserva';
     const de = enPreparar ? 'preparar_reserva' : 'huecos';
     /* al preparar, siempre es reservar */
@@ -4116,11 +4151,10 @@ export class HerramientasNegocioService {
       const suyo = l.servicioId != null ? servicioDe(l.servicioId) : null;
       if (!suyo) {
         const porQue =
-          l.citas === 0
-            ? nuevo
-            : l.servicioId != null
-              ? 'el de siempre ya no se puede reservar en tus sedes'
-              : 'no se ha hecho uno más que los otros';
+          pocas ??
+          (l.servicioId != null
+            ? 'el de siempre ya no se puede reservar en tus sedes'
+            : 'no se ha hecho uno más que los otros');
         /* sin sede de siempre tampoco (un cliente nuevo), las dos cosas en
            una sola pregunta */
         const yLaSede = sin.sede && l.sedeId == null;
@@ -4157,7 +4191,7 @@ export class HerramientasNegocioService {
       const s = sedeDeSiempre(l, p.servicioId);
       const suya = s != null ? sedeDelAlcance(a, s) : null;
       if (!suya) {
-        const porQue = l.citas === 0 ? nuevo : 'no va más a una que a otra';
+        const porQue = pocas ?? 'no va más a una que a otra';
         const pregunta: PreguntaDeSiempreNegocio = {
           nombre: c.nombre,
           verbo,
@@ -4776,8 +4810,8 @@ export class HerramientasNegocioService {
   /**
    * Las citas de lo habitual de esos clientes: las de los últimos
    * MESES_LO_HABITUAL meses en su alcance, sin las anuladas ni en las que
-   * no vino (ESTADOS_ANULADOS), la más nueva primero. Null si no se pueden
-   * leer.
+   * no vino (ESTADOS_ANULADOS) ni las que alargan otra (extensionDeId), la
+   * más nueva primero. Null si no se pueden leer.
    */
   private async citasDeLoHabitual(
     t: TurnoHerramientasNegocio,
@@ -4793,6 +4827,8 @@ export class HerramientasNegocioService {
           ...citasDelAlcance(a),
           estado: { notIn: ESTADOS_ANULADOS },
           horaInicio: { gte: desde },
+          /* alargar una cita crea otra fila enlazada: no es otra visita (R8A-11) */
+          extensionDeId: null,
         },
         orderBy: [{ horaInicio: 'desc' }, { id: 'desc' }],
         take: MAX_CITAS_LO_HABITUAL,
@@ -4800,6 +4836,7 @@ export class HerramientasNegocioService {
           userId: true,
           sedeId: true,
           serviceId: true,
+          horaInicio: true,
           profesionalId: true,
           profesional: { select: { nombre: true } },
           service: {

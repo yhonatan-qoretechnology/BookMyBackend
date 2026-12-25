@@ -1357,7 +1357,8 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
      25/12): [id, sede, servicio, profesional, estado, inicio en UTC]. Lo de
      siempre (undécima ronda) cuenta las hechas y las pendientes o
      confirmadas, no las anuladas ni en las que no vino. */
-  type CitaDeVerdad = [number, number, number, number, string, string];
+  /** [id, sede, servicio, profesional, estado, inicio, la cita que alarga (extensionDeId)] */
+  type CitaDeVerdad = [number, number, number, number, string, string, number?];
   /** Ana Molina (36): sus cortes, 5 en Demo Playa; en Demo Centro, solo anulados o sin venir. */
   const CITAS_DE_ANA: CitaDeVerdad[] = [
     [973, 5, 191, 25, 'CANCELLED', '2027-01-13T15:00:00Z'],
@@ -1487,14 +1488,17 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
             | undefined) ?? [];
         const desde = (w.horaInicio as { gte?: Date } | undefined)?.gte;
         const sedes = sedesDelWhere(w);
+        /* sin las extensiones (las filas que alargan otra cita), si se pide */
+        const sinExtensiones = 'extensionDeId' in w && w.extensionDeId === null;
         return Promise.resolve(
           (ids as number[]).flatMap((u) =>
             (historias.get(datos)?.[u] ?? [])
               .filter(
-                ([, sede, , , estado, inicio]) =>
+                ([, sede, , , estado, inicio, alarga]) =>
                   !fuera.includes(estado) &&
                   (!desde || new Date(inicio) >= desde) &&
-                  (!sedes || sedes.includes(sede)),
+                  (!sedes || sedes.includes(sede)) &&
+                  !(sinExtensiones && alarga != null),
               )
               .map(
                 ([id, sedeId, serviceId, profesionalId, estado, inicio]) => ({
@@ -7171,7 +7175,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       expect(m.acciones.reservar).not.toHaveBeenCalled();
     });
 
-    it('Clara Nunez: su corte hecho es en Demo Playa (los de Demo Centro, anulados); allí no hay masaje: que lo diga y pregunte', async () => {
+    it('Clara Nunez: un solo corte hecho, en Demo Playa (los de Demo Centro, anulados): con una sola visita no tiene sede de siempre y se pregunta en cuál (R8A-12; «allí no se hace», en R8A-8 b)', async () => {
       /* el masaje, solo en Demo Centro */
       const datos = conLasCitas();
       datos.serviceSedeProfesional.findMany.mockImplementation(
@@ -7209,7 +7213,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         )
         .mockResolvedValue(
           texto(
-            'En Demo Playa, donde suele venir, no se hace Masaje relajante: ¿se lo reservo en Demo Centro?',
+            '¿En qué sede le reservo a Clara Nunez: Demo Centro o Demo Playa?',
           ),
         );
 
@@ -7222,11 +7226,12 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       );
 
       expect(resumenes(m)).toContain(
-        'huecos: sin sede en el mensaje, la de siempre del cliente 44 (la 6) no hace el servicio 196: que pregunte',
+        'huecos: sin sede en el mensaje y el cliente 44 no tiene una de siempre: que pregunte',
       );
       expect(String(loQueVioElModelo(m)[1].error)).toContain(
-        '«En Demo Playa, donde suele venir, no se hace Masaje relajante: ¿se lo reservo en Demo Centro?»',
+        '(solo ha venido una vez en los últimos 6 meses): no busques ni prepares nada. Pregúntale de tú en qué sede, en una frase: «¿En qué sede le reservo a Clara Nunez: Demo Centro o Demo Playa?»',
       );
+      expect(String(loQueVioElModelo(m)[1].error)).not.toContain('suele venir');
       expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
       expect(memoriaFinal(m).propuesta).toBeNull();
     });
@@ -8644,6 +8649,131 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         expect(m.agenda.buscarHuecos).not.toHaveBeenCalledWith(
           expect.objectContaining({ sedeId: 6 }),
         );
+      });
+
+      /* R8A-11: alargar una cita crea otra fila enlazada (extensionDeId),
+         que no es otra visita. */
+      it('R8A-11 · Ana con 2 cortes en Demo Playa y 1 en Demo Centro alargado dos veces: las extensiones no cuentan, gana Demo Playa', async () => {
+        const datos = conHistoria(demo(), {
+          36: [
+            [801, 6, 191, 27, 'COMPLETED', '2026-10-01T10:00:00Z'],
+            [802, 6, 191, 27, 'COMPLETED', '2026-11-01T10:00:00Z'],
+            [803, 5, 191, 25, 'COMPLETED', '2026-11-20T10:00:00Z'],
+            [804, 5, 191, 25, 'COMPLETED', '2026-11-20T10:30:00Z', 803],
+            [805, 5, 191, 25, 'COMPLETED', '2026-11-20T11:00:00Z', 803],
+          ],
+        });
+        const m = montar({ datos, agenda: agendaDel12() });
+        buscaYPrepara(m, { cliente: 'Ana Molina', sedes: [5, 6] });
+
+        await escribe(
+          m,
+          'Resérvale a Ana Molina un corte el martes 12 de enero a las 10',
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        expect(deLoDeSiempre(m)).toEqual([
+          'huecos: sin sede en el mensaje, la de siempre del cliente 36 es la 6, no la 5',
+        ]);
+        const final = memoriaFinal(m);
+        expect(final.propuesta?.reserva?.sedeId).toBe(6);
+        expect(final.propuesta?.deSiempre).toEqual({ sede: true });
+      });
+
+      /* R8A-12 y R8B-3: con una sola visita, o sin haber venido nunca (solo
+         citas por venir), no hay nada «de siempre»: se pregunta, como con
+         un cliente nuevo. */
+      it.each<[string, CitaDeVerdad[], string]>([
+        [
+          'R8A-12 · un solo masaje, hecho hace 5 meses en Demo Playa',
+          [[990, 6, 196, 27, 'COMPLETED', '2026-07-25T10:00:00Z']],
+          'solo ha venido una vez en los últimos 6 meses',
+        ],
+        [
+          'R8B-3 · como Irene (119 en dev): solo una manicura pendiente, por venir, en Demo Centro, y las anuladas',
+          [
+            [926, 5, 193, 25, 'PENDING', '2026-12-29T09:30:00Z'],
+            [941, 5, 193, 25, 'CANCELLED', '2026-12-28T10:00:00Z'],
+            [944, 6, 194, 27, 'CANCELLED', '2026-12-30T10:00:00Z'],
+          ],
+          'aún no ha venido: solo tiene citas por venir',
+        ],
+      ])(
+        '%s: «Resérvale a Marina Nunez el martes 12 de enero a las 10» pregunta el servicio y la sede, sin preparar nada',
+        async (_caso, citas, porQue) => {
+          const datos = conHistoria(demo(), { [MARINA.id]: citas });
+          const m = montar({ datos, agenda: agendaDel12() });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_cliente', { texto: 'Marina Nunez' }),
+            )
+            .mockResolvedValueOnce(
+              pide('buscar_huecos', {
+                sede_id: 6,
+                servicio_id: 196,
+                fecha: '2027-01-12',
+                hora_preferida: '10:00',
+              }),
+            )
+            .mockResolvedValue(
+              texto(
+                '¿Qué servicio le reservo a Marina Nunez, y en qué sede: Demo Centro o Demo Playa?',
+              ),
+            );
+
+          await escribe(
+            m,
+            'Resérvale a Marina Nunez el martes 12 de enero a las 10',
+            memoriaNegocioVacia(),
+            undefined,
+            { sesion: DUENO },
+          );
+
+          expect(loQueVioElModelo(m)[1].error).toBe(
+            `Para «Marina Nunez» el mensaje no dice el servicio y no tiene uno de siempre (${porQue}): no busques ni prepares nada. Pregúntale de tú qué servicio y en qué sede, en una frase: «¿Qué servicio le reservo a Marina Nunez, y en qué sede: Demo Centro o Demo Playa?».`,
+          );
+          expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+          expect(memoriaFinal(m).propuesta).toBeNull();
+        },
+      );
+
+      it('R8B-3 · como Irene, con «una pedicura» dicha: pregunta la sede (no «donde suele venir»)', async () => {
+        const datos = conHistoria(demo(), {
+          [MARINA.id]: [[926, 5, 193, 25, 'PENDING', '2026-12-29T09:30:00Z']],
+        });
+        const m = montar({ datos, agenda: agendaDel12() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: 'Marina Nunez' }),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              sede_id: 5,
+              servicio_id: 194,
+              fecha: '2027-01-12',
+              hora_preferida: '10:00',
+            }),
+          )
+          .mockResolvedValue(
+            texto(
+              '¿En qué sede le reservo a Marina Nunez: Demo Centro o Demo Playa?',
+            ),
+          );
+
+        await escribe(
+          m,
+          'Resérvale a Marina Nunez una pedicura el martes 12 de enero a las 10',
+          memoriaNegocioVacia(),
+          undefined,
+          { sesion: DUENO },
+        );
+
+        expect(loQueVioElModelo(m)[1].error).toBe(
+          'Para «Marina Nunez» el mensaje no dice la sede y no tiene una de siempre (aún no ha venido: solo tiene citas por venir): no busques ni prepares nada. Pregúntale de tú en qué sede, en una frase: «¿En qué sede le reservo a Marina Nunez: Demo Centro o Demo Playa?».',
+        );
+        expect(memoriaFinal(m).propuesta).toBeNull();
       });
 
       /* R8A-4: «a cut» dice el servicio (Haircut), como «un corte» en
