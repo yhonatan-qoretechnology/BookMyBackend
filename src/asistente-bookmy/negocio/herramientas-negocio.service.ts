@@ -111,6 +111,7 @@ import {
   OtraCitaDelCliente,
   palabrasParecidas,
   paraNadieEnConcreto,
+  PedidoDelMensaje,
   pedidosDelMensaje,
   PersonaNombrada,
   personasDelMensaje,
@@ -233,6 +234,13 @@ export interface TurnoHerramientasNegocio {
    * nombre («Pepa» que da Josefa por su email). E1 no los rechaza (R5M-07).
    */
   nombresBuscados?: Array<{ palabras: string[]; ids: number[] }>;
+  /**
+   * Los clientes cuya reserva del mensaje ya se buscó en este turno («…
+   * resérvale a Ana un corte a las 16:00…»): otra búsqueda igual ya no es
+   * la suya, sino la del que solo pide huecos (vivo 24/12, H1: la segunda
+   * búsqueda de la 3607 era la de David).
+   */
+  reservasBuscadas?: number[];
 }
 
 /** Lo que algo ejecutó de verdad (para el filtro de afirmaciones). */
@@ -1182,6 +1190,18 @@ interface CitaParaCambiar {
   cliente: ClienteEnTarjeta;
   /** el nombre de su servicio en cada idioma, si cambia (FD-11) */
   servicioPorIdioma?: ServicioPorIdioma;
+}
+
+/** Lo que trae una búsqueda de huecos, para saber de qué trozo del mensaje es (S4). */
+interface BusquedaDelPedido {
+  sedeId: number;
+  servicioId: number;
+  servicio: string;
+  /** YYYY-MM-DD, si llegó fecha */
+  fecha: string | null;
+  /** HH:mm, si llegó hora_preferida */
+  hora: string | null;
+  hoy: string;
 }
 
 /**
@@ -2264,6 +2284,90 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * ¿Cuadra una búsqueda con uno de los trozos en que el mensaje pide
+   * reservarle a ese cliente? Su hora (si el trozo dice una, la búsqueda
+   * la lleva), y su día, su sede y su servicio si los dicen los dos.
+   */
+  private cuadraConSuReserva(
+    t: TurnoHerramientasNegocio,
+    pide: LoQuePidePara,
+    b: BusquedaDelPedido,
+  ): boolean {
+    const sedes = t.sesion.alcance.sedes;
+    const soloHora = { diaSemana: null, numero: null, relativo: null };
+    return pide.reservas.some((r) => {
+      if (
+        r.hora &&
+        (!b.hora ||
+          !cuadraConElDia({ ...soloHora, hora: r.hora }, b.hoy, b.hora, b.hoy))
+      ) {
+        return false;
+      }
+      if (r.dia && b.fecha && !cuadraConElDia(r.dia, b.fecha, null, b.hoy)) {
+        return false;
+      }
+      const nombradas = sedes.filter((s) => nombraLaSede(r.texto, s, sedes));
+      if (nombradas.length && !nombradas.some((s) => s.id === b.sedeId)) {
+        return false;
+      }
+      const otros = t.ctx.servicios.filter(
+        (s) => s.id !== b.servicioId && encajaServicio(s.nombre, r.texto, true),
+      );
+      return !otros.length || encajaServicio(b.servicio, r.texto, true);
+    });
+  }
+
+  /**
+   * «Resérvale a Ana Molina un corte… a las 16:00 y busca huecos para
+   * David Ortiz ese día» (vivo 24/12, H1 y H5): ¿de quién es esta
+   * búsqueda? Si cuadra con la reserva de otro cliente que aún no se ha
+   * buscado en este turno ni está preparada, es la suya (`reservaDe`: se
+   * apunta al buscar) y sus huecos siguen sin ser de nadie, como en M1. Si
+   * no, es la del único cliente al que el mensaje solo le pide huecos
+   * (`para`, con su trozo): sus huecos son suyos. Con un tercero, alguien
+   * sin nombre o «por si llama alguien» (M3), o con varios que solo piden
+   * huecos, de nadie, como siempre.
+   */
+  private deQuienEsLaBusqueda(
+    t: TurnoHerramientasNegocio,
+    b: BusquedaDelPedido,
+  ): {
+    para: { cliente: ClienteRecordado; pedido: PedidoDelMensaje } | null;
+    reservaDe: number | null;
+  } {
+    const nada = { para: null, reservaDe: null };
+    const mensaje = t.mensaje;
+    if (typeof mensaje !== 'string' || !this.pideParaVarios(t)) return nada;
+    if (
+      hablaDeUnTercero(mensaje) ||
+      paraNadieEnConcreto(mensaje) ||
+      hablaDeAlguienSinNombre(mensaje)
+    ) {
+      return nada;
+    }
+    const cada = this.loQuePideCadaCliente(t);
+    const soloHuecos = cada.filter((x) => x.pide.soloHuecos);
+    if (soloHuecos.length !== 1) return nada;
+    const suyo = soloHuecos[0].cliente;
+    const pendiente = propuestaVigente(t.ctx);
+    for (const otro of cada) {
+      if (otro.cliente.id === suyo.id || !otro.pide.reserva) continue;
+      const yaEsta =
+        (t.reservasBuscadas ?? []).includes(otro.cliente.id) ||
+        (pendiente?.tipo === 'RESERVA' &&
+          pendiente.clienteId === otro.cliente.id &&
+          pendiente.turno === t.turno);
+      if (!yaEsta && this.cuadraConSuReserva(t, otro.pide, b)) {
+        return { para: null, reservaDe: otro.cliente.id };
+      }
+    }
+    const pedido = pedidosDelMensaje(t.ctx, mensaje).find(
+      (p) => p.huecos && p.clientes.includes(suyo.id),
+    );
+    return pedido ? { para: { cliente: suyo, pedido }, reservaDe: null } : nada;
+  }
+
+  /**
    * Para quién son los huecos de una reserva nueva: el cliente de esta
    * conversación, solo si este mensaje, o lo que contesta, es para él
    * (esParaElCliente) y no salió otro después (que el mensaje nombre a
@@ -2524,7 +2628,10 @@ export class HerramientasNegocioService {
    * «retrásala al lunes», el 4 (R6A-7). La
    * hora: «a la misma hora» es la de la cita (o la del
    * cambio pendiente de esa cita) y, si no llegó hora_preferida, la hora
-   * clara que dice el mensaje.
+   * clara que dice el mensaje. Con el trozo de un cliente que solo pide
+   * huecos («… y busca huecos para David el martes 12»), su día (o, si no
+   * dice ninguno, «ese día», el del mensaje) y solo su hora: la de la
+   * reserva de otro no es la suya (vivo 24/12, H5).
    */
   private diaParaBuscar(
     t: TurnoHerramientasNegocio,
@@ -2533,6 +2640,7 @@ export class HerramientasNegocioService {
       horaDada: string | null;
       zona: string;
       cita: CitaParaCambiar | null;
+      trozo?: Pick<PedidoDelMensaje, 'dia' | 'hora'> | null;
     },
   ):
     | { error: string; resumen: string }
@@ -2554,7 +2662,11 @@ export class HerramientasNegocioService {
     };
     if (typeof t.mensaje !== 'string' || !t.mensaje.trim()) return sinCambios;
     const hoy = diaEnZona(new Date(), p.zona);
-    const { dia: d, hora: horaDicha } = diaNuevoQueDice(t.mensaje);
+    const delMensajeEntero = diaNuevoQueDice(t.mensaje);
+    const d = p.trozo
+      ? (p.trozo.dia ?? delMensajeEntero.dia)
+      : delMensajeEntero.dia;
+    const horaDicha = p.trozo ? p.trozo.hora : delMensajeEntero.hora;
     let fecha = p.fechaDada;
     let hora = p.horaDada;
     let delMensaje: string | null = null;
@@ -3365,13 +3477,54 @@ export class HerramientasNegocioService {
     }
     const profesionalId = pedido;
 
+    /* Con pedidos para varios clientes, de quién es esta búsqueda: la de
+       la reserva de uno («resérvale a Ana… a las 16:00») o la del que solo
+       pide huecos («… y busca huecos para David»), que son suyos (vivo
+       24/12, H1 y H5). */
+    const fechaArg = str(args.fecha, 40);
+    let horaArg = str(args.hora_preferida, 5);
+    const hoySede = diaEnZona(new Date(), sede.zona);
+    const deQuienEs = cita
+      ? { para: null, reservaDe: null }
+      : this.deQuienEsLaBusqueda(t, {
+          sedeId: sede.id,
+          servicioId,
+          servicio: nombreServicio,
+          fecha: fechaArg ? resolverFecha(fechaArg, hoySede) : null,
+          hora: horaArg,
+          hoy: hoySede,
+        });
+    const huecosDe = deQuienEs.para;
+    /* Para él no pide hora: la de otro trozo (las 16:00 de la reserva de
+       Ana) no es la suya y no se busca cerca de ella (H5). */
+    let avisoHoraDeOtro = '';
+    if (huecosDe && !huecosDe.pedido.hora && horaArg) {
+      const minArg = minutosDeHHmm(horaArg);
+      const otroTrozo = pedidosDelMensaje(t.ctx, t.mensaje).find(
+        (x) =>
+          !!x.hora &&
+          minutosDeHHmm(x.hora) === minArg &&
+          !x.clientes.includes(huecosDe.cliente.id),
+      );
+      if (otroTrozo) {
+        const deQuienEsLaHora = otroTrozo.clientes
+          .map((id) => nombreDeCliente(t.ctx, id))
+          .filter((n): n is string => !!n)
+          .map((n) => nombreEntreComillas(n))
+          .join(' y ');
+        avisoHoraDeOtro = `Para ${nombreEntreComillas(huecosDe.cliente.nombre)} no pidió hora: las ${horaArg} son ${deQuienEsLaHora ? `de lo de ${deQuienEsLaHora}` : 'de otro pedido del mensaje'}, así que busqué sin hora_preferida. `;
+        horaArg = null;
+      }
+    }
+
     /* El día y la hora que dice el mensaje (E3): una fecha que no es la
        suya no se busca; sin fecha ni hora, las del mensaje si son claras. */
     const delMensaje = this.diaParaBuscar(t, {
-      fechaDada: str(args.fecha, 40),
-      horaDada: str(args.hora_preferida, 5),
+      fechaDada: fechaArg,
+      horaDada: horaArg,
       zona: sede.zona,
       cita,
+      trozo: huecosDe?.pedido ?? null,
     });
     if ('error' in delMensaje) {
       return error(delMensaje.error, delMensaje.resumen);
@@ -3401,7 +3554,11 @@ export class HerramientasNegocioService {
       cliente: ClienteRecordado | null;
       ultimo: ClienteRecordado | null;
       sinNombre?: true;
-    } = cita ? { cliente: null, ultimo: null } : this.clienteParaHuecos(t);
+    } = cita
+      ? { cliente: null, ultimo: null }
+      : huecosDe
+        ? { cliente: huecosDe.cliente, ultimo: null }
+        : this.clienteParaHuecos(t);
     let paraCliente: ClienteRecordado | null = huecosPara.cliente;
     let ultimo: ClienteRecordado | null = huecosPara.ultimo;
     let avisoPara = '';
@@ -3586,7 +3743,7 @@ export class HerramientasNegocioService {
     const diaDelMensaje = delMensaje.delMensaje
       ? { dia_del_mensaje: delMensaje.delMensaje }
       : {};
-    const antes = `${lasDos}${avisoPara}${avisoLibres}`;
+    const antes = `${lasDos}${avisoPara}${avisoLibres}${avisoHoraDeOtro}`;
 
     if (!r.dia || huecos.length === 0) {
       /* sin huecos: los de otras búsquedas de este turno siguen (S4) */
@@ -3643,6 +3800,20 @@ export class HerramientasNegocioService {
     });
     /* con los de las otras búsquedas de este turno (S4, 3607) */
     guardarHuecosDeLaBusqueda(t.ctx, guardados, t.turno);
+    /* la reserva de ese cliente ya se buscó: otra búsqueda igual es la del
+       que solo pide huecos (H1) */
+    if (deQuienEs.reservaDe != null) {
+      t.reservasBuscadas = [...(t.reservasBuscadas ?? []), deQuienEs.reservaDe];
+    }
+    /* Huecos del que solo los pide, en un mensaje con más clientes: la
+       tarjeta dice para quién son (H1). */
+    const deUnoDeVarios =
+      !!huecosDe && paraCliente?.id === huecosDe.cliente.id
+        ? paraCliente
+        : null;
+    const porQueSonSuyos = deUnoDeVarios
+      ? 'que es para quien los pide este mensaje: su tarjeta lo dice. Si elige uno en ella, se prepara su reserva.'
+      : 'el cliente de esta conversación.';
     /* Sus ids, para los turnos siguientes (que no los invente). */
     for (const h of guardados) {
       recordarProfesional(t.ctx, {
@@ -3655,7 +3826,9 @@ export class HerramientasNegocioService {
     const diaTexto = fechaRelativa(r.dia, hoy, t.idioma);
     const tarjeta: TarjetaHuecos = {
       tipo: 'huecos',
-      titulo: fechaLarga(r.dia, t.idioma),
+      titulo: deUnoDeVarios
+        ? `${fechaLarga(r.dia, t.idioma)} · ${t.idioma === 'en' ? 'for' : 'para'} ${deUnoDeVarios.nombre}`
+        : fechaLarga(r.dia, t.idioma),
       fecha: diaTexto,
       sede: r.sede.nombre,
       servicio: r.servicio.nombre,
@@ -3849,7 +4022,7 @@ export class HerramientasNegocioService {
                 : ''
             }Enseñados en una tarjeta: ${diaTexto} (${r.dia}). Buscado: ${textoBuscado}.${otroDia}${unaPorHora}${repartidos}${sinFecha}${delMensaje.aviso} ${
               paraCliente
-                ? `Son para ${nombreEntreComillas(paraCliente.nombre)} (${paraCliente.ref}), el cliente de esta conversación.`
+                ? `Son para ${nombreEntreComillas(paraCliente.nombre)} (${paraCliente.ref}), ${porQueSonSuyos}`
                 : sinNadie
                   ? 'Son huecos sin cliente (los pide por si llama alguien): no son de nadie todavía. Cuando elija uno, pregúntale para quién es.'
                   : sinNombre
@@ -3861,7 +4034,9 @@ export class HerramientasNegocioService {
               pidioMover
                 ? 'Menciona una o dos horas y pregúntale de tú: «¿Quieres mover su cita o hacer una reserva nueva?».'
                 : notaHoraLibre.trim() ||
-                  'Menciona una o dos horas y pregunta cuál prefiere; luego preparar_reserva con el hueco y el cliente.'
+                  (deUnoDeVarios
+                    ? 'Menciona una o dos horas y dile que elija una en su tarjeta.'
+                    : 'Menciona una o dos horas y pregunta cuál prefiere; luego preparar_reserva con el hueco y el cliente.')
             }`,
       },
       tarjetas: [tarjeta],

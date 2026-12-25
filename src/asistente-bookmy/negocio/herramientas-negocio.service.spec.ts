@@ -5941,7 +5941,7 @@ describe('HerramientasNegocioService · reservar a uno y huecos para otro en el 
     return ctx;
   }
 
-  it('los huecos de David no empujan a reservarle la hora de Ana: se enseñan, sin cliente y diciendo que para él solo pidió huecos', async () => {
+  it('los huecos de David no empujan a reservarle la hora de Ana: se enseñan, son suyos y dicen que para él solo pidió huecos', async () => {
     const { servicio, agenda } = montar();
     agenda.buscarHuecos.mockResolvedValue(
       agendaCon(
@@ -5972,9 +5972,10 @@ describe('HerramientasNegocioService · reservar a uno y huecos para otro en el 
     expect(r.datos.nota).toContain(
       'Para «David Ortiz» (k2) solo te pidió huecos: enséñaselos y que elija uno; no le prepares la reserva.',
     );
-    /* nombra a los dos: estos huecos no son de Ana sin más */
-    expect(r.datos.para_cliente).toBeNull();
-    expect(ctx.huecos.every((h) => h.clienteId === null)).toBe(true);
+    /* la reserva de Ana ya está preparada: esta búsqueda es la de David,
+       y sus huecos, suyos (vivo 24/12, H1); nunca de Ana */
+    expect(r.datos.para_cliente).toBe('k2');
+    expect(ctx.huecos.every((h) => h.clienteId === 43)).toBe(true);
     expect(ctx.propuesta?.ref).toBe('p3');
   });
 
@@ -6248,7 +6249,8 @@ describe('HerramientasNegocioService · reservar a uno y huecos para otro en el 
     );
 
     expect(r.datos.error).toBeUndefined();
-    expect(r.datos.para_cliente).toBeNull();
+    /* los de David, suyos (vivo 24/12, H1), no de Ana */
+    expect(r.datos.para_cliente).toBe('k2');
     expect(r.datos.hora_pedida_libre).toBeUndefined();
     expect(r.datos.nota).not.toContain('prepara ya');
     expect(ctx.propuesta?.ref).toBe('p3');
