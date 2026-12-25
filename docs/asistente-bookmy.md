@@ -1940,6 +1940,44 @@ Las tarjetas propias del panel (`clientes`, `alta_cliente`, `cliente_creado`,
 `cancelacion`, `cancelada` y `citas` están en
 `negocio/asistente-negocio.tipos.ts`. La app no las recibe.
 
+### Sede y servicio de siempre
+
+Si el dueño pide una reserva para un cliente conocido y el mensaje no dice la
+sede o el servicio, el asistente usa los de siempre de ese cliente y lo dice:
+«He preparado la reserva de Manicura semipermanente, su servicio de siempre,
+para David Ortiz, … en Demo Centro, donde suele venir.». Lo exige el servidor
+en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
+`negocio/herramientas-negocio.service.ts`), no el modelo.
+
+- **De siempre** sale de sus citas de los últimos 6 meses, sin las anuladas,
+  las de «no vino» ni las extensiones. Es el servicio que más se hace y la
+  sede donde más se hace ese servicio (si nunca se lo ha hecho o hay empate,
+  la sede donde más va). Hacen falta al menos dos citas, y que alguna ya haya
+  pasado. Con un empate en el servicio no hay servicio «de siempre».
+- **Cliente nuevo, o sin «de siempre»**: se pregunta y no se prepara nada
+  («¿En qué sede le reservo a Marina Nunez: Demo Centro o Demo Playa?»,
+  «¿Qué servicio le reservo a Elena Soto?»). Si faltan las dos cosas, se
+  pregunta una sola vez.
+- **Lo que dice el mensaje manda** sobre lo de siempre:
+  - una sede nombrada («en el centro», «en la de la playa») o excluida
+    («pero no en la playa»);
+  - un profesional («con Lucía») o un servicio;
+  - lo dicho antes en la conversación para ese cliente, mientras sus huecos
+    sigan en la memoria;
+  - «y a Ana también», que copia lo pedido para el otro cliente.
+- **No se aplica** cuando el mensaje pide para varios clientes, cuando se
+  pregunta quién está libre, ni cuando el hueco ya lo eligió el dueño (con el
+  botón o por escrito).
+- **El admin de sede**: solo se le aplica el servicio, porque su sede es fija.
+- **«Lo de siempre»** dicho por el dueño da lo mismo que la regla
+  (`lo_habitual.lo_de_siempre` de `buscar_cliente`).
+- **Si falla la base de datos** al leer las citas o el catálogo, la reserva
+  sigue sin la regla.
+
+Una cita no se puede pasar a otra sede. Son dos pasos, cada uno con su
+tarjeta y su «sí»: primero la reserva nueva allí y, después, la cancelación
+de la otra. Así el cliente no se queda sin cita si allí no hay hueco.
+
 ### Siempre con confirmación
 
 Todo lo que cambia algo pasa por una propuesta con su tarjeta (`resumen`,
@@ -2239,6 +2277,10 @@ asistente usa tal cual: pasa lo mismo a mano.
   alta del panel), no en formato internacional: solo se compara por sus
   cifras.
 - Un servicio con precio 0 falla al cobrarse: no se reserva.
+- La sede y el servicio de siempre se deciden por las palabras del mensaje.
+  El cliente tiene que salir nombrado en este mensaje o en el anterior. Una
+  muletilla que no esté en la lista `ORDENES_Y_RELLENO` puede contar como un
+  servicio dicho, y entonces la reserva sigue sin la regla.
 - El admin de sede solo ve los huecos de los profesionales cuya sede base es
   la suya (`ensureProfessionalAccessForUser`).
 - «Hoy» y las fechas de la agenda van en la zona de la primera sede del
