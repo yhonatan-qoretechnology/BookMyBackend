@@ -6580,12 +6580,15 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       );
       buscaYPrepara(m, [5, 6]);
 
-      await escribe(
+      const r = await escribe(
         m,
         'Resérvale a Ana Molina un corte el martes 12 de enero a las 10',
         memoriaNegocioVacia(),
         undefined,
         { sesion: DUENO },
+      );
+      expect(r.mensaje.texto).toBe(
+        'He preparado la reserva de Corte de pelo para Ana Molina, el martes 12 de enero a las 10:00 con Paula Gomez en Demo Playa, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
       );
 
       expect(resumenes(m)).toContain(
@@ -6764,11 +6767,28 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           .mockResolvedValueOnce(
             pide('buscar_huecos', { ...EL_12_A_LAS_10, sede_id: 5 }),
           )
-          .mockResolvedValue(texto('Te dejo los huecos.'));
+          .mockImplementationOnce(() =>
+            Promise.resolve(
+              pide('preparar_reserva', {
+                hueco_ref: refDelHueco(
+                  loQueVioElModelo(m),
+                  '10:00',
+                  'Lucia Fernandez',
+                ),
+                cliente_ref: 'k1',
+              }),
+            ),
+          )
+          .mockResolvedValue(texto('He preparado la reserva.'));
 
-        await escribe(m, mensaje, memoriaNegocioVacia(), undefined, {
+        const r = await escribe(m, mensaje, memoriaNegocioVacia(), undefined, {
           sesion: DUENO,
         });
+        /* la sede la dijo él: el texto no dice «donde suele venir» */
+        expect(r.mensaje.texto).toBe(
+          'He preparado la reserva de Corte de pelo para Ana Molina, el martes 12 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+        );
+        expect(memoriaFinal(m).propuesta?.deSiempre).toBeUndefined();
 
         expect(
           resumenes(m).filter((x) => x.includes('sin sede en el mensaje')),
@@ -7075,12 +7095,23 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         )
         .mockResolvedValue(texto('He preparado la reserva de David.'));
 
-      await escribe(m, D3732, memoriaNegocioVacia(), undefined, {
+      const r = await escribe(m, D3732, memoriaNegocioVacia(), undefined, {
         sesion: DUENO,
       });
 
       expect(resumenes(m)).toContain(
         'huecos: sin servicio en el mensaje, el de siempre del cliente 43 es el 193, no el 191',
+      );
+      /* el texto fijo lo dice (y el filtro lo deja pasar); la tarjeta, como siempre */
+      expect(r.mensaje.texto).toBe(
+        'He preparado la reserva de Manicura semipermanente, su servicio de siempre, para David Ortiz, el lunes 11 de enero a las 17:00 con Lucia Fernandez en Demo Centro, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
+      );
+      expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual([
+        'clientes',
+        'resumen',
+      ]);
+      expect(JSON.stringify(r.mensaje.tarjetas)).not.toMatch(
+        /siempre|suele|deSiempre/,
       );
       const vistos = loQueVioElModelo(m);
       expect(vistos[1].error).toBe(
@@ -7114,6 +7145,90 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         servicio: true,
       });
       expect(m.acciones.reservar).not.toHaveBeenCalled();
+    });
+
+    /** El modelo de la 3732: busca el corte, el servidor le da la manicura, la busca y prepara la de las 17:00 con Lucia. */
+    function comoEnLa3732(m: Montaje) {
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', { ...A_LAS_17, sede_id: 5, servicio_id: 191 }),
+        )
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', { ...A_LAS_17, sede_id: 5, servicio_id: 193 }),
+        )
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: refDelHueco(
+                loQueVioElModelo(m),
+                '17:00',
+                'Lucia Fernandez',
+              ),
+              cliente_ref: 'k1',
+            }),
+          ),
+        )
+        .mockResolvedValue(texto('Done.'));
+    }
+
+    it('3732 en inglés: el texto fijo dice «usual» y «where he usually goes»', async () => {
+      const m = montar({ datos: demo(), agenda: agendaDel11() });
+      comoEnLa3732(m);
+
+      const r = await escribe(
+        m,
+        'Find a slot for David Ortiz on Monday 11 January in the afternoon and book him in at 17:00',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: { ...DUENO, idioma: 'en' } },
+      );
+
+      expect(memoriaFinal(m).propuesta?.deSiempre).toEqual({
+        sede: true,
+        servicio: true,
+      });
+      expect(r.mensaje.texto).toBe(
+        "I've prepared David Ortiz's usual Gel manicure booking for Monday 11 January at 17:00 with Lucia Fernandez at Demo Centro, where he usually goes. Shall I confirm it? (or press Confirm)",
+      );
+    });
+
+    it('3732 · el turno siguiente, si el modelo vuelve a pedir el «sí» sin la tarjeta, «Aquí tienes otra vez…» también lo dice (y no se confirma nada)', async () => {
+      const m = montar({ datos: demo(), agenda: agendaDel11() });
+      comoEnLa3732(m);
+      const r1 = await escribe(m, D3732, memoriaNegocioVacia(), undefined, {
+        sesion: DUENO,
+      });
+      const tras1 = memoriaFinal(m);
+
+      const m2 = montar({
+        datos: demo(),
+        agenda: agendaDel11(),
+        historial: [
+          {
+            rol: 'assistant',
+            texto: r1.mensaje.texto ?? '',
+            tarjetas: r1.mensaje.tarjetas,
+          },
+          { rol: 'user', texto: D3732, tarjetas: null },
+        ],
+      });
+      m2.openai.chat.mockResolvedValue(
+        texto('¿Te confirmo la reserva de David para el lunes a las 17:00?'),
+      );
+      const r2 = await escribe(
+        m2,
+        'Sí 👍',
+        tras1 as unknown as Prisma.JsonValue,
+        undefined,
+        { sesion: DUENO, turnos: 3 },
+      );
+
+      expect(r2.mensaje.texto).toBe(
+        'Aquí tienes otra vez la reserva de Manicura semipermanente, su servicio de siempre, para David Ortiz, el lunes 11 de enero a las 17:00 con Lucia Fernandez en Demo Centro, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
+      );
+      expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['resumen']);
+      expect(m2.acciones.reservar).not.toHaveBeenCalled();
     });
 
     it('3732 · si el modelo busca un servicio que no es («cita»), buscar_servicio le da el suyo de siempre y dónde, y que no pregunte', async () => {
@@ -7263,12 +7378,16 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         )
         .mockResolvedValue(texto('He preparado la reserva de David.'));
 
-      await escribe(
+      const r = await escribe(
         m,
         'Resérvale a David Ortiz el lunes 11 de enero a las 17',
         memoriaNegocioVacia(),
         undefined,
         { sesion: ADMIN_CENTRO },
+      );
+      /* su sede no es de lo de siempre: solo el servicio */
+      expect(r.mensaje.texto).toBe(
+        'He preparado la reserva de Manicura semipermanente, su servicio de siempre, para David Ortiz, el lunes 11 de enero a las 17:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
       );
 
       expect(loQueVioElModelo(m)[1].error).toBe(

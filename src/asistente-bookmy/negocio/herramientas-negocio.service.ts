@@ -594,8 +594,9 @@ const NO_SON_DE_UN_SERVICIO = new Set([
   'evening',
   'today',
   'tomorrow',
-  /* los meses y lo que señala un día («el 12 de enero», «la semana que
-     viene»): tampoco son un servicio (undécima ronda, 3732) */
+  /* los meses, los días en inglés y lo que señala un día («el 12 de
+     enero», «la semana que viene», «on Monday 11 January»): tampoco son
+     un servicio (undécima ronda, 3732) */
   'enero',
   'febrero',
   'marzo',
@@ -626,6 +627,13 @@ const NO_SON_DE_UN_SERVICIO = new Set([
   'december',
   'next',
   'week',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
 ]);
 
 /**

@@ -370,6 +370,12 @@ type DatosPropuesta =
       otras: OtraCita[];
       /** tiene más otras citas que las de `otras` */
       masOtras: boolean;
+      /**
+       * La sede y el servicio salieron de lo de siempre del cliente, no
+       * del mensaje (undécima ronda): el texto lo dice. Solo de su
+       * propuesta (con una tarjeta que no es la suya, nada).
+       */
+      deSiempre: { sede: boolean; servicio: boolean };
     }
   | {
       tipo: 'CAMBIO';
@@ -529,6 +535,10 @@ function datosDePropuesta(
       otras: otrasCitasDe(p, hoy, idioma),
       masOtras:
         (p as { masOtrasCitas?: unknown } | null)?.masOtrasCitas === true,
+      deSiempre: {
+        sede: p?.deSiempre?.sede === true,
+        servicio: p?.deSiempre?.servicio === true,
+      },
     };
   }
   if (tarjeta?.tipo === 'cambio' || tipo === 'CAMBIO') {
@@ -896,9 +906,19 @@ function fraseEs(d: DatosPropuesta, modo: ModoTextoPropuesta): string {
   const yo = modo === 'nueva' ? 'He preparado' : 'Aquí tienes otra vez';
   if (d.tipo === 'RESERVA') {
     const m = momentoEs(d.momento, (f) => f, 'a');
-    return `${yo} la reserva${d.servicio ? ` de ${d.servicio}` : ''}${
-      d.cliente ? ` para ${d.cliente}` : ''
-    }${m ? `, ${m}` : ''}${d.sede ? ` en ${d.sede}` : ''}.`;
+    /* lo de siempre del cliente, dicho (undécima ronda): «de Manicura, su
+       servicio de siempre, para David…», «… en Demo Centro, donde suele
+       venir» */
+    const resto = `${d.cliente ? ` para ${d.cliente}` : ''}${m ? `, ${m}` : ''}${
+      d.sede
+        ? ` en ${d.sede}${d.deSiempre.sede ? ', donde suele venir' : ''}`
+        : ''
+    }`;
+    const deSiempre =
+      d.servicio && d.deSiempre.servicio
+        ? `, su servicio de siempre${resto ? ',' : ''}`
+        : '';
+    return `${yo} la reserva${d.servicio ? ` de ${d.servicio}${deSiempre}` : ''}${resto}.`;
   }
   if (d.tipo === 'CAMBIO') {
     const desde = d.antes ? momentoEs(d.antes, deLaFecha, 'de') : '';
@@ -928,10 +948,21 @@ function fraseEn(d: DatosPropuesta, modo: ModoTextoPropuesta): string {
   const nueva = modo === 'nueva';
   if (d.tipo === 'RESERVA') {
     const que = `${d.cliente ? `${de(d.cliente)} ` : nueva ? 'the ' : 'the '}${
-      d.servicio ? `${d.servicio} ` : ''
+      d.servicio ? `${d.deSiempre.servicio ? 'usual ' : ''}${d.servicio} ` : ''
     }booking`;
     const m = momentoEn(d.momento, (f) => f);
-    const donde = `${m ? `${nueva ? ' ' : ', '}for ${m}` : ''}${d.sede ? ` at ${d.sede}` : ''}`;
+    /* «at Demo Centro, where she usually goes» (undécima ronda) */
+    const suele = () => {
+      const sexo = d.cliente ? sexoDe(d.cliente) : null;
+      return sexo === 'mujer'
+        ? 'where she usually goes'
+        : sexo === 'hombre'
+          ? 'where he usually goes'
+          : 'where they usually go';
+    };
+    const donde = `${m ? `${nueva ? ' ' : ', '}for ${m}` : ''}${
+      d.sede ? ` at ${d.sede}${d.deSiempre.sede ? `, ${suele()}` : ''}` : ''
+    }`;
     return nueva
       ? `I've prepared ${que}${donde}.`
       : `Here's ${que} again${donde}.`;

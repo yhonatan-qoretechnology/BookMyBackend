@@ -22,6 +22,7 @@ import {
   textoNegocioRechazada,
 } from './textos-fijos-negocio';
 import { textoDeOtraHoraNegocio as otraHoraDeLaLogica } from '../logica/negocio/otra-hora-negocio';
+import { textoNegocioRepregunta } from './prompt-negocio';
 
 /* Hoy es el martes 22 de diciembre de 2026 en Madrid. Los nombres van
    sin tildes, como en la base de datos: el texto los copia tal cual. */
@@ -1777,4 +1778,116 @@ describe('textoNegocioLoQueFalta · lo de otro cliente del mensaje, sin hacer (v
       ).not.toMatch(/[?¿]/);
     },
   );
+});
+
+/* Undécima ronda (25/12), la decisión del dueño: si la sede o el servicio
+   de la reserva salieron de lo de siempre del cliente (no del mensaje), el
+   texto fijo lo dice. La tarjeta es la misma. */
+describe('textoFijoNegocio: lo de siempre del cliente (undécima ronda)', () => {
+  const deSiempre = (d: PropuestaNegocio['deSiempre']) =>
+    reserva({ deSiempre: d });
+  const DAVID = { id: 43, nombre: 'David Ortiz', contacto: null };
+  const deDavid = (d: PropuestaNegocio['deSiempre']) =>
+    reserva({
+      clienteId: 43,
+      clienteNombre: 'David Ortiz',
+      cliente: DAVID,
+      deSiempre: d,
+    });
+  const RESUMEN_DAVID = tarjeta({
+    ...(RESUMEN as unknown as Record<string, unknown>),
+    cliente: DAVID,
+  });
+
+  it('la sede y el servicio de siempre: «, su servicio de siempre,» y «, donde suele venir»', () => {
+    expect(fijo([RESUMEN], deSiempre({ sede: true, servicio: true }))).toBe(
+      'He preparado la reserva de Corte de pelo, su servicio de siempre, para Ana López, mañana a las 10:00 con Lucia Fernandez en Demo Centro, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(fijo([RESUMEN], deSiempre({ sede: true }))).toBe(
+      'He preparado la reserva de Corte de pelo para Ana López, mañana a las 10:00 con Lucia Fernandez en Demo Centro, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(fijo([RESUMEN], deSiempre({ servicio: true }))).toBe(
+      'He preparado la reserva de Corte de pelo, su servicio de siempre, para Ana López, mañana a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    /* sin nada de lo de siempre, como siempre */
+    expect(fijo([RESUMEN], deSiempre(undefined))).toBe(
+      'He preparado la reserva de Corte de pelo para Ana López, mañana a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+    );
+  });
+
+  it('en inglés: «usual» y «where she/he usually goes» (o «they», si no se sabe)', () => {
+    expect(
+      fijo([RESUMEN_EN], deSiempre({ sede: true, servicio: true }), 'en'),
+    ).toBe(
+      "I've prepared Ana López's usual Corte de pelo booking for tomorrow at 10:00 with Lucia Fernandez at Demo Centro, where she usually goes. Shall I confirm it? (or press Confirm)",
+    );
+    expect(fijo([RESUMEN_DAVID], deDavid({ sede: true }), 'en')).toBe(
+      "I've prepared David Ortiz's Corte de pelo booking for tomorrow at 10:00 with Lucia Fernandez at Demo Centro, where he usually goes. Shall I confirm it? (or press Confirm)",
+    );
+    const alex = reserva({
+      clienteNombre: 'Alex Kim',
+      cliente: { id: 50, nombre: 'Alex Kim', contacto: null },
+      deSiempre: { sede: true },
+    });
+    expect(
+      fijo(
+        [
+          tarjeta({
+            ...(RESUMEN as unknown as Record<string, unknown>),
+            cliente: { id: 50, nombre: 'Alex Kim', contacto: null },
+          }),
+        ],
+        alex,
+        'en',
+      ),
+    ).toBe(
+      "I've prepared Alex Kim's Corte de pelo booking for tomorrow at 10:00 with Lucia Fernandez at Demo Centro, where they usually go. Shall I confirm it? (or press Confirm)",
+    );
+  });
+
+  it('«Aquí tienes otra vez…» lo dice igual', () => {
+    expect(
+      textoNegocioRepregunta(
+        deDavid({ sede: true, servicio: true }),
+        'es',
+        HOY,
+        {
+          tarjeta: RESUMEN_DAVID,
+          zona: ZONA,
+        },
+      ),
+    ).toBe(
+      'Aquí tienes otra vez la reserva de Corte de pelo, su servicio de siempre, para David Ortiz, mañana a las 10:00 con Lucia Fernandez en Demo Centro, donde suele venir. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(
+      textoNegocioRepregunta(
+        deDavid({ sede: true, servicio: true }),
+        'en',
+        HOY,
+        {
+          tarjeta: RESUMEN_DAVID,
+          zona: ZONA,
+        },
+      ),
+    ).toBe(
+      "Here's David Ortiz's usual Corte de pelo booking again, for tomorrow at 10:00 with Lucia Fernandez at Demo Centro, where he usually goes. Shall I confirm it? (or press Confirm)",
+    );
+  });
+
+  it('con una tarjeta que no es la suya, nada de lo de siempre', () => {
+    const otra = tarjeta({
+      ...(RESUMEN as unknown as Record<string, unknown>),
+      propuesta: 'p9',
+    });
+    const texto = textoDePropuestaNegocio({
+      tarjeta: otra,
+      propuesta: deSiempre({ sede: true, servicio: true }),
+      idioma: 'es',
+      hoy: HOY,
+      zona: ZONA,
+      modo: 'nueva',
+    });
+    expect(texto).toContain('He preparado la reserva de Corte de pelo');
+    expect(texto).not.toMatch(/de siempre|suele venir/);
+  });
 });
