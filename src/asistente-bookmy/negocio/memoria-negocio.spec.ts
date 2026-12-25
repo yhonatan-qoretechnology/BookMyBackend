@@ -20,7 +20,9 @@ import {
   diaNuevoQueDice,
   diasQuePuedeSer,
   fuerzaDeMover,
+  guardarHuecosDeLaBusqueda,
   hablaDeAlguienSinNombre,
+  MAX_HUECOS_GUARDADOS,
   hablaDeUnTercero,
   HuecoNegocio,
   leerMemoriaNegocio,
@@ -2337,5 +2339,54 @@ describe('revisión R6B-3: lo demás que pide el mensaje de un alta se apunta en
     const p = { ...alta(), tipo: 'RESERVA' as const };
     apuntarLoDemasDelAlta(p, 'y le pones el corte a las 17');
     expect(p.alta?.loDemas).toBeUndefined();
+  });
+});
+
+/* Prueba en vivo del 24/12 (H1, 3607): dos búsquedas en el mismo turno,
+   la de Ana y la de David; preparar la de Ana con un hueco de la primera
+   daba «hueco_ref desconocido» porque ctx.huecos solo guardaba la última. */
+describe('guardarHuecosDeLaBusqueda · las búsquedas de un mismo turno (vivo 24/12, H1)', () => {
+  const delTurno = (ref: string, turno: number) => ({
+    ...hueco(ref, null, null),
+    turno,
+  });
+
+  it('los de otra búsqueda del mismo turno siguen; los de otro turno, no; cada uno con su búsqueda', () => {
+    const ctx = memoriaNegocioVacia();
+    ctx.huecos = [delTurno('h1', 1)];
+    guardarHuecosDeLaBusqueda(ctx, [delTurno('h4', 2), delTurno('h5', 2)], 2);
+    guardarHuecosDeLaBusqueda(ctx, [delTurno('h6', 2), delTurno('h7', 2)], 2);
+
+    expect(ctx.huecos.map((h) => h.ref)).toEqual(['h4', 'h5', 'h6', 'h7']);
+    expect(ctx.huecos.map((h) => h.busqueda)).toEqual(['h4', 'h4', 'h6', 'h6']);
+  });
+
+  it('una búsqueda sin huecos no borra las otras del turno, y la del turno siguiente empieza la lista', () => {
+    const ctx = memoriaNegocioVacia();
+    guardarHuecosDeLaBusqueda(ctx, [delTurno('h4', 2)], 2);
+    guardarHuecosDeLaBusqueda(ctx, [], 2);
+    expect(ctx.huecos.map((h) => h.ref)).toEqual(['h4']);
+
+    guardarHuecosDeLaBusqueda(ctx, [delTurno('h9', 3)], 3);
+    expect(ctx.huecos.map((h) => h.ref)).toEqual(['h9']);
+  });
+
+  it('una ref repetida gana la nueva, y como mucho se guardan los más nuevos', () => {
+    const ctx = memoriaNegocioVacia();
+    guardarHuecosDeLaBusqueda(ctx, [delTurno('h4', 2)], 2);
+    guardarHuecosDeLaBusqueda(
+      ctx,
+      [{ ...delTurno('h4', 2), hora: '11:00' }],
+      2,
+    );
+    expect(ctx.huecos).toHaveLength(1);
+    expect(ctx.huecos[0].hora).toBe('11:00');
+
+    const muchos = Array.from({ length: MAX_HUECOS_GUARDADOS + 5 }, (_, i) =>
+      delTurno(`h${100 + i}`, 2),
+    );
+    guardarHuecosDeLaBusqueda(ctx, muchos, 2);
+    expect(ctx.huecos).toHaveLength(MAX_HUECOS_GUARDADOS);
+    expect(ctx.huecos.at(-1)?.ref).toBe(`h${100 + MAX_HUECOS_GUARDADOS + 4}`);
   });
 });

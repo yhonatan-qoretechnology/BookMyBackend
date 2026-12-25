@@ -3653,12 +3653,15 @@ describe('HerramientasNegocioService · para quién son los huecos de una reserv
     );
     expect(ctx.huecos.every((h) => h.clienteId === null)).toBe(true);
 
+    /* otro mensaje, otro turno: sus huecos empiezan la lista (las
+       búsquedas de un mismo turno se guardan todas, vivo 24/12 H1) */
     await servicio.ejecutar(
       'buscar_huecos',
       { sede_id: 3, servicio_id: 11 },
       turnoDe(ctx, {
         sesion: SESION_SEDE,
         mensaje: '¿Qué huecos hay mañana para Ana?',
+        turno: 5,
       }),
     );
     expect(ctx.huecos.every((h) => h.clienteId === 40)).toBe(true);
@@ -7224,7 +7227,7 @@ describe('HerramientasNegocioService · un hueco_ref de una búsqueda anterior (
     );
 
     expect(r.datos.error).toBe(
-      'No conozco ese hueco_ref (h3): cada búsqueda cambia la lista de huecos y solo valen los de la última. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Los que valen ahora: h7 = mañana a las 10:00 con Lucía (2026-12-23; Corte en Centro; reserva nueva para «Ana López» (k1)); h8 = mañana a las 11:00 con Pablo (2026-12-23; Corte en Centro; reserva nueva para «Ana López» (k1)). Si el que quieres está ahí, prepara con su hueco_ref; si no, vuelve a buscar huecos con esa hora (hora_preferida) y prepara con el hueco_ref nuevo.',
+      'No conozco ese hueco_ref (h3): cada mensaje que busca huecos cambia la lista y solo valen los de sus búsquedas. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Los que valen ahora: h7 = mañana a las 10:00 con Lucía (2026-12-23; Corte en Centro; reserva nueva para «Ana López» (k1)); h8 = mañana a las 11:00 con Pablo (2026-12-23; Corte en Centro; reserva nueva para «Ana López» (k1)). Si el que quieres está ahí, prepara con su hueco_ref; si no, vuelve a buscar huecos con esa hora (hora_preferida) y prepara con el hueco_ref nuevo.',
     );
     expect(r.resumen).toBe('preparar_reserva: hueco_ref desconocido');
     expect(ctx.propuesta).toBeNull();
@@ -7243,7 +7246,7 @@ describe('HerramientasNegocioService · un hueco_ref de una búsqueda anterior (
     );
 
     expect(r.datos.error).toBe(
-      'No conozco ese hueco_ref (h3): cada búsqueda cambia la lista de huecos y solo valen los de la última. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Vuelve a buscar huecos con esa hora (hora_preferida) y prepara con el hueco_ref nuevo.',
+      'No conozco ese hueco_ref (h3): cada mensaje que busca huecos cambia la lista y solo valen los de sus búsquedas. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Vuelve a buscar huecos con esa hora (hora_preferida) y prepara con el hueco_ref nuevo.',
     );
   });
 
@@ -7259,7 +7262,7 @@ describe('HerramientasNegocioService · un hueco_ref de una búsqueda anterior (
     );
 
     expect(r.datos.error).toBe(
-      'No conozco ese hueco_ref (h4): cada búsqueda cambia la lista de huecos y solo valen los de la última. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Los que valen ahora: h6 = mañana a las 12:00 con Pablo (2026-12-23; Corte en Centro; para mover la cita c5). Si el que quieres está ahí, prepara con su hueco_ref; si no, vuelve a buscar huecos con el cita_ref de la cita y esa hora (hora_preferida), y prepara con el hueco_ref nuevo.',
+      'No conozco ese hueco_ref (h4): cada mensaje que busca huecos cambia la lista y solo valen los de sus búsquedas. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada. Los que valen ahora: h6 = mañana a las 12:00 con Pablo (2026-12-23; Corte en Centro; para mover la cita c5). Si el que quieres está ahí, prepara con su hueco_ref; si no, vuelve a buscar huecos con el cita_ref de la cita y esa hora (hora_preferida), y prepara con el hueco_ref nuevo.',
     );
     expect(r.resumen).toBe('preparar_cambio: hueco_ref desconocido');
   });

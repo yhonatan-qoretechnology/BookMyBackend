@@ -229,9 +229,24 @@ export interface HuecosDelTurno {
   huecosVigentes?: ReadonlySet<string>;
   /** el hueco del que sale la propuesta pendiente */
   huecoDeLaPropuesta?: string | null;
+  /**
+   * De cada hueco que vale (los de ctx.huecos: todas las búsquedas del
+   * turno), su búsqueda y para qué es: mover una cita, una reserva para un
+   * cliente o sin cliente (S4). Con esto, de cada uso va la última
+   * búsqueda, con todas sus tarjetas.
+   */
+  deCadaHueco?: ReadonlyMap<string, { busqueda: string; uso: string }>;
 }
 
-/** Los huecos que valen al acabar el turno (M6). */
+/** Para qué es un hueco: mover una cita, una reserva para un cliente o sin cliente. */
+const usoDelHueco = (h: HuecoNegocio): string =>
+  h.citaId != null
+    ? `cita:${h.citaId}`
+    : h.clienteId != null
+      ? `cliente:${h.clienteId}`
+      : 'sin cliente';
+
+/** Los huecos que valen al acabar el turno (M6), con su búsqueda y su uso (S4). */
 function huecosDelTurno(
   ctx: MemoriaNegocio,
   pendiente: PropuestaNegocio | null,
@@ -239,13 +254,43 @@ function huecosDelTurno(
   return {
     huecosVigentes: new Set(ctx.huecos.map((h) => h.ref)),
     huecoDeLaPropuesta: pendiente?.huecoRef ?? null,
+    deCadaHueco: new Map(
+      ctx.huecos.map((h) => [
+        h.ref,
+        { busqueda: h.busqueda ?? 'antes', uso: usoDelHueco(h) },
+      ]),
+    ),
   };
 }
 
-/** Para el texto fijo, una sola tarjeta de huecos: su frase es la misma para todas (M6). */
-function conUnaDeHuecos(tarjetas: TarjetaNegocio[]): TarjetaNegocio[] {
-  const primera = tarjetas.find((t) => t.tipo === 'huecos');
-  return tarjetas.filter((t) => t.tipo !== 'huecos' || t === primera);
+/** La búsqueda de una tarjeta de huecos (la de su primer hueco), si se sabe. */
+function busquedaDeLaTarjeta(
+  t: TarjetaNegocio,
+  huecos: HuecosDelTurno,
+): string | undefined {
+  if (t.tipo !== 'huecos' || !Array.isArray(t.huecos)) return undefined;
+  const ref = t.huecos[0]?.ref;
+  return ref ? huecos.deCadaHueco?.get(ref)?.busqueda : undefined;
+}
+
+/**
+ * Para el texto fijo, una tarjeta de huecos por búsqueda: la frase de las
+ * de una misma búsqueda (una por sede) es la misma para todas (M6); las de
+ * otra búsqueda (los huecos de David junto a los de Ana) llevan la suya
+ * (S4). Sin saber de qué búsqueda es cada una, la primera.
+ */
+function conUnaDeHuecos(
+  tarjetas: TarjetaNegocio[],
+  huecos: HuecosDelTurno = {},
+): TarjetaNegocio[] {
+  const vistas = new Set<string>();
+  return tarjetas.filter((t) => {
+    if (t.tipo !== 'huecos') return true;
+    const clave = busquedaDeLaTarjeta(t, huecos) ?? '?';
+    if (vistas.has(clave)) return false;
+    vistas.add(clave);
+    return true;
+  });
 }
 
 /**
@@ -287,6 +332,10 @@ function juntarCitas(
  * misma búsqueda (la última: sus refs son las de ctx.huecos, en
  * `huecos.huecosVigentes`): van todas; si la propuesta pendiente sale de
  * una de ellas, ninguna, que ya está elegido (M6).
+ * Con `huecos.deCadaHueco` (las búsquedas de este turno y para qué es
+ * cada una), de cada uso va su última búsqueda, con todas sus tarjetas, y
+ * la de la propuesta pendiente no: la reserva de Ana sale de su búsqueda
+ * y los huecos buscados para David siguen a su lado (S4, 3607).
  */
 export function ordenarTarjetasNegocio(
   tarjetas: TarjetaNegocio[],
@@ -294,6 +343,13 @@ export function ordenarTarjetasNegocio(
   inicioDeCita: (ref: string) => string | null = () => null,
   huecos: HuecosDelTurno = {},
 ): TarjetaNegocio[] {
+  const porBusqueda = conLasBusquedasDelTurno(
+    tarjetas,
+    pendiente,
+    inicioDeCita,
+    huecos,
+  );
+  if (porBusqueda) return porBusqueda;
   const ultimas = new Map<string, TarjetaNegocio>();
   const deCitas: TarjetaDeCitas[] = [];
   const deHuecos: TarjetaDeHuecos[] = [];
@@ -332,6 +388,60 @@ export function ordenarTarjetasNegocio(
   return ordenadas.flatMap((t): TarjetaNegocio[] =>
     t.tipo !== 'huecos' ? [t] : yaElegido ? [] : grupo,
   );
+}
+
+/**
+ * Las tarjetas con las búsquedas de huecos del turno (S4): de cada uso
+ * (mover una cita, una reserva para un cliente, sin cliente) su última
+ * búsqueda, con todas sus tarjetas (una por sede, M6), en su orden y en
+ * el sitio de los huecos; la búsqueda de la que sale la propuesta
+ * pendiente, ninguna (ya está elegido). Null si no se sabe de qué búsqueda
+ * es ninguna tarjeta de huecos: entonces, como siempre.
+ */
+function conLasBusquedasDelTurno(
+  tarjetas: TarjetaNegocio[],
+  pendiente: string | null,
+  inicioDeCita: (ref: string) => string | null,
+  huecos: HuecosDelTurno,
+): TarjetaNegocio[] | null {
+  const mapa = huecos.deCadaHueco;
+  if (!mapa) return null;
+  const deHuecos = tarjetas.filter(
+    (t): t is TarjetaDeHuecos => t.tipo === 'huecos',
+  );
+  const deLa = (t: TarjetaDeHuecos) => {
+    const ref = Array.isArray(t.huecos) ? t.huecos[0]?.ref : undefined;
+    return ref ? mapa.get(ref) : undefined;
+  };
+  if (!deHuecos.some((t) => deLa(t))) return null;
+  /* la última búsqueda de cada uso */
+  const ultimaDe = new Map<string, string>();
+  for (const t of deHuecos) {
+    const suya = deLa(t);
+    if (suya) ultimaDe.set(suya.uso, suya.busqueda);
+  }
+  const elegida = huecos.huecoDeLaPropuesta
+    ? mapa.get(huecos.huecoDeLaPropuesta)?.busqueda
+    : undefined;
+  const van = new Set([...ultimaDe.values()].filter((b) => b !== elegida));
+  const lasQueVan = deHuecos.filter((t) => {
+    const suya = deLa(t);
+    return !!suya && van.has(suya.busqueda);
+  });
+  /* las demás, como siempre (una por tipo); los huecos, en su sitio */
+  const resto = ordenarTarjetasNegocio(
+    tarjetas.filter((t) => t.tipo !== 'huecos'),
+    pendiente,
+    inicioDeCita,
+  );
+  const sitio = ORDEN_TARJETAS.indexOf('huecos');
+  const posicion = (tipo: string) => {
+    const i = ORDEN_TARJETAS.indexOf(tipo);
+    return i < 0 ? ORDEN_TARJETAS.length : i;
+  };
+  const antes = resto.filter((t) => posicion(t.tipo) < sitio);
+  const despues = resto.filter((t) => posicion(t.tipo) >= sitio);
+  return [...antes, ...lasQueVan, ...despues];
 }
 
 /**
@@ -1608,6 +1718,7 @@ export class TurnoNegocioService {
     const textoFijoDelTurno = (idiomaDelTurno: Idioma): string | null => {
       const pendiente = propuestaVigente(ctx);
       const zonaFija = zonaDeLaPropuestaNegocio(pendiente, ctx, sesion);
+      const delTurno = huecosDelTurno(ctx, pendiente);
       return textoFijoNegocio({
         tarjetas: conUnaDeHuecos(
           sinHuecosJuntoAlAltaNegocio(
@@ -1616,13 +1727,14 @@ export class TurnoNegocioService {
                 tarjetas,
                 pendiente?.ref ?? null,
                 undefined,
-                huecosDelTurno(ctx, pendiente),
+                delTurno,
               ),
               pendiente,
             ),
             pendiente,
             mensaje,
           ),
+          delTurno,
         ),
         pendiente,
         idioma: idiomaDelTurno,

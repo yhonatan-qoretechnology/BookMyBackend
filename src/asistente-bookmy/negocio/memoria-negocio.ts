@@ -121,6 +121,13 @@ export interface HuecoNegocio {
    * guardados antes de existir el campo no lo traen (de hace rato).
    */
   turno?: number;
+  /**
+   * La búsqueda de la que sale: la ref del primer hueco de esa búsqueda.
+   * Un turno guarda todas sus búsquedas (S4, 3607) y así se sabe qué
+   * tarjetas son de la misma (una por sede, M6). Los guardados antes de
+   * existir el campo no lo traen.
+   */
+  busqueda?: string;
 }
 
 /** Un servicio ya visto en el chat, con su id: así no hay que inventarlo. */
@@ -3878,6 +3885,34 @@ export function recordarProfesional(
     ...ctx.profesionales.filter((x) => x.id !== p.id),
     { id: p.id, nombre: p.nombre, sedeId: p.sedeId ?? ya?.sedeId ?? null },
   ].slice(-MAX_PROFESIONALES_VISTOS);
+}
+
+/** Cuántos huecos se guardan como mucho (las búsquedas de un mismo turno). */
+export const MAX_HUECOS_GUARDADOS = 30;
+
+/**
+ * Guarda los huecos de una búsqueda (vacía si no salió ninguno). Los de
+ * las búsquedas anteriores del mismo turno siguen valiendo: con
+ * «resérvale a Ana… y busca huecos para David», la reserva de Ana se
+ * prepara con un hueco de su búsqueda aunque después se buscaran los de
+ * David (S4, 3607: «hueco_ref desconocido»). Los de otros turnos, no:
+ * cada mensaje que busca empieza la lista. Cada hueco nuevo lleva su
+ * búsqueda (la ref del primero). Las refs no se repiten (un solo
+ * contador); si una se repitiera, gana la nueva. Como mucho
+ * MAX_HUECOS_GUARDADOS, los más nuevos.
+ */
+export function guardarHuecosDeLaBusqueda(
+  ctx: MemoriaNegocio,
+  nuevos: HuecoNegocio[],
+  turno: number,
+): void {
+  const busqueda = nuevos[0]?.ref;
+  for (const h of nuevos) h.busqueda ??= busqueda;
+  const refs = new Set(nuevos.map((h) => h.ref));
+  const delTurno = ctx.huecos.filter(
+    (h) => h.turno === turno && !refs.has(h.ref),
+  );
+  ctx.huecos = [...delTurno, ...nuevos].slice(-MAX_HUECOS_GUARDADOS);
 }
 
 /** La siguiente referencia (k1, h2, c3, p4…), con un solo contador. */

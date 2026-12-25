@@ -295,6 +295,21 @@ const pide = (
   usage: { entrada: 100, salida: 20 },
 });
 
+/** El modelo pide varias herramientas en la misma respuesta (como en la 3607). */
+const pideVarias = (
+  llamadas: Array<[string, Record<string, unknown>]>,
+): LlmChatResult => ({
+  content: null,
+  toolCalls: llamadas.map(([nombre, args], i) => ({
+    id: `t-${nombre}-${i}`,
+    type: 'function' as const,
+    function: { name: nombre, arguments: JSON.stringify(args) },
+  })),
+  finishReason: 'tool_calls',
+  model: 'gpt-4.1-mini',
+  usage: { entrada: 100, salida: 20 },
+});
+
 type Escritura = {
   where: Record<string, unknown>;
   data: Record<string, unknown>;
@@ -3644,6 +3659,98 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       );
     },
   );
+
+  /* ── Prueba en vivo del 24/12, como el dueño (usuario 116) ──────────
+     «Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en
+     Demo Centro y busca huecos para David Ortiz ese día» (3606, 3680) o
+     «… el martes 12» (3627, 3682): la reserva de Ana salía bien, pero los
+     huecos de David no salían o no decían que eran suyos. */
+  const S4_DEL_11 =
+    'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos para David Ortiz ese día';
+  /** Libres el lunes 11 y el martes 12 de enero: Lucia todo el día y Marco a las 17:00. */
+  const LIBRES_DE_ENERO: Array<[number, number]> = [
+    [540, 25],
+    [630, 25],
+    [720, 25],
+    [810, 25],
+    [900, 25],
+    [915, 25],
+    [930, 25],
+    [945, 25],
+    [960, 25],
+    [975, 25],
+    [990, 25],
+    [1020, 26],
+  ];
+  const agendaDeEnero = () =>
+    agendaDemoDias({
+      '2027-01-11': LIBRES_DE_ENERO,
+      '2027-01-12': LIBRES_DE_ENERO,
+    });
+  /** La búsqueda de la 3607: el lunes 11, solo ese día, cerca de las 16:00. */
+  const DEL_11_A_LAS_16 = {
+    sede_id: 5,
+    servicio_id: 191,
+    fecha: '2027-01-11',
+    hora_preferida: '16:00',
+    solo_ese_dia: true,
+  };
+
+  it('vivo 24/12 · H1 (3606-3607): dos búsquedas iguales en el turno; la reserva de Ana con un hueco de la primera no es «hueco_ref desconocido» y la tarjeta de la otra búsqueda sigue', async () => {
+    const m = montar({ datos: datosDemo(), agenda: agendaDeEnero() });
+    let primera: string | undefined;
+    /* Lo que hizo el modelo en la 3607: los dos clientes, las dos
+       búsquedas iguales (la segunda era la de David) y la reserva de Ana
+       con el hueco de las 16:00 de la primera. */
+    m.openai.chat
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+      .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+      .mockResolvedValueOnce(
+        pideVarias([
+          ['buscar_huecos', DEL_11_A_LAS_16],
+          ['buscar_huecos', DEL_11_A_LAS_16],
+        ]),
+      )
+      .mockImplementationOnce(() => {
+        const vistos = loQueVioElModelo(m);
+        const delPrimero = vistos[vistos.length - 2];
+        const suyos = delPrimero.huecos as Array<{ ref: string; hora: string }>;
+        primera = suyos.find((h) => h.hora === '16:00')?.ref;
+        return Promise.resolve(
+          pide('preparar_reserva', { hueco_ref: primera, cliente_ref: 'k1' }),
+        );
+      })
+      .mockResolvedValue(texto('He preparado la reserva de Ana.'));
+
+    const r = await escribe(m, S4_DEL_11, memoriaNegocioVacia(), undefined, {
+      sesion: DUENO,
+    });
+
+    expect(primera).toBeDefined();
+    expect(auditoria(m).map((u) => u.resumen)).not.toContain(
+      'preparar_reserva: hueco_ref desconocido',
+    );
+    const final = memoriaFinal(m);
+    expect(final.propuesta).toEqual(
+      expect.objectContaining({
+        tipo: 'RESERVA',
+        clienteId: 36,
+        huecoRef: primera,
+      }),
+    );
+    expect(final.propuesta?.reserva).toEqual(
+      expect.objectContaining({ dia: '2027-01-11', hora: '16:00' }),
+    );
+    /* la tarjeta de Ana y la de la otra búsqueda (no la de la reserva) */
+    const tipos = r.mensaje.tarjetas.map((t) => t.tipo);
+    expect(tipos).toContain('resumen');
+    const deHuecos = r.mensaje.tarjetas.filter((t) => t.tipo === 'huecos');
+    expect(deHuecos).toHaveLength(1);
+    const losDeLaTarjeta = (deHuecos[0] as { huecos: Array<{ ref: string }> })
+      .huecos;
+    expect(losDeLaTarjeta.map((h) => h.ref)).not.toContain(primera);
+    expect(m.acciones.reservar).not.toHaveBeenCalled();
+  });
 });
 
 /* Revisión de la octava ronda (R6B-4): la reserva de Ana López (p5) sigue

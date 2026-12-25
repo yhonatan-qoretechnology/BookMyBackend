@@ -2539,6 +2539,101 @@ describe('ordenarTarjetasNegocio · los libres a una hora en varias sedes (M6)',
   });
 });
 
+/* Prueba en vivo del 24/12 (H1, 3607): la reserva de Ana salió de una
+   búsqueda y los huecos que se buscaron para David, de otra; con una
+   tarjeta por tipo (la última), la de David se perdía si la propuesta
+   salía de ella, o salía la de Ana si era la última. */
+describe('ordenarTarjetasNegocio · las búsquedas de un mismo turno (vivo 24/12, H1)', () => {
+  const deHuecos = (refs: string[]) =>
+    tarjeta({
+      tipo: 'huecos',
+      titulo: 'lunes 11 de enero',
+      fecha: 'el lunes 11 de enero',
+      sede: 'Demo Centro',
+      servicio: 'Corte de pelo',
+      huecos: refs.map((ref) => ({
+        ref,
+        hora: '16:00',
+        profesional: 'Lucia Fernandez',
+        texto: '16:00 con Lucia Fernandez',
+      })),
+    });
+  const deAna = deHuecos(['h4', 'h5']);
+  const deDavid = deHuecos(['h6', 'h7']);
+  const otraDeDavid = deHuecos(['h8']);
+  const centro = deHuecos(['h10']);
+  const playa = deHuecos(['h11']);
+  const CLIENTES = tarjeta({ tipo: 'clientes', clientes: [] });
+  /** De cada hueco, su búsqueda y para qué es. */
+  const mapa = (
+    filas: Array<[string[], string, string]>,
+  ): ReadonlyMap<string, { busqueda: string; uso: string }> =>
+    new Map(
+      filas.flatMap(([refs, busqueda, uso]) =>
+        refs.map((ref): [string, { busqueda: string; uso: string }] => [
+          ref,
+          { busqueda, uso },
+        ]),
+      ),
+    );
+
+  it('la propuesta de Ana sale de su búsqueda: va la de David, no la de Ana (aunque la de Ana sea la última)', () => {
+    const deCadaHueco = mapa([
+      [['h6', 'h7'], 'h6', 'cliente:43'],
+      [['h4', 'h5'], 'h4', 'sin cliente'],
+    ]);
+    const r = ordenarTarjetasNegocio(
+      [CLIENTES, deDavid, deAna, RESUMEN_P5],
+      'p5',
+      () => null,
+      { deCadaHueco, huecoDeLaPropuesta: 'h4' },
+    );
+
+    expect(r).toEqual([CLIENTES, deDavid, RESUMEN_P5]);
+  });
+
+  it('dos búsquedas para lo mismo: solo la última, como siempre; si la propuesta sale de la otra, también', () => {
+    const deCadaHueco = mapa([
+      [['h6', 'h7'], 'h6', 'cliente:43'],
+      [['h8'], 'h8', 'cliente:43'],
+    ]);
+    expect(
+      ordenarTarjetasNegocio([deDavid, otraDeDavid], null, () => null, {
+        deCadaHueco,
+      }),
+    ).toEqual([otraDeDavid]);
+  });
+
+  it('los libres a una hora en varias sedes son una búsqueda: van todas, o ninguna si la propuesta sale de una (M6)', () => {
+    const deCadaHueco = mapa([
+      [['h10'], 'h10', 'sin cliente'],
+      [['h11'], 'h10', 'sin cliente'],
+      [['h6', 'h7'], 'h6', 'cliente:43'],
+    ]);
+    expect(
+      ordenarTarjetasNegocio([centro, playa, CLIENTES], null, () => null, {
+        deCadaHueco,
+      }),
+    ).toEqual([CLIENTES, centro, playa]);
+    expect(
+      ordenarTarjetasNegocio(
+        [centro, playa, deDavid, RESUMEN_P5],
+        'p5',
+        () => null,
+        { deCadaHueco, huecoDeLaPropuesta: 'h11' },
+      ),
+    ).toEqual([deDavid, RESUMEN_P5]);
+  });
+
+  it('sin saber de qué búsqueda es ninguna tarjeta, como siempre (la última)', () => {
+    expect(
+      ordenarTarjetasNegocio([deAna, deDavid], null, () => null, {
+        deCadaHueco: mapa([]),
+      }),
+    ).toEqual([deDavid]);
+  });
+});
+
 describe('turno del chat del negocio · lo que escribe antes de la nota', () => {
   it('«No, no quiero una reserva nueva»: la reserva pendiente se descarta (y queda apuntado)', async () => {
     const m = montar();

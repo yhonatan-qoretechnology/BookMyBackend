@@ -89,6 +89,7 @@ import {
   diaNuevoQueDice,
   diasDelMensaje,
   diasQuePuedeSer,
+  guardarHuecosDeLaBusqueda,
   hablaDeAlguienSinNombre,
   hablaDeUnTercero,
   hayOtroClienteDespues,
@@ -1006,8 +1007,9 @@ function diaYHoraDe(
 const MAX_HUECOS_QUE_VALEN = 12;
 
 /**
- * Un hueco_ref que no está en la lista (era de una búsqueda anterior: cada
- * una la cambia): no dice que la hora esté ocupada (FD-08) y da los que
+ * Un hueco_ref que no está en la lista (era de un mensaje anterior: cada
+ * mensaje que busca la cambia; las búsquedas de un mismo turno valen
+ * todas, S4): no dice que la hora esté ocupada (FD-08) y da los que
  * valen ahora, para que no tenga que volver a buscar (M7). `siNo`: qué
  * hacer si el que quiere no está.
  */
@@ -1022,7 +1024,7 @@ function textoHuecoQueNoVale(
     .slice(0, MAX_HUECOS_QUE_VALEN)
     .map((h) => huecoParaElModelo(t.ctx, h, hoy));
   const mas = t.ctx.huecos.length > MAX_HUECOS_QUE_VALEN ? '; …' : '';
-  const empieza = `No conozco ese hueco_ref${ref ? ` (${ref})` : ''}: cada búsqueda cambia la lista de huecos y solo valen los de la última. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada.`;
+  const empieza = `No conozco ese hueco_ref${ref ? ` (${ref})` : ''}: cada mensaje que busca huecos cambia la lista y solo valen los de sus búsquedas. Eso no quiere decir que la hora esté ocupada (puede seguir libre): no digas que está ocupada.`;
   return valen.length
     ? `${empieza} Los que valen ahora: ${valen.join('; ')}${mas}. Si el que quieres está ahí, prepara con su hueco_ref; si no, ${siNo}`
     : `${empieza} ${siNo.charAt(0).toUpperCase()}${siNo.slice(1)}`;
@@ -2981,7 +2983,7 @@ export class HerramientasNegocioService {
       });
     }
     if (!guardados.length || !dia) return null;
-    t.ctx.huecos = guardados;
+    guardarHuecosDeLaBusqueda(t.ctx, guardados, t.turno);
     for (const h of guardados) {
       recordarProfesional(t.ctx, {
         id: h.profesionalId,
@@ -3587,7 +3589,8 @@ export class HerramientasNegocioService {
     const antes = `${lasDos}${avisoPara}${avisoLibres}`;
 
     if (!r.dia || huecos.length === 0) {
-      t.ctx.huecos = [];
+      /* sin huecos: los de otras búsquedas de este turno siguen (S4) */
+      guardarHuecosDeLaBusqueda(t.ctx, [], t.turno);
       return {
         datos: {
           huecos: [],
@@ -3638,7 +3641,8 @@ export class HerramientasNegocioService {
         turno: t.turno,
       };
     });
-    t.ctx.huecos = guardados;
+    /* con los de las otras búsquedas de este turno (S4, 3607) */
+    guardarHuecosDeLaBusqueda(t.ctx, guardados, t.turno);
     /* Sus ids, para los turnos siguientes (que no los invente). */
     for (const h of guardados) {
       recordarProfesional(t.ctx, {
