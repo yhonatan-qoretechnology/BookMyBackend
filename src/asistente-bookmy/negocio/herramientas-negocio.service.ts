@@ -5105,10 +5105,12 @@ export class HerramientasNegocioService {
       }
       /* Mover no cambia la sede: «pásala a la de la playa» con la cita en
          Demo Centro no se busca en silencio en su sede (R7A-5). Que lo
-         diga y ofrezca cancelarla y reservar allí: dos pasos, cada uno
+         diga y ofrezca reservar allí y cancelarla: dos pasos, cada uno
          con su tarjeta y su «sí», y la pregunta solo por el primero (en
-         la 3753 preguntó una vez por los dos, sin tarjeta). «Pásala a la
-         playa» también pide Demo Playa (R8B-6). */
+         la 3753 preguntó una vez por los dos, sin tarjeta). Primero la
+         reserva nueva: cancelar antes, sin saber si allí hay hueco, podía
+         dejarla sin cita (R8B-4). «Pásala a la playa» también pide Demo
+         Playa (R8B-6). */
       const otraSede = sedeAdondeMoverLaCita(
         t.mensaje ?? '',
         a.sedes,
@@ -5121,11 +5123,7 @@ export class HerramientasNegocioService {
         /* dentro de la frase de ejemplo, sin sus comillas */
         const otraEnLaFrase = otra.slice(1, -1);
         return error(
-          `Una cita no se puede pasar a otra sede: la de ${nombreEntreComillas(leida.cita.cliente.nombre)} es en ${nombreEntreComillas(suya)} y el mensaje pide ${otra}. Díselo así y, si quiere ir a ${otra}, dile que son dos pasos, cada uno con su tarjeta y su «sí»: primero se cancela esta cita y después se le reserva allí una nueva. Nunca una sola pregunta de sí o no para las dos cosas: pregunta solo por el primer paso, de tú, por ejemplo: «Una cita no se puede pasar de una sede a otra. Si quieres que vaya a ${otraEnLaFrase}, son dos pasos, cada uno con su tarjeta y tu “sí”: primero te preparo la cancelación de esta cita y, cuando la confirmes, le busco hueco allí para la reserva nueva. ¿Te preparo la cancelación?». No prepares ningún cambio.${
-            aplicada
-              ? ' Si lo que pide ahora es una reserva nueva allí, busca con reserva_nueva: true.'
-              : ''
-          }`,
+          `Una cita no se puede pasar a otra sede: la de ${nombreEntreComillas(leida.cita.cliente.nombre)} es en ${nombreEntreComillas(suya)} y el mensaje pide ${otra}. Díselo así y, si quiere ir a ${otra}, dile que son dos pasos, cada uno con su tarjeta y su «sí»: primero se le reserva allí una nueva y, cuando esté confirmada, se cancela esta (así no se queda sin cita si allí no hay hueco). Nunca una sola pregunta de sí o no para las dos cosas: pregunta solo por el primer paso, de tú, por ejemplo: «Una cita no se puede pasar de una sede a otra. Si quieres que vaya a ${otraEnLaFrase}, son dos pasos, cada uno con su tarjeta y tu “sí”: primero le busco hueco allí y te preparo la reserva nueva y, cuando la confirmes, te preparo la cancelación de esta cita. ¿Le busco hueco en ${otraEnLaFrase}?». No canceles esta cita ni prepares ningún cambio: si te dice que sí, busca en ${otra} con reserva_nueva: true.`,
           `huecos: la cita ${leida.cita.id} es de la sede ${leida.cita.sedeId} y el mensaje pide la ${otraSede.id}`,
         );
       }

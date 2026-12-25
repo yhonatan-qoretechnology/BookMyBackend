@@ -5848,8 +5848,11 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
        error le dice ahora que son dos pasos, cada uno con su tarjeta y su
        «sí», que pregunte solo por el primero, y con qué frase. */
     const DIJO_3752 = 'Pásala a la de la playa, a la misma hora';
+    /* Revisión de la undécima ronda, R8B-4: primero la reserva nueva allí y
+       después la cancelación de esta; cancelar primero, sin saber si allí
+       hay hueco, podía dejarla sin cita. */
     const FRASE_DE_DOS_PASOS =
-      'Una cita no se puede pasar de una sede a otra. Si quieres que vaya a Demo Playa, son dos pasos, cada uno con su tarjeta y tu “sí”: primero te preparo la cancelación de esta cita y, cuando la confirmes, le busco hueco allí para la reserva nueva. ¿Te preparo la cancelación?';
+      'Una cita no se puede pasar de una sede a otra. Si quieres que vaya a Demo Playa, son dos pasos, cada uno con su tarjeta y tu “sí”: primero le busco hueco allí y te preparo la reserva nueva y, cuando la confirmes, te preparo la cancelación de esta cita. ¿Le busco hueco en Demo Playa?';
     /** La 3752: la cita de Irene (la 926) en Demo Centro, ya vista, y el modelo que la busca en Demo Playa. */
     const comoEnLa3752 = (contesta: string) => {
       const datos = datosDemo();
@@ -5899,7 +5902,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       return { m, ctx };
     };
 
-    it('4c (3753) · «Pásala a la de la playa, a la misma hora» con la cita de Irene en Demo Centro: el error pide dos pasos, cada uno con su tarjeta y su «sí», y preguntar solo por el primero, con su frase', async () => {
+    it('4c (3753) y R8B-4 · «Pásala a la de la playa, a la misma hora» con la cita de Irene en Demo Centro: el error pide dos pasos, cada uno con su tarjeta y su «sí», primero la reserva nueva allí, y preguntar solo por el primero, con su frase', async () => {
       const { m, ctx } = comoEnLa3752(
         'La cita de Irene Prueba Modelo es en Demo Centro y no se puede cambiar de sede. Si quiere ir a Demo Playa, puedo cancelar esta cita y buscar una nueva allí; ¿quieres que lo haga?',
       );
@@ -5907,7 +5910,7 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       await escribe(m, DIJO_3752, ctx, undefined, { sesion: DUENO });
 
       expect(loQueVioElModelo(m)[0].error).toBe(
-        `Una cita no se puede pasar a otra sede: la de «Irene Prueba Modelo» es en «Demo Centro» y el mensaje pide «Demo Playa». Díselo así y, si quiere ir a «Demo Playa», dile que son dos pasos, cada uno con su tarjeta y su «sí»: primero se cancela esta cita y después se le reserva allí una nueva. Nunca una sola pregunta de sí o no para las dos cosas: pregunta solo por el primer paso, de tú, por ejemplo: «${FRASE_DE_DOS_PASOS}». No prepares ningún cambio.`,
+        `Una cita no se puede pasar a otra sede: la de «Irene Prueba Modelo» es en «Demo Centro» y el mensaje pide «Demo Playa». Díselo así y, si quiere ir a «Demo Playa», dile que son dos pasos, cada uno con su tarjeta y su «sí»: primero se le reserva allí una nueva y, cuando esté confirmada, se cancela esta (así no se queda sin cita si allí no hay hueco). Nunca una sola pregunta de sí o no para las dos cosas: pregunta solo por el primer paso, de tú, por ejemplo: «${FRASE_DE_DOS_PASOS}». No canceles esta cita ni prepares ningún cambio: si te dice que sí, busca en «Demo Playa» con reserva_nueva: true.`,
       );
       expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
       expect(memoriaFinal(m).propuesta).toBeNull();
