@@ -5255,6 +5255,262 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         expect.objectContaining({ sedeId: 5, hora: '10:00' }),
       );
     });
+
+    /* R7A-4: la excepción de R6A-5 dependía del orden de las herramientas.
+       Si el modelo buscaba a Ana antes que a David, David aún no estaba en
+       el chat y la sede de su trozo se aplicaba a la reserva de Ana. */
+    it('R7A-4 · el dueño «… a las 16:00 y busca huecos para David Ortiz en la de la playa ese día», buscando a Ana antes que a David: la reserva de Ana no se manda a Demo Playa', async () => {
+      const m = montar({
+        datos: datosDemo(),
+        agenda: agendaDemoDias({
+          '2027-01-11': [...LIBRES_DE_ENERO, [960, 27], [600, 27]],
+        }),
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+        .mockResolvedValueOnce(pide('buscar_huecos', DEL_11_A_LAS_16))
+        .mockImplementationOnce(() => {
+          const e = loQueVioElModelo(m).slice(-1)[0]?.error;
+          return Promise.resolve(
+            typeof e === 'string' && e.includes('sede_id 6')
+              ? pide('buscar_huecos', { ...DEL_11_A_LAS_16, sede_id: 6 })
+              : pide('preparar_reserva', {
+                  hueco_ref: refDelHueco(
+                    loQueVioElModelo(m),
+                    '16:00',
+                    'Lucia Fernandez',
+                  ),
+                  cliente_ref: 'k1',
+                }),
+          );
+        })
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            loQueVioElModelo(m).slice(-1)[0]?.huecos
+              ? pide('preparar_reserva', {
+                  hueco_ref: refDelHueco(
+                    loQueVioElModelo(m),
+                    '16:00',
+                    'Paula Gomez',
+                  ),
+                  cliente_ref: 'k1',
+                })
+              : texto('Listo.'),
+          ),
+        )
+        .mockResolvedValue(texto('He preparado la reserva de Ana.'));
+
+      await escribe(
+        m,
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 y busca huecos para David Ortiz en la de la playa ese día',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(erroresDeSede(m)).toEqual([]);
+      expect(memoriaFinal(m).propuesta?.reserva).toEqual(
+        expect.objectContaining({ sedeId: 5, hora: '16:00' }),
+      );
+    });
+
+    it('R7A-4 · y si el trozo de Ana es el que nombra la playa («… a las 16:00 en la de la playa y busca huecos para David…»), su búsqueda de las 16:00 sí va a Demo Playa', async () => {
+      const m = montar({
+        datos: datosDemo(),
+        agenda: agendaDemoDias({
+          '2027-01-11': [...LIBRES_DE_ENERO, [960, 27], [600, 27]],
+        }),
+      });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+        .mockResolvedValueOnce(pide('buscar_huecos', DEL_11_A_LAS_16))
+        .mockResolvedValue(texto('Listo.'));
+
+      await escribe(
+        m,
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en la de la playa y busca huecos para David Ortiz ese día',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(erroresDeSede(m)).toEqual([
+        'huecos: el mensaje pide la sede 6, no la 5',
+      ]);
+    });
+
+    /** La agenda con la manicura de Ivan (solo en Demo Playa) el martes 12. */
+    const agendaConManicura = () =>
+      agendaDemoDias({
+        '2027-01-11': LIBRES_DE_ENERO,
+        '2027-01-12': [...LIBRES_DE_ENERO, [600, 28], [660, 28]],
+      });
+    /** Ana y David buscados, la reserva de Ana preparada a las 16:00 y luego `deDavid`. */
+    const anaPreparadaY = (
+      m: Montaje,
+      deDavid: Array<Record<string, unknown>>,
+    ) => {
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+        .mockResolvedValueOnce(pide('buscar_huecos', DEL_11_A_LAS_16))
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: refDelHueco(
+                loQueVioElModelo(m),
+                '16:00',
+                'Lucia Fernandez',
+              ),
+              cliente_ref: 'k1',
+            }),
+          ),
+        );
+      for (const args of deDavid) {
+        m.openai.chat.mockResolvedValueOnce(pide('buscar_huecos', args));
+      }
+      m.openai.chat.mockResolvedValue(texto('Listo.'));
+    };
+    const huecosDeDavid = (m: Montaje) =>
+      memoriaFinal(m).huecos.filter((h) => h.clienteId === 43);
+
+    /* R7B-4: la sede del trozo de Ana bloqueaba la única sede donde David
+       puede tener su servicio. */
+    it('R7B-4 · «… en Demo Centro y busca huecos de manicura para David Ortiz el martes 12», con la manicura solo en Demo Playa: sus huecos de manicura en Demo Playa', async () => {
+      const m = montar({ datos: conLaManicura(), agenda: agendaConManicura() });
+      anaPreparadaY(m, [{ sede_id: 6, servicio_id: 193, fecha: '2027-01-12' }]);
+
+      await escribe(
+        m,
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos de manicura para David Ortiz el martes 12',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(erroresDeSede(m)).toEqual([]);
+      /* la agenda de mentira da siempre el corte: se mira lo que se buscó */
+      expect(m.agenda.buscarHuecos).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sedeId: 6, servicioId: 193 }),
+      );
+      expect(huecosDeDavid(m).length).toBeGreaterThan(0);
+      expect(huecosDeDavid(m).every((h) => h.sedeId === 6)).toBe(true);
+      expect(memoriaFinal(m).propuesta?.clienteId).toBe(36);
+    });
+
+    /* R7B-5: la sede que el mensaje anterior dijo para Ana se imponía a
+       David. */
+    it('R7B-5 · «Resérvale a Ana… en Demo Playa» y luego «Busca huecos de corte para David Ortiz el martes 12» en Demo Centro: sin error de sede', async () => {
+      const T1 =
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 10 en Demo Playa';
+      const LIBRES: Array<[number, number]> = [
+        [600, 25],
+        [600, 27],
+        [660, 25],
+        [660, 28],
+      ];
+      const ag = () =>
+        agendaDemoDias({ '2027-01-11': LIBRES, '2027-01-12': LIBRES });
+      const m = montar({ datos: datosDemo(), agenda: ag() });
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Ana Molina' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 6,
+            servicio_id: 191,
+            fecha: '2027-01-11',
+            hora_preferida: '10:00',
+          }),
+        )
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            pide('preparar_reserva', {
+              hueco_ref: refDelHueco(
+                loQueVioElModelo(m),
+                '10:00',
+                'Paula Gomez',
+              ),
+              cliente_ref: 'k1',
+            }),
+          ),
+        )
+        .mockResolvedValue(texto('Preparada.'));
+      const r1 = await escribe(m, T1, memoriaNegocioVacia(), undefined, {
+        sesion: DUENO,
+      });
+      const tras1 = memoriaFinal(m);
+
+      const m2 = otroTurno(T1, r1, ag());
+      m2.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'David Ortiz' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2027-01-12',
+          }),
+        )
+        .mockResolvedValue(texto('Te dejo sus huecos.'));
+      await escribe(
+        m2,
+        'Busca huecos de corte para David Ortiz el martes 12',
+        comoJson(tras1),
+        undefined,
+        { sesion: DUENO, turnos: 3 },
+      );
+
+      expect(erroresDeSede(m2)).toEqual([]);
+      expect(
+        memoriaFinal(m2).huecos.filter(
+          (h) => h.clienteId === 43 && h.sedeId === 5,
+        ).length,
+      ).toBeGreaterThan(0);
+    });
+
+    /* R7B-8: el servicio y la sede que dice el trozo de David no paraban
+       una búsqueda con lo del trozo de Ana. */
+    it('R7B-8 · «… y busca huecos de manicura para David Ortiz el martes 12» y el modelo le busca un corte: se para, y el error dice la manicura y dónde se hace', async () => {
+      const m = montar({ datos: conLaManicura(), agenda: agendaConManicura() });
+      anaPreparadaY(m, [{ sede_id: 5, servicio_id: 191, fecha: '2027-01-12' }]);
+
+      await escribe(
+        m,
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos de manicura para David Ortiz el martes 12',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(auditoria(m).map((u) => u.resumen)).toContain(
+        'huecos: para el cliente 43 el mensaje pide el servicio 193, no el 191',
+      );
+      const e = loQueVioElModelo(m).slice(-1)[0]?.error;
+      expect(e).toContain(
+        '«Manicura semipermanente» (servicio_id 193, en «Demo Playa»)',
+      );
+      expect(huecosDeDavid(m)).toEqual([]);
+    });
+
+    it('R7B-8 · «… y busca huecos para David Ortiz ese día en la de la playa» y el modelo le busca en Demo Centro: se para, los mensajes dicen Demo Playa', async () => {
+      const m = montar({ datos: datosDemo(), agenda: agendaDeEnero() });
+      anaPreparadaY(m, [{ sede_id: 5, servicio_id: 191, fecha: '2027-01-11' }]);
+
+      await escribe(
+        m,
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 en Demo Centro y busca huecos para David Ortiz ese día en la de la playa',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: DUENO },
+      );
+
+      expect(erroresDeSede(m)).toEqual([
+        'huecos: nadie pidió la sede 5 para el cliente 43',
+      ]);
+      expect(huecosDeDavid(m)).toEqual([]);
+      expect(memoriaFinal(m).propuesta?.reserva).toEqual(
+        expect.objectContaining({ sedeId: 5, hora: '16:00' }),
+      );
+    });
   });
 });
 

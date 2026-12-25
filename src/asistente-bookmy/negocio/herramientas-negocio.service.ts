@@ -1889,48 +1889,86 @@ export class HerramientasNegocioService {
   }
 
   /**
-   * La sede de su alcance que pide el mensaje (sedeQuePideElMensaje), sin
-   * los nombres de los clientes que conoce el chat: el dueño que dice «en
-   * la de la playa» (prueba en vivo del 24/12, 3658 y 3663). Con una sola
-   * sede (el admin de una sede), sin mensaje o si pide cosas para varios
-   * clientes («resérvale a Ana… en Centro y busca huecos para David»: la
-   * sede puede ser solo de uno, R6A-5), null.
+   * Lo del mensaje en que se mira la sede que pide (o excluye) el dueño:
+   * el mensaje entero o, si tiene varios pedidos («Resérvale a Ana… a las
+   * 16:00 y busca huecos para David… en la de la playa»), solo el trozo de
+   * esta búsqueda, el único cuya hora lleva (`hora`); si no se sabe cuál
+   * es, ninguno. Así cuenta aunque el chat aún no conozca al otro cliente
+   * (R7A-4). Con una sola sede, sin mensaje o con pedidos para varios
+   * clientes que ya conoce (la sede puede ser solo de uno, R6A-5), null.
    */
-  private sedeQuePide(
+  private dondeMirarLaSede(
     t: TurnoHerramientasNegocio,
-  ): AlcanceNegocio['sedes'][number] | null {
+    hora: string | null,
+    hoy: string,
+  ): string | null {
     const a = t.sesion.alcance;
     if (!t.mensaje || a.sedes.length < 2 || this.pideParaVarios(t)) {
       return null;
     }
-    return sedeQuePideElMensaje(t.mensaje, a.sedes, [
+    const pedidos = pedidosDelMensaje(t.ctx, t.mensaje).filter(
+      (p) => p.reserva || p.huecos,
+    );
+    if (pedidos.length < 2) return t.mensaje;
+    const soloHora = { diaSemana: null, numero: null, relativo: null };
+    const suyos = hora
+      ? pedidos.filter(
+          (p) =>
+            !!p.hora &&
+            cuadraConElDia({ ...soloHora, hora: p.hora }, hoy, hora, hoy),
+        )
+      : [];
+    return suyos.length === 1 ? suyos[0].texto : null;
+  }
+
+  /** Los nombres de los clientes que conoce el chat (para no leerlos como una sede). */
+  private clientesConocidos(t: TurnoHerramientasNegocio): string[] {
+    return [
       ...t.ctx.clientes.map((c) => c.nombre),
       ...(t.ctx.propuesta?.clienteNombre
         ? [t.ctx.propuesta.clienteNombre]
         : []),
-    ]);
+    ];
+  }
+
+  /**
+   * La sede de su alcance que pide el mensaje (sedeQuePideElMensaje) en lo
+   * que toca mirar (dondeMirarLaSede), sin los nombres de los clientes que
+   * conoce el chat: el dueño que dice «en la de la playa» (prueba en vivo
+   * del 24/12, 3658 y 3663). `busqueda`, la hora de la búsqueda de huecos
+   * y el día de hoy en su sede; sin ella (la agenda), el mensaje entero.
+   */
+  private sedeQuePide(
+    t: TurnoHerramientasNegocio,
+    busqueda: { hora: string | null; hoy: string } = { hora: null, hoy: '' },
+  ): AlcanceNegocio['sedes'][number] | null {
+    const texto = this.dondeMirarLaSede(t, busqueda.hora, busqueda.hoy);
+    if (!texto) return null;
+    return sedeQuePideElMensaje(
+      texto,
+      t.sesion.alcance.sedes,
+      this.clientesConocidos(t),
+    );
   }
 
   /**
    * La sede de su alcance que el mensaje excluye («…, pero no en la de la
-   * playa»: sedesQueExcluyeElMensaje), si es esa; con las mismas
-   * condiciones que sedeQuePide (R7A-2).
+   * playa»: sedesQueExcluyeElMensaje), si es esa; mirada como en
+   * sedeQuePide (R7A-2).
    */
   private sedeExcluida(
     t: TurnoHerramientasNegocio,
     sedeId: number,
+    busqueda: { hora: string | null; hoy: string },
   ): AlcanceNegocio['sedes'][number] | null {
-    const a = t.sesion.alcance;
-    if (!t.mensaje || a.sedes.length < 2 || this.pideParaVarios(t)) {
-      return null;
-    }
+    const texto = this.dondeMirarLaSede(t, busqueda.hora, busqueda.hoy);
+    if (!texto) return null;
     return (
-      sedesQueExcluyeElMensaje(t.mensaje, a.sedes, [
-        ...t.ctx.clientes.map((c) => c.nombre),
-        ...(t.ctx.propuesta?.clienteNombre
-          ? [t.ctx.propuesta.clienteNombre]
-          : []),
-      ]).find((s) => s.id === sedeId) ?? null
+      sedesQueExcluyeElMensaje(
+        texto,
+        t.sesion.alcance.sedes,
+        this.clientesConocidos(t),
+      ).find((s) => s.id === sedeId) ?? null
     );
   }
 
@@ -2952,6 +2990,77 @@ export class HerramientasNegocioService {
     return { clienteId: suyo.id, nota, linea };
   }
 
+  /** Los trozos del mensaje que son de ese cliente, si el mensaje también tiene trozos de otros. */
+  private trozosSuyos(
+    t: TurnoHerramientasNegocio,
+    mensaje: string,
+    clienteId: number,
+  ): string[] {
+    const trozos = pedidosDelMensaje(t.ctx, mensaje);
+    const suyos = trozos.filter((x) => x.clientes.includes(clienteId));
+    const deOtros = trozos.some(
+      (x) => x.clientes.length > 0 && !x.clientes.includes(clienteId),
+    );
+    return suyos.length && deOtros ? suyos.map((x) => x.texto) : [];
+  }
+
+  /** ¿Es un mensaje con trozos solo de otros clientes, ninguno de este? (R7B-5) */
+  private esSoloDeOtros(
+    t: TurnoHerramientasNegocio,
+    mensaje: string,
+    clienteId: number,
+  ): boolean {
+    const trozos = pedidosDelMensaje(t.ctx, mensaje).filter(
+      (x) => x.clientes.length > 0,
+    );
+    return (
+      trozos.length > 0 && !trozos.some((x) => x.clientes.includes(clienteId))
+    );
+  }
+
+  /**
+   * Dónde mirar, en un mensaje, la sede de los huecos de ese cliente
+   * (loQueNadiePidio):
+   *  · su trozo, si el mensaje tiene trozos de otros y el suyo nombra una
+   *    sede como un sitio («… y busca huecos para David ese día en la de la
+   *    playa»: R7B-8);
+   *  · en este mensaje con varios pedidos, el único trozo cuya hora lleva
+   *    la búsqueda, aunque el otro cliente aún no esté en el chat («… a las
+   *    16:00 y busca huecos para David… en la de la playa»: lo de las 16:00
+   *    es de Ana, R7A-4), nombre o no una sede;
+   *  · si no, el mensaje entero (`suyo` false): la sede que se dice para lo
+   *    del otro también vale para él (3633), si su servicio se hace allí.
+   */
+  private sedesParaLosHuecos(
+    t: TurnoHerramientasNegocio,
+    mensaje: string,
+    clienteId: number,
+    hora: string | null,
+    hoy: string,
+    clientes: string[],
+  ): { texto: string; suyo: boolean } {
+    const sedes = t.sesion.alcance.sedes;
+    const suyos = this.trozosSuyos(t, mensaje, clienteId).join(' ');
+    if (suyos && sedesNombradasComoUnSitio(suyos, sedes, clientes).length) {
+      return { texto: suyos, suyo: true };
+    }
+    if (mensaje === t.mensaje && hora && !suyos) {
+      const pedidos = pedidosDelMensaje(t.ctx, mensaje).filter(
+        (x) => x.reserva || x.huecos,
+      );
+      const soloHora = { diaSemana: null, numero: null, relativo: null };
+      const deLaHora = pedidos.filter(
+        (x) =>
+          !!x.hora &&
+          cuadraConElDia({ ...soloHora, hora: x.hora }, hoy, hora, hoy),
+      );
+      if (pedidos.length > 1 && deLaHora.length === 1) {
+        return { texto: deLaHora[0].texto, suyo: true };
+      }
+    }
+    return { texto: mensaje, suyo: false };
+  }
+
   /** ¿Lo nombra este mensaje o el anterior (al que contesta)? */
   private loNombraElMensaje(
     t: TurnoHerramientasNegocio,
@@ -2980,9 +3089,11 @@ export class HerramientasNegocioService {
    *  · el profesional: uno que nadie nombra (ni el de su propuesta o sus
    *    huecos) no filtra: se busca con cualquiera y se dice.
    * Con «lo de siempre» (su lo_habitual), su servicio y su profesional
-   * valen; la sede que nombran, no se cambia.
+   * valen; la sede que nombran, no se cambia. Un mensaje con trozos de
+   * otros clientes y ninguno suyo no cuenta (R7B-5); el servicio y la sede
+   * que dice su trozo, sí (R7B-8; ver sedesParaLosHuecos).
    */
-  private loQueNadiePidio(
+  private async loQueNadiePidio(
     t: TurnoHerramientasNegocio,
     p: {
       cliente: ClienteRecordado;
@@ -2991,13 +3102,21 @@ export class HerramientasNegocioService {
       deLaSede: ServicioDeSede[];
       profesionalId: number | null;
       validos: ReadonlyMap<number, string>;
+      /** la hora de la búsqueda (hora_preferida), si lleva */
+      hora: string | null;
     },
-  ):
+  ): Promise<
     | { error: string; resumen: string }
-    | { sinProfesional: boolean; aviso: string } {
+    | { sinProfesional: boolean; aviso: string }
+  > {
     const nada = { sinProfesional: false, aviso: '' };
+    /* Lo de otro cliente («Resérvale a Ana… en Demo Playa» y luego «Busca
+       huecos para David…»): ese mensaje no es suyo (R7B-5). */
     const dichos = [t.mensaje, t.mensajeAnterior].filter(
-      (m): m is string => typeof m === 'string' && !!m.trim(),
+      (m): m is string =>
+        typeof m === 'string' &&
+        !!m.trim() &&
+        !this.esSoloDeOtros(t, m, p.cliente.id),
     );
     if (!p.servicio) return nada;
     /* «lo de siempre»: su servicio y su profesional valen; una sede que
@@ -3037,6 +3156,44 @@ export class HerramientasNegocioService {
     const otrosDichos = p.deLaSede.filter(
       (g) => g.servicioId !== servicioId && loDicen(g),
     );
+    /* Su trozo nombra otro servicio («… y busca huecos de manicura para
+       David», buscando su corte): ese, en una sede que lo haga (R7B-8). */
+    const suyos = dichos.flatMap((d) => this.trozosSuyos(t, d, p.cliente.id));
+    if (!loDeSiempre && !servicioSuyo && suyos.length) {
+      const todos = await this.catalogo(
+        a,
+        a.sedes.map((s) => s.id),
+        t.idioma,
+      );
+      const nombrados = todos.filter((g) =>
+        [g.nombre, ...g.nombres].some((n) =>
+          suyos.some((x) => encajaServicio(n, x, true)),
+        ),
+      );
+      const pide = [
+        ...new Map(nombrados.map((g) => [g.servicioId, g])).values(),
+      ];
+      if (pide.length && !pide.some((g) => g.servicioId === servicioId)) {
+        const donde = (id: number) =>
+          [
+            ...new Set(
+              todos.filter((g) => g.servicioId === id).map((g) => g.sede),
+            ),
+          ]
+            .map((x) => nombreEntreComillas(x))
+            .join(', ');
+        const pedidos = pide
+          .map(
+            (g) =>
+              `${nombreEntreComillas(g.nombre)} (servicio_id ${g.servicioId}, en ${donde(g.servicioId)})`,
+          )
+          .join(' o ');
+        return {
+          error: `Para ${nombre} el mensaje pide ${pedidos}, no ${nombreEntreComillas(p.servicio.nombre)}: busca ese servicio en una sede que lo haga, o si no lo sabes, pregúntale de tú qué servicio le busca.`,
+          resumen: `huecos: para el cliente ${p.cliente.id} el mensaje pide el servicio ${pide.map((g) => g.servicioId).join(',')}, no el ${servicioId}`,
+        };
+      }
+    }
     if (
       !loDeSiempre &&
       !loDicen(p.servicio) &&
@@ -3055,24 +3212,39 @@ export class HerramientasNegocioService {
     /* Las que nombran como un sitio («en Demo Centro», «la de la playa»),
        como en sedeQuePideElMensaje: «que luego se va a la playa» no pide
        Demo Playa (3612, R6A-8). Y solo si la de la búsqueda no sale de
-       ninguna forma («la de la playa o en el centro»: las dos valen). */
-    const clientes = [
-      ...t.ctx.clientes.map((c) => c.nombre),
-      ...(t.ctx.propuesta?.clienteNombre
-        ? [t.ctx.propuesta.clienteNombre]
-        : []),
-    ];
+       ninguna forma («la de la playa o en el centro»: las dos valen). En
+       cada mensaje, lo que toca mirar (sedesParaLosHuecos). */
+    const clientes = this.clientesConocidos(t);
+    const hoy = diaEnZona(new Date(), p.sede.zona);
+    const fuentes = dichos.map((d) =>
+      this.sedesParaLosHuecos(t, d, p.cliente.id, p.hora, hoy, clientes),
+    );
     const comoUnSitio = new Set(
-      dichos.flatMap((d) =>
-        sedesNombradasComoUnSitio(d, a.sedes, clientes).map((s) => s.id),
+      fuentes.flatMap((f) =>
+        sedesNombradasComoUnSitio(f.texto, a.sedes, clientes).map((s) => s.id),
       ),
     );
     const nombradas = a.sedes.filter((s) => comoUnSitio.has(s.id));
-    const laDicen = dichos.some((d) => nombraLaSede(d, p.sede, a.sedes));
+    const laDicen = fuentes.some((f) => nombraLaSede(f.texto, p.sede, a.sedes));
     const sedeSuya =
       suReserva?.sedeId === p.sede.id ||
       susHuecos.some((h) => h.sedeId === p.sede.id);
-    if (nombradas.length && !laDicen && !sedeSuya) {
+    /* Dichas para lo de otro cliente y no en lo suyo («Resérvale a Ana…
+       en Demo Centro y busca huecos de manicura para David», con la
+       manicura solo en Demo Playa): solo si su servicio se hace allí
+       (R7B-4). */
+    const deLoDeOtro = fuentes.every((f) => !f.suyo);
+    const seHaceAlli =
+      !deLoDeOtro ||
+      !nombradas.length ||
+      (
+        await this.catalogo(
+          a,
+          nombradas.map((s) => s.id),
+          t.idioma,
+        )
+      ).some((g) => g.servicioId === servicioId);
+    if (nombradas.length && !laDicen && !sedeSuya && seHaceAlli) {
       return {
         error: `Para ${nombre} nadie ha pedido ${nombreEntreComillas(p.sede.nombre)}: los mensajes dicen ${listaDeIds(
           nombradas.map((s) => ({ id: s.id, nombre: s.nombre })),
@@ -4181,8 +4353,13 @@ export class HerramientasNegocioService {
     }
     /* El dueño pide la reserva en una sede que nombra («en la de la
        playa»): no se busca en otra (prueba en vivo del 24/12, 3658). Al
-       mover, la sede es la de la cita. */
-    const laQuePide = cita ? null : this.sedeQuePide(t);
+       mover, la sede es la de la cita. Con varios pedidos, la del trozo
+       de esta búsqueda (R7A-4). */
+    const deEstaBusqueda = {
+      hora: str(args.hora_preferida, 5),
+      hoy: diaEnZona(new Date(), sede.zona),
+    };
+    const laQuePide = cita ? null : this.sedeQuePide(t, deEstaBusqueda);
     if (laQuePide && laQuePide.id !== sede.id) {
       return error(
         `El mensaje pide ${nombreEntreComillas(laQuePide.nombre)} (sede_id ${laQuePide.id}), no ${nombreEntreComillas(sede.nombre)}: busca con sede_id ${laQuePide.id} y un servicio_id de esa sede (si no lo tienes, buscar_servicio con sede_id ${laQuePide.id}).`,
@@ -4190,7 +4367,9 @@ export class HerramientasNegocioService {
       );
     }
     /* Ni en la que excluye («…, pero no en la de la playa»): R7A-2. */
-    const excluida = cita ? null : this.sedeExcluida(t, sede.id);
+    const excluida = cita
+      ? null
+      : this.sedeExcluida(t, sede.id, deEstaBusqueda);
     if (excluida) {
       const otras = a.sedes.filter((s) => s.id !== excluida.id);
       return error(
@@ -4361,13 +4540,14 @@ export class HerramientasNegocioService {
        «¿quién está libre…?» sin cliente sigue igual. */
     let avisoSinPedir = '';
     if (!cita && paraCliente && this.loNombraElMensaje(t, paraCliente)) {
-      const sinPedir = this.loQueNadiePidio(t, {
+      const sinPedir = await this.loQueNadiePidio(t, {
         cliente: paraCliente,
         sede,
         servicio: servicio ?? null,
         deLaSede,
         profesionalId,
         validos,
+        hora: horaArg,
       });
       if ('error' in sinPedir) {
         return error(sinPedir.error, sinPedir.resumen);
