@@ -150,6 +150,14 @@ export interface HuecoNegocio {
    * de siempre no los cambia (undécima ronda). Sin el campo, no lo tocó.
    */
   tocado?: number;
+  /**
+   * Reserva nueva que es el primer paso de llevar a esta sede una cita
+   * del cliente que está en otra (el «sí» a los dos pasos, R7A-5): esa
+   * cita (appointments.id). Pasa a su propuesta: su «Ojo» dice que,
+   * cuando se confirme, se prepara la cancelación de esa (duodécima
+   * ronda, M1). Sin el campo, no lo es.
+   */
+  llevaLaCita?: number;
 }
 
 /** Un servicio ya visto en el chat, con su id: así no hay que inventarlo. */
@@ -213,6 +221,12 @@ export interface OtraCitaDelCliente {
   servicioPorIdioma?: ServicioPorIdioma;
   profesional: string | null;
   sedeNombre: string | null;
+  /**
+   * Es la cita que esta reserva lleva a otra sede (su primer paso, M1):
+   * cuando se confirme la reserva, se ofrece preparar su cancelación, con
+   * su tarjeta y su «sí». Sin el campo, no lo es.
+   */
+  seCancelaDespues?: true;
 }
 
 /** El nombre de un servicio en español y en inglés. */

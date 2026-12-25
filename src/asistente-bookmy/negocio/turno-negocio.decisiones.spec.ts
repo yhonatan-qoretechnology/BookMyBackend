@@ -9882,6 +9882,531 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           expect(memoriaFinal(m).propuesta).toBeNull();
         },
       );
+
+      /* M1 (vivo 25/12, 3838 → 3843): Irene Prueba Modelo (119) tiene su
+         manicura del martes 29 a las 10:30 en Demo Centro (la 926, la única
+         en pie). «Pásala a la playa, a la misma hora» da los dos pasos
+         (R7A-5, R8B-4) y su «sí» prepara la reserva nueva en Demo Playa: el
+         primer paso. Su «Ojo» decía «esto crea otra. Si querías moverla,
+         dímelo», justo lo que acababa de pedir. Ahora dice que, cuando
+         confirme esta, le prepara la cancelación de esa; y al confirmarla,
+         se la ofrece sin hacer nada (la cancelación va con su tarjeta y su
+         «sí»). */
+      describe('M1 · el «Ojo» del primer paso de llevar una cita a otra sede', () => {
+        const IRENE = { id: 119, nombre: 'Irene Prueba Modelo' };
+        /** Las citas de verdad de Irene en dev: solo sigue en pie la 926. */
+        const CITAS_DE_IRENE: CitaDeVerdad[] = [
+          [946, 5, 193, 26, 'CANCELLED', '2026-12-31T09:15:00Z'],
+          [941, 5, 191, 25, 'CANCELLED', '2026-12-30T16:00:00Z'],
+          [944, 5, 191, 25, 'CANCELLED', '2026-12-30T16:00:00Z'],
+          [926, 5, 193, 25, 'PENDING', '2026-12-29T09:30:00Z'],
+        ];
+        /** Cuando se escribió la 3840: el 29 es «el martes 29». */
+        const EL_25 = new Date('2026-12-25T17:04:44.000Z');
+        const PASALA = 'Pásala a la playa, a la misma hora';
+        /** La 3841: lo que contestó el modelo con el error de los dos pasos. */
+        const DOS_PASOS =
+          'Una cita no se puede pasar de una sede a otra. Si quieres que Irene vaya a Demo Playa, primero le busco un hueco allí y te preparo una reserva nueva; cuando la confirmes, preparo la cancelación de esta cita. ¿Le busco hueco en Demo Playa?';
+        const MOVE_IT = 'Move it to Demo Playa, same time';
+        const TWO_STEPS =
+          "An appointment can't be moved from one location to another. If you want Irene to go to Demo Playa, first I'll look for a slot there and prepare a new booking; once you confirm it, I'll prepare the cancellation of this one. Shall I look for a slot at Demo Playa?";
+        /** La 3843, con su «Ojo» de verdad (en español y en inglés). */
+        const PRIMER_PASO: Record<'es' | 'en', string> = {
+          es: 'He preparado la reserva de Manicura semipermanente para Irene Prueba Modelo, el martes 29 a las 10:30 con Paula Gomez en Demo Playa. Ojo: Irene Prueba Modelo ya tiene cita de Manicura semipermanente el martes 29 a las 10:30 en Demo Centro. Cuando confirmes esta, te preparo la cancelación de esa. ¿La confirmo? (o pulsa Confirmar)',
+          en: "I've prepared Irene Prueba Modelo's Gel manicure booking for Tuesday 29 at 10:30 with Paula Gomez at Demo Playa. Heads up: Irene Prueba Modelo already has an appointment for Gel manicure on Tuesday 29 at 10:30 at Demo Centro. Once you confirm this one, I'll prepare the cancellation of that one. Shall I confirm it? (or press Confirm)",
+        };
+        /** El «Hecho» de esa reserva, con la pregunta del segundo paso. */
+        const HECHO: Record<'es' | 'en', string> = {
+          es: 'Hecho: he reservado la cita de Manicura semipermanente de Irene Prueba Modelo para el martes 29 a las 10:30 con Paula Gomez en Demo Playa. ¿Te preparo ahora la cancelación de su cita del martes 29 a las 10:30 en Demo Centro?',
+          en: "Done: I've booked Irene Prueba Modelo's Gel manicure appointment for Tuesday 29 at 10:30 with Paula Gomez at Demo Playa. Shall I now prepare the cancellation of their appointment on Tuesday 29 at 10:30 at Demo Centro?",
+        };
+        /** El martes 29: Lucia en Demo Centro y Paula en Demo Playa, a las 10:00, 10:30 y 11:00. */
+        const agendaDel29 = () =>
+          agendaDeServicios('2026-12-29', [
+            [600, 25],
+            [630, 25],
+            [600, 27],
+            [630, 27],
+            [660, 27],
+          ]);
+        /** La búsqueda del «sí» en la 3843: la manicura en Demo Playa, cerca de las 10:30. */
+        const EN_LA_PLAYA = {
+          sede_id: 6,
+          servicio_id: 193,
+          fecha: '2026-12-29',
+          hora_preferida: '10:30',
+          reserva_nueva: true,
+        };
+        const enIngles = { ...DUENO, idioma: 'en' as const };
+
+        /**
+         * La demo con Irene: su historia (para lo de siempre), sus próximas
+         * citas (las que lee la reserva para su «Ojo», con un solo userId:
+         * las de su historia que siguen en pie, la más cercana primero) y
+         * la 926 (la que se lee al moverla o cancelarla). `sinLa926`: ya
+         * se anuló.
+         */
+        function demoDeIrene(sinLa926 = false) {
+          const citas: CitaDeVerdad[] = CITAS_DE_IRENE.map((c) =>
+            sinLa926 && c[0] === 926 ? [926, 5, 193, 25, 'CANCELLED', c[5]] : c,
+          );
+          const datos = conHistoria(demo(), { [IRENE.id]: citas });
+          const antes = datos.appointment.findMany.getMockImplementation() as
+            | ((q: unknown) => Promise<unknown[]>)
+            | undefined;
+          datos.appointment.findMany.mockImplementation(
+            (q: { where?: Record<string, unknown> }) => {
+              const w = q?.where ?? {};
+              if (w.userId !== IRENE.id) {
+                return antes?.(q) ?? Promise.resolve([]);
+              }
+              const fuera =
+                (w.estado as { notIn?: string[] } | undefined)?.notIn ?? [];
+              const desde = (w.horaInicio as { gte?: Date } | undefined)?.gte;
+              return Promise.resolve(
+                citas
+                  .filter(
+                    ([, , , , estado, inicio]) =>
+                      !fuera.includes(estado) &&
+                      (!desde || new Date(inicio) >= desde),
+                  )
+                  .sort((x, y) => x[5].localeCompare(y[5]))
+                  .map(([id, sedeId, serviceId, profesionalId, , inicio]) => ({
+                    id,
+                    sedeId,
+                    horaInicio: new Date(inicio),
+                    profesional: { nombre: EQUIPO[profesionalId].nombre },
+                    service: {
+                      translations: [
+                        { language: 'es', name: SERVICIOS[serviceId].es },
+                        { language: 'en', name: SERVICIOS[serviceId].en },
+                      ],
+                    },
+                    sede: {
+                      nombre: sedeId === 5 ? 'Demo Centro' : 'Demo Playa',
+                    },
+                  })),
+              );
+            },
+          );
+          datos.appointment.findFirst.mockResolvedValue({
+            id: 926,
+            sedeId: 5,
+            serviceId: 193,
+            profesionalId: 25,
+            duracion: 45,
+            estado: sinLa926
+              ? AppointmentStatus.CANCELLED
+              : AppointmentStatus.PENDING,
+            horaInicio: new Date('2026-12-29T09:30:00.000Z'),
+            userId: IRENE.id,
+            profesional: { nombre: 'Lucia Fernandez' },
+            service: {
+              translations: [
+                { language: 'es', name: 'Manicura semipermanente' },
+                { language: 'en', name: 'Gel manicure' },
+              ],
+            },
+            sede: { nombre: 'Demo Centro' },
+            user: {
+              email: 'cliente119@bookmydemo.es',
+              UserData: { name: IRENE.nombre, phone: '+34 600 000 119' },
+            },
+          });
+          return datos;
+        }
+
+        /** Lo que ya sabe el chat tras la 3839: Irene (k1) y su cita (c2). */
+        const conIrene = (): MemoriaNegocio => ({
+          ...memoriaNegocioVacia(),
+          contador: 2,
+          clientes: [
+            {
+              ref: 'k1',
+              id: IRENE.id,
+              nombre: IRENE.nombre,
+              contacto: '…119 · c***@bookmydemo.es',
+              deFuera: false,
+              creadoAqui: false,
+              turno: 2,
+            },
+          ],
+          clienteFoco: IRENE.id,
+          citas: [
+            {
+              ref: 'c2',
+              id: 926,
+              sedeId: 5,
+              clienteId: IRENE.id,
+              clienteNombre: IRENE.nombre,
+              resumen:
+                'Manicura semipermanente de Irene Prueba Modelo en Demo Centro, 2026-12-29 a las 10:30 con Lucia Fernandez (Pendiente)',
+              turno: 2,
+              modificable: true,
+              servicioId: 193,
+              inicio: '2026-12-29T09:30:00.000Z',
+            },
+          ],
+        });
+
+        /** 3840 → 3841: «Pásala a la playa…» da los dos pasos, sin buscar ni preparar nada. */
+        async function losDosPasos() {
+          const m = montar({ datos: demoDeIrene(), agenda: agendaDel29() });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_huecos', {
+                cita_ref: 'c2',
+                sede_id: 6,
+                fecha: '2026-12-29',
+                hora_preferida: '10:30',
+              }),
+            )
+            .mockResolvedValue(texto(DOS_PASOS));
+          const r = await escribe(m, PASALA, conIrene(), undefined, {
+            sesion: DUENO,
+            turnos: 2,
+          });
+          expect(resumenes(m)).toContain(
+            'huecos: la cita 926 es de la sede 5 y el mensaje pide la 6',
+          );
+          expect(r.mensaje.texto).toBe(DOS_PASOS);
+          expect(memoriaFinal(m).propuesta).toBeNull();
+          return memoriaFinal(m);
+        }
+
+        /**
+         * 3842 → 3843: el «sí» (o «yes»): el modelo busca la manicura en
+         * Demo Playa con reserva_nueva y prepara la de las 10:30 con Paula,
+         * como entonces. Con `soloBusca`, solo busca (los huecos quedan en
+         * su tarjeta para elegir).
+         */
+        async function elSi(
+          tras: MemoriaNegocio,
+          o: {
+            sesion?: SesionNegocio;
+            si?: string;
+            soloBusca?: boolean;
+            datos?: ReturnType<typeof demoDeIrene>;
+          } = {},
+        ) {
+          const sesion = o.sesion ?? DUENO;
+          const en = sesion.idioma === 'en';
+          const m = montar({
+            datos: o.datos ?? demoDeIrene(),
+            agenda: agendaDel29(),
+            historial: [
+              {
+                rol: 'assistant',
+                texto: en ? TWO_STEPS : DOS_PASOS,
+                tarjetas: [],
+              },
+              { rol: 'user', texto: en ? MOVE_IT : PASALA, tarjetas: null },
+            ],
+          });
+          m.openai.chat.mockResolvedValueOnce(
+            pide('buscar_huecos', EN_LA_PLAYA),
+          );
+          if (o.soloBusca) {
+            m.openai.chat.mockResolvedValue(
+              texto(
+                'En Demo Playa el martes 29 hay hueco a las 10:00, a las 10:30 y a las 11:00 con Paula Gomez. ¿Cuál prefieres?',
+              ),
+            );
+          } else {
+            m.openai.chat
+              .mockImplementationOnce(() =>
+                Promise.resolve(
+                  pide('preparar_reserva', {
+                    hueco_ref: refDelHueco(
+                      loQueVioElModelo(m),
+                      '10:30',
+                      'Paula Gomez',
+                    ),
+                    cliente_ref: 'k1',
+                  }),
+                ),
+              )
+              .mockResolvedValue(texto('He preparado la reserva.'));
+          }
+          const r = await escribe(
+            m,
+            o.si ?? (en ? 'yes' : 'sí'),
+            tras,
+            undefined,
+            {
+              sesion,
+              turnos: 3,
+            },
+          );
+          return { m, r, tras: memoriaFinal(m) };
+        }
+
+        /** La historia tras el primer paso (lo más nuevo primero). */
+        const trasElPrimerPaso = (
+          r: Awaited<ReturnType<typeof elSi>>['r'],
+          en = false,
+        ): Historia => [
+          {
+            rol: 'assistant',
+            texto: r.mensaje.texto ?? '',
+            tarjetas: r.mensaje.tarjetas,
+          },
+          { rol: 'user', texto: en ? 'yes' : 'sí', tarjetas: null },
+          { rol: 'assistant', texto: en ? TWO_STEPS : DOS_PASOS, tarjetas: [] },
+          { rol: 'user', texto: en ? MOVE_IT : PASALA, tarjetas: null },
+        ];
+
+        it('M1 · vivo 25/12 · 3840 → 3843 · tras «Pásala a la playa, a la misma hora» y los dos pasos, el «sí» prepara la reserva nueva en Demo Playa y su «Ojo» dice que, cuando la confirme, le prepara la cancelación de la de Demo Centro (el texto sale tal cual), sin cancelar nada', async () => {
+          jest.setSystemTime(EL_25);
+          const tras1 = await losDosPasos();
+
+          const { m, r, tras } = await elSi(tras1);
+
+          expect(r.mensaje.texto).toBe(PRIMER_PASO.es);
+          expect(r.mensaje.texto).not.toContain('Si querías moverla');
+          expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['resumen']);
+          expect(tras.propuesta?.reserva).toEqual(
+            expect.objectContaining({
+              sedeId: 6,
+              dia: '2026-12-29',
+              hora: '10:30',
+            }),
+          );
+          expect(m.acciones.reservar).not.toHaveBeenCalled();
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+          expect(m.acciones.mover).not.toHaveBeenCalled();
+        });
+
+        it('M1 · en inglés: tras «Move it to Demo Playa, same time» y los dos pasos, el «yes» prepara la reserva nueva con su «Heads up» de verdad, sin cancelar nada', async () => {
+          jest.setSystemTime(EL_25);
+
+          const { m, r } = await elSi(conIrene(), { sesion: enIngles });
+
+          expect(r.mensaje.texto).toBe(PRIMER_PASO.en);
+          expect(r.mensaje.texto).not.toContain('If you meant to move it');
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        });
+
+        it('M1 · la búsqueda con reserva_nueva tras los dos pasos deja los huecos en su tarjeta: al elegir el de las 10:30 en el turno siguiente, el «Ojo» también es el del primer paso', async () => {
+          jest.setSystemTime(EL_25);
+          const busca = await elSi(conIrene(), { soloBusca: true });
+          expect(busca.tras.propuesta).toBeNull();
+          const elDeLas1030 = busca.tras.huecos.find(
+            (h) => h.hora === '10:30' && h.profesional === 'Paula Gomez',
+          );
+          expect(elDeLas1030).toBeDefined();
+          const m = montar({
+            datos: demoDeIrene(),
+            agenda: agendaDel29(),
+            historial: trasElPrimerPaso(busca.r),
+          });
+          m.openai.chat.mockResolvedValue(texto('He preparado la reserva.'));
+
+          const r = await escribe(
+            m,
+            'A las 10:30 con Paula Gomez',
+            busca.tras,
+            { tipo: 'elegir_hueco', ref: elDeLas1030!.ref },
+            { sesion: DUENO, turnos: 4 },
+          );
+
+          expect(r.mensaje.texto).toBe(PRIMER_PASO.es);
+          expect(m.acciones.cancelar).not.toHaveBeenCalled();
+        });
+
+        it('M1 · de control: esos huecos solo son el primer paso en el turno siguiente; elegido uno dos turnos después, el «Ojo» es el de siempre', async () => {
+          jest.setSystemTime(EL_25);
+          const busca = await elSi(conIrene(), { soloBusca: true });
+          const elDeLas1030 = busca.tras.huecos.find(
+            (h) => h.hora === '10:30' && h.profesional === 'Paula Gomez',
+          );
+          const m = montar({
+            datos: demoDeIrene(),
+            agenda: agendaDel29(),
+            historial: trasElPrimerPaso(busca.r),
+          });
+          m.openai.chat.mockResolvedValue(texto('He preparado la reserva.'));
+
+          const r = await escribe(
+            m,
+            'A las 10:30 con Paula Gomez',
+            busca.tras,
+            { tipo: 'elegir_hueco', ref: elDeLas1030!.ref },
+            { sesion: DUENO, turnos: 5 },
+          );
+
+          expect(r.mensaje.texto).toContain('; esto crea otra.');
+          expect(r.mensaje.texto).not.toContain('te preparo la cancelación');
+        });
+
+        it.each([
+          ['con un «sí» escrito', 'es', false],
+          ['con el botón Confirmar', 'es', true],
+          ['en inglés, con el botón Confirm', 'en', true],
+        ] as const)(
+          'M1 · %s, la reserva se hace y el «Hecho» pregunta si le prepara ahora la cancelación de la de Demo Centro: nada se cancela ni se prepara',
+          async (_como, idioma, conBoton) => {
+            jest.setSystemTime(EL_25);
+            const en = idioma === 'en';
+            const sesion = en ? enIngles : DUENO;
+            const paso = await elSi(conIrene(), { sesion });
+            expect(paso.r.mensaje.texto).toBe(PRIMER_PASO[idioma]);
+            const ref = paso.tras.propuesta!.ref;
+            const m = montar({
+              datos: demoDeIrene(),
+              agenda: agendaDel29(),
+              historial: trasElPrimerPaso(paso.r, en),
+            });
+            if (!conBoton) {
+              m.openai.chat.mockResolvedValueOnce(pide('confirmar', { ref }));
+            }
+            m.openai.chat.mockResolvedValue(texto(en ? 'Done.' : 'Hecho.'));
+
+            const r = await escribe(
+              m,
+              conBoton ? (en ? 'Confirm' : 'Confirmar') : 'sí',
+              paso.tras,
+              conBoton ? { tipo: 'confirmar', ref } : undefined,
+              { sesion, turnos: 4 },
+            );
+
+            expect(m.acciones.reservar).toHaveBeenCalledTimes(1);
+            expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual([
+              'confirmada',
+            ]);
+            expect(r.mensaje.texto).toBe(HECHO[idioma]);
+            expect(memoriaFinal(m).propuesta).toBeNull();
+            expect(m.acciones.cancelar).not.toHaveBeenCalled();
+          },
+        );
+
+        it('M1 · al «sí» a esa pregunta, la cancelación de la 926 sale con su tarjeta y espera su propio «sí»: aunque el modelo llame a confirmar en el mismo turno, no se cancela nada', async () => {
+          jest.setSystemTime(EL_25);
+          const paso = await elSi(conIrene());
+          const ref = paso.tras.propuesta!.ref;
+          const m3 = montar({
+            datos: demoDeIrene(),
+            agenda: agendaDel29(),
+            historial: trasElPrimerPaso(paso.r),
+          });
+          m3.openai.chat
+            .mockResolvedValueOnce(pide('confirmar', { ref }))
+            .mockResolvedValue(texto('Hecho.'));
+          const r3 = await escribe(m3, 'sí', paso.tras, undefined, {
+            sesion: DUENO,
+            turnos: 4,
+          });
+          expect(r3.mensaje.texto).toBe(HECHO.es);
+          const tras3 = memoriaFinal(m3);
+          const c2 = tras3.citas.find((c) => c.id === 926);
+          expect(c2).toBeDefined();
+          const m4 = montar({
+            datos: demoDeIrene(),
+            agenda: agendaDel29(),
+            historial: [
+              {
+                rol: 'assistant',
+                texto: r3.mensaje.texto ?? '',
+                tarjetas: r3.mensaje.tarjetas,
+              },
+              { rol: 'user', texto: 'sí', tarjetas: null },
+              ...trasElPrimerPaso(paso.r),
+            ],
+          });
+          m4.openai.chat
+            .mockResolvedValueOnce(
+              pide('preparar_cancelacion', { cita_ref: c2!.ref }),
+            )
+            .mockImplementationOnce(() =>
+              Promise.resolve(
+                pide('confirmar', {
+                  ref: String(loQueVioElModelo(m4)[0].propuesta),
+                }),
+              ),
+            )
+            .mockResolvedValue(texto('Hecho, cancelada.'));
+
+          const r4 = await escribe(m4, 'sí', tras3, undefined, {
+            sesion: DUENO,
+            turnos: 5,
+          });
+
+          expect(m4.acciones.cancelar).not.toHaveBeenCalled();
+          const cancelacion = memoriaFinal(m4).propuesta;
+          expect(cancelacion).toEqual(
+            expect.objectContaining({ tipo: 'CANCELACION', citaId: 926 }),
+          );
+          expect(resumenes(m4)).toContain(
+            `confirmar ${cancelacion!.ref}: bloqueado (mismo turno)`,
+          );
+          expect(r4.mensaje.tarjetas.map((t) => t.tipo)).toEqual([
+            'cancelacion',
+          ]);
+          expect(r4.mensaje.texto).toBe(
+            'He preparado la cancelación de la cita de Manicura semipermanente de Irene Prueba Modelo del martes 29 a las 10:30. ¿La cancelo? (o pulsa «Sí, cancelar»)',
+          );
+        });
+
+        it('M1 · de control: la misma reserva pedida sin los dos pasos («Resérvale a Irene Prueba Modelo una manicura en la playa…») sigue avisando de que crea otra y de que, si quería moverla, lo diga', async () => {
+          jest.setSystemTime(EL_25);
+          const m = montar({ datos: demoDeIrene(), agenda: agendaDel29() });
+          m.openai.chat
+            .mockResolvedValueOnce(pide('buscar_huecos', EN_LA_PLAYA))
+            .mockImplementationOnce(() =>
+              Promise.resolve(
+                pide('preparar_reserva', {
+                  hueco_ref: refDelHueco(
+                    loQueVioElModelo(m),
+                    '10:30',
+                    'Paula Gomez',
+                  ),
+                  cliente_ref: 'k1',
+                }),
+              ),
+            )
+            .mockResolvedValue(texto('He preparado la reserva.'));
+
+          const r = await escribe(
+            m,
+            'Resérvale a Irene Prueba Modelo una manicura semipermanente en la playa el martes 29 a las 10:30',
+            conIrene(),
+            undefined,
+            { sesion: DUENO, turnos: 3 },
+          );
+
+          expect(r.mensaje.texto).toBe(
+            'He preparado la reserva de Manicura semipermanente para Irene Prueba Modelo, el martes 29 a las 10:30 con Paula Gomez en Demo Playa. Ojo: Irene Prueba Modelo ya tiene cita de Manicura semipermanente el martes 29 a las 10:30 en Demo Centro; esto crea otra. Si querías moverla, dímelo. ¿La confirmo? (o pulsa Confirmar)',
+          );
+        });
+
+        it('M1 · de control: si la 926 ya se anuló, el «sí» prepara la reserva sin prometer cancelar nada, y el «Hecho» no lo ofrece', async () => {
+          jest.setSystemTime(EL_25);
+          const paso = await elSi(conIrene(), { datos: demoDeIrene(true) });
+          expect(paso.r.mensaje.texto).toBe(
+            'He preparado la reserva de Manicura semipermanente para Irene Prueba Modelo, el martes 29 a las 10:30 con Paula Gomez en Demo Playa. ¿La confirmo? (o pulsa Confirmar)',
+          );
+          const ref = paso.tras.propuesta!.ref;
+          const m = montar({
+            datos: demoDeIrene(true),
+            agenda: agendaDel29(),
+            historial: trasElPrimerPaso(paso.r),
+          });
+          m.openai.chat.mockResolvedValue(texto('Hecho.'));
+
+          const r = await escribe(
+            m,
+            'Confirmar',
+            paso.tras,
+            { tipo: 'confirmar', ref },
+            { sesion: DUENO, turnos: 4 },
+          );
+
+          expect(m.acciones.reservar).toHaveBeenCalledTimes(1);
+          expect(r.mensaje.texto).toBe(
+            'Hecho: he reservado la cita de Manicura semipermanente de Irene Prueba Modelo para el martes 29 a las 10:30 con Paula Gomez en Demo Playa.',
+          );
+        });
+      });
     });
   });
 });

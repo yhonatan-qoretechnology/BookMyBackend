@@ -1978,7 +1978,10 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
 
 Una cita no se puede pasar a otra sede. Son dos pasos, cada uno con su
 tarjeta y su «sí»: primero la reserva nueva allí y, después, la cancelación
-de la otra. Así el cliente no se queda sin cita si allí no hay hueco.
+de la otra. Así el cliente no se queda sin cita si allí no hay hueco. El
+texto de la reserva nueva lo dice («Cuando confirmes esta, te preparo la
+cancelación de esa.») y, al confirmarla, el asistente pregunta si prepara ya
+esa cancelación.
 
 ### Siempre con confirmación
 

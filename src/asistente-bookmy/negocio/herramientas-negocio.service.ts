@@ -458,6 +458,12 @@ export interface EjecutadaEnElTurno {
   clienteNombre: string | null;
   /** un alta: lo demás que pedía su mensaje, con lo que se sigue (R6B-3) */
   loDemas?: string;
+  /**
+   * Una reserva que era el primer paso de llevar a su sede una cita del
+   * cliente de otra (M1): esa cita. El texto pregunta si se prepara ya su
+   * cancelación; no se prepara ni se cancela nada sin su «sí».
+   */
+  cancelarDespues?: OtraCitaDelCliente;
 }
 
 export interface ResultadoNegocio {
@@ -4093,6 +4099,41 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * La cita de este cliente que su «sí» lleva a esa sede (duodécima
+   * ronda, M1; vivo 25/12, 3840-3843): el «sí» suelto a los dos pasos,
+   * justo tras pedir llevarla a esa sede (como esElSiParaLaOtraSede), y su
+   * única cita de otra sede con ese servicio que aún se puede cambiar. Su
+   * reserva nueva allí es el primer paso: la cancelación de esa va
+   * después, con su tarjeta y su «sí». Null si no es eso o no se sabe
+   * cuál.
+   */
+  private citaQueLlevaAOtraSede(
+    t: TurnoHerramientasNegocio,
+    c: ClienteRecordado,
+    sedeId: number,
+    servicioId: number,
+  ): CitaRecordada | null {
+    const anterior = t.mensajeAnterior;
+    if (!esUnSiALaPregunta(t.mensaje) || typeof anterior !== 'string') {
+      return null;
+    }
+    const adonde = sedeAdondeMoverLaCita(
+      anterior,
+      t.sesion.alcance.sedes,
+      this.clientesConocidos(t),
+    );
+    if (adonde?.id !== sedeId) return null;
+    const suyas = t.ctx.citas.filter(
+      (x) =>
+        x.clienteId === c.id &&
+        x.sedeId !== sedeId &&
+        x.servicioId === servicioId &&
+        x.modificable !== false,
+    );
+    return suyas.length === 1 ? suyas[0] : null;
+  }
+
+  /**
    * El hueco sin cliente que ya eligió para ese cliente (duodécima ronda,
    * B4; vivo 25/12, 3820-3829): lo tocó en su tarjeta en este turno o en
    * el anterior (tocado, como en preparar_reserva) o lo eligió por escrito
@@ -6214,6 +6255,13 @@ export class HerramientasNegocioService {
       };
     }
 
+    /* El «sí» a los dos pasos de llevar su cita a esta sede: estos huecos
+       son el primer paso, y su propuesta lo dirá (M1). */
+    const llevaLaCita =
+      !cita && paraCliente
+        ? (this.citaQueLlevaAOtraSede(t, paraCliente, r.sede.id, r.servicio.id)
+            ?.id ?? null)
+        : null;
     /* Cada hueco sabe para qué es: mover esta cita, o una reserva para el
        cliente de esta conversación (null si no lo hay o es de hace rato).
        El de una búsqueda que pedía mover una cita lo lleva apuntado. */
@@ -6243,6 +6291,7 @@ export class HerramientasNegocioService {
         ...(pidioMover && !cita ? { pidioMover } : {}),
         ...(pideOtra && !cita ? { otraCita: true as const } : {}),
         ...(deSiempre && paraCliente ? { deSiempre: { ...deSiempre } } : {}),
+        ...(llevaLaCita != null ? { llevaLaCita } : {}),
         turno: t.turno,
       };
     });
@@ -7063,9 +7112,12 @@ export class HerramientasNegocioService {
     }
   }
 
+  /* `seCancela`: la cita (appointments.id) que esta reserva lleva a otra
+     sede (M1); si sigue en pie entre ellas, va con seCancelaDespues. */
   private async otrasCitasDelCliente(
     t: TurnoHerramientasNegocio,
     clienteId: number,
+    seCancela: number | null = null,
   ): Promise<{ citas: OtraCitaDelCliente[]; mas: boolean }> {
     const a = t.sesion.alcance;
     const ahora = Date.now();
@@ -7085,6 +7137,7 @@ export class HerramientasNegocioService {
         /* una más: para saber si tiene más de las que se cuentan */
         take: MAX_OTRAS_CITAS + 1,
         select: {
+          id: true,
           sedeId: true,
           horaInicio: true,
           profesional: { select: { nombre: true } },
@@ -7109,6 +7162,9 @@ export class HerramientasNegocioService {
         sedeNombre: c.sede?.nombre ?? null,
       };
       if (porIdioma) otra.servicioPorIdioma = porIdioma;
+      if (seCancela != null && c.id === seCancela) {
+        otra.seCancelaDespues = true;
+      }
       return otra;
     });
     return { citas, mas: filas.length > MAX_OTRAS_CITAS };
@@ -7338,10 +7394,27 @@ export class HerramientasNegocioService {
     /* El nombre de su servicio en cada idioma, si cambia (FD-11). */
     const porIdioma = await this.servicioPorIdioma(tr.servicioId);
     if (porIdioma) propuesta.servicioPorIdioma = porIdioma;
+    /* El primer paso de llevar a esta sede una cita suya de otra (M1): la
+       de su hueco (se buscó con el «sí» a los dos pasos, en este turno o en
+       el anterior) o la de este «sí». Si esa cita sigue en pie, su «Ojo»
+       lo dice. */
+    const llevaLaCita =
+      hueco.clienteId === cliente.id &&
+      hueco.llevaLaCita != null &&
+      (hueco.turno ?? -1) >= t.turno - 1
+        ? hueco.llevaLaCita
+        : (this.citaQueLlevaAOtraSede(
+            t,
+            cliente,
+            hueco.sedeId,
+            hueco.tramo.servicioId,
+          )?.id ?? null);
     /* Si ya tiene citas próximas, la tarjeta y el texto lo dicen: esta
-       reserva crea otra cita, no mueve ninguna. */
+       reserva crea otra cita, no mueve ninguna (salvo la que lleva, que se
+       cancela después). */
     const { citas: otrasCitas, mas: masOtras } =
-      await this.otrasCitasDelCliente(t, cliente.id);
+      await this.otrasCitasDelCliente(t, cliente.id, llevaLaCita);
+    const seCancela = otrasCitas.find((o) => o.seCancelaDespues);
     if (otrasCitas.length) propuesta.otrasCitas = otrasCitas;
     if (otrasCitas.length && masOtras) propuesta.masOtrasCitas = true;
     ponerPropuesta(t.ctx, propuesta);
@@ -7352,6 +7425,11 @@ export class HerramientasNegocioService {
     olvidarMoverPedido(t.ctx);
 
     const hoy = diaEnZona(new Date(), r.zona);
+    /* El primer paso de llevar su cita a esta sede (M1): esa sigue en pie
+       y su cancelación va después, con su tarjeta y su «sí». */
+    const notaDelPrimerPaso = seCancela
+      ? ` Ojo: esta reserva es el primer paso de llevar a ${nombreEntreComillas(r.sede.nombre)} su cita de ${seCancela.servicio}, ${fechaRelativa(seCancela.dia, hoy, t.idioma)} a las ${seCancela.hora}${seCancela.sedeNombre ? ` en ${nombreEntreComillas(seCancela.sedeNombre)}` : ''}: esa sigue en pie. Díselo: cuando confirme esta, le preparas la cancelación de esa, con su tarjeta y su «sí». No la prepares ahora (esta reserva se perdería) ni la canceles.`
+      : '';
     const precio = formatearPrecio(tramo.importe, tramo.moneda, t.idioma);
     const tarjeta: TarjetaResumen = {
       tipo: 'resumen',
@@ -7395,8 +7473,8 @@ export class HerramientasNegocioService {
               ...(masOtras ? { tiene_mas_citas: true } : {}),
             }
           : {}),
-        nota: `Enseñado en una tarjeta con el botón Confirmar.${
-          otrasCitas.length
+        nota: `Enseñado en una tarjeta con el botón Confirmar.${notaDelPrimerPaso}${
+          otrasCitas.length && !seCancela
             ? ` Ojo: ${nombreEntreComillas(cliente.nombre)} ya tiene ${
                 masOtras
                   ? `más de ${MAX_OTRAS_CITAS} citas próximas; las primeras`
@@ -7919,6 +7997,9 @@ export class HerramientasNegocioService {
       sedeDelAlcance(t.sesion.alcance, r.sedeId)?.zona ??
         zonaPrincipal(t.sesion),
     );
+    /* Era el primer paso de llevar aquí su cita de otra sede (M1): el
+       texto le pregunta si le prepara ya la cancelación de esa. */
+    const cancelarDespues = p.otrasCitas?.find((o) => o.seCancelaDespues);
     return {
       datos: {
         ok: true,
@@ -7929,12 +8010,20 @@ export class HerramientasNegocioService {
         sede: r.sede,
         total: precio,
         pago: 'en el local',
-        nota: 'Reserva hecha a nombre del cliente. Díselo en una frase con el cliente, el día y la hora.',
+        nota: `Reserva hecha a nombre del cliente. Díselo en una frase con el cliente, el día y la hora.${
+          cancelarDespues
+            ? ` Era el primer paso de llevar a ${nombreEntreComillas(r.sede)} su cita de ${cancelarDespues.servicio}, ${fechaRelativa(cancelarDespues.dia, hoy, t.idioma)} a las ${cancelarDespues.hora}${cancelarDespues.sedeNombre ? ` en ${nombreEntreComillas(cancelarDespues.sedeNombre)}` : ''}: pregúntale de tú si le preparas ahora su cancelación. No la prepares ni la canceles hasta que te diga que sí.`
+            : ''
+        }`,
       },
       tarjetas: [confirmada],
       resumen: `reserva ${hecho.citaId} para el cliente ${p.clienteId}`,
       citasCreadas: 1,
-      ejecutada: { tipo: 'RESERVA', clienteNombre: p.clienteNombre },
+      ejecutada: {
+        tipo: 'RESERVA',
+        clienteNombre: p.clienteNombre,
+        ...(cancelarDespues ? { cancelarDespues } : {}),
+      },
     };
   }
 

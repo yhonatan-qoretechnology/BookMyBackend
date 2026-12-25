@@ -137,6 +137,7 @@ import {
   textoDeOtraHoraNegocio,
   textoFijoNegocio,
   textoNegocioLoDemasSinPreparar,
+  textoNegocioOfreceCancelar,
   textoNegocioPreguntaDeSiempre,
   textoNegocioPropuestaQueYaNoEsta,
   textoNegocioRechazada,
@@ -2095,6 +2096,27 @@ export class TurnoNegocioService {
             ? textoNegocioPreguntaDeSiempre(pregunta, idiomaFijo)
             : textoNegocioLoDemasSinPreparar(idiomaFijo)
         }`;
+      }
+      /* Duodécima ronda (M1): la reserva confirmada era el primer paso de
+         llevar a su sede una cita del cliente de otra. Sin nada preparado
+         después ni huecos para elegir, se le pregunta si le prepara ya la
+         cancelación de esa: solo se pregunta (la cancelación va con su
+         tarjeta y su «sí»). */
+      const otra = hecha?.tipo === 'RESERVA' ? hecha.cancelarDespues : null;
+      if (
+        otra &&
+        !propuestaVigente(ctx) &&
+        !tarjetas.some((t) => t.tipo === 'huecos')
+      ) {
+        const zonaDeLaOtra =
+          sesion.alcance.sedes.find((s) => s.nombre === otra.sedeNombre)
+            ?.zona ?? zonaPrincipal(sesion);
+        const ofrece = textoNegocioOfreceCancelar(
+          otra,
+          idiomaFijo,
+          diaEnZona(new Date(), zonaDeLaOtra),
+        );
+        if (ofrece) textoLimpio = `${textoLimpio} ${ofrece}`;
       }
     }
     if (!textoLimpio) {

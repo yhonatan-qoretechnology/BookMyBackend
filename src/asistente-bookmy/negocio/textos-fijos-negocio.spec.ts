@@ -19,6 +19,7 @@ import {
   textoDeOtraHoraNegocio,
   textoFijoNegocio,
   textoNegocioLoQueFalta,
+  textoNegocioOfreceCancelar,
   textoNegocioPreguntaDeSiempre,
   textoNegocioPropuestaQueYaNoEsta,
   textoNegocioRechazada,
@@ -2016,5 +2017,113 @@ describe('conLaPreguntaDeSiempreNegocio · la pregunta de las dos cosas', () => 
     expect(conLaPreguntaDeSiempreNegocio(delModelo, LAS_DOS, 'es')).toBe(
       delModelo,
     );
+  });
+});
+
+/* ── Duodécima ronda (M1; vivo 25/12, 3843) ─────────────────────── */
+
+describe('M1: el «Ojo» del primer paso de llevar una cita a otra sede, y la pregunta del segundo', () => {
+  /** El Tinte de Ana en Demo Norte: la cita que la reserva nueva lleva a Demo Centro. */
+  const LA_QUE_LLEVA = { ...OTRA_NORTE, seCancelaDespues: true };
+
+  it('solo esa: cuando confirme esta, le prepara la cancelación de esa (sin «Si querías moverla»)', () => {
+    expect(fijo([RESUMEN], conOtras([LA_QUE_LLEVA]))).toBe(
+      'He preparado la reserva de Corte de pelo para Ana López, mañana a las 10:00 con Lucia Fernandez en Demo Centro. Ojo: Ana López ya tiene cita de Tinte el martes 5 de enero a las 17:30 en Demo Norte. Cuando confirmes esta, te preparo la cancelación de esa. ¿La confirmo? (o pulsa Confirmar)',
+    );
+    expect(fijo([RESUMEN_EN], conOtras([LA_QUE_LLEVA]), 'en')).toBe(
+      "I've prepared Ana López's Corte de pelo booking for tomorrow at 10:00 with Lucia Fernandez at Demo Centro. Heads up: Ana López already has an appointment for Tinte on Tuesday 5 January at 17:30 at Demo Norte. Once you confirm this one, I'll prepare the cancellation of that one. Shall I confirm it? (or press Confirm)",
+    );
+  });
+
+  it('con más citas: las dice todas y cuál se cancela después', () => {
+    expect(fijo([RESUMEN], conOtras([OTRA, LA_QUE_LLEVA]))).toContain(
+      'Ojo: Ana López ya tiene 2 citas: Corte de pelo el lunes 28 a las 10:00 y Tinte el martes 5 de enero a las 17:30 en Demo Norte. Cuando confirmes esta, te preparo la cancelación de la de Tinte el martes 5 de enero a las 17:30 en Demo Norte.',
+    );
+    expect(fijo([RESUMEN_EN], conOtras([OTRA, LA_QUE_LLEVA]), 'en')).toContain(
+      "Heads up: Ana López already has 2 appointments: Corte de pelo on Monday 28 at 10:00 and Tinte on Tuesday 5 January at 17:30 at Demo Norte. Once you confirm this one, I'll prepare the cancellation of the one for Tinte on Tuesday 5 January at 17:30 at Demo Norte.",
+    );
+    const mas = {
+      ...conOtras([OTRA, OTRA, LA_QUE_LLEVA]),
+      masOtrasCitas: true,
+    } as PropuestaNegocio;
+    expect(fijo([RESUMEN], mas)).toContain(
+      'Ojo: Ana López ya tiene más de 3 citas: Corte de pelo el lunes 28 a las 10:00, Corte de pelo el lunes 28 a las 10:00, Tinte el martes 5 de enero a las 17:30 en Demo Norte y más. Cuando confirmes esta, te preparo la cancelación de la de Tinte el martes 5 de enero a las 17:30 en Demo Norte.',
+    );
+  });
+
+  it('textoNegocioOfreceCancelar: la pregunta del segundo paso, con su día y su sede; sin día u hora, nada', () => {
+    expect(textoNegocioOfreceCancelar(OTRA_NORTE, 'es', HOY)).toBe(
+      '¿Te preparo ahora la cancelación de su cita del martes 5 de enero a las 17:30 en Demo Norte?',
+    );
+    expect(textoNegocioOfreceCancelar(OTRA_NORTE, 'en', HOY)).toBe(
+      'Shall I now prepare the cancellation of their appointment on Tuesday 5 January at 17:30 at Demo Norte?',
+    );
+    expect(
+      textoNegocioOfreceCancelar({ ...OTRA, dia: '2026-12-23' }, 'es', HOY),
+    ).toBe(
+      '¿Te preparo ahora la cancelación de su cita de mañana a las 10:00 en Demo Centro?',
+    );
+    for (const mal of [
+      null,
+      'una cita',
+      { ...OTRA, hora: undefined },
+      { ...OTRA, dia: 'pronto' },
+    ]) {
+      expect(textoNegocioOfreceCancelar(mal, 'es', HOY)).toBeNull();
+    }
+  });
+
+  it('el filtro de afirmaciones de verdad no ve nada sin respaldo en ellos', () => {
+    for (const idioma of ['es', 'en'] as const) {
+      const resumen = idioma === 'en' ? RESUMEN_EN : RESUMEN;
+      /* su agenda, con el Tinte de Demo Norte: respalda «ya tiene cita…» */
+      const agenda = tarjeta({
+        tipo: 'citas',
+        citas: [
+          {
+            ref: 'c2',
+            id: 2,
+            servicio: 'Tinte',
+            sede: 'Demo Norte',
+            fecha:
+              idioma === 'en' ? 'Tuesday 5 January' : 'el martes 5 de enero',
+            hora: '17:30',
+            profesional: 'Marcos Ruiz',
+            estado: idioma === 'en' ? 'Confirmed' : 'Confirmada',
+            cliente: ANA,
+          },
+        ],
+      });
+      const p = conOtras([LA_QUE_LLEVA]);
+      const propuesta = fijo([resumen], p, idioma) ?? '';
+      expect(propuesta).toContain(
+        idioma === 'en'
+          ? "I'll prepare the cancellation"
+          : 'te preparo la cancelación',
+      );
+      expect(
+        afirmacionNegocioSinRespaldo(propuesta, {
+          idioma,
+          hoy: HOY,
+          tarjetas: [resumen, agenda],
+          herramientas: ['preparar_reserva', 'agenda'],
+          pendiente: { tipo: 'RESERVA', clienteNombre: p.clienteNombre },
+          ejecutada: null,
+        }),
+      ).toBeNull();
+      const hecho = `${fijo([CONFIRMADA], null, idioma) ?? ''} ${
+        textoNegocioOfreceCancelar(OTRA_NORTE, idioma, HOY) ?? ''
+      }`;
+      expect(
+        afirmacionNegocioSinRespaldo(hecho, {
+          idioma,
+          hoy: HOY,
+          tarjetas: [CONFIRMADA],
+          herramientas: ['confirmar'],
+          pendiente: null,
+          ejecutada: { tipo: 'RESERVA', clienteNombre: 'Ana López' },
+        }),
+      ).toBeNull();
+    }
   });
 });

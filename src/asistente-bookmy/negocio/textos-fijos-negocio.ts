@@ -358,6 +358,8 @@ interface OtraCita {
   hora: string;
   servicio: string;
   sede: string | null;
+  /** la que esta reserva lleva a otra sede: se cancela después (M1) */
+  seCancela: boolean;
 }
 
 type DatosPropuesta =
@@ -480,6 +482,7 @@ function otrasCitasDe(
          «Haircut», en un texto en español: FD-11). */
       servicio: servicioEnIdiomaNegocio(x, idioma) ?? servicio,
       sede: texto(x.sedeNombre),
+      seCancela: x.seCancelaDespues === true,
     });
   }
   return otras;
@@ -674,6 +677,10 @@ function avisoDeOtras(
   conPista = true,
 ): string | null {
   if (d.otras.length === 0) return null;
+  /* El primer paso de llevar una de ellas a esta sede (M1): sin la pista
+     de mover, que es justo lo que pidió. */
+  const esa = d.otras.find((o) => o.seCancela);
+  if (esa) return avisoDelPrimerPaso(d, esa, idioma);
   const n = d.otras.length;
   if (idioma === 'en') {
     const quien = d.cliente ?? 'This client';
@@ -707,6 +714,43 @@ function avisoDeOtras(
     'y',
     'más',
   )}; esto crea otra.${pista('mover una')}`;
+}
+
+/**
+ * El «Ojo» de la reserva que es el primer paso de llevar a su sede una
+ * cita del cliente de otra (duodécima ronda, M1; vivo 25/12, 3843): esa
+ * no se queda, su cancelación va después, con su tarjeta y su «sí».
+ * «Ojo: Irene Prueba Modelo ya tiene cita de Manicura semipermanente el
+ * martes 29 a las 10:30 en Demo Centro. Cuando confirmes esta, te preparo
+ * la cancelación de esa.» Con más citas, dice cuál.
+ */
+function avisoDelPrimerPaso(
+  d: Extract<DatosPropuesta, { tipo: 'RESERVA' }>,
+  esa: OtraCita,
+  idioma: Idioma,
+): string {
+  const n = d.otras.length;
+  const solo = n === 1 && !d.masOtras;
+  if (idioma === 'en') {
+    const items = d.otras.map((o) => otraEn(o, d.sede));
+    const tiene = solo
+      ? `an appointment for ${items[0]}`
+      : d.masOtras
+        ? `more than ${n === 1 ? 'one appointment' : `${n} appointments`}: ${items.join(', ')} and more`
+        : `${n} appointments: ${lista(items, 'and', 'more')}`;
+    return `Heads up: ${d.cliente ?? 'This client'} already has ${tiene}. Once you confirm this one, I'll prepare the cancellation of ${
+      solo ? 'that one' : `the one for ${otraEn(esa, d.sede)}`
+    }.`;
+  }
+  const items = d.otras.map((o) => otraEs(o, d.sede));
+  const tiene = solo
+    ? `cita de ${items[0]}`
+    : d.masOtras
+      ? `más de ${n === 1 ? 'una cita' : `${n} citas`}: ${items.join(', ')} y más`
+      : `${n} citas: ${lista(items, 'y', 'más')}`;
+  return `Ojo: ${d.cliente ?? 'Este cliente'} ya tiene ${tiene}. Cuando confirmes esta, te preparo la cancelación de ${
+    solo ? 'esa' : `la de ${otraEs(esa, d.sede)}`
+  }.`;
 }
 
 /** El sexo de alguien por su nombre de pila: 'mujer', 'hombre' o null si no se sabe. */
@@ -1174,6 +1218,33 @@ export function textoDeLoHechoNegocio(
     return `Hecho: he dado de alta a ${cliente ?? 'el cliente'}${contactos(telefono, email, 'es')}.`;
   }
   return null;
+}
+
+/**
+ * Tras confirmar la reserva que era el primer paso de llevar a su sede
+ * una cita del cliente de otra (duodécima ronda, M1), la pregunta del
+ * segundo paso: «¿Te preparo ahora la cancelación de su cita del martes
+ * 29 a las 10:30 en Demo Centro?». Solo pregunta: la cancelación va con
+ * su tarjeta y su «sí». `cita`, la que se cancela (dia, hora y
+ * sedeNombre); `hoy`, en la zona de su sede. Null si no trae el día y la
+ * hora.
+ */
+export function textoNegocioOfreceCancelar(
+  cita: unknown,
+  idioma: Idioma,
+  hoy: string,
+): string | null {
+  if (!cita || typeof cita !== 'object') return null;
+  const x = cita as Record<string, unknown>;
+  const dia = texto(x.dia);
+  const hora = texto(x.hora);
+  if (!dia || !hora || !esDiaValido(dia)) return null;
+  const cuando = fechaRelativa(dia, hoy, idioma);
+  const sede = texto(x.sedeNombre);
+  if (idioma === 'en') {
+    return `Shall I now prepare the cancellation of their appointment ${enLaFecha(cuando)} at ${hora}${sede ? ` at ${sede}` : ''}?`;
+  }
+  return `¿Te preparo ahora la cancelación de su cita ${deLaFecha(cuando)} a las ${hora}${sede ? ` en ${sede}` : ''}?`;
 }
 
 /* ── El texto del turno ───────────────────────────────────── */
