@@ -241,10 +241,11 @@ export interface TurnoHerramientasNegocio {
    */
   nombresBuscados?: Array<{ palabras: string[]; ids: number[] }>;
   /**
-   * Los clientes cuya reserva del mensaje ya se buscó en este turno («…
-   * resérvale a Ana un corte a las 16:00…»): otra búsqueda igual ya no es
-   * la suya, sino la del que solo pide huecos (vivo 24/12, H1: la segunda
-   * búsqueda de la 3607 era la de David).
+   * Los clientes cuya reserva del mensaje ya se buscó en este turno, con
+   * su hora libre («… resérvale a Ana un corte a las 16:00…»): otra
+   * búsqueda igual ya no es la suya, sino la del que solo pide huecos
+   * (vivo 24/12, H1: la segunda búsqueda de la 3607 era la de David). Sin
+   * su hora, no se apunta (R7B-3).
    */
   reservasBuscadas?: number[];
   /**
@@ -4826,11 +4827,6 @@ export class HerramientasNegocioService {
     });
     /* con los de las otras búsquedas de este turno (S4, 3607) */
     guardarHuecosDeLaBusqueda(t.ctx, guardados, t.turno);
-    /* la reserva de ese cliente ya se buscó: otra búsqueda igual es la del
-       que solo pide huecos (H1) */
-    if (deQuienEs.reservaDe != null) {
-      t.reservasBuscadas = [...(t.reservasBuscadas ?? []), deQuienEs.reservaDe];
-    }
     /* Huecos del que solo los pide, en un mensaje con más clientes: la
        tarjeta dice para quién son (H1). */
     const deUnoDeVarios =
@@ -4899,6 +4895,12 @@ export class HerramientasNegocioService {
       aEsaHora.find((h) => h.profesionalId === preferido) ??
       (profesionalId == null ? aEsaHora[0] : undefined) ??
       null;
+    /* La reserva de ese cliente ya se buscó y salió su hora: otra búsqueda
+       igual es la del que solo pide huecos (H1). Si no salió (con Marco,
+       que no puede a esa hora), la siguiente sigue siendo la suya (R7B-3). */
+    if (deQuienEs.reservaDe != null && libreALaHora) {
+      t.reservasBuscadas = [...(t.reservasBuscadas ?? []), deQuienEs.reservaDe];
+    }
     /* Se prepara ya solo si es la hora que pide para ese cliente: nunca si
        para él solo pide huecos, ni con la hora de otro, ni si su reserva a
        esa hora ya está preparada. Sin cliente, si es la que pide para uno

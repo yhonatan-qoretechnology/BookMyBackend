@@ -6124,6 +6124,82 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         );
       },
     );
+
+    /* R7B-3: la búsqueda de la reserva de Ana se apuntaba como hecha
+       aunque no le diera su hora: si el modelo buscaba primero con Marco
+       (no libre a las 16:00) y luego con cualquiera, esa segunda búsqueda
+       pasaba a ser de David y se le quitaba la hora. Lucia libre a las
+       16:00; Marco, a las 15:00 y a las 17:00. */
+    const LIBRES_SIN_MARCO_A_LAS_16: Array<[number, number]> = [
+      [540, 25],
+      [600, 25],
+      [660, 25],
+      [900, 26],
+      [960, 25],
+      [1020, 26],
+    ];
+    it.each([
+      [
+        'con Marco, que no puede a las 16:00',
+        'Resérvale a Ana Molina un corte el lunes 11 de enero a las 16:00 con Marco en Demo Centro y busca huecos para David Ortiz ese día',
+      ],
+      ['sin profesional (el modelo prueba con su lo_habitual)', S4_DEL_11],
+    ])(
+      'R7B-3 · lo de Ana %s: la segunda búsqueda a las 16:00, con cualquiera, sigue siendo la de Ana y sale su reserva a las 16:00 con Lucia',
+      async (_, dijo) => {
+        const m = montar({
+          datos: datosDemo(),
+          agenda: agendaDemoDias({ '2027-01-11': LIBRES_SIN_MARCO_A_LAS_16 }),
+        });
+        let segunda: Record<string, unknown> | undefined;
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pideVarias([
+              ['buscar_cliente', { texto: 'Ana Molina' }],
+              ['buscar_cliente', { texto: 'David Ortiz' }],
+            ]),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', { ...DEL_11_A_LAS_16, profesional_id: 26 }),
+          )
+          .mockResolvedValueOnce(pide('buscar_huecos', DEL_11_A_LAS_16))
+          .mockImplementationOnce(() => {
+            segunda = loQueVioElModelo(m).slice(-1)[0];
+            const libre = segunda.hora_pedida_libre as
+              | { ref: string }
+              | undefined;
+            return Promise.resolve(
+              libre
+                ? pide('preparar_reserva', {
+                    hueco_ref: libre.ref,
+                    cliente_ref: 'k1',
+                  })
+                : texto('A las 16:00 no hay hueco para Ana.'),
+            );
+          })
+          .mockResolvedValue(texto('He preparado la reserva de Ana.'));
+
+        await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+          sesion: DUENO,
+        });
+
+        /* no es de David (k2): es la de la reserva de Ana, sin cliente */
+        expect(segunda?.para_cliente ?? null).toBeNull();
+        expect(JSON.stringify(segunda)).not.toContain('no pidió hora');
+        expect(segunda?.hora_pedida_libre).toEqual(
+          expect.objectContaining({
+            hora: '16:00',
+            profesional: 'Lucia Fernandez',
+          }),
+        );
+        const final = memoriaFinal(m);
+        expect(final.propuesta?.clienteId).toBe(36);
+        expect(final.propuesta?.reserva).toEqual(
+          expect.objectContaining({ dia: '2027-01-11', hora: '16:00' }),
+        );
+        expect(final.propuesta?.reserva?.tramo.profesionalId).toBe(25);
+      },
+    );
   });
 });
 
