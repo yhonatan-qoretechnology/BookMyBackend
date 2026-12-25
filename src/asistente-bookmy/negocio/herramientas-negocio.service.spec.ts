@@ -6772,6 +6772,46 @@ describe('HerramientasNegocioService · sedeAjenaDelMensaje: el admin de sede no
     },
   );
 
+  /* Revisión R7A-9: más formas de «la otra sede», con la lista de lo que
+     nombra un sitio (la misma que delante de «de» y detrás en inglés). */
+  it.each([
+    'Resérvale a Elena Soto un masaje relajante en el otro sitio el viernes 15 de enero a las 12',
+    'Resérvale a Elena Soto un masaje relajante en la otra el viernes 15 de enero a las 12',
+    'mira el otro estudio',
+    'Book Elena Soto a massage at the other one on Friday January 15 at 12',
+    'Book Elena Soto a massage at the other place on Friday January 15 at 12',
+    'any slots at the other site?',
+    'the other studio, please',
+  ])(
+    'revisión R7A-9 · «%s»: la otra sede, una de fuera (Demo Playa)',
+    async (mensaje) => {
+      const { servicio } = montarDemo();
+
+      await expect(
+        servicio.sedeAjenaDelMensaje(DEMO, mensaje),
+      ).resolves.toEqual({ id: 4, nombre: 'Demo Playa' });
+    },
+  );
+
+  /* Revisión R7A-1: «otra peluquería», «otro centro comercial» o «another
+     salon» sin artículo pueden ser la competencia: no son la otra sede. */
+  it.each([
+    'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que antes iba a otra peluquería',
+    'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que trabaja en otro centro comercial',
+    'Dale de alta a Laura Gómez, 611 222 333, que viene de otra peluquería',
+    'Book Elena Soto a haircut on Friday January 15 at 10, she used to go to another salon',
+    'trabaja en el otro centro comercial, ponle a las 10',
+    'pásala a la otra semana',
+    'en el otro hueco mejor',
+    'cancel the other one',
+  ])('revisión R7A-1 · «%s»: ninguna', async (mensaje) => {
+    const { servicio } = montarDemo();
+
+    await expect(
+      servicio.sedeAjenaDelMensaje(DEMO, mensaje),
+    ).resolves.toBeNull();
+  });
+
   it('prueba en vivo del 24/12 · «la otra sede» con su empresa de una sola sede: ninguna', async () => {
     const { servicio, prisma } = montar();
     prisma.sede.findMany.mockResolvedValue([{ id: 3, nombre: 'Demo Centro' }]);

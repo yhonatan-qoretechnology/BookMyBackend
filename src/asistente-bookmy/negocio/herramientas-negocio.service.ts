@@ -665,6 +665,7 @@ const CABEZA_DE_UNA_SEDE = new Set([
   'sucursal',
   'establecimiento',
   'estudio',
+  'sitio',
   'agenda',
   'cita',
   'citas',
@@ -691,6 +692,7 @@ const DETRAS_DE_UNA_SEDE = new Set([
   'site',
   'venue',
   'studio',
+  'place',
   'schedule',
   'calendar',
   'appointments',
@@ -698,9 +700,40 @@ const DETRAS_DE_UNA_SEDE = new Set([
   'team',
 ]);
 
-/** «La otra sede», «el otro local», «the other location», «another branch». */
-const OTRA_SEDE =
-  /\b(?:otra|otro|otras|otros|other|another)\s+(?:sede|sedes|local|locales|salon|salones|tienda|tiendas|peluqueria|peluquerias|centro|centros|sucursal|sucursales|establecimiento|location|locations|branch|branches|salons|shop|shops|store|stores|venue)\b/;
+/**
+ * Lo que nombra un sitio del negocio, como en CABEZA_DE_UNA_SEDE y
+ * DETRAS_DE_UNA_SEDE (en singular y en plural): «la otra sede», «el otro
+ * sitio», «the other studio». «Centro comercial» no es un sitio suyo.
+ */
+const SITIOS = String.raw`(?:sedes?|local(?:es)?|salon(?:es|s)?|tiendas?|peluquerias?|centros?(?!\s+comercial)|sucursal(?:es)?|establecimientos?|estudios?|sitios?|locations?|branch(?:es)?|shops?|stores?|sites?|venues?|studios?|places?)`;
+
+/** Lo que en un negocio solo es una sede suya, aun sin artículo: «otra sede», «another branch». */
+const SOLO_SEDES = String.raw`(?:sedes?|sucursal(?:es)?|locations?|branch(?:es)?)`;
+
+/**
+ * Lo que puede ir detrás de «en la otra» o «en el otro» solos para que sea
+ * una sede: nada, un signo, o una palabra de enlace o del día («en la otra
+ * el viernes»). «En la otra semana» o «en el otro hueco», no.
+ */
+const TRAS_LA_OTRA = String.raw`(?=\s*(?:$|[,.;:!?)]|(?:el|la|los|las|a|al|para|con|y|e|o|pero|que|hoy|manana|pasado|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b))`;
+
+/**
+ * «La otra sede», «el otro local», «el otro sitio», «the other location»,
+ * «another branch», «en la otra el viernes», «at the other one». Con
+ * artículo delante señala un sitio del negocio; sin él, solo «sede»,
+ * «sucursal», «location» y «branch»: «otra peluquería», «otro centro
+ * comercial» o «another salon» pueden ser la competencia y no son una sede
+ * suya (R7A-1, R7A-9).
+ */
+const OTRA_SEDE = new RegExp(
+  [
+    String.raw`\b(?:la|el|las|los)\s+(?:otra|otro|otras|otros)\s+${SITIOS}\b`,
+    String.raw`\bthe\s+other\s+${SITIOS}\b`,
+    String.raw`\b(?:otra|otro|otras|otros|other|another)\s+${SOLO_SEDES}\b`,
+    String.raw`\ben\s+(?:la\s+otra|el\s+otro)${TRAS_LA_OTRA}`,
+    String.raw`\b(?:at|in)\s+the\s+other\s+one\b`,
+  ].join('|'),
+);
 
 /**
  * ¿Nombra el mensaje esta sede? Su nombre entero o una palabra suya de 4

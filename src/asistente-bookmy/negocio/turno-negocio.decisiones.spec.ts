@@ -4779,6 +4779,8 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
      las dos revisiones sobre c0fe6d2, en el turno entero y con la demo de
      la empresa 3. */
   describe('revisión de la décima ronda · R7A y R7B', () => {
+    const SEDE_AJENA =
+      'Esa sede no es la tuya: desde aquí solo puedes gestionar tu sede, «Demo Centro». Las reservas y las citas de otra sede las gestiona el dueño del negocio o el administrador de esa sede.';
     /** El turno siguiente, con la respuesta de antes y su tarjeta. */
     const otroTurno = (
       dijo: string,
@@ -4941,6 +4943,141 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
       );
       expect(memoriaFinal(m).propuesta?.clienteId).toBe(36);
     });
+
+    /** El modelo de la 3612/3613: Elena, un corte en Demo Centro a las 10 con Lucia; si el servidor le pide sede_id 6, la hace allí con Paula. */
+    const comoEnLa3613 = (m: Montaje) =>
+      m.openai.chat
+        .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Elena Soto' }))
+        .mockResolvedValueOnce(
+          pide('buscar_huecos', {
+            sede_id: 5,
+            servicio_id: 191,
+            fecha: '2027-01-15',
+            hora_preferida: '10:00',
+          }),
+        )
+        .mockImplementationOnce(() => {
+          const e = loQueVioElModelo(m).slice(-1)[0]?.error;
+          return Promise.resolve(
+            typeof e === 'string' && e.includes('sede_id 6')
+              ? pide('buscar_huecos', {
+                  sede_id: 6,
+                  servicio_id: 191,
+                  fecha: '2027-01-15',
+                  hora_preferida: '10:00',
+                })
+              : pide('preparar_reserva', {
+                  hueco_ref: refDelHueco(
+                    loQueVioElModelo(m),
+                    '10:00',
+                    'Lucia Fernandez',
+                  ),
+                  cliente_ref: 'k1',
+                }),
+          );
+        })
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            loQueVioElModelo(m).slice(-1)[0]?.huecos
+              ? pide('preparar_reserva', {
+                  hueco_ref: refDelHueco(
+                    loQueVioElModelo(m),
+                    '10:00',
+                    'Paula Gomez',
+                  ),
+                  cliente_ref: 'k1',
+                })
+              : texto('He preparado la reserva de Elena.'),
+          ),
+        )
+        .mockResolvedValue(texto('He preparado la reserva de Elena.'));
+
+    /* R7A-1: «otra peluquería», «otro centro comercial», «another salon»
+       cerraban el turno del admin con el texto de la sede ajena. */
+    it.each([
+      [
+        'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que antes iba a otra peluquería',
+      ],
+      [
+        'Resérvale a Elena Soto un corte el viernes 15 de enero a las 10, que trabaja en otro centro comercial',
+      ],
+      [
+        'Book Elena Soto a haircut on Friday January 15 at 10, she used to go to another salon',
+      ],
+    ])(
+      'R7A-1 · el admin de Demo Centro «%s»: la reserva normal en su sede, como la 3613',
+      async (dijo) => {
+        const m = montar({
+          datos: conElena(datosDemo()),
+          agenda: agendaDemo('2027-01-15', [[600, 25]]),
+        });
+        comoEnLa3613(m);
+
+        const r = await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+          sesion: ADMIN_CENTRO,
+        });
+
+        expect(r.mensaje.texto).not.toContain('Esa sede no es la tuya');
+        expect(r.mensaje.texto).not.toContain("That location isn't yours");
+        expect(auditoria(m).map((u) => u.herramienta)).not.toContain('alcance');
+        expect(memoriaFinal(m).propuesta?.reserva).toEqual(
+          expect.objectContaining({ sedeId: 5, hora: '10:00' }),
+        );
+      },
+    );
+
+    it('R7A-1 · el alta de una clienta «que viene de otra peluquería» sigue con el modelo', async () => {
+      const m = montar({ datos: datosDemo(), agenda: agendaDeEnero() });
+      m.openai.chat.mockResolvedValue(
+        texto('Te preparo el alta de Laura Gómez.'),
+      );
+
+      const r = await escribe(
+        m,
+        'Dale de alta a Laura Gómez, 611 222 333, que viene de otra peluquería',
+        memoriaNegocioVacia(),
+        undefined,
+        { sesion: ADMIN_CENTRO },
+      );
+
+      expect(r.mensaje.texto).not.toBe(SEDE_AJENA);
+      expect(m.openai.chat).toHaveBeenCalled();
+    });
+
+    /* R7A-9: «el otro sitio», «la otra» sola, «the other one», «the other
+       place» no cerraban el turno ni llevaban la nota. */
+    it.each([
+      [
+        'Resérvale a Elena Soto un masaje relajante en el otro sitio el viernes 15 de enero a las 12',
+      ],
+      [
+        'Resérvale a Elena Soto un masaje relajante en la otra el viernes 15 de enero a las 12',
+      ],
+      ['Book Elena Soto a massage at the other one on Friday January 15 at 12'],
+      [
+        'Book Elena Soto a massage at the other place on Friday January 15 at 12',
+      ],
+    ])(
+      'R7A-9 · el admin de Demo Centro «%s»: el texto de la sede ajena, sin el modelo',
+      async (dijo) => {
+        const m = montar({
+          datos: datosConMasaje(),
+          agenda: agendaDeMasaje('2027-01-15', [[720, 25]]),
+        });
+
+        const r = await escribe(m, dijo, memoriaNegocioVacia(), undefined, {
+          sesion: ADMIN_CENTRO,
+        });
+
+        expect(r.mensaje.texto).toBe(
+          dijo.startsWith('Book')
+            ? 'That location isn\'t yours: from here you can only manage your own location, "Demo Centro". Bookings and appointments at another location are handled by the business owner or that location\'s admin.'
+            : SEDE_AJENA,
+        );
+        expect(m.openai.chat).not.toHaveBeenCalled();
+        expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+      },
+    );
   });
 });
 
