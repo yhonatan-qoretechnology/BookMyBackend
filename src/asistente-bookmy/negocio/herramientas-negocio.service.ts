@@ -1330,6 +1330,24 @@ const palabrasSueltas = (texto: string) =>
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 
+/**
+ * ¿Es un día, un mes o una sede, y no alguien? «for Tuesday», «for January
+ * 12», «para Demo Centro» (revisión R9A-8: no se manda buscar antes a ese
+ * cliente).
+ */
+function noEsAlguien(nombre: string, sedes: { nombre: string }[]): boolean {
+  const suyas = palabrasSueltas(nombre);
+  const primera = suyas[0] ?? '';
+  return (
+    [...DIAS_DE_LA_SEMANA, ...MESES_DEL_ANO].some((x) => x.includes(primera)) ||
+    ['hoy', 'manana', 'today', 'tomorrow', 'tonight'].includes(primera) ||
+    sedes.some((s) => {
+      const deLaSede = palabrasSueltas(s.nombre);
+      return suyas.every((p) => deLaSede.includes(p));
+    })
+  );
+}
+
 /** Las horas dichas con letra, en los dos idiomas («a las diez», «at ten»). */
 const HORAS_CON_LETRA = new Map([
   ['dos', 2],
@@ -6372,7 +6390,11 @@ export class HerramientasNegocioService {
             t.mensaje,
           )?.[1]
         : undefined;
-    if (aQuien && typeof t.mensaje === 'string') {
+    if (
+      aQuien &&
+      typeof t.mensaje === 'string' &&
+      !noEsAlguien(aQuien, t.sesion.alcance.sedes)
+    ) {
       /* su nombre no es un servicio («Marina» podría parecerlo) */
       const sinSuNombre = t.mensaje.replace(aQuien, ' ');
       const todos = await this.catalogoDeSusSedes(t);

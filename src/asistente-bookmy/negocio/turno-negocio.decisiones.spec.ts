@@ -11608,6 +11608,41 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
 
           expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
         });
+
+        /* De control (R9A-8): tras «for» o «para», un día, un mes o una
+           sede no es alguien a quien buscar antes: se busca. */
+        it.each([
+          ['Book an appointment for Tuesday 12 January at 10', DUENO_EN],
+          ['I need an appointment for January 12 at 10', DUENO_EN],
+          [
+            'Necesito una cita para Demo Centro el martes 12 de enero a las 10',
+            DUENO,
+          ],
+        ])(
+          'NU2 · R9A-8 · de control: «%s» no nombra a nadie (un día, un mes o una sede): los huecos se buscan',
+          async (mensaje, sesion) => {
+            const m = montar({ datos: demo(), agenda: agendaDel12() });
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_huecos', {
+                  sede_id: 5,
+                  servicio_id: 191,
+                  fecha: '2027-01-12',
+                  hora_preferida: '10:00',
+                }),
+              )
+              .mockResolvedValue(texto('¿Para quién es?'));
+
+            await escribe(m, mensaje, memoriaNegocioVacia(), undefined, {
+              sesion,
+            });
+
+            expect(resumenes(m)[0]).not.toBe(
+              'huecos: reserva para alguien que aún no se ha buscado, sin servicio en el mensaje: que busque antes al cliente',
+            );
+            expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+          },
+        );
       });
     });
   });
