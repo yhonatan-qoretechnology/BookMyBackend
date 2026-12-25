@@ -22,6 +22,7 @@ import {
 import { normalizarClave, resumenSemanal } from '../logica/horario';
 import { elegirHuecos } from '../logica/huecos';
 import { TipoPropuestaNegocio } from '../logica/negocio/consentimiento-negocio';
+import { horaYDiaDelMensaje } from '../logica/negocio/otra-hora-negocio';
 import {
   diaEnZona,
   diaSemanaDeDia,
@@ -225,6 +226,18 @@ export interface TurnoHerramientasNegocio {
    * «mañana a las 10»: esos huecos son de Ana (L32).
    */
   mensajeAnterior?: string | null;
+  /**
+   * El que escribió (o tocó) antes del anterior, si lo hay: «¿quién está
+   * libre…?», «el de las 10 con Marco» y luego «Para David Ortiz»: ese
+   * hueco ya lo eligió (duodécima ronda, B4).
+   */
+  mensajeAntesDelAnterior?: string | null;
+  /**
+   * Los huecos que ya eligió y que en este turno ya se le mandó preparar
+   * en vez de buscar otra vez (huecoQueEligio): otra búsqueda no se para
+   * (si ya no está libre, que busque).
+   */
+  huecosElegidosDichos?: string[];
   /**
    * Los cliente_ref a los que la agenda ya les quitó el filtro en este
    * turno (el mensaje preguntaba por la agenda en general): si vuelve a
@@ -1083,6 +1096,14 @@ function nombraAUnProfesional(
     palabrasDe(n).some((w) => w.length >= 3 && escritas.has(w)),
   );
 }
+
+/**
+ * Pide otra cosa que el hueco que eligió, sin decir cuál: «otro día»,
+ * «otra hora», «con otro», «another time», «with someone else»
+ * (pideOtraCosaQueElHueco, B4). Sobre el texto sin tildes ni mayúsculas.
+ */
+const OTRA_COSA_QUE_EL_HUECO =
+  /\b(?:otr[oa]s?\s+(?:dia|hora|sede|servicio|profesional|persona|peluquer[oa])|con\s+otr[oa]s?\b|(?:another|other|different)\s+(?:day|time|location|branch|service|stylist|professional)|with\s+(?:someone|somebody|another)\b)/;
 
 /** «Demo Centro o Demo Playa», «A, B o C». */
 function listaConO(nombres: readonly string[]): string {
@@ -3948,6 +3969,140 @@ export class HerramientasNegocioService {
   }
 
   /**
+   * El hueco sin cliente que ya eligió para ese cliente (duodécima ronda,
+   * B4; vivo 25/12, 3820-3829): lo tocó en su tarjeta en este turno o en
+   * el anterior (tocado, como en preparar_reserva) o lo eligió por escrito
+   * justo tras preguntar «¿quién está libre…?» (en este mensaje, o en el
+   * anterior si la pregunta va dos mensajes atrás: R8A-3), y este mensaje
+   * nombra a ese cliente y a nadie más. Su servicio, su sede y su
+   * profesional ya los eligió: lo de siempre no los cambia. Null si no.
+   */
+  private huecoQueEligio(
+    t: TurnoHerramientasNegocio,
+    c: ClienteRecordado,
+  ): HuecoNegocio | null {
+    if (typeof t.mensaje !== 'string' || !t.mensaje.trim()) return null;
+    const nombra = personasDelMensaje(t.ctx, t.mensaje);
+    if (
+      nombra.otraPersona ||
+      nombra.clientes.length !== 1 ||
+      nombra.clientes[0] !== c.id
+    ) {
+      return null;
+    }
+    const libres = t.ctx.huecos.filter(
+      (h) => h.citaId == null && h.clienteId == null && !h.pidioMover,
+    );
+    const tocado = libres
+      .filter((h) => h.tocado != null && h.tocado >= t.turno - 1)
+      .sort((x, y) => (y.tocado ?? 0) - (x.tocado ?? 0))[0];
+    if (tocado) return tocado;
+    const desde = (turno: number) =>
+      libres.filter((h) => h.turno != null && h.turno >= turno);
+    if (preguntaQuienEstaLibre(t.mensajeAnterior)) {
+      return this.elHuecoQueNombra(t, t.mensaje, desde(t.turno - 1));
+    }
+    const anterior = t.mensajeAnterior;
+    if (
+      typeof anterior === 'string' &&
+      preguntaQuienEstaLibre(t.mensajeAntesDelAnterior)
+    ) {
+      const antes = personasDelMensaje(t.ctx, anterior);
+      if (antes.clientes.length || antes.otraPersona) return null;
+      return this.elHuecoQueNombra(t, anterior, desde(t.turno - 2));
+    }
+    return null;
+  }
+
+  /**
+   * El hueco de esos que señala el texto por su hora, su día o su
+   * profesional («el de las 10 con Marco», «the one at 10 with Marco»):
+   * solo si dice la hora o el profesional y cuadra uno solo (o el mismo
+   * de dos búsquedas: el último). Null si no.
+   */
+  private elHuecoQueNombra(
+    t: TurnoHerramientasNegocio,
+    texto: string,
+    huecos: readonly HuecoNegocio[],
+  ): HuecoNegocio | null {
+    const dias = diasDelMensaje(texto);
+    const hoy = diaEnZona(new Date(), zonaPrincipal(t.sesion));
+    const noSon = [
+      ...this.clientesConocidos(t),
+      ...t.sesion.alcance.sedes.map((s) => s.nombre),
+    ];
+    const suyo = (h: HuecoNegocio) =>
+      nombraAUnProfesional(texto, [h.profesional], noSon);
+    const conProfesional = huecos.some(suyo);
+    if (!conProfesional && !dias.some((d) => d.hora)) return null;
+    const cuadran = huecos.filter(
+      (h) =>
+        dias.every((d) => cuadraConElDia(d, h.dia, h.hora, hoy)) &&
+        (!conProfesional || suyo(h)),
+    );
+    const ultimo = cuadran[cuadran.length - 1];
+    if (!ultimo) return null;
+    const mismo = (h: HuecoNegocio) =>
+      h.dia === ultimo.dia &&
+      h.hora === ultimo.hora &&
+      h.sedeId === ultimo.sedeId &&
+      h.profesionalId === ultimo.profesionalId &&
+      h.tramo.servicioId === ultimo.tramo.servicioId;
+    return cuadran.every(mismo) ? ultimo : null;
+  }
+
+  /**
+   * ¿Pide este mensaje algo que no es ese hueco? Otro día u otra hora
+   * («Para David Ortiz, pero a las 11»), una franja, un servicio que no
+   * es el suyo (o algo que puede serlo), otra sede (o que no sea en la
+   * suya), otro profesional, o lo pide sin decir cuál («otro día», «con
+   * otro»: OTRA_COSA_QUE_EL_HUECO). Entonces se busca lo que pide, sin lo
+   * de siempre: el hueco ya dijo el servicio y la sede (B4).
+   */
+  private async pideOtraCosaQueElHueco(
+    t: TurnoHerramientasNegocio,
+    h: HuecoNegocio,
+  ): Promise<boolean> {
+    const m = t.mensaje;
+    if (typeof m !== 'string') return false;
+    const hoy = diaEnZona(new Date(), zonaPrincipal(t.sesion));
+    if (diasDelMensaje(m).some((d) => !cuadraConElDia(d, h.dia, h.hora, hoy))) {
+      return true;
+    }
+    if (horaYDiaDelMensaje(m, t.idioma).franja) return true;
+    if (OTRA_COSA_QUE_EL_HUECO.test(normalizarClave(m))) return true;
+    const a = t.sesion.alcance;
+    const clientes = this.clientesConocidos(t);
+    if (
+      sedesNombradasComoUnSitio(m, a.sedes, clientes).some(
+        (s) => s.id !== h.sedeId,
+      ) ||
+      sedesQueExcluyeElMensaje(m, a.sedes, clientes).some(
+        (s) => s.id === h.sedeId,
+      ) ||
+      nombraOtraSede(m)
+    ) {
+      return true;
+    }
+    const todos = (await this.catalogoDeSusSedes(t)) ?? [];
+    const delHueco = todos
+      .filter((g) => g.servicioId === h.tramo.servicioId)
+      .flatMap((g) => [g.nombre, ...g.nombres]);
+    if (
+      !delHueco.some((n) => encajaServicio(n, m, true)) &&
+      (await this.dicenElServicio(t, [m], todos))
+    ) {
+      return true;
+    }
+    const otros = [
+      ...(await this.nombresDeProfesionales(t)),
+      ...t.ctx.profesionales.map((p) => p.nombre),
+    ].filter((n) => n !== h.profesional);
+    const noSon = [...clientes, ...a.sedes.map((s) => s.nombre), h.profesional];
+    return nombraAUnProfesional(m, otros, noSon);
+  }
+
+  /**
    * ¿Copia este mensaje lo del otro cliente del mensaje anterior? «Y a Ana
    * Molina también», «Y otro igual para Ana Molina», «lo mismo para
    * David», «same for David» tras un mensaje con pedidos solo de otros:
@@ -4052,9 +4207,11 @@ export class HerramientasNegocioService {
    * Tampoco con dos clientes en un mismo trozo («a Ana Molina y a Elena
    * Soto», R8A-2), cuando copia lo del otro cliente del mensaje anterior
    * («Y a Ana también», R8A-1), tras «¿quién está libre…?» (el hueco que
-   * enseñó es el que elige, R8A-3) ni al mover, como en buscar_huecos: si
-   * no pide reservar y hay una cita que mover (pideMoverEnContexto;
-   * «mejor el…» solo, no, R8A-6). Null si no aplica o no falta nada.
+   * enseñó es el que elige, R8A-3), cuando es para el hueco que ya eligió
+   * (lo tocó o lo dijo tras esa pregunta: huecoQueEligio, B4) ni al mover,
+   * como en buscar_huecos: si no pide reservar y hay una cita que mover
+   * (pideMoverEnContexto; «mejor el…» solo, no, R8A-6). Null si no aplica
+   * o no falta nada.
    */
   private async sinDecirParaLaReserva(
     t: TurnoHerramientasNegocio,
@@ -4067,7 +4224,11 @@ export class HerramientasNegocioService {
     if (typeof mensaje !== 'string') return null;
     if (!trasSuAlta && !mensaje.trim()) return null;
     if (!this.loNombraElMensaje(t, c)) return null;
-    if (this.copiaLoDelOtro(t, c) || this.esElSiParaLaOtraSede(t, c)) {
+    if (
+      this.copiaLoDelOtro(t, c) ||
+      this.esElSiParaLaOtraSede(t, c) ||
+      this.huecoQueEligio(t, c)
+    ) {
       return null;
     }
     const dichos = this.dichosParaLaReserva(t, c);
@@ -5658,6 +5819,30 @@ export class HerramientasNegocioService {
     if (sinNadie && paraCliente) {
       ultimo = paraCliente;
       paraCliente = null;
+    }
+
+    /* Duodécima ronda (B4; vivo 25/12, 3820-3829): tocó un hueco sin
+       cliente (o lo eligió tras «¿quién está libre…?») y ahora dice para
+       quién es, pero el modelo vuelve a buscar antes de prepararlo (y lo
+       de siempre lo mandaba a la manicura de David). Ese hueco manda: que
+       lo prepare, sin buscar otra vez. Si el mensaje pide otra cosa (otra
+       hora, otro servicio…), se busca lo que pide, sin lo de siempre
+       (sinDecirParaLaReserva); y otra búsqueda en el turno ya no se para
+       (si ya no está libre, que busque). */
+    if (!cita && paraCliente && !pidioMover) {
+      const elegido = this.huecoQueEligio(t, paraCliente);
+      const dichos = (t.huecosElegidosDichos ??= []);
+      if (
+        elegido &&
+        !dichos.includes(elegido.ref) &&
+        !(await this.pideOtraCosaQueElHueco(t, elegido))
+      ) {
+        dichos.push(elegido.ref);
+        return error(
+          `Para ${nombreEntreComillas(paraCliente.nombre)} es el hueco que ya eligió: ${elegido.ref} (${nombreEntreComillas(elegido.tramo.servicio)}, ${fechaLarga(elegido.dia, 'es')} a las ${elegido.hora} con ${nombreEntreComillas(elegido.profesional)} en ${nombreEntreComillas(elegido.sede)}). No busques otra vez ni cambies el servicio, la sede ni el profesional (lo de siempre del cliente no cuenta aquí): prepara ya su reserva con preparar_reserva, con hueco_ref ${elegido.ref} y cliente_ref ${paraCliente.ref}.`,
+          `huecos: el cliente ${paraCliente.id} es para el hueco ${elegido.ref} que ya eligió: que lo prepare`,
+        );
+      }
     }
 
     /* Undécima ronda (25/12), la decisión del dueño: sin sede ni servicio

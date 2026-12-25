@@ -1966,8 +1966,10 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
     sigan en la memoria;
   - «y a Ana también», que copia lo pedido para el otro cliente.
 - **No se aplica** cuando el mensaje pide para varios clientes, cuando se
-  pregunta quién está libre, ni cuando el hueco ya lo eligió el dueño (con el
-  botón o por escrito).
+  pregunta quién está libre, ni cuando el hueco ya lo eligió el dueño o el
+  admin de sede justo antes (con el botón o por escrito). Entonces se prepara
+  ese hueco aunque el modelo vuelva a buscar; si el mensaje pide otra hora u
+  otra cosa, se busca lo que pide, sin la regla.
 - **El admin de sede**: solo se le aplica el servicio, porque su sede es fija.
 - **«Lo de siempre»** dicho por el dueño da lo mismo que la regla
   (`lo_habitual.lo_de_siempre` de `buscar_cliente`).

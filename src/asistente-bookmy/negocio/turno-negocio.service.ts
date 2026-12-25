@@ -1497,6 +1497,10 @@ export class TurnoNegocioService {
       /* lo que escribió (o tocó) antes: «mañana a las 10» contesta a eso (L32) */
       mensajeAnterior:
         [...anteriores].reverse().find((m) => m.rol === 'user')?.texto ?? null,
+      /* y el de antes: «¿quién está libre…?», «el de las 10» y el nombre (B4) */
+      mensajeAntesDelAnterior:
+        [...anteriores].reverse().filter((m) => m.rol === 'user')[1]?.texto ??
+        null,
       /* el botón que tocó (sin mensaje): elegir_cliente no hereda filtros */
       boton: accion?.tipo ?? null,
       agendaSinFiltro: [],

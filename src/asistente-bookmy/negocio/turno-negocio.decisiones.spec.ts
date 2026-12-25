@@ -9097,6 +9097,534 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         },
       );
     });
+
+    /* Duodécima ronda (prueba en vivo del 25/12 por la tarde, mensajes
+       3770-3855): un caso por hallazgo, sacado de su evidencia (los ids de
+       los mensajes en dev), con la demo de la empresa 3, el catálogo de
+       verdad, las citas de verdad de dev, el ejecutor, la puerta y el
+       filtro de verdad. */
+    describe('duodécima ronda · la prueba en vivo del 25/12 por la tarde', () => {
+      /** El martes 12 de enero: libres los cuatro a las 10:00 y Marco también a las 11:00. */
+      const agendaDel12 = () =>
+        agendaDeServicios('2027-01-12', [
+          [600, 25],
+          [600, 26],
+          [600, 27],
+          [600, 28],
+          [660, 26],
+        ]);
+      const QUIEN_ESTA_LIBRE =
+        '¿quién está libre el martes 12 de enero a las 10 para un corte?';
+      const QUIEN_ESTA_LIBRE_EN =
+        "Who's free on Tuesday 12 January at 10 for a haircut?";
+      const PARA_QUIEN: Record<'es' | 'en', string> = {
+        es: '¿Para quién es? Es el hueco del martes 12 de enero a las 10:00 con Marco Ruiz en Demo Centro: dime su nombre o su teléfono y te preparo la reserva.',
+        en: "Who is it for? It's the slot on Tuesday 12 January at 10:00 with Marco Ruiz at Demo Centro: tell me their name or phone number and I'll prepare the booking.",
+      };
+      const EL_CORTE_DE_MARCO: Record<'es' | 'en', string> = {
+        es: 'He preparado la reserva de Corte de pelo para David Ortiz, el martes 12 de enero a las 10:00 con Marco Ruiz en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+        en: "I've prepared David Ortiz's Haircut booking for Tuesday 12 January at 10:00 with Marco Ruiz at Demo Centro. Shall I confirm it? (or press Confirm)",
+      };
+      /** La búsqueda del corte de las 10:00 con Marco que hizo el modelo en la 3829. */
+      const CORTE_CON_MARCO = {
+        sede_id: 5,
+        servicio_id: 191,
+        fecha: '2027-01-12',
+        hora_preferida: '10:00',
+        profesional_id: 26,
+      };
+      /** La ref de un cliente en lo que devolvieron las herramientas. */
+      const refDelCliente = (
+        vistos: Array<Record<string, unknown>>,
+        nombre: string,
+      ): string | undefined => {
+        for (const v of [...vistos].reverse()) {
+          const c = ((v.clientes ?? []) as Array<Record<string, unknown>>).find(
+            (x) => x.nombre === nombre,
+          );
+          if (c) return String(c.ref);
+        }
+        return undefined;
+      };
+
+      /**
+       * 3820 → 3823: «¿quién está libre…?» (turno 1). El modelo busca el
+       * servicio y el corte de las 10:00, y salen todos los libres a esa
+       * hora (los de Demo Centro y, para el dueño, también los de Demo
+       * Playa), sin cliente.
+       */
+      async function quienEstaLibre(
+        sesion: SesionNegocio,
+        pregunta = QUIEN_ESTA_LIBRE,
+      ) {
+        const m = montar({ datos: demo(), agenda: agendaDel12() });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_servicio', {
+              texto: sesion.idioma === 'en' ? 'haircut' : 'corte',
+            }),
+          )
+          .mockResolvedValueOnce(
+            pide('buscar_huecos', {
+              sede_id: 5,
+              servicio_id: 191,
+              fecha: '2027-01-12',
+              hora_preferida: '10:00',
+            }),
+          )
+          .mockResolvedValue(
+            texto(
+              sesion.idioma === 'en'
+                ? 'On Tuesday 12 January at 10:00 Lucia Fernandez and Marco Ruiz are free for a Haircut at Demo Centro. Who is it for?'
+                : 'El martes 12 de enero a las 10:00 están libres Lucia Fernandez y Marco Ruiz para Corte de pelo en Demo Centro. ¿Para quién es la cita y con quién prefieres reservar?',
+            ),
+          );
+        const r = await escribe(m, pregunta, memoriaNegocioVacia(), undefined, {
+          sesion,
+          turnos: 0,
+        });
+        const tras = memoriaFinal(m);
+        expect(tras.huecos.every((h) => h.clienteId == null)).toBe(true);
+        const deMarco = tras.huecos.find(
+          (h) => h.profesional === 'Marco Ruiz' && h.hora === '10:00',
+        );
+        expect(deMarco).toBeDefined();
+        return { r, tras, deMarco: deMarco! };
+      }
+
+      /** 3825 → 3826: toca «A las 10:00 con Marco Ruiz» (turno 2) y le pregunta para quién es. */
+      async function tocaElDeMarco(
+        sesion: SesionNegocio,
+        antes: Awaited<ReturnType<typeof quienEstaLibre>>,
+        pregunta = QUIEN_ESTA_LIBRE,
+      ) {
+        const idioma = sesion.idioma === 'en' ? 'en' : 'es';
+        const toque =
+          idioma === 'en'
+            ? '10:00 with Marco Ruiz'
+            : 'A las 10:00 con Marco Ruiz';
+        const m = montar({
+          datos: demo(),
+          agenda: agendaDel12(),
+          historial: [
+            {
+              rol: 'assistant',
+              texto: antes.r.mensaje.texto ?? '',
+              tarjetas: antes.r.mensaje.tarjetas,
+            },
+            { rol: 'user', texto: pregunta, tarjetas: null },
+          ],
+        });
+        const r = await escribe(
+          m,
+          toque,
+          antes.tras as unknown as Prisma.JsonValue,
+          { tipo: 'elegir_hueco', ref: antes.deMarco.ref },
+          { sesion, turnos: 1 },
+        );
+        expect(r.mensaje.texto).toBe(PARA_QUIEN[idioma]);
+        expect(m.openai.chat).not.toHaveBeenCalled();
+        return {
+          tras: memoriaFinal(m),
+          historial: [
+            { rol: 'assistant', texto: PARA_QUIEN[idioma], tarjetas: [] },
+            { rol: 'user', texto: toque, tarjetas: null },
+            {
+              rol: 'assistant',
+              texto: antes.r.mensaje.texto ?? '',
+              tarjetas: antes.r.mensaje.tarjetas,
+            },
+            { rol: 'user', texto: pregunta, tarjetas: null },
+          ] as Historia,
+        };
+      }
+
+      /**
+       * 3828 → 3829: lo que hizo el modelo con «Ese hueco es para David
+       * Ortiz»: busca al cliente y el corte de las 10:00 con Marco. Luego
+       * hace lo que le dice la herramienta, como entonces: si le da un
+       * hueco que preparar (su hueco_ref), lo prepara; si le manda buscar
+       * otro servicio, lo busca con Marco (la 3829: la manicura, 193) y
+       * prepara el de las 10:00 con Marco que salga.
+       */
+      function comoEnLa3829(
+        m: Montaje,
+        o: { busqueda?: Record<string, unknown>; hora?: string } = {},
+      ) {
+        const busqueda = o.busqueda ?? CORTE_CON_MARCO;
+        const hora = o.hora ?? '10:00';
+        let otraVez = false;
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: DAVID.nombre }),
+          )
+          .mockResolvedValueOnce(pide('buscar_huecos', busqueda))
+          .mockImplementation(() => {
+            const vistos = loQueVioElModelo(m);
+            const ultimo = vistos[vistos.length - 1] ?? {};
+            const cliente_ref = refDelCliente(vistos, DAVID.nombre);
+            if (ultimo.propuesta) {
+              return Promise.resolve(texto('He preparado la reserva.'));
+            }
+            const error = typeof ultimo.error === 'string' ? ultimo.error : '';
+            const elegido = /hueco_ref (h\d+)/.exec(error)?.[1];
+            if (elegido) {
+              return Promise.resolve(
+                pide('preparar_reserva', { hueco_ref: elegido, cliente_ref }),
+              );
+            }
+            const otro = /Busca con servicio_id (\d+)/.exec(error)?.[1];
+            if (otro && !otraVez) {
+              otraVez = true;
+              return Promise.resolve(
+                pide('buscar_huecos', {
+                  ...busqueda,
+                  servicio_id: Number(otro),
+                }),
+              );
+            }
+            const hueco = error
+              ? undefined
+              : refDelHueco(vistos, hora, 'Marco Ruiz');
+            return Promise.resolve(
+              hueco
+                ? pide('preparar_reserva', { hueco_ref: hueco, cliente_ref })
+                : texto('No he podido prepararla.'),
+            );
+          });
+      }
+
+      /** Lo que dice lo de siempre en la auditoría (sus errores). */
+      const deLoDeSiempre = (m: Montaje) =>
+        resumenes(m).filter((x) =>
+          /sin (?:sede|servicio) en el mensaje/.test(x),
+        );
+
+      /* B4 (alto), 3820 → 3829: tras tocar un hueco de corte sin cliente,
+         «Ese hueco es para David Ortiz»; el modelo vuelve a buscar el corte
+         antes de preparar y lo de siempre lo mandaba a la manicura de David
+         («su servicio de siempre»). El hueco que tocó manda: la búsqueda
+         le dice que prepare ese hueco (su hueco_ref), sin buscar otra vez.
+         Igual con el dueño (el mismo camino) y en inglés. */
+      it.each([
+        ['el admin de Demo Centro (3820-3829)', ADMIN_CENTRO, 'es'],
+        ['el dueño', DUENO, 'es'],
+        ['el dueño, en inglés', { ...DUENO, idioma: 'en' as const }, 'en'],
+      ] as const)(
+        'B4 · %s: «¿quién está libre…?», toca el hueco de Marco y «Ese hueco es para David Ortiz»: se prepara el corte de ese hueco, no la manicura de siempre',
+        async (_quien, sesion, idioma) => {
+          const pregunta =
+            idioma === 'en' ? QUIEN_ESTA_LIBRE_EN : QUIEN_ESTA_LIBRE;
+          const antes = await quienEstaLibre(sesion, pregunta);
+          const tocado = await tocaElDeMarco(sesion, antes, pregunta);
+
+          const m = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: tocado.historial,
+          });
+          comoEnLa3829(m);
+          const r = await escribe(
+            m,
+            idioma === 'en'
+              ? 'That slot is for David Ortiz'
+              : 'Ese hueco es para David Ortiz',
+            tocado.tras as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion, turnos: 2 },
+          );
+
+          expect(deLoDeSiempre(m)).toEqual([]);
+          /* la búsqueda no busca otra vez: le da el hueco que tocó */
+          const vistos = loQueVioElModelo(m);
+          expect(String(vistos[1].error)).toContain(
+            `hueco_ref ${antes.deMarco.ref}`,
+          );
+          expect(resumenes(m)).toContain(
+            `huecos: el cliente 43 es para el hueco ${antes.deMarco.ref} que ya eligió: que lo prepare`,
+          );
+          /* a la agenda solo llega la revalidación del hueco al prepararlo */
+          expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+          expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+            expect.objectContaining({
+              sedeId: 5,
+              servicioId: 191,
+              profesionalId: 26,
+              soloInicioMin: 600,
+            }),
+          );
+          expect(r.mensaje.texto).toBe(EL_CORTE_DE_MARCO[idioma]);
+          const final = memoriaFinal(m);
+          expect(final.propuesta).toEqual(
+            expect.objectContaining({
+              tipo: 'RESERVA',
+              clienteId: 43,
+              huecoRef: antes.deMarco.ref,
+            }),
+          );
+          expect(final.propuesta?.reserva).toEqual(
+            expect.objectContaining({
+              sedeId: 5,
+              dia: '2027-01-12',
+              hora: '10:00',
+            }),
+          );
+          expect(final.propuesta?.reserva?.tramo).toEqual(
+            expect.objectContaining({ servicioId: 191, profesionalId: 26 }),
+          );
+          expect(final.propuesta?.deSiempre).toBeUndefined();
+          /* nada se hizo: hace falta su Confirmar o su «sí» */
+          expect(m.acciones.reservar).not.toHaveBeenCalled();
+        },
+      );
+
+      /* B4, elegido por escrito (R8A-3): tras «¿quién está libre…?», «el de
+         las 10 con Marco» (el modelo pregunta para quién es) y luego «Para
+         David Ortiz»: la pregunta va dos mensajes atrás, pero el hueco ya
+         lo eligió. Igual para el admin de sede y para el dueño. */
+      it.each([
+        ['el admin de Demo Centro', ADMIN_CENTRO],
+        ['el dueño', DUENO],
+      ] as const)(
+        'B4 · %s: «¿quién está libre…?», «el de las 10 con Marco» y luego «Para David Ortiz»: se prepara ese corte con Marco',
+        async (_quien, sesion) => {
+          const antes = await quienEstaLibre(sesion);
+          const ELIGE = 'el de las 10 con Marco';
+          const PREGUNTA =
+            '¿Para quién es la cita de las 10:00 con Marco Ruiz?';
+          const m2 = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: [
+              {
+                rol: 'assistant',
+                texto: antes.r.mensaje.texto ?? '',
+                tarjetas: antes.r.mensaje.tarjetas,
+              },
+              { rol: 'user', texto: QUIEN_ESTA_LIBRE, tarjetas: null },
+            ],
+          });
+          m2.openai.chat.mockResolvedValue(texto(PREGUNTA));
+          const r2 = await escribe(
+            m2,
+            ELIGE,
+            antes.tras as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion, turnos: 1 },
+          );
+          expect(r2.mensaje.texto).toBe(PREGUNTA);
+          expect(memoriaFinal(m2).propuesta).toBeNull();
+
+          const m = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: [
+              { rol: 'assistant', texto: PREGUNTA, tarjetas: [] },
+              { rol: 'user', texto: ELIGE, tarjetas: null },
+              {
+                rol: 'assistant',
+                texto: antes.r.mensaje.texto ?? '',
+                tarjetas: antes.r.mensaje.tarjetas,
+              },
+              { rol: 'user', texto: QUIEN_ESTA_LIBRE, tarjetas: null },
+            ],
+          });
+          comoEnLa3829(m);
+          const r = await escribe(
+            m,
+            'Para David Ortiz',
+            memoriaFinal(m2) as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion, turnos: 2 },
+          );
+
+          expect(deLoDeSiempre(m)).toEqual([]);
+          expect(resumenes(m)).toContain(
+            `huecos: el cliente 43 es para el hueco ${antes.deMarco.ref} que ya eligió: que lo prepare`,
+          );
+          expect(r.mensaje.texto).toBe(EL_CORTE_DE_MARCO.es);
+          const final = memoriaFinal(m);
+          expect(final.propuesta?.huecoRef).toBe(antes.deMarco.ref);
+          expect(final.propuesta?.reserva?.tramo).toEqual(
+            expect.objectContaining({ servicioId: 191, profesionalId: 26 }),
+          );
+          expect(final.propuesta?.deSiempre).toBeUndefined();
+          expect(m.acciones.reservar).not.toHaveBeenCalled();
+        },
+      );
+
+      /* B4: elegido y nombrado en el mismo mensaje, justo tras «¿quién está
+         libre…?» («el de las 10 con Marco para David Ortiz», R8A-3): lo de
+         siempre ya no lo pisaba; ahora tampoco se busca otra vez: se
+         prepara ese hueco. */
+      it('B4 · tras «¿quién está libre…?», «el de las 10 con Marco para David Ortiz»: se prepara ese hueco, sin buscar otra vez', async () => {
+        const antes = await quienEstaLibre(DUENO);
+        const m = montar({
+          datos: demo(),
+          agenda: agendaDel12(),
+          historial: [
+            {
+              rol: 'assistant',
+              texto: antes.r.mensaje.texto ?? '',
+              tarjetas: antes.r.mensaje.tarjetas,
+            },
+            { rol: 'user', texto: QUIEN_ESTA_LIBRE, tarjetas: null },
+          ],
+        });
+        comoEnLa3829(m);
+        const r = await escribe(
+          m,
+          'el de las 10 con Marco para David Ortiz',
+          antes.tras as unknown as Prisma.JsonValue,
+          undefined,
+          { sesion: DUENO, turnos: 1 },
+        );
+
+        expect(deLoDeSiempre(m)).toEqual([]);
+        expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
+        expect(r.mensaje.texto).toBe(EL_CORTE_DE_MARCO.es);
+        expect(memoriaFinal(m).propuesta?.huecoRef).toBe(antes.deMarco.ref);
+      });
+
+      /* B4: si tras decírselo vuelve a buscar, esa búsqueda ya no se para
+         (si el hueco ya no estuviera libre, no daría vueltas), y lo de
+         siempre sigue sin pisar el corte que eligió. */
+      it('B4 · si el modelo vuelve a buscar tras decirle que prepare el hueco, la búsqueda sigue, una vez, y sigue siendo el corte', async () => {
+        const antes = await quienEstaLibre(ADMIN_CENTRO);
+        const tocado = await tocaElDeMarco(ADMIN_CENTRO, antes);
+        const m = montar({
+          datos: demo(),
+          agenda: agendaDel12(),
+          historial: tocado.historial,
+        });
+        m.openai.chat
+          .mockResolvedValueOnce(
+            pide('buscar_cliente', { texto: DAVID.nombre }),
+          )
+          .mockResolvedValueOnce(pide('buscar_huecos', CORTE_CON_MARCO))
+          .mockResolvedValueOnce(pide('buscar_huecos', CORTE_CON_MARCO))
+          .mockImplementation(() => {
+            const vistos = loQueVioElModelo(m);
+            if (vistos[vistos.length - 1]?.propuesta) {
+              return Promise.resolve(texto('He preparado la reserva.'));
+            }
+            const hueco = refDelHueco(vistos, '10:00', 'Marco Ruiz');
+            return Promise.resolve(
+              hueco
+                ? pide('preparar_reserva', {
+                    hueco_ref: hueco,
+                    cliente_ref: refDelCliente(vistos, DAVID.nombre),
+                  })
+                : texto('No he podido prepararla.'),
+            );
+          });
+        const r = await escribe(
+          m,
+          'Ese hueco es para David Ortiz',
+          tocado.tras as unknown as Prisma.JsonValue,
+          undefined,
+          { sesion: ADMIN_CENTRO, turnos: 2 },
+        );
+
+        expect(deLoDeSiempre(m)).toEqual([]);
+        expect(
+          resumenes(m).filter((x) => /que ya eligió: que lo prepare$/.test(x)),
+        ).toHaveLength(1);
+        expect(resumenes(m)).toContainEqual(
+          expect.stringMatching(
+            /^huecos Corte de pelo en Demo Centro 2027-01-12 /,
+          ),
+        );
+        expect(r.mensaje.texto).toBe(EL_CORTE_DE_MARCO.es);
+        expect(memoriaFinal(m).propuesta?.reserva?.tramo).toEqual(
+          expect.objectContaining({ servicioId: 191, profesionalId: 26 }),
+        );
+        expect(memoriaFinal(m).propuesta?.deSiempre).toBeUndefined();
+        expect(m.acciones.reservar).not.toHaveBeenCalled();
+      });
+
+      /* B4, de control: con otra hora («…, pero a las 11») ya no es ese
+         hueco y se busca; lo de siempre sigue sin pisar el servicio del
+         hueco que tocó (el corte). */
+      it('B4 · de control: tras tocar el hueco, «Para David Ortiz, pero a las 11» busca otra vez, y lo de siempre no lo manda a la manicura', async () => {
+        const antes = await quienEstaLibre(ADMIN_CENTRO);
+        const tocado = await tocaElDeMarco(ADMIN_CENTRO, antes);
+        const m = montar({
+          datos: demo(),
+          agenda: agendaDel12(),
+          historial: tocado.historial,
+        });
+        comoEnLa3829(m, {
+          busqueda: { ...CORTE_CON_MARCO, hora_preferida: '11:00' },
+          hora: '11:00',
+        });
+        const r = await escribe(
+          m,
+          'Para David Ortiz, pero a las 11',
+          tocado.tras as unknown as Prisma.JsonValue,
+          undefined,
+          { sesion: ADMIN_CENTRO, turnos: 2 },
+        );
+
+        expect(deLoDeSiempre(m)).toEqual([]);
+        expect(loQueVioElModelo(m)[1].error).toBeUndefined();
+        expect(r.mensaje.texto).toBe(
+          'He preparado la reserva de Corte de pelo para David Ortiz, el martes 12 de enero a las 11:00 con Marco Ruiz en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+        );
+        expect(memoriaFinal(m).propuesta?.deSiempre).toBeUndefined();
+      });
+
+      /* B4, de control: el hueco tocado vale en el turno siguiente, como
+         antes (la ventana de R6A-2). Con otro mensaje en medio, «Para David
+         Ortiz» es una reserva nueva y va lo de siempre (su manicura). */
+      it('B4 · de control: dos turnos después de tocarlo, el hueco ya no manda: lo de siempre de David, como en una reserva nueva', async () => {
+        const antes = await quienEstaLibre(ADMIN_CENTRO);
+        const tocado = await tocaElDeMarco(ADMIN_CENTRO, antes);
+        /* sin nada que parezca un servicio («momento» lo parecería) */
+        const ESPERA = 'Vale, gracias';
+        const m2 = montar({
+          datos: demo(),
+          agenda: agendaDel12(),
+          historial: tocado.historial,
+        });
+        m2.openai.chat.mockResolvedValue(texto('De nada.'));
+        await escribe(
+          m2,
+          ESPERA,
+          tocado.tras as unknown as Prisma.JsonValue,
+          undefined,
+          { sesion: ADMIN_CENTRO, turnos: 2 },
+        );
+
+        const m = montar({
+          datos: demo(),
+          agenda: agendaDel12(),
+          historial: [
+            { rol: 'assistant', texto: 'De nada.', tarjetas: [] },
+            { rol: 'user', texto: ESPERA, tarjetas: null },
+            ...tocado.historial,
+          ],
+        });
+        comoEnLa3829(m);
+        await escribe(
+          m,
+          'Para David Ortiz',
+          memoriaFinal(m2) as unknown as Prisma.JsonValue,
+          undefined,
+          { sesion: ADMIN_CENTRO, turnos: 3 },
+        );
+
+        expect(deLoDeSiempre(m)).toEqual([
+          'huecos: sin servicio en el mensaje, el de siempre del cliente 43 es el 193, no el 191',
+        ]);
+        /* y la búsqueda de después es la de su manicura */
+        expect(resumenes(m)).toContainEqual(
+          expect.stringMatching(
+            /^huecos Manicura semipermanente en Demo Centro 2027-01-12 /,
+          ),
+        );
+      });
+    });
   });
 });
 
