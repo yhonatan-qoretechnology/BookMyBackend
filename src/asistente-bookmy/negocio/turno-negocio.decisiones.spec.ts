@@ -11867,6 +11867,350 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
               expect(m.agenda.buscarHuecos).toHaveBeenCalledTimes(1);
             },
           );
+
+          /* H4 (medio; vivo 25/12 por la noche, 3876-3877 y 3986-3987): tras
+             «¿quién está libre…?», «El de las 10 con Ivan Torres» y el
+             modelo busca a Ivan Torres como cliente («No encuentro a nadie
+             con ese nombre como cliente. ¿El corte es para Ivan Torres o
+             para otra persona?»). Es la elección por escrito de uno de esos
+             huecos: la misma pregunta fija que al tocarlo, sin el alta. */
+          const PARA_QUIEN_CON: Record<
+            'es' | 'en',
+            (profesional: string, sede: string) => string
+          > = {
+            es: (profesional, sede) =>
+              `¿Para quién es? Es el hueco del martes 12 de enero a las 10:00 con ${profesional} en ${sede}: dime su nombre o su teléfono y te preparo la reserva.`,
+            en: (profesional, sede) =>
+              `Who is it for? It's the slot on Tuesday 12 January at 10:00 with ${profesional} at ${sede}: tell me their name or phone number and I'll prepare the booking.`,
+          };
+          /** 3876: elige por escrito el de un profesional y el modelo lo busca como cliente. */
+          async function eligeConSuNombre(
+            sesion: SesionNegocio,
+            mensaje: string,
+            profesional: string,
+            delModelo: string,
+          ) {
+            const pregunta =
+              sesion.idioma === 'en' ? QUIEN_ESTA_LIBRE_EN : QUIEN_ESTA_LIBRE;
+            const antes = await quienEstaLibre(sesion, pregunta);
+            const elegido = antes.tras.huecos.find(
+              (h) => h.profesional === profesional && h.hora === '10:00',
+            );
+            expect(elegido).toBeDefined();
+            const m = montar({
+              datos: demo(),
+              agenda: agendaDel12(),
+              historial: trasQuienEstaLibre(antes, pregunta),
+            });
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: profesional }),
+              )
+              .mockResolvedValue(texto(delModelo));
+            const r = await escribe(
+              m,
+              mensaje,
+              antes.tras as unknown as Prisma.JsonValue,
+              undefined,
+              { sesion, turnos: 1 },
+            );
+            return { m, r, antes, pregunta, elegido: elegido! };
+          }
+          it.each([
+            [
+              'el dueño (3876-3877)',
+              'El de las 10 con Ivan Torres',
+              DUENO,
+              'Ivan Torres',
+              'Demo Playa',
+              'No encuentro a nadie con ese nombre como cliente. ¿El corte es para Ivan Torres o para otra persona?',
+            ],
+            [
+              'el dueño, en inglés',
+              'The one at 10 with Ivan Torres',
+              DUENO_EN,
+              'Ivan Torres',
+              'Demo Playa',
+              "I can't find a client with that name. Is the haircut for Ivan Torres or for someone else?",
+            ],
+            [
+              'el admin de Demo Centro',
+              'El de las 10 con Marco Ruiz',
+              ADMIN_CENTRO,
+              'Marco Ruiz',
+              'Demo Centro',
+              'No encuentro a nadie con ese nombre. ¿Marco Ruiz es el cliente o el profesional con quien quieres reservar?',
+            ],
+          ] as const)(
+            'H4 · %s: tras «¿quién está libre…?», «%s» y el modelo busca al profesional como cliente: la pregunta fija de para quién es ese hueco',
+            async (_quien, mensaje, sesion, profesional, sede, delModelo) => {
+              const { m, r, elegido } = await eligeConSuNombre(
+                sesion,
+                mensaje,
+                profesional,
+                delModelo,
+              );
+
+              expect(r.mensaje.texto).toBe(
+                PARA_QUIEN_CON[sesion.idioma === 'en' ? 'en' : 'es'](
+                  profesional,
+                  sede,
+                ),
+              );
+              expect(r.mensaje.tarjetas).toEqual([]);
+              expect(resumenes(m)[0]).toMatch(
+                new RegExp(
+                  `^clientes: ninguno \\(«${profesional}» es el profesional \\d+ del hueco ${elegido.ref} que eligió: se pregunta para quién es\\)$`,
+                ),
+              );
+              expect(JSON.stringify(loQueVioElModelo(m))).not.toMatch(/alta/);
+              const final = memoriaFinal(m);
+              expect(final.propuesta).toBeNull();
+              expect(
+                final.huecos.find((h) => h.ref === elegido.ref)?.tocado,
+              ).toBe(2);
+            },
+          );
+
+          /* H4, 3878-3879: luego «Para David Ortiz» y el modelo busca su
+             manicura de siempre con Ivan: se prepara el corte del hueco que
+             eligió por escrito. */
+          it('H4 · y luego «Para David Ortiz»: se prepara el corte de ese hueco con Ivan en Demo Playa, no su manicura', async () => {
+            const antes4 = await eligeConSuNombre(
+              DUENO,
+              'El de las 10 con Ivan Torres',
+              'Ivan Torres',
+              'No encuentro a nadie con ese nombre como cliente.',
+            );
+            const { r, antes, pregunta } = antes4;
+            const tras = memoriaFinal(antes4.m);
+            const m = montar({
+              datos: demo(),
+              agenda: agendaDel12(),
+              historial: [
+                {
+                  rol: 'assistant',
+                  texto: r.mensaje.texto ?? '',
+                  tarjetas: [],
+                },
+                {
+                  rol: 'user',
+                  texto: 'El de las 10 con Ivan Torres',
+                  tarjetas: null,
+                },
+                ...trasQuienEstaLibre(antes, pregunta),
+              ],
+            });
+            obedece(
+              m,
+              [
+                pide('buscar_cliente', { texto: DAVID.nombre }),
+                pide('buscar_huecos', {
+                  sede_id: 6,
+                  servicio_id: 193,
+                  fecha: '2027-01-12',
+                  hora_preferida: '10:00',
+                  profesional_id: 28,
+                }),
+              ],
+              { hora: '10:00', profesional: 'Ivan Torres' },
+            );
+
+            await escribe(
+              m,
+              'Para David Ortiz',
+              tras as unknown as Prisma.JsonValue,
+              undefined,
+              { sesion: DUENO, turnos: 2 },
+            );
+
+            expect(laPropuesta(m)).toEqual({
+              servicio: 191,
+              sede: 6,
+              profesional: 28,
+              dia: '2027-01-12',
+              hora: '10:00',
+            });
+            expect(m.acciones.reservar).not.toHaveBeenCalled();
+          });
+
+          /* H1 (alto; vivo 25/12 por la noche, 3978-3979 y 3982-3983):
+             «Busca huecos para Lucia Fernandez el martes 12 de enero por
+             la mañana» en una conversación nueva. El modelo solo busca a
+             Lucia como cliente y contesta «No encuentro a nadie con ese
+             nombre… Si es un cliente nuevo, puedo dar de alta…». Es de su
+             equipo: no se ofrece el alta y, sin servicio en el mensaje ni
+             en la conversación, se pregunta de cuál. Igual para el admin de
+             Demo Centro (Lucia es de su sede). */
+          const H1 =
+            'Busca huecos para Lucia Fernandez el martes 12 de enero por la mañana';
+          const VIVO_3979 =
+            'No encuentro a nadie con ese nombre. ¿Está bien escrito o puedes buscarla por su email o teléfono? Si es un cliente nuevo, puedo dar de alta a un cliente nuevo; necesitaría su nombre, teléfono y email.';
+          it.each([
+            ['el dueño', DUENO],
+            ['el admin de Demo Centro', ADMIN_CENTRO],
+          ] as const)(
+            'H1 · %s: «Busca huecos para Lucia Fernandez…» y el modelo la busca como clienta: es de su equipo, sin el alta, y se pregunta el servicio',
+            async (_quien, sesion) => {
+              const m = montar({ datos: demo(), agenda: agendaDel12() });
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('buscar_cliente', { texto: 'Lucia Fernandez' }),
+                )
+                .mockResolvedValue(texto(VIVO_3979));
+
+              const r = await escribe(m, H1, memoriaNegocioVacia(), undefined, {
+                sesion,
+              });
+
+              expect(r.mensaje.texto).toBe(
+                '¿De qué servicio te busco huecos con Lucia Fernandez?',
+              );
+              expect(resumenes(m)[0]).toBe(
+                'clientes: ninguno («Lucia Fernandez» es el profesional 25, de su equipo: no es un cliente)',
+              );
+              const nota =
+                (loQueVioElModelo(m)[0]?.nota as string | undefined) ?? '';
+              expect(nota).toContain('profesional_id 25');
+              expect(nota).not.toMatch(/alta/);
+              expect(memoriaFinal(m).propuesta).toBeNull();
+            },
+          );
+
+          it('H1 · en inglés: «Find slots for Lucia Fernandez on Tuesday 12 January in the morning»: se pregunta el servicio, sin el alta', async () => {
+            const m = montar({ datos: demo(), agenda: agendaDel12() });
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: 'Lucia Fernandez' }),
+              )
+              .mockResolvedValue(
+                texto(
+                  "I can't find anyone with that name. If she's a new client, I can register her.",
+                ),
+              );
+
+            const r = await escribe(
+              m,
+              'Find slots for Lucia Fernandez on Tuesday 12 January in the morning',
+              memoriaNegocioVacia(),
+              undefined,
+              { sesion: DUENO_EN },
+            );
+
+            expect(r.mensaje.texto).toBe(
+              'For which service should I look for slots with Lucia Fernandez?',
+            );
+          });
+
+          /* H1: con el servicio ya dicho en la conversación (el corte de
+             «¿quién está libre…?»), el modelo hace lo que le dice la nota:
+             busca el corte con ella. Su texto se queda. */
+          it('H1 · tras «¿quién está libre… para un corte?», «Busca huecos para Lucia Fernandez…»: el modelo busca el corte con ella y su texto se queda', async () => {
+            const antes = await quienEstaLibre(DUENO);
+            const m = montar({
+              datos: demo(),
+              agenda: agendaDel12(),
+              historial: trasQuienEstaLibre(antes, QUIEN_ESTA_LIBRE),
+            });
+            const SUYO =
+              'Lucia Fernandez tiene libre el martes 12 de enero a las 10:00.';
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: 'Lucia Fernandez' }),
+              )
+              .mockResolvedValueOnce(
+                pide('buscar_huecos', {
+                  ...CORTE_CON_MARCO,
+                  profesional_id: 25,
+                }),
+              )
+              .mockResolvedValue(texto(SUYO));
+
+            const r = await escribe(
+              m,
+              H1,
+              antes.tras as unknown as Prisma.JsonValue,
+              undefined,
+              { sesion: DUENO, turnos: 1 },
+            );
+
+            expect(m.agenda.buscarHuecos).toHaveBeenCalledWith(
+              expect.objectContaining({ servicioId: 191, profesionalId: 25 }),
+            );
+            expect(r.mensaje.texto).toBe(SUYO);
+            expect(r.mensaje.tarjetas.map((x) => x.tipo)).toEqual(['huecos']);
+          });
+
+          /* H1, el admin de sede: un profesional de otra sede no es de su
+             equipo para él (no lo ve): como cualquier nombre que no está en
+             su cartera. */
+          it('H1 · el admin de Demo Centro, «Busca huecos para Paula Gomez…» (de Demo Playa): no se le dice que es de otra sede', async () => {
+            const m = montar({ datos: demo(), agenda: agendaDel12() });
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: 'Paula Gomez' }),
+              )
+              .mockResolvedValue(texto('No encuentro a nadie con ese nombre.'));
+
+            const r = await escribe(
+              m,
+              'Busca huecos para Paula Gomez el martes 12 de enero por la mañana',
+              memoriaNegocioVacia(),
+              undefined,
+              { sesion: ADMIN_CENTRO },
+            );
+
+            expect(resumenes(m)[0]).toBe('clientes: ninguno');
+            const nota =
+              (loQueVioElModelo(m)[0]?.nota as string | undefined) ?? '';
+            expect(nota).not.toMatch(/profesional_id|Demo Playa|equipo/);
+            expect(r.mensaje.texto).toBe(
+              'No encuentro a nadie con ese nombre.',
+            );
+          });
+
+          /* H1: nunca se prepara el alta de alguien de su equipo como
+             cliente sin que lo pida así; si lo pide («dala de alta como
+             clienta»), sí. */
+          it.each([
+            [
+              'Busca huecos para Lucia Fernandez el martes 12 de enero: su teléfono es +34 600 111 222 y su email lucia.fernandez@ejemplo.es',
+              false,
+            ],
+            [
+              'Da de alta a Lucia Fernandez como clienta: +34 600 111 222, lucia.fernandez@ejemplo.es',
+              true,
+            ],
+          ] as const)(
+            'H1 · «%s» y el modelo prepara el alta de Lucia Fernandez (de su equipo): sale solo si la pide (%s)',
+            async (mensaje, sale) => {
+              const m = montar({ datos: demo(), agenda: agendaDel12() });
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('preparar_alta_cliente', {
+                    nombre: 'Lucia Fernandez',
+                    telefono: '+34 600 111 222',
+                    email: 'lucia.fernandez@ejemplo.es',
+                  }),
+                )
+                .mockResolvedValue(texto('Hecho.'));
+
+              await escribe(m, mensaje, memoriaNegocioVacia(), undefined, {
+                sesion: DUENO,
+              });
+
+              const propuesta = memoriaFinal(m).propuesta;
+              if (sale) {
+                expect(propuesta?.tipo).toBe('ALTA_CLIENTE');
+              } else {
+                expect(propuesta).toBeNull();
+                expect(resumenes(m)[0]).toBe(
+                  'alta: «Lucia Fernandez» es el profesional 25, de su equipo, y no pidió darlo de alta',
+                );
+              }
+              expect(m.acciones.darDeAlta).not.toHaveBeenCalled();
+            },
+          );
         });
       });
     });

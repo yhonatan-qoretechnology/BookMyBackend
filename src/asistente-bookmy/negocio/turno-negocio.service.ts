@@ -141,6 +141,7 @@ import {
   textoNegocioPreguntaDeSiempre,
   textoNegocioPropuestaQueYaNoEsta,
   textoNegocioRechazada,
+  textoNegocioServicioConElProfesional,
 } from './textos-fijos-negocio';
 
 /** Las herramientas que intentan coger una hora: su fallo dice si estaba ocupada (FD-08). */
@@ -2169,10 +2170,28 @@ export class TurnoNegocioService {
       );
     }
 
+    /* Prueba en vivo del 25/12 por la noche (H4, 3876-3877; H1,
+       3978-3979): buscó como cliente a alguien de su equipo y el turno no
+       enseñó ni preparó nada más. Si así eligió por escrito uno de los
+       huecos de «¿quién está libre…?» («El de las 10 con Ivan Torres»),
+       se le pregunta para quién es, con el texto fijo de tocarlo; si pedía
+       huecos o una reserva con él y nadie ha dicho el servicio, de cuál.
+       Nunca el «puedo darlo de alta» del modelo. */
+    const delEquipo =
+      sinNadaMas && !tarjetas.length
+        ? turnoHerramientas.profesionalSinCliente
+        : undefined;
+    const porSuEquipo = delEquipo?.hueco
+      ? textoNegocioParaQuien(delEquipo.hueco, idioma)
+      : delEquipo?.preguntaElServicio
+        ? textoNegocioServicioConElProfesional(delEquipo.nombre, idioma)
+        : null;
+    if (porSuEquipo) textoLimpio = porSuEquipo;
+
     /* Nunca se dice que algo está hecho o preparado sin respaldo: si aun
        así lo dice, va el texto fijo del filtro. */
     let sustituido = false;
-    if (!cortado && !fijo && !noEsta) {
+    if (!cortado && !fijo && !noEsta && !porSuEquipo) {
       const r1 = respaldo(textoLimpio);
       const sinRespaldo = afirmacionNegocioSinRespaldo(textoLimpio, r1);
       if (sinRespaldo) {
@@ -2206,6 +2225,7 @@ export class TurnoNegocioService {
       !fijo &&
       !noEsta &&
       !sustituido &&
+      !porSuEquipo &&
       (idiomaDelTexto(textoLimpio) ?? idioma) === 'es'
     ) {
       textoLimpio = deTuNegocio(conContraccionesNegocio(textoLimpio));
@@ -2243,6 +2263,7 @@ export class TurnoNegocioService {
       !sustituido &&
       !fijo &&
       !noEsta &&
+      !porSuEquipo &&
       vuelveAPedirElSiNegocio({
         texto: textoLimpio,
         mensaje: accion ? null : texto,
@@ -2297,7 +2318,9 @@ export class TurnoNegocioService {
         ? null
         : await this.herramientas.loQueFaltaDelMensaje(
             turnoHerramientas,
-            cortado || fijo || sustituido || noEsta ? null : textoLimpio,
+            cortado || fijo || sustituido || noEsta || porSuEquipo
+              ? null
+              : textoLimpio,
           );
     if (sinHacer) {
       usadas.push({

@@ -1755,6 +1755,20 @@ export function textoNegocioPreguntaDeSiempre(
 }
 
 /**
+ * Pidió huecos (o una reserva) con alguien de su equipo, que el modelo
+ * buscó como cliente, y nadie ha dicho el servicio (prueba en vivo del
+ * 25/12 por la noche, H1, 3978-3979): de cuál, sin ofrecer el alta.
+ */
+export function textoNegocioServicioConElProfesional(
+  nombre: string,
+  idioma: Idioma,
+): string {
+  return idioma === 'en'
+    ? `For which service should I look for slots with ${nombre}?`
+    : `¿De qué servicio te busco huecos con ${nombre}?`;
+}
+
+/**
  * El texto del modelo con la pregunta de lo de siempre entera (duodécima
  * ronda, NU2), frase a frase. Se cambian sus preguntas del servicio o de
  * la sede (las que nombran el servicio, una sede o dónde, y las que no

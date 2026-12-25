@@ -276,6 +276,19 @@ export interface TurnoHerramientasNegocio {
    */
   avisoBuscarAntesAlCliente?: boolean;
   /**
+   * buscar_cliente buscó en este turno a alguien de su equipo, que no es
+   * un cliente (prueba en vivo del 25/12 por la noche, H1 y H4): su nombre
+   * y, si con él eligió por escrito uno de los huecos de «¿quién está
+   * libre…?» («El de las 10 con Ivan Torres»), ese hueco (se le pregunta
+   * para quién es, como al tocarlo); o si pedía huecos o una reserva con
+   * él sin que nadie dijera el servicio (se le pregunta cuál).
+   */
+  profesionalSinCliente?: {
+    nombre: string;
+    hueco?: HuecoNegocio;
+    preguntaElServicio?: boolean;
+  };
+  /**
    * Los clientes cuya reserva del mensaje ya se buscó en este turno, con
    * su hora libre («… resérvale a Ana un corte a las 16:00…»): otra
    * búsqueda igual ya no es la suya, sino la del que solo pide huecos
@@ -605,6 +618,13 @@ function notaYaExiste(
 }
 
 /** Un servicio que se puede reservar en una sede de su alcance. */
+/** Alguien de su equipo que se llama como lo que se buscó (H1, H4), con sus sedes de su catálogo. */
+interface ProfesionalDelEquipo {
+  id: number;
+  nombre: string;
+  sedes: Array<{ id: number; nombre: string }>;
+}
+
 interface ServicioDeSede {
   sedeId: number;
   sede: string;
@@ -1333,6 +1353,19 @@ const MESES_DEL_ANO = [
 function pideUnaCita(texto: string | null | undefined): boolean {
   if (!texto) return false;
   return /\b(?:quiero|quiere|quieren|queria|quisiera|necesito|necesita|necesitan|pide|pido|pidio)\s+(?:una\s+|otra\s+)?(?:cita|reserva|turno|hora)\b|\b(?:una|otra)\s+cita\s+(?:para|a)\b|\b(?:wants?|needs?|would\s+like)\s+(?:an?\s+|another\s+)?(?:appointment|booking)\b|\ban?\s+appointment\s+for\b/.test(
+    normalizarClave(texto),
+  );
+}
+
+/**
+ * ¿Pide dar de alta a alguien como cliente («dala de alta», «regístralo»,
+ * «es una clienta nueva», «add her as a new client»)? Solo así se da de
+ * alta como cliente a alguien de su equipo (prueba en vivo del 25/12 por
+ * la noche, H1).
+ */
+function pideElAlta(texto: string | null | undefined): boolean {
+  if (!texto) return false;
+  return /\b(?:alta|registr\w*|nuev[oa]s?\s+client[ea]s?|client[ea]s?\s+nuev[oa]s?|como\s+client[ea]|new\s+(?:client|customer)s?|register\w*|sign\s+(?:\w+\s+)?up|as\s+an?\s+(?:new\s+)?(?:client|customer))\b/.test(
     normalizarClave(texto),
   );
 }
@@ -3434,6 +3467,11 @@ export class HerramientasNegocioService {
         if (suyas.length) {
           t.nombresSinCliente = [...(t.nombresSinCliente ?? []), suyas];
         }
+        /* Prueba en vivo del 25/12 por la noche (H1, H4): es alguien de su
+           equipo («Busca huecos para Lucia Fernandez…», «El de las 10 con
+           Ivan Torres»), no un cliente. Ni parecidos ni el alta. */
+        const delEquipo = await this.profesionalQueSeLlamaAsi(t, texto);
+        if (delEquipo) return this.noEsUnClienteSinoDelEquipo(t, delEquipo);
         const aproximados = await this.clientesAproximados(t, texto, select);
         if (aproximados) return aproximados;
       }
@@ -3510,6 +3548,136 @@ export class HerramientasNegocioService {
       tarjetas: [tarjeta],
       resumen: `clientes: ${recordados.length}${fuera ? ` (${fuera} de fuera, por búsqueda exacta)` : ''}`,
     };
+  }
+
+  /**
+   * El profesional de sus sedes que se llama así (todas las palabras, de
+   * uno solo: «Lucia Fernandez», «Ivan»), de los que hacen algo de su
+   * catálogo: el admin de sede solo ve los de la suya. Null si no es
+   * ninguno, si son varios o si no se puede leer.
+   */
+  private async profesionalQueSeLlamaAsi(
+    t: TurnoHerramientasNegocio,
+    texto: string,
+  ): Promise<ProfesionalDelEquipo | null> {
+    const todos = await this.catalogoDeSusSedes(t);
+    if (!todos) return null;
+    const suyos = new Map<number, ProfesionalDelEquipo>();
+    for (const g of todos) {
+      for (const [id, nombre] of g.profesionales) {
+        if (!esDeUnProfesional(texto, [nombre])) continue;
+        const p = suyos.get(id) ?? { id, nombre, sedes: [] };
+        if (!p.sedes.some((s) => s.id === g.sedeId)) {
+          p.sedes.push({ id: g.sedeId, nombre: g.sede });
+        }
+        suyos.set(id, p);
+      }
+    }
+    return suyos.size === 1 ? [...suyos.values()][0] : null;
+  }
+
+  /**
+   * buscar_cliente con el nombre de alguien de su equipo, sin ningún
+   * cliente que se llame así (prueba en vivo del 25/12 por la noche, H1 y
+   * H4): no es un cliente y nunca se le ofrece darlo de alta. Si con él
+   * elige por escrito uno de los huecos que acaba de ver tras «¿quién está
+   * libre…?» («El de las 10 con Ivan Torres»), es como si lo tocara: queda
+   * elegido y el turno le pregunta para quién es (el texto fijo de tocarlo).
+   * Si no, que busque los huecos con él (o mire su agenda) con el servicio
+   * del mensaje o de la conversación; si pedía huecos o una reserva y nadie
+   * ha dicho el servicio, el turno le pregunta cuál.
+   */
+  private async noEsUnClienteSinoDelEquipo(
+    t: TurnoHerramientasNegocio,
+    pro: ProfesionalDelEquipo,
+  ): Promise<ResultadoNegocio> {
+    const a = t.sesion.alcance;
+    const suNombre = nombreEntreComillas(pro.nombre);
+    const elegido = this.huecoQueEligePorEscrito(t, pro.id);
+    if (elegido) {
+      elegido.tocado = t.turno;
+      t.profesionalSinCliente = { nombre: pro.nombre, hueco: elegido };
+      return {
+        datos: {
+          clientes: [],
+          nota: `${suNombre} no es un cliente: es de tu equipo, el profesional del hueco ${elegido.ref} que acaba de elegir (${fechaLarga(elegido.dia, 'es')} a las ${elegido.hora} en ${nombreEntreComillas(elegido.sede)}). No lo busques como cliente: pregúntale solo para quién es ese hueco (su nombre o su teléfono).`,
+        },
+        tarjetas: [],
+        resumen: `clientes: ninguno (${suNombre} es el profesional ${pro.id} del hueco ${elegido.ref} que eligió: se pregunta para quién es)`,
+      };
+    }
+    const mensaje = typeof t.mensaje === 'string' ? t.mensaje : '';
+    const pideAlgo =
+      pedidosDelMensaje(t.ctx, mensaje).some((x) => x.huecos || x.reserva) ||
+      pideUnaCita(mensaje);
+    if (pideAlgo && !(await this.servicioDeLaConversacion(t))) {
+      t.profesionalSinCliente = {
+        nombre: pro.nombre,
+        preguntaElServicio: true,
+      };
+    }
+    const donde = pro.sedes
+      .map((s) => `${nombreEntreComillas(s.nombre)} (sede_id ${s.id})`)
+      .join(', ');
+    return {
+      datos: {
+        clientes: [],
+        nota: `${suNombre} no es un cliente: es de tu equipo (profesional_id ${pro.id}, en ${donde}). No lo busques como cliente. Si el mensaje pide huecos o una reserva con ${suNombre}, búscalos con buscar_huecos con profesional_id ${pro.id} y su sede_id, con el servicio que diga el mensaje o la conversación; si nadie lo ha dicho, pregúntale de qué servicio, sin elegirlo tú. Si pregunta por su agenda, mírala con agenda y profesional_id ${pro.id}.${a.sedeFija != null ? ` ${soloSuSede(a)}` : ''}`,
+      },
+      tarjetas: [],
+      resumen: `clientes: ninguno (${suNombre} es el profesional ${pro.id}, de su equipo: no es un cliente)`,
+    };
+  }
+
+  /**
+   * El hueco que elige por escrito justo tras preguntar «¿quién está
+   * libre…?», de los que se le acaban de enseñar sin cliente, si es de ese
+   * profesional y el mensaje no nombra a ningún cliente ni a otra persona
+   * («El de las 10 con Ivan Torres»). Null si no.
+   */
+  private huecoQueEligePorEscrito(
+    t: TurnoHerramientasNegocio,
+    profesionalId: number,
+  ): HuecoNegocio | null {
+    const mensaje = t.mensaje;
+    if (
+      typeof mensaje !== 'string' ||
+      !mensaje.trim() ||
+      !preguntaQuienEstaLibre(t.mensajeAnterior)
+    ) {
+      return null;
+    }
+    const nombra = personasDelMensaje(t.ctx, mensaje);
+    if (nombra.otraPersona || nombra.clientes.length) return null;
+    const libres = t.ctx.huecos.filter(
+      (h) =>
+        h.citaId == null &&
+        h.clienteId == null &&
+        !h.pidioMover &&
+        h.turno != null &&
+        h.turno >= t.turno - 1,
+    );
+    const h = this.elHuecoQueNombra(t, mensaje, libres);
+    return h && h.profesionalId === profesionalId ? h : null;
+  }
+
+  /**
+   * ¿Ya dicen el servicio el mensaje, el anterior o los huecos que acaba de
+   * ver? Sin catálogo, se da por dicho (no se pregunta nada fijo).
+   */
+  private async servicioDeLaConversacion(
+    t: TurnoHerramientasNegocio,
+  ): Promise<boolean> {
+    const todos = await this.catalogoDeSusSedes(t);
+    if (!todos) return true;
+    const dichos = [
+      ...(typeof t.mensaje === 'string' ? [t.mensaje] : []),
+      ...(t.mensajeAnterior ? [t.mensajeAnterior] : []),
+      ...t.ctx.huecos
+        .filter((h) => h.turno === t.turno - 1)
+        .map((h) => h.tramo.servicio),
+    ];
+    return this.dicenElServicio(t, dichos, todos);
   }
 
   /**
@@ -3634,6 +3802,22 @@ export class HerramientasNegocioService {
         'El nombre es demasiado largo (50 caracteres como mucho). Pide uno más corto.',
         'alta: nombre largo',
       );
+    }
+    /* Prueba en vivo del 25/12 por la noche (H1): a alguien de su equipo
+       no se le da de alta como cliente, salvo que lo pida así («dala de
+       alta como clienta»). */
+    if (!pideElAlta(t.mensaje) && !pideElAlta(t.mensajeAnterior)) {
+      const pro = await this.profesionalQueSeLlamaAsi(t, nombre);
+      if (
+        pro &&
+        palabrasSueltas(pro.nombre).join(' ') ===
+          palabrasSueltas(nombre).join(' ')
+      ) {
+        return error(
+          `${nombreEntreComillas(pro.nombre)} es de tu equipo (profesional_id ${pro.id}), no un cliente: no lo des de alta como cliente salvo que te lo pida así. Si pedía huecos o una reserva con ese profesional, búscalos con buscar_huecos y profesional_id ${pro.id}.`,
+          `alta: ${nombreEntreComillas(pro.nombre)} es el profesional ${pro.id}, de su equipo, y no pidió darlo de alta`,
+        );
+      }
     }
 
     /* Si ya hay alguien con ese email o ese teléfono (también el mismo
