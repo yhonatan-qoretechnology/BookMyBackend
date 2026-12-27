@@ -11805,6 +11805,201 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
         });
       });
 
+      /* Revisión S1 (medio; vivo 25/12 por la noche, el admin de Demo
+         Centro, 3867-3875): «¿quién está libre…?», «Para David Ortiz» (el
+         modelo prepara él el corte de las 10:00 con Lucia, la p10) y luego
+         «El de las 10 con Lucia», sin ningún «sí». El modelo llamó a
+         confirmar; la puerta lo paró (bien), pero su «¿La confirmas?» salió
+         sin la tarjeta y un «sí» a eso no habría valido. Lo que escribió
+         solo repite lo de la propuesta: vuelve su tarjeta con la pregunta
+         fija y su «sí» siguiente vale. Nada se hace sin ese «sí». */
+      describe('S1 · vivo 25/12 por la noche · «El de las 10 con Lucia» con el corte de David pendiente', () => {
+        /** Cuando se escribió la 3874 (antes de la 3927, de las 20:30:37). */
+        const LA_3874 = new Date('2026-12-25T20:24:00.000Z');
+        /** La 3871. */
+        const EL_CORTE_DE_LUCIA =
+          'He preparado la reserva de Corte de pelo para David Ortiz, el martes 12 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)';
+        /** La 3875: lo que contestó el modelo tras la puerta, sin tarjeta. */
+        const SIGUE_PENDIENTE =
+          'La propuesta sigue pendiente para David Ortiz el martes 12 de enero a las 10:00 con Lucia Fernandez. ¿La confirmas?';
+        const OTRA_VEZ =
+          'Aún no la he confirmado. Aquí tienes otra vez la reserva de Corte de pelo para David Ortiz, el martes 12 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)';
+        /** La búsqueda de la 3871: el corte de las 10:00, con cualquiera. */
+        const CORTE_A_LAS_10 = {
+          sede_id: 5,
+          servicio_id: 191,
+          fecha: '2027-01-12',
+          hora_preferida: '10:00',
+        };
+
+        /**
+         * 3867 → 3871: «¿quién está libre…?» y «Para David Ortiz»: el
+         * modelo busca a David y el corte de las 10:00, y prepara él el
+         * hueco de Lucia (en vivo, la p10).
+         */
+        async function conElCorteDeLucia() {
+          jest.setSystemTime(LA_3874);
+          const antes = await quienEstaLibre(ADMIN_CENTRO);
+          const h1: Historia = [
+            {
+              rol: 'assistant',
+              texto: antes.r.mensaje.texto ?? '',
+              tarjetas: antes.r.mensaje.tarjetas,
+            },
+            { rol: 'user', texto: QUIEN_ESTA_LIBRE, tarjetas: null },
+          ];
+          const m = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: h1,
+          });
+          m.openai.chat
+            .mockResolvedValueOnce(
+              pide('buscar_cliente', { texto: DAVID.nombre }),
+            )
+            .mockResolvedValueOnce(pide('buscar_huecos', CORTE_A_LAS_10))
+            .mockImplementation(() => {
+              const vistos = loQueVioElModelo(m);
+              const ultimo = vistos[vistos.length - 1] ?? {};
+              if (ultimo.propuesta) {
+                return Promise.resolve(texto('He preparado la reserva.'));
+              }
+              const hueco = refDelHueco(vistos, '10:00', 'Lucia Fernandez');
+              const cliente_ref = refDelCliente(vistos, DAVID.nombre);
+              return Promise.resolve(
+                hueco && cliente_ref
+                  ? pide('preparar_reserva', { hueco_ref: hueco, cliente_ref })
+                  : texto('No he podido prepararla.'),
+              );
+            });
+          const r = await escribe(
+            m,
+            'Para David Ortiz',
+            antes.tras as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion: ADMIN_CENTRO, turnos: 1 },
+          );
+          expect(r.mensaje.texto).toBe(EL_CORTE_DE_LUCIA);
+          const tras = memoriaFinal(m);
+          expect(tras.propuesta?.reserva?.tramo).toEqual(
+            expect.objectContaining({ servicioId: 191, profesionalId: 25 }),
+          );
+          return {
+            tras,
+            historial: [
+              {
+                rol: 'assistant',
+                texto: r.mensaje.texto ?? '',
+                tarjetas: r.mensaje.tarjetas,
+              },
+              { rol: 'user', texto: 'Para David Ortiz', tarjetas: null },
+              ...h1,
+            ] as Historia,
+          };
+        }
+
+        /** 3874: lo que escribió y lo que hizo el modelo (confirmar y, tras la puerta, su texto). */
+        async function escribeTrasElCorte(
+          antes: Awaited<ReturnType<typeof conElCorteDeLucia>>,
+          dijo: string,
+          contesta = SIGUE_PENDIENTE,
+        ) {
+          const ref = antes.tras.propuesta!.ref;
+          const m = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: antes.historial,
+          });
+          m.openai.chat
+            .mockResolvedValueOnce(pide('confirmar', { ref }))
+            .mockResolvedValue(texto(contesta));
+          const r = await escribe(
+            m,
+            dijo,
+            antes.tras as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion: ADMIN_CENTRO, turnos: 2 },
+          );
+          return { m, r, ref };
+        }
+
+        it('S1 · 3874 → 3875 · «El de las 10 con Lucia»: la puerta para su confirmar y vuelve la tarjeta de la p10 con la pregunta fija; su «sí» siguiente la reserva', async () => {
+          const antes = await conElCorteDeLucia();
+          const { m, r, ref } = await escribeTrasElCorte(
+            antes,
+            'El de las 10 con Lucia',
+          );
+
+          expect(m.acciones.reservar).not.toHaveBeenCalled();
+          expect(auditoria(m)).toContainEqual({
+            herramienta: 'confirmar',
+            resumen: `confirmar ${ref}: bloqueado (sin un «sí» claro)`,
+          });
+          expect(auditoria(m)).toContainEqual({
+            herramienta: 'revisión',
+            resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
+          });
+          expect(r.mensaje.tarjetas).toEqual([
+            expect.objectContaining({ tipo: 'resumen', propuesta: ref }),
+          ]);
+          expect(r.mensaje.texto).toBe(OTRA_VEZ);
+          const tras = memoriaFinal(m);
+          expect(tras.propuesta?.ref).toBe(ref);
+
+          /* Su «sí», justo tras la tarjeta que volvió: ahora vale. */
+          const m2 = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: [
+              {
+                rol: 'assistant',
+                texto: r.mensaje.texto ?? '',
+                tarjetas: r.mensaje.tarjetas,
+              },
+              { rol: 'user', texto: 'El de las 10 con Lucia', tarjetas: null },
+              ...antes.historial,
+            ],
+          });
+          m2.openai.chat
+            .mockResolvedValueOnce(pide('confirmar', { ref }))
+            .mockResolvedValue(texto('Hecho.'));
+          const r2 = await escribe(
+            m2,
+            'sí',
+            tras as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion: ADMIN_CENTRO, turnos: 3 },
+          );
+
+          expect(m2.acciones.reservar).toHaveBeenCalledTimes(1);
+          expect(r2.mensaje.tarjetas.map((t) => t.tipo)).toEqual([
+            'confirmada',
+          ]);
+          expect(r2.mensaje.texto).toMatch(
+            /^Hecho: he reservado la cita de Corte de pelo de David Ortiz para el martes 12 de enero a las 10:00 con Lucia Fernandez en Demo Centro\./,
+          );
+        });
+
+        /* De control (RT-01): lo que pide otra cosa que la propuesta deja la
+           respuesta del modelo, sin la tarjeta vieja: su «sí» siguiente no
+           reservaría el corte de Lucia. */
+        it.each([
+          'El de las 10 con Marco',
+          'El de las 11 con Lucia',
+          'Con Lucia, pero media hora más tarde',
+        ])(
+          'S1 · de control: «%s» deja la respuesta del modelo, sin tarjeta, y nada se hace',
+          async (dijo) => {
+            const antes = await conElCorteDeLucia();
+            const { m, r } = await escribeTrasElCorte(antes, dijo);
+
+            expect(m.acciones.reservar).not.toHaveBeenCalled();
+            expect(r.mensaje.tarjetas).toEqual([]);
+            expect(r.mensaje.texto).toBe(SIGUE_PENDIENTE);
+          },
+        );
+      });
+
       /* Revisión de la duodécima ronda (R9A y R9B, verificada el 25/12):
          cada hallazgo con su entrada, en un turno entero, sobre la demo de
          la empresa 3 y las citas de verdad de dev. */

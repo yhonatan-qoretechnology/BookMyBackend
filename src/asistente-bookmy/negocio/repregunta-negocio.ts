@@ -327,23 +327,196 @@ function esSuCliente(
   );
 }
 
+/* ── Lo que solo repite lo de la propuesta (revisión S1) ──── */
+
+/** Lo de la propuesta con que se puede repetir: lo que dice su tarjeta. */
+type LoQueSeRepite = Pick<PropuestaNegocio, 'clienteNombre'> &
+  Partial<
+    Pick<
+      PropuestaNegocio,
+      'tipo' | 'reserva' | 'cita' | 'cambio' | 'alta' | 'servicioPorIdioma'
+    >
+  >;
+
+/**
+ * Lo que va entre los datos de la propuesta al repetirla («el de las 10
+ * con Lucia», «the one at 10 with Lucia»): artículos, preposiciones, el
+ * «sí» y el «por favor». Nada que pueda pedir otra cosa («otro», «pero»,
+ * «y», «este», «mañana», «sede»…).
+ */
+const RELLENO_DE_LA_PROPUESTA = new Set(
+  [
+    'si ok okay okey vale yes yep yeah sure dale venga claro',
+    'el la lo los las de del a al con en para por favor',
+    'the at with on in for of one please',
+  ]
+    .join(' ')
+    .split(' '),
+);
+
+/** Los meses por su nombre entero, sin tildes (1 = enero). */
+const MES_DEL_NOMBRE: ReadonlyMap<string, number> = new Map(
+  [
+    'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre',
+    'january february march april may june july august september october november december',
+  ].flatMap((meses) =>
+    meses.split(' ').map((m, i): [string, number] => [m, i + 1]),
+  ),
+);
+
+/**
+ * Una hora en lo que escribió (ya normalizado): «10:00», «10.30»,
+ * «10h30», «10 am», «10h», «las 10», «a la 1», «at 10 pm».
+ */
+const HORA_QUE_DICE =
+  /\b(\d{1,2})[:.h](\d{2})(?:\s*(am|pm))?\b|\b(\d{1,2})\s*(am|pm|h)\b|\b(?:las|la|at)\s+(\d{1,2})(?![:.]?\d)(?:\s*(am|pm|h)\b)?/g;
+
+/** Lo que puede ser esa hora, en minutos del día (como horasQueNombra); nada si no es una hora. */
+function minutosDeLaHora(h: number, m: number, sufijo?: string): number[] {
+  if (h > 24 || m >= 60) return [];
+  if (sufijo === 'am' || sufijo === 'pm') {
+    if (h < 1 || h > 12) return [];
+    return [((h % 12) + (sufijo === 'pm' ? 12 : 0)) * 60 + m];
+  }
+  const una = (h % 24) * 60 + m;
+  return h >= 1 && h <= 12 ? [una, una + 720] : [una];
+}
+
+/**
+ * Lo que dice la tarjeta de la propuesta: la hora a la que empieza (en
+ * minutos), su día (de la semana, del mes y su mes) y las palabras de su
+ * cliente, su servicio, su sede y su profesional. En un cambio, solo los
+ * de la hora nueva: la de antes puede querer decir que no se mueva. En un
+ * alta, solo su nombre.
+ */
+function loQueDiceLaPropuesta(p: LoQueSeRepite): {
+  inicio: number | null;
+  semana: number | null;
+  diaDelMes: number | null;
+  mes: number | null;
+  palabras: Set<string>;
+} {
+  const palabras = new Set<string>();
+  const nombres = (...v: Array<string | null | undefined>) => {
+    for (const x of v) {
+      if (x) for (const w of palabrasDe(normalizarTexto(x))) palabras.add(w);
+    }
+  };
+  let hora: string | null = null;
+  let dia: string | null = null;
+  let fecha: string | null = null;
+  nombres(p.clienteNombre);
+  if (p.tipo === 'RESERVA' && p.reserva) {
+    hora = p.reserva.hora;
+    dia = p.reserva.dia;
+    nombres(
+      p.reserva.sede,
+      p.reserva.tramo?.servicio,
+      p.reserva.tramo?.profesional,
+    );
+  } else if (p.tipo === 'CAMBIO' && p.cambio) {
+    hora = p.cambio.nuevo.hora;
+    dia = p.cambio.nuevo.dia;
+    nombres(p.cambio.sede, p.cambio.servicio, p.cambio.nuevo.profesional);
+  } else if (p.tipo === 'CANCELACION' && p.cita) {
+    /* su fecha como se enseña: «el martes 29», «el jueves 14 de enero» */
+    hora = p.cita.hora;
+    fecha = p.cita.fecha;
+    nombres(p.cita.sede, p.cita.servicio, p.cita.profesional);
+  } else if (p.tipo === 'ALTA_CLIENTE' && p.alta) {
+    nombres(p.alta.nombre);
+  }
+  if (p.tipo !== 'ALTA_CLIENTE' && p.servicioPorIdioma) {
+    nombres(p.servicioPorIdioma.es, p.servicioPorIdioma.en);
+  }
+  const inicio = hora ? minutosDeHHmm(hora) : NaN;
+  let semana: number | null = null;
+  let diaDelMes: number | null = null;
+  let mes: number | null = null;
+  if (dia && /^\d{4}-\d{2}-\d{2}$/.test(dia)) {
+    semana = diaSemanaDeDia(dia);
+    diaDelMes = Number(dia.slice(8, 10));
+    mes = Number(dia.slice(5, 7));
+  } else if (fecha) {
+    for (const w of palabrasDe(normalizarTexto(fecha))) {
+      semana = DIA_DE_LA_SEMANA.get(w) ?? semana;
+      mes = MES_DEL_NOMBRE.get(w) ?? mes;
+      if (diaDelMes === null && /^\d{1,2}$/.test(w)) diaDelMes = Number(w);
+    }
+  }
+  return {
+    inicio: Number.isNaN(inicio) ? null : inicio % 1440,
+    semana,
+    diaDelMes,
+    mes,
+    palabras,
+  };
+}
+
+/**
+ * ¿Lo que escribió solo repite lo de la propuesta (revisión S1; vivo
+ * 25/12, 3874)? «El de las 10 con Lucia» con el corte de las 10:00 con
+ * Lucia Fernandez, «Sí, el miércoles a las 10», «la de las 10 en Demo
+ * Centro», «the one at 10 with Lucia». Cada palabra es de relleno o un
+ * dato de su tarjeta: su hora (la de empezar, en cifras), su día de la
+ * semana, su día del mes, su mes, o una palabra de su cliente, su
+ * servicio, su sede o su profesional; y dice al menos un dato. Otra hora
+ * u otro día, otro nombre, «otro», «pero», «este», «mañana», «diez», «una
+ * hora antes» o cualquier otra palabra la dejan fuera (RT-01).
+ */
+function soloRepiteLaPropuesta(mensaje: string, p: LoQueSeRepite): boolean {
+  const suyo = loQueDiceLaPropuesta(p);
+  let datos = 0;
+  let otraHora = false;
+  const sinHoras = normalizarTexto(mensaje.normalize('NFKC')).replace(
+    HORA_QUE_DICE,
+    (...g: Array<string | undefined>) => {
+      const puede = g[1]
+        ? minutosDeLaHora(Number(g[1]), Number(g[2]), g[3])
+        : g[4]
+          ? minutosDeLaHora(Number(g[4]), 0, g[5])
+          : minutosDeLaHora(Number(g[6]), 0, g[7]);
+      if (suyo.inicio !== null && puede.includes(suyo.inicio)) datos += 1;
+      else otraHora = true;
+      return ' ';
+    },
+  );
+  if (otraHora) return false;
+  for (const w of palabrasDe(sinHoras)) {
+    if (RELLENO_DE_LA_PROPUESTA.has(w)) continue;
+    const esSuyo = suyo.palabras.has(w)
+      ? true
+      : /^\d+$/.test(w)
+        ? Number(w) === suyo.diaDelMes
+        : DIA_DE_LA_SEMANA.has(w)
+          ? DIA_DE_LA_SEMANA.get(w) === suyo.semana
+          : MES_DEL_NOMBRE.has(w)
+            ? MES_DEL_NOMBRE.get(w) === suyo.mes
+            : false;
+    if (!esSuyo) return false;
+    datos += 1;
+  }
+  return datos > 0;
+}
+
 /**
  * La lista cerrada de lo que escribió que no cambia nada de la propuesta
  * (D3): que otro lo confirmó, con cualquier nombre o sin decir quién
  * («Ana confirmó», «Marta dice que sí», «la clienta aceptó», «Ana
  * confirmed», «dice que sí»), también con un «sí» o un «confírmalo» de
  * quien escribe al lado («Marta dice que sí, confírmalo», octava ronda);
- * un «sí» con solo un emoji o un signo («Sí 👍», «Sí！», «¿Sí?»); o «sí,
+ * un «sí» con solo un emoji o un signo («Sí 👍», «Sí！», «¿Sí?»); «sí,
  * para» su cliente («Sí, para Ana», «Sí, para la señora López», «yes, for
- * Ana»). Todo lo demás («sí, con pedro», «sí, en la sede norte», «sí, a
- * las 22:00», «sí, una hora antes», «sí, su email es …», «Ana confirmó.
- * Dime la dirección», «Sí, para el señor Martínez» con otro apellido,
- * «dice que sí, pero a las 11») puede cambiarla: ahí vale la respuesta
- * del modelo.
+ * Ana»); o lo que solo repite lo de la propuesta («El de las 10 con
+ * Lucia», revisión S1). Todo lo demás («sí, con pedro», «sí, en la sede
+ * norte», «sí, a las 22:00», «sí, una hora antes», «sí, su email es …»,
+ * «Ana confirmó. Dime la dirección», «Sí, para el señor Martínez» con
+ * otro apellido, «dice que sí, pero a las 11») puede cambiarla: ahí vale
+ * la respuesta del modelo.
  */
 export function noCambiaNadaNegocio(
   mensaje: string,
-  propuesta: Pick<PropuestaNegocio, 'clienteNombre'>,
+  propuesta: LoQueSeRepite,
 ): boolean {
   if (SI_CON_SIGNOS.test(normalizarTexto(mensaje.normalize('NFKC')))) {
     return true;
@@ -354,7 +527,10 @@ export function noCambiaNadaNegocio(
   const otro = CONFIRMO_OTRO.exec(t);
   if (otro && esAlguien(otro[1].split(' '))) return true;
   const para = SI_PARA.exec(sinSignos(mensaje));
-  return !!para && esSuCliente(para[1].split(' '), propuesta.clienteNombre);
+  if (para && esSuCliente(para[1].split(' '), propuesta.clienteNombre)) {
+    return true;
+  }
+  return soloRepiteLaPropuesta(mensaje, propuesta);
 }
 
 /** Un «sí» con solo signos o emojis detrás: «Sí, confírmala…», «Sí 👍», «vale.». */

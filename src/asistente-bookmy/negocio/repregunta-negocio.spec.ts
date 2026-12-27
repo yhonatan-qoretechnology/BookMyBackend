@@ -305,6 +305,10 @@ describe('confirmar se bloqueó con algo que no es un «sí» claro (RD-02)', ()
       'Sí, para el señor López',
       'Sí 👎',
       'Sí？',
+      /* Revisión S1: solo repiten el día y la hora de la propuesta (el
+         miércoles 23 a las 10:00); hasta ahora D3 los dejaba fuera. */
+      'Sí, el miércoles a las 10',
+      'Sí, el 23 a las 10:00',
     ]) {
       expect([mensaje, bloqueado(mensaje)]).toEqual([mensaje, true]);
     }
@@ -320,9 +324,9 @@ describe('confirmar se bloqueó con algo que no es un «sí» claro (RD-02)', ()
     for (const mensaje of [
       'Sí, para Marta',
       'sí, para marta',
-      /* D3: fuera de la lista cerrada, aunque sean el día y la hora suyos. */
-      'Sí, el miércoles a las 10',
-      'Sí, el 23 a las 10:00',
+      /* fuera de la lista cerrada: otro día u otra hora que los suyos */
+      'Sí, el jueves a las 10',
+      'Sí, el 24 a las 10:00',
       'no',
       'No, espera',
       'sí, pero a las 11',
@@ -591,6 +595,158 @@ describe('la lista cerrada de lo que no cambia nada (D3, RT-01, RT-02, VD-05)', 
         confirmarBloqueado: true,
       }),
     ).toBe(true);
+  });
+});
+
+/* Revisión S1 (medio; vivo 25/12 por la noche, el admin de Demo Centro,
+   3874 → 3875): con el corte de David pendiente (p10), «El de las 10 con
+   Lucia», sin ningún «sí». El modelo llamó a confirmar, la puerta lo paró
+   y su «¿La confirmas?» salió sin la tarjeta: el «sí» siguiente no habría
+   valido. No estaba en la lista cerrada (D3). Ahora también lo está lo
+   que solo repite lo de la propuesta: cada palabra es de relleno o un dato
+   suyo (su hora, su día, su profesional, su servicio, su sede, su
+   cliente). Lo demás sigue fuera (RT-01). */
+describe('la lista cerrada: lo que solo repite lo de la propuesta (revisión S1)', () => {
+  /** La p10 de la 3871: corte de David Ortiz, martes 12 de enero a las 10:00 con Lucia Fernandez en Demo Centro. */
+  const elCorteDeDavid = (): PropuestaNegocio =>
+    reserva({
+      ref: 'p10',
+      clienteId: 43,
+      clienteNombre: 'David Ortiz',
+      cliente: { id: 43, nombre: 'David Ortiz', contacto: '…007' },
+      reserva: {
+        sedeId: 5,
+        sede: 'Demo Centro',
+        direccion: 'Calle Larios 5, Malaga',
+        dia: '2027-01-12',
+        hora: '10:00',
+        tramo: {
+          ...TRAMO,
+          servicioId: 191,
+          servicio: 'Corte de pelo',
+          profesionalId: 25,
+          profesional: 'Lucia Fernandez',
+          inicio: '2027-01-12T09:00:00.000Z',
+          fin: '2027-01-12T09:30:00.000Z',
+          duracion: 30,
+          importe: 18,
+        },
+        notas: null,
+      },
+    });
+  /** La 3875: lo que contestó el modelo tras la puerta, sin tarjeta. */
+  const SIGUE_PENDIENTE =
+    'La propuesta sigue pendiente para David Ortiz el martes 12 de enero a las 10:00 con Lucia Fernandez. ¿La confirmas?';
+  const repite = (mensaje: string, p = elCorteDeDavid()) =>
+    noCambiaNadaNegocio(mensaje, p);
+
+  it('noCambiaNadaNegocio: su hora, su día, su profesional, su servicio, su sede o su cliente, y nada más, no cambia nada', () => {
+    for (const mensaje of [
+      /* la 3874 */
+      'El de las 10 con Lucia',
+      'el de las 10 con lucia',
+      'Sí, el de las 10 con Lucia',
+      'Vale, el de Lucia',
+      'Con Lucia',
+      'La de las 10',
+      'El de las 10:00 con Lucia Fernández',
+      'Con Lucia Fernandez, a las 10:00',
+      'Para David Ortiz, el de las 10 con Lucia',
+      'El corte de las 10 con Lucia',
+      'El del martes 12 a las 10 con Lucia',
+      'El martes 12 de enero a las 10 en Demo Centro',
+      'El de las 10 con Lucia, por favor',
+      'The one at 10 with Lucia',
+      'The 10:00 one with Lucia',
+      'Yes, Tuesday 12 January at 10 am with Lucia',
+    ]) {
+      expect([mensaje, repite(mensaje)]).toEqual([mensaje, true]);
+    }
+  });
+
+  it('noCambiaNadaNegocio: otro profesional, otra hora, otro día, otra sede, otra persona, otra cosa, un «no» o una pregunta siguen fuera (RT-01)', () => {
+    for (const mensaje of [
+      'El de las 10 con Marco',
+      'El de las 11 con Lucia',
+      /* la del fin (10:30) no es la suya, ni la de 24 h */
+      'El de las 10:30 con Lucia',
+      'El de las 22:00 con Lucia',
+      'El del miércoles a las 10 con Lucia',
+      'El del 13 a las 10 con Lucia',
+      /* «el 10» es el día 10 */
+      'El 10 con Lucia',
+      'El de las 10 de febrero',
+      /* «este martes» puede ser otro martes */
+      'Este martes a las 10 con Lucia',
+      'Mañana a las 10 con Lucia',
+      'El de las diez con Lucia',
+      'El de las 10 con Lucia, pero en Demo Playa',
+      'El de las 10 con Lucia en la playa',
+      'Otro a las 10 con Lucia',
+      'El de las 10 con Lucia para Marta',
+      'El de las 10 con Lucia y la manicura',
+      'El de las 10 con Lucia, una hora más tarde',
+      'A primera hora con Lucia',
+      'La de las 10 con Lucia, cancélala',
+      'No, el de las 10 con Lucia',
+      '¿El de las 10 con Lucia?',
+      /* sin ningún dato suyo */
+      'El de las',
+      'Ese',
+    ]) {
+      expect([mensaje, repite(mensaje)]).toEqual([mensaje, false]);
+    }
+  });
+
+  it('S1 · 3874 → 3875: con confirmar bloqueado, o la respuesta pidiendo su «sí», vuelve la tarjeta; con otro profesional, no', () => {
+    const propuesta = elCorteDeDavid();
+    expect(
+      vuelve(SIGUE_PENDIENTE, {
+        mensaje: 'El de las 10 con Lucia',
+        propuesta,
+        confirmarBloqueado: true,
+      }),
+    ).toBe(true);
+    expect(
+      vuelve(SIGUE_PENDIENTE, {
+        mensaje: 'El de las 10 con Lucia',
+        propuesta,
+      }),
+    ).toBe(true);
+    expect(
+      vuelve(SIGUE_PENDIENTE, {
+        mensaje: 'El de las 10 con Marco',
+        propuesta,
+        confirmarBloqueado: true,
+      }),
+    ).toBe(false);
+    /* La respuesta pregunta otra cosa: se queda como está. */
+    expect(
+      vuelve('¿Con quién lo prefieres?', {
+        mensaje: 'El de las 10 con Lucia',
+        propuesta,
+        confirmarBloqueado: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('una cancelación y un cambio: sus datos (en el cambio, los de la hora nueva); un alta, su nombre', () => {
+    /* La cancelación de Ana López: el miércoles 23 de diciembre a las 10:00 con Lucía en Centro. */
+    expect(repite('La del miércoles a las 10', cancelacion())).toBe(true);
+    expect(repite('La de las 10 con Lucía en Centro', cancelacion())).toBe(
+      true,
+    );
+    expect(repite('La del jueves a las 10', cancelacion())).toBe(false);
+    /* El cambio de Ana: de esa cita al viernes 25 a las 17:00 con Marcos. */
+    expect(repite('El del viernes 25 a las 17 con Marcos', cambio())).toBe(
+      true,
+    );
+    /* La hora de antes puede querer decir que no se mueva. */
+    expect(repite('A las 10 con Lucía', cambio())).toBe(false);
+    expect(repite('El de las 18 con Marcos', cambio())).toBe(false);
+    /* El alta de Luis Gil: su nombre, y nada más (ni otro apellido). */
+    expect(repite('Luis Gil', alta())).toBe(true);
+    expect(repite('Luis Gil Pérez', alta())).toBe(false);
   });
 });
 
