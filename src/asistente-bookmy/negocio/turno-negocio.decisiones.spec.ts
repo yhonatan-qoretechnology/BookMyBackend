@@ -11980,6 +11980,44 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           );
         });
 
+        /* Integración de la decimotercera ronda (S1 con H1/H4): si en vez
+           de confirmar el modelo busca a «Lucia» como cliente, sigue siendo
+           de su equipo (sin parecidos ni alta), pero con la p10 pendiente no
+           se cambia por el «¿Para quién es?» ni por «¿De qué servicio…?»:
+           vuelve la tarjeta de la p10 con la pregunta fija. Nada se hace. */
+        it('S1 con H1/H4 · «El de las 10 con Lucia» y el modelo busca a Lucia como cliente: vuelve la tarjeta de la p10, sin preguntar para quién ni qué servicio', async () => {
+          const antes = await conElCorteDeLucia();
+          const ref = antes.tras.propuesta!.ref;
+          const m = montar({
+            datos: demo(),
+            agenda: agendaDel12(),
+            historial: antes.historial,
+          });
+          m.openai.chat
+            .mockResolvedValueOnce(pide('buscar_cliente', { texto: 'Lucia' }))
+            .mockResolvedValue(texto(SIGUE_PENDIENTE));
+          const r = await escribe(
+            m,
+            'El de las 10 con Lucia',
+            antes.tras as unknown as Prisma.JsonValue,
+            undefined,
+            { sesion: ADMIN_CENTRO, turnos: 2 },
+          );
+
+          expect(m.acciones.reservar).not.toHaveBeenCalled();
+          expect(resumenes(m)).toContainEqual(
+            expect.stringMatching(/Lucia Fernandez.*de su equipo/),
+          );
+          expect(r.mensaje.tarjetas).toEqual([
+            expect.objectContaining({ tipo: 'resumen', propuesta: ref }),
+          ]);
+          /* Sin el «Aún no la he confirmado.»: el modelo no intentó confirmar. */
+          expect(r.mensaje.texto).toBe(
+            'Aquí tienes otra vez la reserva de Corte de pelo para David Ortiz, el martes 12 de enero a las 10:00 con Lucia Fernandez en Demo Centro. ¿La confirmo? (o pulsa Confirmar)',
+          );
+          expect(memoriaFinal(m).propuesta?.ref).toBe(ref);
+        });
+
         /* De control (RT-01): lo que pide otra cosa que la propuesta deja la
            respuesta del modelo, sin la tarjeta vieja: su «sí» siguiente no
            reservaría el corte de Lucia. */
