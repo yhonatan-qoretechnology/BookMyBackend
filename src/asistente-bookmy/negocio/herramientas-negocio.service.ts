@@ -1542,18 +1542,19 @@ const TRATAMIENTO = String.raw`(?:[Ss]e[ñn]or(?:it)?a|[Ss]e[ñn]or|[Dd]o[ñn]a|
  * («la Sra. Soto», «Sr. Ortiz», «Mrs Nunez», «D. David Ortiz»: «Soto»,
  * «Ortiz», «Nunez», «David Ortiz»). Con él delante, buscar_cliente no
  * encontraba a nadie (prueba en vivo del 27/12, R9C-8). Si no queda un
- * nombre, el texto tal cual.
+ * nombre, el texto tal cual. En inglés, «Don» y «Dona» se quedan.
  */
-export function sinTratamientoDelante(texto: string): string {
-  const sin = texto
-    .replace(
-      new RegExp(
-        String.raw`^\s*(?:(?:[Ll]a|[Ee]l|[Tt]he)\s+)?${TRATAMIENTO}`,
-        'u',
-      ),
-      '',
-    )
-    .trim();
+export function sinTratamientoDelante(texto: string, idioma = 'es'): string {
+  const m = new RegExp(
+    String.raw`^\s*(?:(?:[Ll]a|[Ee]l|[Tt]he)\s+)?(${TRATAMIENTO})`,
+    'u',
+  ).exec(texto);
+  if (!m) return texto;
+  /* En inglés, «Don» y «Dona» son nombres de pila («Don Johnson»):
+     revisión R11C-3. */
+  const tratamiento = normalizarClave(m[1]).replace(/[.\s]+$/, '');
+  if (idioma === 'en' && /^(?:don|dona|dna)$/.test(tratamiento)) return texto;
+  const sin = texto.slice(m[0].length).trim();
   return sin.length >= 2 ? sin : texto;
 }
 
@@ -1655,8 +1656,9 @@ function sinLoQueNoCambiaElHueco(texto: string, hh: number): string {
 
 /**
  * ¿Dice el texto solo lo que ya es ese hueco, para ese cliente? Nada que
- * diga otra cosa (DICE_OTRA_COSA), fuera de las palabras de esos nombres
- * («Jordi Mas», «Corte sin lavado»), y, sin lo que no cambia el hueco
+ * diga otra cosa (DICE_OTRA_COSA), fuera del nombre del cliente («Jordi
+ * Mas») y de los nombres enteros del hueco («Corte sin lavado»), y, sin lo
+ * que no cambia el hueco
  * (sinLoQueNoCambiaElHueco), cada palabra es de SOLO_DICE_PARA_QUIEN, del
  * nombre del cliente, del profesional, de la sede o del servicio del hueco
  * (`nombres`, con sus traducciones), su día de la semana, su mes, «hoy» o
@@ -1666,6 +1668,7 @@ function sinLoQueNoCambiaElHueco(texto: string, hh: number): string {
 function soloDiceElHueco(
   texto: string,
   h: HuecoNegocio,
+  cliente: string,
   nombres: readonly string[],
   hoy: string,
 ): boolean {
@@ -1674,11 +1677,21 @@ function soloDiceElHueco(
   const horas = new Set([hh, hh > 12 ? hh - 12 : hh === 0 ? 12 : hh]);
   const numeros = new Set([...horas, mm, dia, anio]);
   const limpio = sinLoQueNoCambiaElHueco(texto, hh);
-  /* Las palabras del cliente y las del hueco no dicen otra cosa: «Jordi
-     Mas», «Corte sin lavado», «Haircut (no wash)» (revisión R10C-1). */
-  const deLosNombres = new Set(nombres.flatMap((n) => palabrasSueltas(n)));
-  const loDemas = palabrasSueltas(limpio)
-    .filter((w) => !deLosNombres.has(w))
+  /* No dicen otra cosa los nombres del hueco dichos enteros («Corte sin
+     lavado», «Haircut (no wash)») ni cada palabra del nombre del cliente
+     («Jordi Mas», «el Sr. Mas»). Un «sin» o un «no» sueltos, sí («…, sin
+     Marco»): revisiones R10C-1 y R11C-1. */
+  let loDemas = ` ${palabrasSueltas(limpio).join(' ')} `;
+  for (const n of nombres) {
+    const frase = palabrasSueltas(n).join(' ');
+    while (frase && loDemas.includes(` ${frase} `)) {
+      loDemas = loDemas.replace(` ${frase} `, ' ');
+    }
+  }
+  const delCliente = new Set(palabrasSueltas(cliente));
+  loDemas = loDemas
+    .split(' ')
+    .filter((w) => w && !delCliente.has(w))
     .join(' ');
   if (DICE_OTRA_COSA.test(loDemas)) return false;
   /* «a la una», «at one»: «una» y «one» también son «una cita», «that one». */
@@ -3556,31 +3569,28 @@ export class HerramientasNegocioService {
     const telefono = email ? null : telefonoCompleto(texto);
     const cifras = soloDigitos(texto);
     const pareceTelefono = /^\+?[\d\s().-]+$/.test(texto);
-    /* «la Sra. Soto» se busca por «Soto» (prueba en vivo del 27/12, R9C-8). */
-    const nombre =
-      email || telefono || pareceTelefono
-        ? texto
-        : sinTratamientoDelante(texto);
-    const palabras = nombre
-      .split(/\s+/)
-      .filter((p) => p.length >= 2)
-      .slice(0, 4);
-
     /* En la cartera, también por trozos (como el listado del panel). */
-    const condiciones: Prisma.UsersWhereInput[] = [
-      { UserData: { name: { contains: nombre, mode: 'insensitive' } } },
-      { email: { contains: texto.toLowerCase(), mode: 'insensitive' } },
-    ];
-    if (palabras.length > 1) {
-      condiciones.push({
-        AND: palabras.map((p) => ({
-          UserData: { name: { contains: p, mode: 'insensitive' } },
-        })),
-      });
-    }
-    if (pareceTelefono && cifras.length >= 3) {
-      condiciones.push({ UserData: { phone: { contains: cifras } } });
-    }
+    const condicionesPara = (buscado: string): Prisma.UsersWhereInput[] => {
+      const palabras = buscado
+        .split(/\s+/)
+        .filter((p) => p.length >= 2)
+        .slice(0, 4);
+      const condiciones: Prisma.UsersWhereInput[] = [
+        { UserData: { name: { contains: buscado, mode: 'insensitive' } } },
+        { email: { contains: texto.toLowerCase(), mode: 'insensitive' } },
+      ];
+      if (palabras.length > 1) {
+        condiciones.push({
+          AND: palabras.map((p) => ({
+            UserData: { name: { contains: p, mode: 'insensitive' } },
+          })),
+        });
+      }
+      if (pareceTelefono && cifras.length >= 3) {
+        condiciones.push({ UserData: { phone: { contains: cifras } } });
+      }
+      return condiciones;
+    };
     const ahora = new Date();
     const select = {
       id: true,
@@ -3598,12 +3608,28 @@ export class HerramientasNegocioService {
         },
       },
     } satisfies Prisma.UsersSelect;
-    const deLaCartera = await this.prisma.users.findMany({
-      where: { AND: [carteraDelAlcance(a), { OR: condiciones }] },
-      orderBy: [{ UserData: { name: 'asc' } }, { id: 'asc' }],
-      take: MAX_CLIENTES_BUSQUEDA,
-      select,
-    });
+    const enLaCartera = (buscado: string) =>
+      this.prisma.users.findMany({
+        where: {
+          AND: [carteraDelAlcance(a), { OR: condicionesPara(buscado) }],
+        },
+        orderBy: [{ UserData: { name: 'asc' } }, { id: 'asc' }],
+        take: MAX_CLIENTES_BUSQUEDA,
+        select,
+      });
+    /* Si nadie se llama así, sin el artículo ni el tratamiento de delante:
+       «la Sra. Soto» se busca por «Soto» (prueba en vivo del 27/12, R9C-8).
+       Si alguien se llama así («Don Johnson»), solo ese (revisión R11C-3). */
+    let nombre = texto;
+    let deLaCartera = await enLaCartera(texto);
+    const sinTratamiento =
+      email || telefono || pareceTelefono
+        ? texto
+        : sinTratamientoDelante(texto, t.idioma);
+    if (!deLaCartera.length && sinTratamiento !== texto) {
+      nombre = sinTratamiento;
+      deLaCartera = await enLaCartera(nombre);
+    }
 
     /* Fuera de la cartera, solo con el email o el teléfono COMPLETOS y
        exactos (la regla del panel): nunca por trozos ni con comodines
@@ -3774,11 +3800,13 @@ export class HerramientasNegocioService {
   /**
    * Con el nombre de alguien de su equipo y ningún cliente que se llame
    * exactamente así (revisión R10C-2), ¿lo busca como cliente? «lo-dice»
-   * si el mensaje dice que es un cliente («Busca a la clienta Lucia»);
+   * si el mensaje lo dice junto al nombre («Busca a la clienta Lucia»);
    * «se-llama-igual» si en su cartera hay alguien con todas esas palabras
    * en su nombre, sin mirar las tildes («Lucia» también es Lucía Sanz: la
-   * búsqueda exacta sí las mira). Null si no, o si con él elige por
-   * escrito uno de los huecos que acaba de ver («El de las 10 con Ivan»).
+   * búsqueda exacta sí las mira). Null si no, si el mensaje dice «con» él
+   * («Busca huecos con Lucia Fernandez para un cliente nuevo») o si con él
+   * elige por escrito uno de los huecos que acaba de ver («El de las 10
+   * con Ivan»).
    */
   private async loBuscaComoCliente(
     t: TurnoHerramientasNegocio,
@@ -3786,13 +3814,29 @@ export class HerramientasNegocioService {
     pro: ProfesionalDelEquipo,
   ): Promise<'lo-dice' | 'se-llama-igual' | null> {
     if (this.huecoQueEligePorEscrito(t, pro.id)) return null;
-    const mensaje =
-      typeof t.mensaje === 'string' ? normalizarClave(t.mensaje) : '';
-    if (/\b(?:client(?:[ea]s?|s)?|customers?)\b/.test(mensaje)) {
-      return 'lo-dice';
-    }
     const suyas = palabrasSueltas(nombre);
     if (!suyas.length) return null;
+    const mensaje = ` ${palabrasSueltas(
+      typeof t.mensaje === 'string' ? t.mensaje : '',
+    ).join(' ')} `;
+    /* «con Lucia», «with Ivan Torres»: es el profesional, aunque el mensaje
+       hable de un cliente («…para un cliente nuevo»): revisión R11C-2. */
+    if (
+      new RegExp(String.raw` (?:con (?:el |la )?|with )${suyas[0]} `).test(
+        mensaje,
+      )
+    ) {
+      return null;
+    }
+    /* Que es un cliente lo dice la palabra pegada al nombre («la clienta
+       Lucia», «my client Ivan»), no un «cliente» en otro sitio. */
+    if (
+      new RegExp(
+        String.raw` (?:client(?:e|a|es|as|s)?|customers?) ${suyas[0]} `,
+      ).test(mensaje)
+    ) {
+      return 'lo-dice';
+    }
     const parecidos = await this.clientesParecidos(t.sesion.alcance, nombre);
     return parecidos.some((p) => {
       const delCliente = palabrasSueltas(p.nombre);
@@ -5294,7 +5338,7 @@ export class HerramientasNegocioService {
       h.tramo.servicio,
       ...delServicio,
     ];
-    return !soloDiceElHueco(m, h, suyos, hoy);
+    return !soloDiceElHueco(m, h, cliente.nombre, suyos, hoy);
   }
 
   /**

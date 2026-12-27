@@ -14368,6 +14368,336 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
                 'clientes',
               );
             });
+
+            /* Revisión de la ronda 11 (R11C-1): quitar cada palabra de los
+               nombres del hueco escondía un «sin» o un «no» de verdad si el
+               servicio los lleva («Corte sin lavado», «Haircut (no wash)»).
+               Del hueco solo cuentan sus nombres enteros. */
+            it.each([
+              [
+                'Corte de pelo',
+                'Haircut',
+                'Ese hueco es para Jordi Ortega, sin Marco',
+              ],
+              [
+                'Corte sin lavado',
+                'Haircut (no wash)',
+                'Ese hueco es para Jordi Ortega, sin Marco',
+              ],
+              [
+                'Corte sin lavado',
+                'Haircut (no wash)',
+                'Ese hueco es para Jordi Ortega, no con Marco',
+              ],
+              [
+                'Corte sin lavado',
+                'Haircut (no wash)',
+                'Ese hueco es para Jordi Ortega pero con Lucia no, con Marco no',
+              ],
+            ] as const)(
+              'R11C-1 · servicio «%s» («%s»), tras tocar el de Marco: «%s» pide otra cosa y no se fuerza el que tocó',
+              async (es, en, mensaje) => {
+                const guardado = { ...SERVICIOS[191] };
+                SERVICIOS[191] = { ...guardado, es, en };
+                try {
+                  const sesion = DUENO;
+                  const antes = await quienEstaLibre(sesion);
+                  const tocado = await tocaElDeMarco(sesion, antes);
+                  const m = montar({
+                    datos: conJordis(demo()),
+                    agenda: agendaDel12(),
+                    historial: tocado.historial,
+                  });
+                  comoElModelo(m, JORDI_ORTEGA.nombre, JORDI_ORTEGA.nombre);
+
+                  await escribe(
+                    m,
+                    mensaje,
+                    tocado.tras as unknown as Prisma.JsonValue,
+                    undefined,
+                    { sesion, turnos: 2 },
+                  );
+
+                  expect(laPropuesta(m)).not.toEqual(EL_QUE_TOCO);
+                  expect(m.acciones.reservar).not.toHaveBeenCalled();
+                } finally {
+                  SERVICIOS[191] = guardado;
+                }
+              },
+            );
+
+            it('R11C-1 · servicio «Corte sin lavado», tras tocar el de Marco: «Ese corte sin lavado es para Jordi Ortega» solo dice para quién es', async () => {
+              const guardado = { ...SERVICIOS[191] };
+              SERVICIOS[191] = {
+                ...guardado,
+                es: 'Corte sin lavado',
+                en: 'Haircut (no wash)',
+              };
+              try {
+                const sesion = DUENO;
+                const antes = await quienEstaLibre(sesion);
+                const tocado = await tocaElDeMarco(sesion, antes);
+                const m = montar({
+                  datos: conJordis(demo()),
+                  agenda: agendaDel12(),
+                  historial: tocado.historial,
+                });
+                comoElModelo(m, JORDI_ORTEGA.nombre, JORDI_ORTEGA.nombre);
+
+                await escribe(
+                  m,
+                  'Ese corte sin lavado es para Jordi Ortega',
+                  tocado.tras as unknown as Prisma.JsonValue,
+                  undefined,
+                  { sesion, turnos: 2 },
+                );
+
+                expect(laPropuesta(m)).toEqual(EL_QUE_TOCO);
+                expect(memoriaFinal(m).propuesta?.clienteId).toBe(
+                  JORDI_ORTEGA.id,
+                );
+              } finally {
+                SERVICIOS[191] = guardado;
+              }
+            });
+
+            /* R11C-2 (alto): un «cliente» en cualquier sitio del mensaje
+               tapaba al profesional («Busca huecos con Lucia Fernandez para
+               un cliente nuevo…»): se ofrecía el alta. Ahora solo cuenta la
+               palabra pegada al nombre, y «con …» o «with …» es el
+               profesional. */
+            it.each([
+              [
+                'Busca huecos con Lucia Fernandez para un cliente nuevo el martes 12 de enero por la mañana',
+                'Lucia Fernandez',
+                DUENO,
+                false,
+              ],
+              [
+                'Busca huecos con Lucia Fernandez para un cliente nuevo el martes 12 de enero por la mañana',
+                'Lucia Fernandez',
+                ADMIN_CENTRO,
+                false,
+              ],
+              [
+                'Busca huecos con Lucia Fernandez para una clienta el martes 12 de enero por la mañana',
+                'Lucia Fernandez',
+                DUENO,
+                true,
+              ],
+              [
+                'Busca huecos con Lucia para una clienta el martes 12 de enero por la mañana',
+                'Lucia',
+                DUENO,
+                true,
+              ],
+              [
+                'Find slots with Ivan Torres for a new customer on Tuesday 12 January in the morning',
+                'Ivan Torres',
+                DUENO,
+                false,
+              ],
+            ] as const)(
+              'R11C-2 · «%s» (busca «%s»): sigue siendo del equipo, sin el alta ni parecidos',
+              async (mensaje, buscado, sesion, conTilde) => {
+                const m = montar({
+                  datos: conTilde
+                    ? conUnClienteConTilde(demo(), LUCIA_SANZ)
+                    : demo(),
+                  agenda: agendaDel12(),
+                });
+                m.openai.chat
+                  .mockResolvedValueOnce(
+                    pide('buscar_cliente', { texto: buscado }),
+                  )
+                  .mockResolvedValue(texto('Vale.'));
+
+                const r = await escribe(
+                  m,
+                  mensaje,
+                  memoriaNegocioVacia(),
+                  undefined,
+                  { sesion },
+                );
+
+                const vio = JSON.stringify(loQueVioElModelo(m));
+                expect(vio).toContain('no es un cliente: es de tu equipo');
+                expect(vio).not.toContain('ofrece darlo de alta');
+                expect(r.mensaje.tarjetas.map((t) => t.tipo)).not.toContain(
+                  'clientes',
+                );
+              },
+            );
+
+            it.each([
+              ['DUENO', 'El de las 10 con Lucia', 'Lucia'],
+              ['ADMIN', 'El de las 10 con Lucia', 'Lucia'],
+              ['DUENO', 'El de las 10 con Lucia Fernandez', 'Lucia Fernandez'],
+              [
+                'DUENO',
+                'El de las 10 con Lucia, para un cliente nuevo',
+                'Lucia',
+              ],
+              [
+                'DUENO',
+                'El de las 10 con Lucia Fernandez, es para una clienta',
+                'Lucia Fernandez',
+              ],
+            ] as const)(
+              'R11C-2 · %s · tras «¿quién está libre…?», «%s» (busca «%s») con Lucía Sanz en la cartera: sigue siendo la profesional',
+              async (quien, mensaje, buscado) => {
+                const sesion = quien === 'ADMIN' ? ADMIN_CENTRO : DUENO;
+                const antes = await quienEstaLibre(sesion);
+                const m = montar({
+                  datos: conUnClienteConTilde(demo(), LUCIA_SANZ),
+                  agenda: agendaDel12(),
+                  historial: [
+                    {
+                      rol: 'assistant',
+                      texto: antes.r.mensaje.texto ?? '',
+                      tarjetas: antes.r.mensaje.tarjetas,
+                    },
+                    { rol: 'user', texto: QUIEN_ESTA_LIBRE, tarjetas: null },
+                  ],
+                });
+                m.openai.chat
+                  .mockResolvedValueOnce(
+                    pide('buscar_cliente', { texto: buscado }),
+                  )
+                  .mockResolvedValue(texto('¿Para quién es?'));
+
+                const r = await escribe(
+                  m,
+                  mensaje,
+                  antes.tras as unknown as Prisma.JsonValue,
+                  undefined,
+                  { sesion, turnos: 1 },
+                );
+
+                const vio = JSON.stringify(loQueVioElModelo(m));
+                expect(vio).toContain('no es un cliente: es de tu equipo');
+                expect(vio).not.toContain('ofrece darlo de alta');
+                expect(r.mensaje.tarjetas.map((t) => t.tipo)).not.toContain(
+                  'clientes',
+                );
+              },
+            );
+
+            /* R11C-3 (medio): «Don» también es un nombre de pila en inglés.
+               El tratamiento solo se quita si nadie se llama así, y en
+               inglés «Don» y «Dona» se quedan. */
+            const DON_JOHNSON = { id: 160, nombre: 'Don Johnson' };
+            const MARY_JOHNSON = { id: 161, nombre: 'Mary Johnson' };
+            /** La demo con esta cartera y la búsqueda por nombre como la de la base. */
+            function conCartera(
+              datos: ReturnType<typeof demo>,
+              cartera: Array<{ id: number; nombre: string }>,
+            ) {
+              const cuadra = (nombre: string, w: unknown): boolean => {
+                if (!w || typeof w !== 'object') return true;
+                const o = w as Record<string, unknown>;
+                if (Array.isArray(o.AND)) {
+                  return o.AND.every((x) => cuadra(nombre, x));
+                }
+                if (Array.isArray(o.OR)) {
+                  return o.OR.some((x) => cuadra(nombre, x));
+                }
+                const datosDe = o.UserData as
+                  | { name?: { contains?: unknown }; phone?: unknown }
+                  | undefined;
+                const n = datosDe?.name?.contains;
+                if (typeof n === 'string') {
+                  return nombre.toLowerCase().includes(n.toLowerCase());
+                }
+                if (o.email || datosDe?.phone) return false;
+                return true;
+              };
+              const antes =
+                datos.users.findMany.getMockImplementation() as (q: {
+                  where: unknown;
+                }) => Promise<unknown[]>;
+              datos.users.findMany.mockImplementation(
+                (q: { where: unknown }) => {
+                  if (!JSON.stringify(q.where).includes('"name":{"contains"')) {
+                    return antes(q);
+                  }
+                  const suyos = cartera
+                    .filter((c) => cuadra(c.nombre, q.where))
+                    .map((c) => ({
+                      id: c.id,
+                      email: `cliente${c.id}@bookmydemo.es`,
+                      UserData: {
+                        name: c.nombre,
+                        phone: `+34 600 000 ${c.id}`,
+                      },
+                      _count: { Appointment: 3 },
+                    }));
+                  return suyos.length ? Promise.resolve(suyos) : antes(q);
+                },
+              );
+              return datos;
+            }
+
+            it.each([
+              [[DON_JOHNSON, MARY_JOHNSON], ['Don Johnson']],
+              [[MARY_JOHNSON], []],
+            ] as const)(
+              'R11C-3 · «Book Don Johnson a haircut…» y el modelo busca «Don Johnson», con la cartera %j: salen %j',
+              async (cartera, salen) => {
+                const m = montar({
+                  datos: conCartera(demo(), [...cartera]),
+                  agenda: agendaDel12(),
+                });
+                m.openai.chat
+                  .mockResolvedValueOnce(
+                    pide('buscar_cliente', { texto: 'Don Johnson' }),
+                  )
+                  .mockResolvedValue(texto('Ok.'));
+
+                await escribe(
+                  m,
+                  'Book Don Johnson a haircut on Tuesday 12 January at 10',
+                  memoriaNegocioVacia(),
+                  undefined,
+                  { sesion: DUENO },
+                );
+
+                const vistos = loQueVioElModelo(m) as Array<{
+                  clientes?: Array<{ nombre: string }>;
+                }>;
+                expect((vistos[0].clientes ?? []).map((c) => c.nombre)).toEqual(
+                  [...salen],
+                );
+              },
+            );
+
+            it('R11C-3 · «Resérvale a Don Vidal…» sin nadie que se llame así: se busca por «Vidal» (en español «Don» es el tratamiento)', async () => {
+              const PEDRO_VIDAL = { id: 162, nombre: 'Pedro Vidal' };
+              const m = montar({
+                datos: conCartera(demo(), [PEDRO_VIDAL]),
+                agenda: agendaDel12(),
+              });
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('buscar_cliente', { texto: 'Don Vidal' }),
+                )
+                .mockResolvedValue(texto('Vale.'));
+
+              await escribe(
+                m,
+                'Resérvale a Don Vidal un corte el martes 12 de enero a las 10',
+                memoriaNegocioVacia(),
+                undefined,
+                { sesion: DUENO },
+              );
+
+              const vistos = loQueVioElModelo(m) as Array<{
+                clientes?: Array<{ nombre: string }>;
+              }>;
+              expect((vistos[0].clientes ?? []).map((c) => c.nombre)).toEqual([
+                'Pedro Vidal',
+              ]);
+            });
           });
         });
       });

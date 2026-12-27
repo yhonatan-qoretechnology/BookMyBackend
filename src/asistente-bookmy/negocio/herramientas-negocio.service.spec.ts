@@ -7905,4 +7905,14 @@ describe('sinTratamientoDelante', () => {
   ])('«%s» se queda igual', (texto) => {
     expect(sinTratamientoDelante(texto)).toBe(texto);
   });
+  /* Revisión R11C-3: en inglés, «Don» y «Dona» son nombres de pila. */
+  it.each([
+    ['Don Johnson', 'Don Johnson'],
+    ['Dona Smith', 'Dona Smith'],
+    ['Mrs Nunez', 'Nunez'],
+    ['Mr. Ortiz', 'Ortiz'],
+    ['the Dr. Ruiz', 'Ruiz'],
+  ])('en inglés, «%s» se busca como «%s»', (texto, nombre) => {
+    expect(sinTratamientoDelante(texto, 'en')).toBe(nombre);
+  });
 });
