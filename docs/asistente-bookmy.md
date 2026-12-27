@@ -1957,12 +1957,33 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
 - **Cliente nuevo, o sin «de siempre»**: se pregunta y no se prepara nada
   («¿En qué sede le reservo a Marina Nunez: Demo Centro o Demo Playa?»,
   «¿Qué servicio le reservo a Elena Soto?»). Si faltan las dos cosas, se
-  pregunta una sola vez, con una pregunta fija que sustituye a las del
-  modelo sobre el servicio o la sede (no a la de otro día). Vale también
-  con «Quiero una cita para Marina Nunez», si el modelo solo mira la
-  agenda y si busca huecos antes que al cliente (entonces no se enseñan:
-  primero, el cliente). Si solo pide huecos: «¿De qué servicio le busco
-  huecos a…?».
+  pregunta una sola vez, con una pregunta fija. Sustituye solo las frases
+  del modelo que preguntan por el servicio o la sede (las que los nombran,
+  dicen «dónde» o preguntan qué o cuál reservar); si esa frase pregunta
+  también el día, se va con ella. Las demás se quedan («¿Es ella?», «¿Para
+  qué otro día…?»), y las frases no se cortan en «p. ej.», «Sr.», «aprox.»
+  o «etc.». Vale también con «Quiero una cita para Marina Nunez» y si el
+  modelo solo mira la agenda. Una pregunta por sus citas («¿Tiene Marina
+  Nunez una cita mañana?», «¿Hay una cita para…?», «Does … have an
+  appointment…?») no pide una cita: no se le añade nada. Si solo pide
+  huecos: «¿De qué servicio le busco huecos a…?».
+- **Primero, el cliente**: si el mensaje pide una reserva sin decir el
+  servicio para alguien que el chat aún no conoce y el modelo busca huecos
+  antes que al cliente, `buscar_huecos` no los enseña y le manda buscar
+  antes al cliente, una vez por turno. No cuentan
+  como esa persona un profesional de sus sedes, un servicio, una sede, un
+  día o un mes (también abreviados), una fiesta, una palabra corriente, ni
+  un nombre ya buscado en el turno. Si el cliente no está, solo se pregunta
+  por él (nombre bien escrito, correo o teléfono), sin «¿Qué servicio le
+  reservo?».
+- **Un profesional no es un cliente**: si `buscar_cliente` recibe el nombre
+  de alguien de su equipo (el admin de sede solo ve los de su sede), no
+  enseña parecidos ni ofrece el alta, y `preparar_alta_cliente` lo rechaza
+  salvo que pida darlo de alta como cliente. «El de las 10 con Ivan Torres»
+  justo tras «¿quién está libre…?» es como tocar ese hueco: «¿Para quién
+  es? Es el hueco del … con … en …: dime su nombre o su teléfono y te
+  preparo la reserva.». Si pide huecos con él sin decir el servicio: «¿De
+  qué servicio te busco huecos con …?».
 - **Lo que dice el mensaje manda** sobre lo de siempre:
   - una sede nombrada («en el centro», «en la de la playa») o excluida
     («pero no en la playa»);
@@ -1973,9 +1994,15 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
 - **No se aplica** cuando el mensaje pide para varios clientes, cuando se
   pregunta quién está libre, ni cuando el hueco ya lo eligió el dueño o el
   admin de sede justo antes (con el botón o por escrito). Entonces se prepara
-  ese hueco aunque el modelo vuelva a buscar; si el mensaje dice algo más que
-  para quién es («pero a las 11», «sin Marco», «la semana que viene»), se
-  busca lo que pide, sin la regla.
+  ese hueco aunque el modelo vuelva a buscar, si el mensaje solo dice para
+  quién es. Lo decide una lista cerrada (`SOLO_DICE_PARA_QUIEN`): el
+  cliente, «para», un tratamiento («la Sra. Soto», «Mrs. Soto»), saludos y
+  gracias, verbos de reservar («agéndaselo», «book it for») y la hora del
+  propio hueco («a las 10 de la mañana»). Lo que pide otra cosa
+  (`DICE_OTRA_COSA`: «pero», «no», «sin», «otro» u «otra», «mejor», «antes»,
+  «después», «más tarde», «mediodía», otra semana o mes, y lo mismo en
+  inglés) se busca, sin la regla. Una palabra que no esté en la lista
+  también se busca.
 - **El admin de sede**: solo se le aplica el servicio, porque su sede es fija.
 - **«Lo de siempre»** dicho por el dueño da lo mismo que la regla
   (`lo_habitual.lo_de_siempre` de `buscar_cliente`), también tras elegir un
@@ -1989,12 +2016,37 @@ tarjeta y su «sí»: primero la reserva nueva allí y, después, la cancelació
 de la otra. Así el cliente no se queda sin cita si allí no hay hueco. El
 texto de la reserva nueva lo dice («Cuando confirmes esta, te preparo la
 cancelación de esa.») y, al confirmarla, el asistente pregunta si prepara ya
-esa cancelación. Solo es el primer paso si lo pedido era llevar la cita
-(«Pásala a la playa»), también al rehacer la reserva («Sí, pero a las 11»);
-«otra manicura en Demo Playa» o «también otra» es una reserva más. Si al
-confirmar esa cita ya está anulada (o no se puede leer), no se ofrece su
-cancelación. Y si el cliente tiene otra cita a la misma hora en otra sede,
-la cancelación dice de qué sede es.
+esa cancelación.
+
+- **Solo es el primer paso si se pidió llevar la cita**: con un verbo de
+  llevarla (`VERBO_DE_LLEVAR`: «pásala», «muévela», «cámbiala», «¿se la
+  cambias?», «llévala», «move») y otra sede, o con el «sí» justo después de
+  que el asistente explique los dos pasos, se pidiera como se pidiera
+  («Mejor en Demo Playa»; vale solo el turno siguiente). Lo sigue siendo al
+  rehacer la reserva («Sí, pero a las 11», «a otra hora», «otro horario»).
+  «Otra manicura en Demo Playa», «otra cita» o «también otra» es una
+  reserva más, con su «Ojo: … esto crea otra».
+- En el turno del primer paso no se buscan huecos para mover la cita vieja
+  dentro de su sede: sale solo la reserva nueva.
+- Tras el «Hecho» que ofrece cancelar la vieja, el «sí» del turno siguiente
+  solo prepara la cancelación de esa cita; con otra, la herramienta da error
+  y nombra la ofrecida. La cancelación sigue con su tarjeta y su «sí».
+- Si al confirmar la reserva nueva la vieja ya está anulada (o no se puede
+  leer), no se ofrece su cancelación. Si el cliente tiene otra cita a la
+  misma hora en otra sede, la cancelación y su «Hecho» dicen de qué sede es.
+
+La agenda de un cliente pedida sin fecha mira también el día de la cita que
+nombra el mensaje, aunque pase de los próximos 14 días: nunca dice «no tiene
+cita» de un día que no miró. Las citas reservadas o movidas en el chat se
+recuerdan con su `cita_ref` («la que acabamos de reservar»), hasta que se
+cancelan.
+
+Con una propuesta pendiente, si el dueño o el admin solo repite datos de
+ella («El de las 10 con Lucia») y el modelo intenta confirmar o pide el
+«sí», vuelve la tarjeta con la pregunta fija y su «sí» siguiente vale
+(`soloRepiteLaPropuesta`). Cualquier otro dato (otra hora, otro día, otro
+profesional, «pero», una pregunta) deja la respuesta del modelo. Nada se
+ejecuta sin el «sí».
 
 ### Siempre con confirmación
 
@@ -2299,6 +2351,15 @@ asistente usa tal cual: pasa lo mismo a mano.
   El cliente tiene que salir nombrado en este mensaje o en el anterior. Una
   muletilla que no esté en la lista `ORDENES_Y_RELLENO` puede contar como un
   servicio dicho, y entonces la reserva sigue sin la regla.
+- Tras tocar un hueco, una palabra fuera de `SOLO_DICE_PARA_QUIEN` hace
+  buscar otra vez, aunque solo dijera para quién es (el lado prudente).
+- Que un profesional no es un cliente y el «solo el cliente» de uno que no
+  está se apoyan en parte en notas al modelo. Lo fijo es el texto del final
+  del turno. Con un cliente conocido y otro que no está en el mismo
+  mensaje, la respuesta puede preguntar el servicio.
+- Para que vuelva la tarjeta, «a las 10» vale también para una propuesta de
+  las 22:00. Una hora en letra («diez») o un año suelto dejan la respuesta
+  del modelo.
 - El admin de sede solo ve los huecos de los profesionales cuya sede base es
   la suya (`ensureProfessionalAccessForUser`).
 - «Hoy» y las fechas de la agenda van en la zona de la primera sede del
