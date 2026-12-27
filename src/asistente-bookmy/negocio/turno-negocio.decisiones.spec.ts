@@ -11031,6 +11031,90 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
           expect(r.mensaje.texto).not.toContain('te preparo la cancelación');
           expect(memoriaFinal(m).propuesta?.llevaLaCita).toBeUndefined();
         });
+
+        /* Revisión H5 (bajo; vivo 3954-3956): con la otra cita suya a la
+           misma hora en otra sede, el «Hecho» de la cancelación dice de qué
+           sede era, como su propuesta (conSuSede). En inglés, con Irene. */
+        it('M1 · H5 · en inglés: los dos pasos, Confirm, el «yes» a la cancelación y «Yes, cancel»: el «Done» dice la sede de la que se cancela', async () => {
+          jest.setSystemTime(EL_25);
+          const paso = await elSi(conIrene(), { sesion: enIngles });
+          const ref = paso.tras.propuesta!.ref;
+          const m3 = montar({
+            datos: demoDeIrene(),
+            agenda: agendaDel29(),
+            historial: trasElPrimerPaso(paso.r, true),
+          });
+          m3.openai.chat.mockResolvedValue(texto('Done.'));
+          const r3 = await escribe(
+            m3,
+            'Confirm',
+            paso.tras,
+            { tipo: 'confirmar', ref },
+            { sesion: enIngles, turnos: 4 },
+          );
+          expect(r3.mensaje.texto).toBe(HECHO.en);
+          const tras3 = memoriaFinal(m3);
+          const la926 = tras3.citas.find((c) => c.id === 926);
+          const historia4: Historia = [
+            {
+              rol: 'assistant',
+              texto: r3.mensaje.texto ?? '',
+              tarjetas: r3.mensaje.tarjetas,
+            },
+            { rol: 'user', texto: 'Confirm', tarjetas: null },
+            ...trasElPrimerPaso(paso.r, true),
+          ];
+          const m4 = montar({
+            datos: await conLa900(),
+            agenda: agendaDel29(),
+            historial: historia4,
+          });
+          m4.openai.chat
+            .mockResolvedValueOnce(
+              pide('preparar_cancelacion', { cita_ref: la926!.ref }),
+            )
+            .mockResolvedValue(texto('Shall I cancel it?'));
+          const r4 = await escribe(m4, 'yes', tras3, undefined, {
+            sesion: enIngles,
+            turnos: 5,
+          });
+          const tras4 = memoriaFinal(m4);
+          expect(tras4.propuesta).toEqual(
+            expect.objectContaining({
+              tipo: 'CANCELACION',
+              citaId: 926,
+              conSuSede: true,
+            }),
+          );
+          const m5 = montar({
+            datos: await conLa900(),
+            agenda: agendaDel29(),
+            historial: [
+              {
+                rol: 'assistant',
+                texto: r4.mensaje.texto ?? '',
+                tarjetas: r4.mensaje.tarjetas,
+              },
+              { rol: 'user', texto: 'yes', tarjetas: null },
+              ...historia4,
+            ],
+          });
+          m5.openai.chat.mockResolvedValue(texto('Done.'));
+
+          const r5 = await escribe(
+            m5,
+            'Yes, cancel',
+            tras4,
+            { tipo: 'confirmar', ref: tras4.propuesta!.ref },
+            { sesion: enIngles, turnos: 6 },
+          );
+
+          expect(m5.acciones.cancelar).toHaveBeenCalledTimes(1);
+          expect(r5.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cancelada']);
+          expect(r5.mensaje.texto).toBe(
+            "Done: I've cancelled Irene Prueba Modelo's Gel manicure appointment on Tuesday 29 at 10:30 at Demo Centro.",
+          );
+        });
       });
 
       /* La prueba en vivo del 25/12 por la noche (MV, 3928-3956): a Ana
@@ -11693,6 +11777,31 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
             resumenes(m).some((x) => x.endsWith('· para mover la cita 976')),
           ).toBe(true);
           expect(tras.propuesta).toBeNull();
+        });
+
+        /* Revisión H5 (bajo; vivo 3954-3956): «Hecho: he cancelado la cita
+           de Corte de pelo de Ana Molina del jueves 14 de enero a las
+           12:00.», sin decir de qué sede, con la otra (la 978) a la misma
+           hora en Demo Playa. Lo dice, como su propuesta. */
+        it('MV · H5 · vivo 3954 → 3956 · «Sí, cancélala» con su botón: la 976 se cancela y el «Hecho» dice que era la de Demo Centro', async () => {
+          const c = await hastaElHechoDeAna();
+          const { r: r1, tras } = await siALaCancelacion(c);
+          expect(r1.mensaje.texto).toBe(CANCELACION_DE_ANA);
+
+          const { m, r } = await c.turno(
+            'Sí, cancélala',
+            (m) => m.openai.chat.mockResolvedValue(texto('Hecho.')),
+            { tipo: 'confirmar', ref: tras.propuesta!.ref },
+          );
+
+          expect(m.acciones.cancelar).toHaveBeenCalledTimes(1);
+          expect(c.suyas.find((x) => x.id === 976)?.estado).toBe(
+            AppointmentStatus.CANCELLED,
+          );
+          expect(r.mensaje.tarjetas.map((t) => t.tipo)).toEqual(['cancelada']);
+          expect(r.mensaje.texto).toBe(
+            'Hecho: he cancelado la cita de Corte de pelo de Ana Molina del jueves 14 de enero a las 12:00 en Demo Centro.',
+          );
         });
       });
 

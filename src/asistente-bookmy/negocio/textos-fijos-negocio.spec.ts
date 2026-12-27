@@ -582,6 +582,31 @@ describe('textoFijoNegocio: lo hecho («Hecho: …»)', () => {
     }
   });
 
+  /* Revisión H5 (vivo 3954-3956): con otra cita suya a esa hora en otra
+     sede, el «Hecho» de la cancelación dice de qué sede era, como su
+     propuesta (conSuSede). Sin el campo, como siempre (arriba). */
+  it('H5 · la cancelación con conSuSede dice su sede, en los dos idiomas', () => {
+    const conSede = (idioma: 'es' | 'en') =>
+      textoFijoNegocio({
+        tarjetas: [CANCELADA],
+        pendiente: null,
+        idioma,
+        hoy: HOY,
+        zona: ZONA,
+        conSuSede: true,
+      });
+    expect(conSede('es')).toBe(
+      'Hecho: he cancelado la cita de Manicura semipermanente de Elena Soto del miércoles 30 de diciembre a las 17:00 en Demo Centro.',
+    );
+    expect(conSede('en')).toBe(
+      "Done: I've cancelled Elena Soto's Manicura semipermanente appointment on Wednesday 30 December at 17:00 at Demo Centro.",
+    );
+    /* Solo la cancelación: lo demás ya dice su sede o no la lleva. */
+    expect(
+      textoDeLoHechoNegocio(CAMBIADA, 'es', HOY, { conSuSede: true }),
+    ).toBe(textoDeLoHechoNegocio(CAMBIADA, 'es', HOY));
+  });
+
   it('lo hecho y una propuesta nueva en la misma respuesta: primero lo hecho', () => {
     const luis = reserva({
       clienteId: 20,

@@ -500,6 +500,12 @@ export interface EjecutadaEnElTurno {
    * (revisión R9C-4).
    */
   cancelarDespuesCitaId?: number;
+  /**
+   * Una cancelación cuya propuesta decía la sede (conSuSede: el cliente
+   * tiene otra cita a esa hora en otra sede): su «Hecho» también la dice
+   * (revisión H5).
+   */
+  conSuSede?: true;
 }
 
 export interface ResultadoNegocio {
@@ -9203,7 +9209,11 @@ export class HerramientasNegocioService {
       },
       tarjetas: [cancelada],
       resumen: `cita ${p.citaId} cancelada`,
-      ejecutada: { tipo: 'CANCELACION', clienteNombre: p.clienteNombre },
+      ejecutada: {
+        tipo: 'CANCELACION',
+        clienteNombre: p.clienteNombre,
+        ...(p.conSuSede ? { conSuSede: true as const } : {}),
+      },
     };
   }
 

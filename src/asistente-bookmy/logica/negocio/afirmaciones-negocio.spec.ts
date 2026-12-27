@@ -1626,6 +1626,23 @@ describe('segunda ronda de arreglos del filtro (22/12)', () => {
     casos(en(CANCELADA), 'otro_cliente', ["Cancelled Marta's appointment."]);
   });
 
+  /* Revisión H5: con otra cita suya a esa hora en otra sede, el «Hecho»
+     de la cancelación dice de qué sede era; el filtro lo deja pasar. */
+  it('H5 · el «Hecho» de la cancelación con su sede pasa, en los dos idiomas', () => {
+    expect(
+      tipo(
+        'Hecho: he cancelado la cita de Corte de pelo de Ana López del viernes 25 de diciembre a las 10:00 en Demo Centro.',
+        CANCELADA,
+      ),
+    ).toBeNull();
+    expect(
+      tipo(
+        "Done: I've cancelled Ana López's Corte de pelo appointment on Friday 25 December at 10:00 at Demo Centro.",
+        en(CANCELADA),
+      ),
+    ).toBeNull();
+  });
+
   it('R-02: un cambio contado como una cita nueva, o con la de antes que se queda, salta', () => {
     casos(PROPONE_CAMBIO, 'detalle_distinto', [
       'Te propongo una cita nueva el jueves a las 11:00; la del viernes se queda. ¿Confirmo?',

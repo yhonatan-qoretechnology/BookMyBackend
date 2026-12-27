@@ -1162,12 +1162,15 @@ function partesDelContacto(contacto: unknown): {
 
 /**
  * «Hecho: …» de una tarjeta de algo hecho en este turno, con lo que dice
- * ella. Null si no es de algo hecho.
+ * ella. Null si no es de algo hecho. `conSuSede`: la de una cancelación
+ * dice su sede, como su propuesta («… a las 12:00 en Demo Centro.»): el
+ * cliente tiene otra cita a esa hora en otra sede (revisión H5).
  */
 export function textoDeLoHechoNegocio(
   t: TarjetaNegocio,
   idioma: Idioma,
   hoy: string,
+  o: { conSuSede?: boolean } = {},
 ): string | null {
   const en = idioma === 'en';
   if (t.tipo === 'confirmada') {
@@ -1190,15 +1193,16 @@ export function textoDeLoHechoNegocio(
     const cliente = texto(t.cliente?.nombre);
     const servicio = texto(t.cita?.servicio);
     const m = momento(cuandoDe(t.cita?.fecha, hoy, idioma), t.cita?.hora, null);
+    const sede = o.conSuSede ? texto(t.cita?.sede) : null;
     if (en) {
       const que = `${cliente ? `${de(cliente)} ` : 'the '}${servicio ? `${servicio} ` : ''}appointment`;
       const cuando = momentoEn(m, enLaFecha);
-      return `Done: I've cancelled ${que}${cuando ? ` ${cuando}` : ''}.`;
+      return `Done: I've cancelled ${que}${cuando ? ` ${cuando}` : ''}${sede ? ` at ${sede}` : ''}.`;
     }
     const cuando = momentoEs(m, deLaFecha, 'de');
     return `Hecho: he cancelado la cita${servicio ? ` de ${servicio}` : ''}${
       cliente ? ` de ${cliente}` : ''
-    }${cuando ? ` ${cuando}` : ''}.`;
+    }${cuando ? ` ${cuando}` : ''}${sede ? ` en ${sede}` : ''}.`;
   }
   if (t.tipo === 'cambiada') {
     const cliente = texto(t.cliente?.nombre);
@@ -1975,11 +1979,18 @@ export function textoFijoNegocio(e: {
    * botones, como los enseña (V10). Por defecto, el del texto.
    */
   panel?: Idioma;
+  /**
+   * La cancelación hecha en este turno tenía otra cita del cliente a esa
+   * hora en otra sede (conSuSede): su «Hecho» dice la sede (revisión H5).
+   */
+  conSuSede?: boolean;
 }): string | null {
   const partes: string[] = [];
   const hechas = e.tarjetas.filter((t) => DE_LO_HECHO.has(t.tipo));
   for (const t of hechas) {
-    const hecho = textoDeLoHechoNegocio(t, e.idioma, e.hoy);
+    const hecho = textoDeLoHechoNegocio(t, e.idioma, e.hoy, {
+      conSuSede: e.conSuSede,
+    });
     if (hecho) partes.push(hecho);
   }
   const paraLosHuecos = e.paraLosHuecos ?? (() => null);

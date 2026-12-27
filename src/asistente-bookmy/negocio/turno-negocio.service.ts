@@ -1834,6 +1834,10 @@ export class TurnoNegocioService {
         /* los botones, como los enseña el panel: en el idioma de la
            cuenta, no en el del turno (V10, msg 3492) */
         panel: sesion.idioma,
+        /* la cancelación de una de sus dos citas a la misma hora, una en
+           cada sede: el «Hecho» dice de cuál era (H5, msg 3956) */
+        conSuSede:
+          ejecutada?.tipo === 'CANCELACION' && ejecutada.conSuSede === true,
       });
     };
 
