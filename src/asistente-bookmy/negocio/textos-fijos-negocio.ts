@@ -1768,17 +1768,46 @@ export function textoNegocioServicioConElProfesional(
     : `¿De qué servicio te busco huecos con ${nombre}?`;
 }
 
+/** Un tratamiento con su punto al final de un trozo: «la Sra.», «el Dr.», «Mr.». */
+const TRATAMIENTO_CON_PUNTO =
+  /(?:^|[^\p{L}])(?:sr|sra|srta|sres|sras|dr|dra|d|dña|dª|mr|mrs|ms|mx)\.$/iu;
+
+/**
+ * Las frases de un texto, sin partirlas en las abreviaturas (revisión
+ * R9C-10): tras un punto, la frase sigue si lo que viene empieza en
+ * minúscula o con una cifra («p. ej. un corte», «aprox. 30 min», «e.g. a
+ * haircut») o si el punto es el de un tratamiento («la Sra. Nunez», «Mr.
+ * Ortiz»). Un «etc.» con otra frase detrás («etc. ¿Qué…?») la acaba.
+ */
+function frasesSinPartirAbreviaturas(texto: string): string[] {
+  const frases: string[] = [];
+  for (const trozo of texto.trim().split(/(?<=[.!?…])\s+/)) {
+    if (!trozo) continue;
+    const antes = frases[frases.length - 1];
+    if (
+      antes?.endsWith('.') &&
+      (TRATAMIENTO_CON_PUNTO.test(antes) || /^[\p{Ll}\p{N}]/u.test(trozo))
+    ) {
+      frases[frases.length - 1] = `${antes} ${trozo}`;
+    } else {
+      frases.push(trozo);
+    }
+  }
+  return frases;
+}
+
 /**
  * El texto del modelo con la pregunta de lo de siempre entera (duodécima
- * ronda, NU2), frase a frase. Se cambian sus preguntas del servicio o de
- * la sede (las que nombran el servicio, una sede o dónde, y las que no
- * preguntan por otra cosa: el día, la hora, quién…) y sus peticiones de
- * lo mismo («Dime también en qué sede.»), todas: la fija va donde estaba
- * la primera, y lo demás se queda (una frase, un emoji, la pregunta de
- * otro día; revisión R9A-9, R9B-4, R9B-5 y R9B-7). Si una sola pregunta
- * ya pide las dos cosas (dice el servicio y todas sus sedes, sin mirar
- * tildes ni mayúsculas), tal cual; si no pregunta nada de eso, la fija va
- * detrás.
+ * ronda, NU2), frase a frase (sin partirlas en las abreviaturas, R9C-10).
+ * Se cambian sus preguntas del servicio o de la sede (las que nombran el
+ * servicio, una sede o dónde, y las que preguntan qué o cuál reservarle
+ * sin ser de otra cosa: el día, la hora, quién…) y sus peticiones de lo
+ * mismo («Dime también en qué sede.»), todas: la fija va donde estaba la
+ * primera, y lo demás se queda (una frase, un emoji, la pregunta de otro
+ * día, la comprobación «¿Es ella?»; revisión R9A-9, R9B-4, R9B-5, R9B-7 y
+ * R9C-11). Si una sola pregunta ya pide las dos cosas (dice el servicio y
+ * todas sus sedes, sin mirar tildes ni mayúsculas), tal cual; si no
+ * pregunta nada de eso, la fija va detrás.
  */
 export function conLaPreguntaDeSiempreNegocio(
   texto: string,
@@ -1799,18 +1828,25 @@ export function conLaPreguntaDeSiempreNegocio(
     /\b(?:dia|dias|fecha|hora|horas|cuando|semana|mes|day|days|date|time|when|week|month|quien|who|whom|profesional|professional|stylist|telefono|phone|movil|mobile|nombre|name|correo|email|refieres|refer|mean|alta)\b/.test(
       f,
     );
+  /* Qué o cuál reservarle (con su tilde: «la que buscas» no pregunta
+     nada) o con un verbo de reservar: «¿Qué le reservo a Marina?», «What
+     should I book for her?», «¿Le reservo un corte o una manicura?».
+     «¿Es ella?» o «Is that her?» no (revisión R9C-11). */
+  const queReservar = (x: string, f: string) =>
+    /(?<!\p{L})(?:qué|cuál|cuáles)(?!\p{L})/iu.test(x) ||
+    /\b(?:what|which)\b/.test(f) ||
+    /\b(?:reserv\w*|book\w*|hag[oa]|hagamos|hacemos|hacer\w*|pong[oa]|ponemos|poner\w*|apunt\w*|agend\w*)\b/.test(
+      f,
+    );
   const pide = (f: string) =>
     /\b(?:dime|dimelo|digame|indicame|indiqueme|cuentame|avisame|tell me|let me know)\b/.test(
       f,
     );
-  const frases = texto
-    .trim()
-    .split(/(?<=[.!?…])\s+/)
-    .filter(Boolean);
+  const frases = frasesSinPartirAbreviaturas(texto);
   const cambia = frases.map((x) => {
     const f = plano(x);
     return /[?¿]/.test(x)
-      ? deServicioOSede(f) || !deOtraCosa(f)
+      ? deServicioOSede(f) || (queReservar(x, f) && !deOtraCosa(f))
       : pide(f) && deServicioOSede(f);
   });
   const cambiadas = frases.filter((_, i) => cambia[i]).map(plano);

@@ -2121,6 +2121,78 @@ describe('conLaPreguntaDeSiempreNegocio · la pregunta de las dos cosas', () => 
       delModelo,
     );
   });
+
+  /* Revisión R9C-10: las frases no se parten en las abreviaturas («p.
+     ej.», «Sr.», «Sra.», «aprox.», «etc.», «e.g.»): tras la pregunta fija
+     no queda un «ej.» suelto. Un «etc.» que acaba la frase, sí la acaba. */
+  it.each([
+    [
+      'es',
+      '¿Qué servicio quieres reservarle a Marina Nunez, p. ej. un corte o una manicura?',
+      ES,
+    ],
+    [
+      'es',
+      '¿Qué servicio quieres reservarle a la Sra. Nunez, p. ej. un corte?',
+      ES,
+    ],
+    [
+      'es',
+      '¿Le reservo a la Sra. Nunez un corte (aprox. 30 min) o una manicura?',
+      ES,
+    ],
+    [
+      'es',
+      'He encontrado a la Sra. Nunez. ¿Qué servicio quieres reservarle: corte, color, etc.?',
+      `He encontrado a la Sra. Nunez. ${ES}`,
+    ],
+    [
+      'es',
+      'Tenemos corte, color, manicura, etc. ¿Qué servicio quieres reservarle?',
+      `Tenemos corte, color, manicura, etc. ${ES}`,
+    ],
+    [
+      'en',
+      'Which service would you like to book for Mrs. Nunez, e.g. a haircut or a manicure?',
+      EN,
+    ],
+  ] as const)('R9C-10 · (%s) «%s» → «%s»', (idioma, delModelo, esperado) => {
+    expect(conLaPreguntaDeSiempreNegocio(delModelo, LAS_DOS, idioma)).toBe(
+      esperado,
+    );
+  });
+
+  /* Revisión R9C-11: solo cambian las preguntas del servicio o de la sede
+     (también «¿Qué le reservo?»). La comprobación del modelo («¿Es
+     ella?», «Is that her?») se queda, como en c0da196. */
+  it.each([
+    [
+      'es',
+      'He encontrado a Marina Nunez (…127). ¿Es ella? ¿Qué servicio quieres reservarle?',
+      `He encontrado a Marina Nunez (…127). ¿Es ella? ${ES}`,
+    ],
+    [
+      'en',
+      'I found Marina Nunez (…127). Is that her? Which service would you like to book for her?',
+      `I found Marina Nunez (…127). Is that her? ${EN}`,
+    ],
+    [
+      'es',
+      'He encontrado a Marina Nunez. ¿Es ella?',
+      `He encontrado a Marina Nunez. ¿Es ella? ${ES}`,
+    ],
+    [
+      'es',
+      '¿Es esta Marina Nunez la que buscas? ¿Qué le reservo?',
+      `¿Es esta Marina Nunez la que buscas? ${ES}`,
+    ],
+    ['es', '¿Qué le reservo a Marina?', ES],
+    ['en', 'What should I book for her?', EN],
+  ] as const)('R9C-11 · (%s) «%s» → «%s»', (idioma, delModelo, esperado) => {
+    expect(conLaPreguntaDeSiempreNegocio(delModelo, LAS_DOS, idioma)).toBe(
+      esperado,
+    );
+  });
 });
 
 /* ── Duodécima ronda (M1; vivo 25/12, 3843) ─────────────────────── */

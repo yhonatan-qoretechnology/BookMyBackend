@@ -12570,6 +12570,64 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
             );
             expect(r.mensaje.texto).toBe(SUYO);
           });
+
+          /* R9C-10 y R9C-11 (bajos, de d70d3a2): Marina Nunez (nueva) y el
+             texto del modelo. La pregunta de las dos cosas partía las
+             frases en las abreviaturas («… p. ej. un corte…» dejaba un «ej.»
+             suelto detrás) y cambiaba cualquier pregunta que no fuera de
+             otra cosa: se perdía su «¿Es ella?». Solo cambian las del
+             servicio o de la sede. */
+          it.each([
+            [
+              'R9C-10',
+              MARINA_SIN_SERVICIO,
+              '¿Qué servicio quieres reservarle a Marina Nunez, p. ej. un corte o una manicura?',
+              UNA_PREGUNTA.es,
+              DUENO,
+            ],
+            [
+              'R9C-10',
+              MARINA_SIN_SERVICIO,
+              '¿Le reservo a la Sra. Nunez un corte (aprox. 30 min) o una manicura?',
+              UNA_PREGUNTA.es,
+              DUENO,
+            ],
+            [
+              'R9C-11',
+              MARINA_SIN_SERVICIO,
+              'He encontrado a Marina Nunez (…127). ¿Es ella? ¿Qué servicio quieres reservarle?',
+              `He encontrado a Marina Nunez (…127). ¿Es ella? ${UNA_PREGUNTA.es}`,
+              DUENO,
+            ],
+            [
+              'R9C-11',
+              'Book Marina Nunez on Tuesday 12 January at 10',
+              'I found Marina Nunez (…127). Is that her? Which service would you like to book for her?',
+              `I found Marina Nunez (…127). Is that her? ${UNA_PREGUNTA.en}`,
+              DUENO_EN,
+            ],
+          ] as const)(
+            'NU2 · %s · «%s», el modelo contesta «%s»: su comprobación se queda y la pregunta de las dos cosas sale limpia',
+            async (_id, mensaje, delModelo, esperado, sesion) => {
+              const m = montar({ datos: demo(), agenda: agendaDel12() });
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('buscar_cliente', { texto: MARINA.nombre }),
+                )
+                .mockResolvedValue(texto(delModelo));
+
+              const r = await escribe(
+                m,
+                mensaje,
+                memoriaNegocioVacia(),
+                undefined,
+                { sesion },
+              );
+
+              expect(r.mensaje.texto).toBe(esperado);
+              expect(memoriaFinal(m).propuesta).toBeNull();
+            },
+          );
         });
       });
     });
