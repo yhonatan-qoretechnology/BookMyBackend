@@ -12313,6 +12313,123 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
               expect(m.acciones.reservar).not.toHaveBeenCalled();
             },
           );
+
+          /* R9C-8 (medio): tras tocar el corte de las 10:00 con Marco, «Es
+             para la Sra. Soto» (Elena Soto: sede de siempre Demo Centro,
+             sin servicio de siempre). DE_QUIEN dejaba una sola palabra
+             delante del nombre y tomaba «sra» por otra persona: se perdía
+             el hueco tocado y salía «¿Qué servicio le reservo a Elena
+             Soto?». El artículo y el tratamiento, con su punto o sin él,
+             llevan al nombre: se prepara el corte que tocó. */
+          it.each([
+            ['Es para la Sra. Soto', ELENA],
+            ['Es para la Srta. Soto', ELENA],
+            ['Es para la señora Soto', ELENA],
+            ['Es para Dña. Elena Soto', ELENA],
+            ['Ese hueco es para la Sra Soto', ELENA],
+            ["It's for Mrs. Soto", ELENA],
+            ['Es para el Sr. Ortiz', DAVID],
+            ['Es para el señor Ortiz', DAVID],
+            ['Es para D. David Ortiz', DAVID],
+            ["It's for Mr. Ortiz", DAVID],
+          ] as const)(
+            'R9C-8 · tras tocar el corte de Marco, «%s»: se prepara ese corte para su cliente, sin preguntar el servicio',
+            async (mensaje, quien) => {
+              const sesion = /\bfor\b/.test(mensaje) ? DUENO_EN : DUENO;
+              const pregunta =
+                sesion.idioma === 'en' ? QUIEN_ESTA_LIBRE_EN : QUIEN_ESTA_LIBRE;
+              const antes = await quienEstaLibre(sesion, pregunta);
+              const tocado = await tocaElDeMarco(sesion, antes, pregunta);
+              const m = montar({
+                datos: demo(),
+                agenda: agendaDel12(),
+                historial: tocado.historial,
+              });
+              let i = 0;
+              /* el modelo busca a su cliente y la manicura con Marco */
+              const primeras = [
+                pide('buscar_cliente', { texto: quien.nombre }),
+                pide('buscar_huecos', MANICURA_CON_MARCO),
+              ];
+              m.openai.chat.mockImplementation(() => {
+                if (i < primeras.length) return Promise.resolve(primeras[i++]);
+                const vistos = loQueVioElModelo(m);
+                const ultimo = vistos[vistos.length - 1] ?? {};
+                const cliente_ref = refDelCliente(vistos, quien.nombre) ?? 'k1';
+                if (ultimo.propuesta) {
+                  return Promise.resolve(texto('He preparado la reserva.'));
+                }
+                const error =
+                  typeof ultimo.error === 'string' ? ultimo.error : '';
+                const elegido = /hueco_ref (h\d+)/.exec(error)?.[1];
+                if (elegido) {
+                  return Promise.resolve(
+                    pide('preparar_reserva', {
+                      hueco_ref: elegido,
+                      cliente_ref,
+                    }),
+                  );
+                }
+                if (error) {
+                  return Promise.resolve(
+                    texto(`¿Qué servicio le reservo a ${quien.nombre}?`),
+                  );
+                }
+                const hueco = refDelHueco(vistos, '10:00', 'Marco Ruiz');
+                return Promise.resolve(
+                  hueco
+                    ? pide('preparar_reserva', {
+                        hueco_ref: hueco,
+                        cliente_ref,
+                      })
+                    : texto('No hay ese hueco.'),
+                );
+              });
+
+              await escribe(
+                m,
+                mensaje,
+                tocado.tras as unknown as Prisma.JsonValue,
+                undefined,
+                { sesion, turnos: 2 },
+              );
+
+              expect(laPropuesta(m)).toEqual(EL_QUE_TOCO);
+              expect(memoriaFinal(m).propuesta?.clienteId).toBe(quien.id);
+              expect(m.acciones.reservar).not.toHaveBeenCalled();
+            },
+          );
+
+          /* R9C-8, en la guarda de R9A-8: la reserva para alguien que aún
+             no se ha buscado, dicho con su tratamiento («a la Sra. Soto»,
+             «book Mrs. Soto»), sin el servicio. Antes no se veía a nadie
+             detrás de «a la», o se mandaba buscar a «Mrs»: que lo busque
+             antes, por su nombre. */
+          it.each([
+            ['Resérvale a la Sra. Soto el martes 12 de enero a las 10', DUENO],
+            ['Resérvale al Sr. Ortiz el martes 12 de enero a las 10', DUENO],
+            ['Please book Mrs. Soto on Tuesday 12 January at 10', DUENO_EN],
+            ['Please book Mr Ortiz on Tuesday 12 January at 10', DUENO_EN],
+          ] as const)(
+            'R9C-8 · «%s»: que busque antes a ese cliente, por su nombre y sin el tratamiento',
+            async (mensaje, sesion) => {
+              const m = montar({ datos: demo(), agenda: agendaDel12() });
+              m.openai.chat
+                .mockResolvedValueOnce(pide('buscar_huecos', CORTE_DEL_12))
+                .mockResolvedValue(texto('¿A quién busco?'));
+
+              await escribe(m, mensaje, memoriaNegocioVacia(), undefined, {
+                sesion,
+              });
+
+              expect(resumenes(m)[0]).toBe(NO_BUSCA);
+              const aviso = loQueVioElModelo(m)[0]?.error;
+              expect(typeof aviso === 'string' ? aviso : '').toMatch(
+                /\((?:«Soto»|«Ortiz»)\)/,
+              );
+              expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+            },
+          );
         });
       });
     });

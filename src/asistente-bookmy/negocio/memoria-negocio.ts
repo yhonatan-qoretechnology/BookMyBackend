@@ -1253,20 +1253,41 @@ export function clientesMencionados(
 }
 
 /**
+ * Lo que puede ir delante del nombre: el artículo, el tratamiento o los
+ * dos, con su punto o sin él («la Sra.», «el señor», «la Srta.», «Dña.»,
+ * «D.», «el Dr.»; «Mrs.», «Mr», «Ms.»), sin tildes ni mayúsculas. Con una
+ * sola palabra, «para la Sra. Soto» daba «sra» por otra persona (revisión
+ * R9C-8).
+ */
+const DELANTE_DEL_NOMBRE = String.raw`(?:(?:la|el)\s+)?(?:(?:don|dona|dna|d|senor|senora|senorita|sr|sra|srta|sres|sras|dr|dra|mr|mrs|ms|miss)\.?\s+)?`;
+
+/**
  * Dónde suele ir de quién es la cita o quién escribe: «la cita de X»,
  * «para X», «mueve a X», «X quiere…», «soy X», «ha llamado X», «move X
  * to…».
  */
 const DE_QUIEN: RegExp[] = [
-  /\b(?:cita|citas|reserva|reservas|turno|hueco|huecos)\s+(?:de|del|para)\s+(?:(?:la|el|don|dona|senor|senora|sr|sra|srta)\.?\s+)?(\p{L}+)/gu,
-  /\bpara\s+(?:(?:la|el|don|dona|senor|senora|sr|sra|srta)\.?\s+)?(\p{L}+)/gu,
-  /\b(?:muev\w*|mover\w*|pasa\w*|cambi\w*|reprogram\w*|traslad\w*|adelant\w*|atras\w*|retras\w*)\s+a\s+(?:(?:la|el|don|dona|senor|senora)\s+)?(\p{L}+)/gu,
-  /\b(?:appointment|appointments|booking|bookings|slot|slots)\s+(?:of|for)\s+(?:(?:mr|mrs|ms|miss)\.?\s+)?(\p{L}+)/gu,
-  /\bfor\s+(?:(?:mr|mrs|ms|miss)\.?\s+)?(\p{L}+)/gu,
+  new RegExp(
+    String.raw`\b(?:cita|citas|reserva|reservas|turno|hueco|huecos)\s+(?:de|del|para)\s+${DELANTE_DEL_NOMBRE}(\p{L}+)`,
+    'gu',
+  ),
+  new RegExp(String.raw`\bpara\s+${DELANTE_DEL_NOMBRE}(\p{L}+)`, 'gu'),
+  new RegExp(
+    String.raw`\b(?:muev\w*|mover\w*|pasa\w*|cambi\w*|reprogram\w*|traslad\w*|adelant\w*|atras\w*|retras\w*)\s+a\s+${DELANTE_DEL_NOMBRE}(\p{L}+)`,
+    'gu',
+  ),
+  new RegExp(
+    String.raw`\b(?:appointment|appointments|booking|bookings|slot|slots)\s+(?:of|for)\s+${DELANTE_DEL_NOMBRE}(\p{L}+)`,
+    'gu',
+  ),
+  new RegExp(String.raw`\bfor\s+${DELANTE_DEL_NOMBRE}(\p{L}+)`, 'gu'),
   /\b(\p{L}+)'s\s+(?:appointment|booking)/gu,
   /(?:^|[.!?¿¡:;,«"]\s*)(\p{L}+)\s+(?:quiere|queria|necesita|pide|dice|wants|needs|asks)\b/gu,
   /\bsoy\s+(\p{L}+)/gu,
-  /\b(?:ha\s+llamado|llamo|ha\s+escrito|escribio|called|texted)\s+(?:(?:la|el|don|dona|senor|senora|mr|mrs|ms)\.?\s+)?(\p{L}+)/gu,
+  new RegExp(
+    String.raw`\b(?:ha\s+llamado|llamo|ha\s+escrito|escribio|called|texted)\s+${DELANTE_DEL_NOMBRE}(\p{L}+)`,
+    'gu',
+  ),
   /(?:^|[.!?¿¡:;,]\s*)a\s+(\p{L}+)\s+(?:muev|mov|pas|cambi|reprogram|adelant|atras|retras|pon)\w*/gu,
   /\b(?:move|reschedule)\s+(\p{L}+)\s+(?:to|for|on|until)\b/gu,
 ];
@@ -1647,9 +1668,11 @@ const SERVICIOS_CORRIENTES = new Set(
   ),
 );
 
-/** «don», «señora», «Mr», «Dra»… delante del nombre. */
+/** «don», «señora», «Dña.», «Mr», «Dra»… delante del nombre. */
 const TRATAMIENTOS = new Set(
-  'don dona senor senora sr sra srta senorita dr dra mr mrs ms miss'.split(' '),
+  'don dona dna senor senora sr sra srta sres sras senorita dr dra mr mrs ms miss'.split(
+    ' ',
+  ),
 );
 
 /**

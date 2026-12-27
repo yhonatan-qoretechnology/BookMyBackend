@@ -2494,3 +2494,57 @@ describe('pideElMismoProfesional · el profesional sin su nombre (R7B-2)', () =>
     expect(pideElMismoProfesional(texto)).toBe(esperado);
   });
 });
+
+/* Revisión R9C-8 (medio): «Es para la Sra. Soto» tras tocar un hueco.
+   DE_QUIEN dejaba una sola palabra delante del nombre y tomaba «sra» por
+   otra persona. El artículo y el tratamiento, con su punto o sin él,
+   llegan al nombre. */
+describe('revisión R9C-8 · el tratamiento con su artículo y su punto llega al nombre', () => {
+  const conElenaYDavid = () => {
+    const ctx = memoriaNegocioVacia();
+    for (const [id, nombre] of [
+      [42, 'Elena Soto'],
+      [43, 'David Ortiz'],
+    ] as const) {
+      recordarCliente(ctx, {
+        id,
+        nombre,
+        contacto: null,
+        deFuera: false,
+        creadoAqui: false,
+      });
+    }
+    return ctx;
+  };
+
+  it.each([
+    ['Es para la Sra. Soto', 42],
+    ['Es para la Srta. Soto', 42],
+    ['Es para la señora Soto', 42],
+    ['Es para Dña. Elena Soto', 42],
+    ['Ese hueco es para la Sra Soto', 42],
+    ["It's for Mrs. Soto", 42],
+    ["It's for Ms Soto", 42],
+    ['Es para el Sr. Ortiz', 43],
+    ['Es para el señor Ortiz', 43],
+    ['Es para D. David Ortiz', 43],
+    ["It's for Mr. Ortiz", 43],
+    ['Mueve la cita de la Sra. Soto al lunes', 42],
+    ['Ha llamado el Sr. Ortiz', 43],
+  ])('«%s»: es su cliente (%s), no otra persona', (texto, id) => {
+    const ctx = conElenaYDavid();
+    expect(nombraAOtraPersona(ctx, texto)).toBe(false);
+    const personas = personasDelMensaje(ctx, texto);
+    expect(personas.clientes).toEqual([id]);
+    expect(personas.otraPersona).toBe(false);
+  });
+
+  it.each([
+    'Es para la Sra. Gil',
+    'Es para el Sr. Gil',
+    "It's for Mrs. Gil",
+    'Mueve la cita de la Sra. Gil al lunes',
+  ])('«%s»: con alguien que el chat no conoce, sí es otra persona', (texto) => {
+    expect(nombraAOtraPersona(conElenaYDavid(), texto)).toBe(true);
+  });
+});

@@ -1474,17 +1474,29 @@ function esDeUnProfesional(
 }
 
 /**
+ * Un tratamiento delante del nombre, con mayúscula o sin ella y con su
+ * punto o sin él: «Sra.», «señor», «Dña.», «D.», «Mrs.», «Mr» (revisión
+ * R9C-8: se llega al nombre, «Soto», y no se toma «Sra» por alguien).
+ */
+const TRATAMIENTO = String.raw`(?:[Ss]e[ñn]or(?:it)?a|[Ss]e[ñn]or|[Dd]o[ñn]a|[Dd]on|D[ñn]a|Dª|D|[Ss]r(?:t?a|e?s|as)?|[Dd]ra?|[Mm](?:rs?|s|iss))\.?\s+`;
+
+/**
  * Los nombres con mayúscula detrás de «a», «para», «for» o «book» en un
  * mensaje que pide una reserva («Resérvale a Marina Nunez…», «book Marco
  * at 10», «for Tue 12 Jan»), con lo que les sigue: puede ser un cliente,
  * pero también un profesional, un servicio, un día o una sede (R9A-8).
+ * Sin el tratamiento de delante («a la Sra. Soto», «al Sr. Ortiz»:
+ * «Soto», «Ortiz»).
  */
 function nombresDetrasDeLaReserva(
   mensaje: string,
 ): Array<{ nombre: string; desde: number; despues: string }> {
   return [
     ...mensaje.matchAll(
-      /\b(?:a|para|for|book)\s+(\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*)*)/gu,
+      new RegExp(
+        String.raw`\b(?:a|para|for|book|al(?=\s+${TRATAMIENTO}))\s+(?:(?:(?:la|el)\s+)?${TRATAMIENTO})?(\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*)*)`,
+        'gu',
+      ),
     ),
   ].map((m) => {
     const hasta = m.index + m[0].length;
