@@ -1984,6 +1984,14 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
   es? Es el hueco del … con … en …: dime su nombre o su teléfono y te
   preparo la reserva.». Si pide huecos con él sin decir el servicio: «¿De
   qué servicio te busco huecos con …?».
+  - Salvo que el mensaje diga que es un cliente («Busca a la clienta
+    Lucia») o que un cliente de su cartera tenga todas esas palabras en su
+    nombre, sin mirar las tildes («Lucia» también es Lucía Sanz). Entonces
+    salen sus parecidos («¿Te refieres a…?») y, si el mensaje no dice que es
+    un cliente, la nota avisa de que alguien del equipo se llama igual.
+  - `buscar_cliente` busca sin el artículo ni el tratamiento de delante:
+    «la Sra. Soto», «Sr. Ortiz» o «Mrs Nunez» se buscan como «Soto»,
+    «Ortiz» y «Nunez».
 - **Lo que dice el mensaje manda** sobre lo de siempre:
   - una sede nombrada («en el centro», «en la de la playa») o excluida
     («pero no en la playa»);
@@ -2001,8 +2009,10 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
   propio hueco («a las 10 de la mañana»). Lo que pide otra cosa
   (`DICE_OTRA_COSA`: «pero», «no», «sin», «otro» u «otra», «mejor», «antes»,
   «después», «más tarde», «mediodía», otra semana o mes, y lo mismo en
-  inglés) se busca, sin la regla. Una palabra que no esté en la lista
-  también se busca.
+  inglés) se busca, sin la regla. Las palabras del nombre del cliente y del
+  hueco no cuentan: «Ese hueco es para Jordi Mas» o un servicio «Corte sin
+  lavado» no piden otra cosa. Una palabra que no esté en la lista también
+  se busca.
 - **El admin de sede**: solo se le aplica el servicio, porque su sede es fija.
 - **«Lo de siempre»** dicho por el dueño da lo mismo que la regla
   (`lo_habitual.lo_de_siempre` de `buscar_cliente`), también tras elegir un

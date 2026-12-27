@@ -1538,6 +1538,26 @@ function esDeUnProfesional(
 const TRATAMIENTO = String.raw`(?:[Ss]e[ñn]or(?:it)?a|[Ss]e[ñn]or|[Dd]o[ñn]a|[Dd]on|D[ñn]a|Dª|D|[Ss]r(?:t?a|e?s|as)?|[Dd]ra?|[Mm](?:rs?|s|iss))\.?\s+`;
 
 /**
+ * El nombre que se busca, sin el artículo ni el tratamiento de delante
+ * («la Sra. Soto», «Sr. Ortiz», «Mrs Nunez», «D. David Ortiz»: «Soto»,
+ * «Ortiz», «Nunez», «David Ortiz»). Con él delante, buscar_cliente no
+ * encontraba a nadie (prueba en vivo del 27/12, R9C-8). Si no queda un
+ * nombre, el texto tal cual.
+ */
+export function sinTratamientoDelante(texto: string): string {
+  const sin = texto
+    .replace(
+      new RegExp(
+        String.raw`^\s*(?:(?:[Ll]a|[Ee]l|[Tt]he)\s+)?${TRATAMIENTO}`,
+        'u',
+      ),
+      '',
+    )
+    .trim();
+  return sin.length >= 2 ? sin : texto;
+}
+
+/**
  * Los nombres con mayúscula detrás de «a», «para», «for» o «book» en un
  * mensaje que pide una reserva («Resérvale a Marina Nunez…», «book Marco
  * at 10», «for Tue 12 Jan»), con lo que les sigue: puede ser un cliente,
@@ -1635,7 +1655,8 @@ function sinLoQueNoCambiaElHueco(texto: string, hh: number): string {
 
 /**
  * ¿Dice el texto solo lo que ya es ese hueco, para ese cliente? Nada que
- * diga otra cosa (DICE_OTRA_COSA) y, sin lo que no cambia el hueco
+ * diga otra cosa (DICE_OTRA_COSA), fuera de las palabras de esos nombres
+ * («Jordi Mas», «Corte sin lavado»), y, sin lo que no cambia el hueco
  * (sinLoQueNoCambiaElHueco), cada palabra es de SOLO_DICE_PARA_QUIEN, del
  * nombre del cliente, del profesional, de la sede o del servicio del hueco
  * (`nombres`, con sus traducciones), su día de la semana, su mes, «hoy» o
@@ -1653,7 +1674,13 @@ function soloDiceElHueco(
   const horas = new Set([hh, hh > 12 ? hh - 12 : hh === 0 ? 12 : hh]);
   const numeros = new Set([...horas, mm, dia, anio]);
   const limpio = sinLoQueNoCambiaElHueco(texto, hh);
-  if (DICE_OTRA_COSA.test(limpio)) return false;
+  /* Las palabras del cliente y las del hueco no dicen otra cosa: «Jordi
+     Mas», «Corte sin lavado», «Haircut (no wash)» (revisión R10C-1). */
+  const deLosNombres = new Set(nombres.flatMap((n) => palabrasSueltas(n)));
+  const loDemas = palabrasSueltas(limpio)
+    .filter((w) => !deLosNombres.has(w))
+    .join(' ');
+  if (DICE_OTRA_COSA.test(loDemas)) return false;
   /* «a la una», «at one»: «una» y «one» también son «una cita», «that one». */
   if (/\b(?:a la una|at one)\b/.test(limpio) && !horas.has(1)) {
     return false;
@@ -3529,14 +3556,19 @@ export class HerramientasNegocioService {
     const telefono = email ? null : telefonoCompleto(texto);
     const cifras = soloDigitos(texto);
     const pareceTelefono = /^\+?[\d\s().-]+$/.test(texto);
-    const palabras = texto
+    /* «la Sra. Soto» se busca por «Soto» (prueba en vivo del 27/12, R9C-8). */
+    const nombre =
+      email || telefono || pareceTelefono
+        ? texto
+        : sinTratamientoDelante(texto);
+    const palabras = nombre
       .split(/\s+/)
       .filter((p) => p.length >= 2)
       .slice(0, 4);
 
     /* En la cartera, también por trozos (como el listado del panel). */
     const condiciones: Prisma.UsersWhereInput[] = [
-      { UserData: { name: { contains: texto, mode: 'insensitive' } } },
+      { UserData: { name: { contains: nombre, mode: 'insensitive' } } },
       { email: { contains: texto.toLowerCase(), mode: 'insensitive' } },
     ];
     if (palabras.length > 1) {
@@ -3624,7 +3656,7 @@ export class HerramientasNegocioService {
     /* Lo que acaba de dar esta búsqueda por un nombre es de esos clientes:
        «la cita de Pepa» no se rechaza para la que encontró (R5M-07). */
     if (recordados.length && !email && !telefono && !/[@\d]/.test(texto)) {
-      const suyas = palabrasDeUnNombre(texto);
+      const suyas = palabrasDeUnNombre(nombre);
       if (suyas.length) {
         t.nombresBuscados = [
           ...(t.nombresBuscados ?? []),
@@ -3638,16 +3670,30 @@ export class HerramientasNegocioService {
          Reyes). Se enseñan los parecidos de su cartera para preguntar,
          nunca se dice que no existe ni se ofrece el alta sin más (FL-03). */
       if (!email && !telefono && !/[@\d]/.test(texto)) {
-        const suyas = palabrasDeUnNombre(texto);
+        const suyas = palabrasDeUnNombre(nombre);
         if (suyas.length) {
           t.nombresSinCliente = [...(t.nombresSinCliente ?? []), suyas];
         }
         /* Prueba en vivo del 25/12 por la noche (H1, H4): es alguien de su
            equipo («Busca huecos para Lucia Fernandez…», «El de las 10 con
            Ivan Torres»), no un cliente. Ni parecidos ni el alta. */
-        const delEquipo = await this.profesionalQueSeLlamaAsi(t, texto);
-        if (delEquipo) return this.noEsUnClienteSinoDelEquipo(t, delEquipo);
-        const aproximados = await this.clientesAproximados(t, texto, select);
+        const delEquipo = await this.profesionalQueSeLlamaAsi(t, nombre);
+        /* Revisión R10C-2: si el mensaje dice que es un cliente («Busca a la
+           clienta Lucia») o en su cartera hay alguien que se llama así sin
+           mirar las tildes («Lucia» también es Lucía Sanz), primero sus
+           parecidos, con el aviso de que también es de su equipo. */
+        const comoCliente = delEquipo
+          ? await this.loBuscaComoCliente(t, nombre, delEquipo)
+          : null;
+        if (delEquipo && !comoCliente) {
+          return this.noEsUnClienteSinoDelEquipo(t, delEquipo);
+        }
+        const aproximados = await this.clientesAproximados(
+          t,
+          nombre,
+          select,
+          comoCliente === 'se-llama-igual' ? delEquipo : null,
+        );
         if (aproximados) return aproximados;
       }
       return {
@@ -3723,6 +3769,37 @@ export class HerramientasNegocioService {
       tarjetas: [tarjeta],
       resumen: `clientes: ${recordados.length}${fuera ? ` (${fuera} de fuera, por búsqueda exacta)` : ''}`,
     };
+  }
+
+  /**
+   * Con el nombre de alguien de su equipo y ningún cliente que se llame
+   * exactamente así (revisión R10C-2), ¿lo busca como cliente? «lo-dice»
+   * si el mensaje dice que es un cliente («Busca a la clienta Lucia»);
+   * «se-llama-igual» si en su cartera hay alguien con todas esas palabras
+   * en su nombre, sin mirar las tildes («Lucia» también es Lucía Sanz: la
+   * búsqueda exacta sí las mira). Null si no, o si con él elige por
+   * escrito uno de los huecos que acaba de ver («El de las 10 con Ivan»).
+   */
+  private async loBuscaComoCliente(
+    t: TurnoHerramientasNegocio,
+    nombre: string,
+    pro: ProfesionalDelEquipo,
+  ): Promise<'lo-dice' | 'se-llama-igual' | null> {
+    if (this.huecoQueEligePorEscrito(t, pro.id)) return null;
+    const mensaje =
+      typeof t.mensaje === 'string' ? normalizarClave(t.mensaje) : '';
+    if (/\b(?:client(?:[ea]s?|s)?|customers?)\b/.test(mensaje)) {
+      return 'lo-dice';
+    }
+    const suyas = palabrasSueltas(nombre);
+    if (!suyas.length) return null;
+    const parecidos = await this.clientesParecidos(t.sesion.alcance, nombre);
+    return parecidos.some((p) => {
+      const delCliente = palabrasSueltas(p.nombre);
+      return suyas.every((w) => delCliente.includes(w));
+    })
+      ? 'se-llama-igual'
+      : null;
   }
 
   /**
@@ -3859,7 +3936,8 @@ export class HerramientasNegocioService {
    * Sin ningún cliente que se llame así, los parecidos de su cartera
    * (clientesParecidos), en una tarjeta «¿Te refieres a…?» para que elija o
    * diga que no. Ninguno queda en foco: primero tiene que decir cuál.
-   * Null si no hay ninguno.
+   * Con `pro`, alguien de su equipo que también se llama así: la nota lo
+   * avisa (revisión R10C-2). Null si no hay ninguno.
    */
   private async clientesAproximados(
     t: TurnoHerramientasNegocio,
@@ -3872,6 +3950,7 @@ export class HerramientasNegocioService {
         select: { Appointment: { where: Prisma.AppointmentWhereInput } };
       };
     },
+    pro: ProfesionalDelEquipo | null = null,
   ): Promise<ResultadoNegocio | null> {
     const a = t.sesion.alcance;
     const parecidos = await this.clientesParecidos(a, texto);
@@ -3941,8 +4020,10 @@ export class HerramientasNegocioService {
         }: ${nombres.join(', ')} (enseñados en una tarjeta). Puede ser una errata: pregúntale de tú, por ejemplo: «¿Te refieres a ${vistos[0].c.nombre}?»${
           vistos.length > 1 ? ' (o cuál de ellos)' : ''
         }, y espera su respuesta. No digas que no existe ni que no está registrado, y no ofrezcas darlo de alta.${
-          a.sedeFija != null ? ` ${soloSuSede(a)}` : ''
-        }`,
+          pro
+            ? ` Ojo: ${nombreEntreComillas(pro.nombre)} también se llama así y es de tu equipo (profesional_id ${pro.id}): si el mensaje habla de ese profesional y no de un cliente, no lo busques como cliente; busca sus huecos con buscar_huecos y profesional_id ${pro.id}.`
+            : ''
+        }${a.sedeFija != null ? ` ${soloSuSede(a)}` : ''}`,
       },
       tarjetas: [tarjeta],
       resumen: `clientes: ninguno exacto, ${vistos.length} parecido${vistos.length === 1 ? '' : 's'}`,

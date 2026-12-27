@@ -26,6 +26,7 @@ import {
   sedeQuePideElMensaje,
   sedesNombradasComoUnSitio,
   sedesQueExcluyeElMensaje,
+  sinTratamientoDelante,
   TurnoHerramientasNegocio,
 } from './herramientas-negocio.service';
 import {
@@ -7867,5 +7868,41 @@ describe('HerramientasNegocioService · lo de siempre: la sede donde suele venir
     );
     expect(r2.datos.error).toBeUndefined();
     expect(ctx2.propuesta?.clienteId).toBe(40);
+  });
+});
+
+/* Prueba en vivo del 27/12 (R9C-8): buscar_cliente con «Sra. Soto» no
+   encontraba a Elena Soto porque también buscaba «Sra.». */
+describe('sinTratamientoDelante', () => {
+  it.each([
+    ['Sra. Soto', 'Soto'],
+    ['la Sra. Soto', 'Soto'],
+    ['La Sra Soto', 'Soto'],
+    ['señora Soto', 'Soto'],
+    ['Srta. Soto', 'Soto'],
+    ['Dña. Elena Soto', 'Elena Soto'],
+    ['D. David Ortiz', 'David Ortiz'],
+    ['el Sr. Ortiz', 'Ortiz'],
+    ['Mrs. Soto', 'Soto'],
+    ['Mr Ortiz', 'Ortiz'],
+    ['Ms Soto', 'Soto'],
+    ['Dra. Ruiz', 'Ruiz'],
+    ['Don Vidal', 'Vidal'],
+  ])('«%s» se busca como «%s»', (texto, nombre) => {
+    expect(sinTratamientoDelante(texto)).toBe(nombre);
+  });
+
+  it.each([
+    'Elena Soto',
+    'Mariana Soto',
+    'Donato Ruiz',
+    'Dora Vidal',
+    'Drake',
+    'Mar Ortiz',
+    'Sra.',
+    'Srta',
+    'Ivan',
+  ])('«%s» se queda igual', (texto) => {
+    expect(sinTratamientoDelante(texto)).toBe(texto);
   });
 });

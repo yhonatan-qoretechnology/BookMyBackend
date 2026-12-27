@@ -14023,6 +14023,352 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
 
             expect(r.mensaje.texto).toBe(S4_SOLO_EL_CLIENTE);
           });
+
+          /* Ronda 11, con la prueba en vivo del 27/12 y la revisión de la
+             ronda 10 (R10C-1, R10C-2 y R9C-8 en buscar_cliente). */
+          describe('ronda 11 · la prueba en vivo del 27/12 y la revisión R10C', () => {
+            const JORDI_MAS = { id: 150, nombre: 'Jordi Mas' };
+            const JORDI_ORTEGA = { id: 151, nombre: 'Jordi Ortega' };
+            /** La demo con dos clientes más, con la historia de David (su manicura de siempre en Demo Centro). */
+            function conJordis(datos: ReturnType<typeof demo>) {
+              conHistoria(datos, {
+                [JORDI_MAS.id]: CITAS_DE_DAVID,
+                [JORDI_ORTEGA.id]: CITAS_DE_DAVID,
+              });
+              const antes =
+                datos.users.findMany.getMockImplementation() as (q: {
+                  where: unknown;
+                }) => Promise<unknown[]>;
+              datos.users.findMany.mockImplementation(
+                (q: { where: unknown }) => {
+                  const w = JSON.stringify(q.where);
+                  const extra = [JORDI_MAS, JORDI_ORTEGA]
+                    .filter(
+                      (c) =>
+                        w.includes(`"contains":"${c.nombre}"`) ||
+                        w.includes(`"in":[${c.id}]`),
+                    )
+                    .map((c) => ({
+                      id: c.id,
+                      email: `cliente${c.id}@bookmydemo.es`,
+                      UserData: {
+                        name: c.nombre,
+                        phone: `+34 600 000 ${c.id}`,
+                      },
+                      _count: { Appointment: 3 },
+                    }));
+                  return extra.length ? Promise.resolve(extra) : antes(q);
+                },
+              );
+              return datos;
+            }
+
+            /**
+             * La cartera con la búsqueda por nombre como la de la base: cada
+             * «contains» del where tiene que cuadrar con el nombre, así que
+             * con «Sra.» delante no sale nadie. Lo demás, como la demo.
+             */
+            function conLaBusquedaPorNombre(datos: ReturnType<typeof demo>) {
+              const cartera = [ELENA, DAVID];
+              const cuadra = (nombre: string, w: unknown): boolean => {
+                if (!w || typeof w !== 'object') return true;
+                const o = w as Record<string, unknown>;
+                if (Array.isArray(o.AND)) {
+                  return o.AND.every((x) => cuadra(nombre, x));
+                }
+                if (Array.isArray(o.OR)) {
+                  return o.OR.some((x) => cuadra(nombre, x));
+                }
+                const datosDe = o.UserData as
+                  | { name?: { contains?: unknown }; phone?: unknown }
+                  | undefined;
+                const n = datosDe?.name?.contains;
+                if (typeof n === 'string') {
+                  return nombre.toLowerCase().includes(n.toLowerCase());
+                }
+                if (o.email || datosDe?.phone) return false;
+                return true;
+              };
+              const antes =
+                datos.users.findMany.getMockImplementation() as (q: {
+                  where: unknown;
+                }) => Promise<unknown[]>;
+              datos.users.findMany.mockImplementation(
+                (q: { where: unknown }) => {
+                  if (!JSON.stringify(q.where).includes('"name":{"contains"')) {
+                    return antes(q);
+                  }
+                  const suyos = cartera
+                    .filter((c) => cuadra(c.nombre, q.where))
+                    .map((c) => ({
+                      id: c.id,
+                      email: `cliente${c.id}@bookmydemo.es`,
+                      UserData: {
+                        name: c.nombre,
+                        phone: `+34 600 000 ${c.id}`,
+                      },
+                      _count: { Appointment: 3 },
+                    }));
+                  return suyos.length ? Promise.resolve(suyos) : antes(q);
+                },
+              );
+              return datos;
+            }
+
+            /** El modelo de la 3829: busca al cliente y la manicura con Marco, y prepara la de las 10 si nada se lo impide. */
+            function comoElModelo(m: Montaje, buscado: string, nombre: string) {
+              let i = 0;
+              const primeras = [
+                pide('buscar_cliente', { texto: buscado }),
+                pide('buscar_huecos', MANICURA_CON_MARCO),
+              ];
+              m.openai.chat.mockImplementation(() => {
+                if (i < primeras.length) return Promise.resolve(primeras[i++]);
+                const vistos = loQueVioElModelo(m);
+                const ultimo = vistos[vistos.length - 1] ?? {};
+                const cliente_ref = refDelCliente(vistos, nombre);
+                if (ultimo.propuesta) {
+                  return Promise.resolve(texto('He preparado la reserva.'));
+                }
+                const error =
+                  typeof ultimo.error === 'string' ? ultimo.error : '';
+                const elegido = /hueco_ref (h\d+)/.exec(error)?.[1];
+                if (elegido) {
+                  return Promise.resolve(
+                    pide('preparar_reserva', {
+                      hueco_ref: elegido,
+                      cliente_ref,
+                    }),
+                  );
+                }
+                const hueco = refDelHueco(vistos, '10:00', 'Marco Ruiz');
+                return Promise.resolve(
+                  hueco && !error
+                    ? pide('preparar_reserva', {
+                        hueco_ref: hueco,
+                        cliente_ref,
+                      })
+                    : texto('No hay ese hueco.'),
+                );
+              });
+            }
+
+            /* R10C-1 (alto): DICE_OTRA_COSA se miraba en todo el mensaje,
+               también en el nombre del cliente. «Mas» es un apellido: «Ese
+               hueco es para Jordi Mas» perdía el hueco tocado y salía su
+               manicura de siempre. Las palabras del cliente y del hueco ya
+               no dicen otra cosa. */
+            it.each([
+              ['Ese hueco es para Jordi Mas', JORDI_MAS],
+              ['Ese hueco es para Jordi Ortega', JORDI_ORTEGA],
+            ] as const)(
+              'R10C-1 · tras tocar el corte de Marco, «%s» y el modelo busca su manicura de siempre: se prepara el corte que tocó',
+              async (mensaje, quien) => {
+                const sesion = DUENO;
+                const antes = await quienEstaLibre(sesion);
+                const tocado = await tocaElDeMarco(sesion, antes);
+                const m = montar({
+                  datos: conJordis(demo()),
+                  agenda: agendaDel12(),
+                  historial: tocado.historial,
+                });
+                comoElModelo(m, quien.nombre, quien.nombre);
+
+                await escribe(
+                  m,
+                  mensaje,
+                  tocado.tras as unknown as Prisma.JsonValue,
+                  undefined,
+                  { sesion, turnos: 2 },
+                );
+
+                expect(laPropuesta(m)).toEqual(EL_QUE_TOCO);
+                expect(memoriaFinal(m).propuesta?.clienteId).toBe(quien.id);
+                expect(m.acciones.reservar).not.toHaveBeenCalled();
+              },
+            );
+
+            it('R10C-1 · «Ese hueco es para Jordi Mas, pero más tarde» sí pide otra cosa: no se fuerza el corte que tocó', async () => {
+              const sesion = DUENO;
+              const antes = await quienEstaLibre(sesion);
+              const tocado = await tocaElDeMarco(sesion, antes);
+              const m = montar({
+                datos: conJordis(demo()),
+                agenda: agendaDel12(),
+                historial: tocado.historial,
+              });
+              comoElModelo(m, JORDI_MAS.nombre, JORDI_MAS.nombre);
+
+              await escribe(
+                m,
+                'Ese hueco es para Jordi Mas, pero más tarde',
+                tocado.tras as unknown as Prisma.JsonValue,
+                undefined,
+                { sesion, turnos: 2 },
+              );
+
+              expect(laPropuesta(m)).not.toEqual(EL_QUE_TOCO);
+              expect(m.acciones.reservar).not.toHaveBeenCalled();
+            });
+
+            /* Prueba en vivo del 27/12 (R9C-8, 4037 y 4095): tras tocar un
+               hueco, «Es para la Sra. Soto» y el modelo busca «Sra. Soto»:
+               buscar_cliente buscaba también «Sra.» y no salía nadie. El
+               tratamiento ya no se busca. */
+            it.each([
+              ['Es para la Sra. Soto', 'Sra. Soto', ELENA],
+              ['Es para la Sra. Soto', 'la Sra. Soto', ELENA],
+              ['Es para el Sr. Ortiz', 'Sr. Ortiz', DAVID],
+              ['Es para D. David Ortiz', 'D. David Ortiz', DAVID],
+            ] as const)(
+              'R9C-8 · tras tocar el corte de Marco, «%s» y el modelo busca «%s»: sale su cliente y se prepara el corte que tocó',
+              async (mensaje, buscado, quien) => {
+                const sesion = DUENO;
+                const antes = await quienEstaLibre(sesion);
+                const tocado = await tocaElDeMarco(sesion, antes);
+                const m = montar({
+                  datos: conLaBusquedaPorNombre(demo()),
+                  agenda: agendaDel12(),
+                  historial: tocado.historial,
+                });
+                comoElModelo(m, buscado, quien.nombre);
+
+                await escribe(
+                  m,
+                  mensaje,
+                  tocado.tras as unknown as Prisma.JsonValue,
+                  undefined,
+                  { sesion, turnos: 2 },
+                );
+
+                expect(laPropuesta(m)).toEqual(EL_QUE_TOCO);
+                expect(memoriaFinal(m).propuesta?.clienteId).toBe(quien.id);
+                expect(m.acciones.reservar).not.toHaveBeenCalled();
+              },
+            );
+
+            const IVAN_PEREZ = { id: 152, nombre: 'Iván Pérez' };
+            const LUCIA_SANZ = { id: 153, nombre: 'Lucía Sanz' };
+            /** La demo con un cliente con tilde: la búsqueda exacta sin tilde no lo da, los parecidos sí. */
+            function conUnClienteConTilde(
+              datos: ReturnType<typeof demo>,
+              cliente: { id: number; nombre: string },
+            ) {
+              const crudo = datos as unknown as { $queryRaw: jest.Mock };
+              crudo.$queryRaw.mockImplementation((q: unknown) => {
+                const sql = String((q as { sql?: string })?.sql ?? '');
+                return Promise.resolve(
+                  sql.includes('AS nombre FROM users')
+                    ? [{ id: cliente.id, nombre: cliente.nombre }]
+                    : [],
+                );
+              });
+              const antes =
+                datos.users.findMany.getMockImplementation() as (q: {
+                  where: unknown;
+                }) => Promise<unknown[]>;
+              datos.users.findMany.mockImplementation(
+                (q: { where: unknown }) => {
+                  if (
+                    JSON.stringify(q.where).includes(`"in":[${cliente.id}]`)
+                  ) {
+                    return Promise.resolve([
+                      {
+                        id: cliente.id,
+                        email: `cliente${cliente.id}@bookmydemo.es`,
+                        UserData: {
+                          name: cliente.nombre,
+                          phone: `+34 600 000 ${cliente.id}`,
+                        },
+                        _count: { Appointment: 2 },
+                      },
+                    ]);
+                  }
+                  return antes(q);
+                },
+              );
+              return datos;
+            }
+
+            /* R10C-2 (medio): sin un cliente que se llame exactamente así,
+               el nombre de alguien del equipo («Ivan», «Lucia») se tomaba
+               por el profesional antes de mirar los parecidos, que son los
+               únicos sin tildes: Iván Pérez y Lucía Sanz no salían nunca,
+               ni con «la clienta». Ahora salen, y si el mensaje no dice que
+               es un cliente, la nota avisa del profesional. */
+            it.each([
+              [
+                'Resérvale a Ivan un corte el martes 12 de enero a las 10',
+                'Ivan',
+                IVAN_PEREZ,
+                true,
+              ],
+              ['Busca a la clienta Lucia', 'Lucia', LUCIA_SANZ, false],
+            ] as const)(
+              'R10C-2 · «%s» con un cliente con tilde que se llama como alguien del equipo: salen los parecidos',
+              async (mensaje, buscado, parecido, avisa) => {
+                const m = montar({
+                  datos: conUnClienteConTilde(demo(), parecido),
+                  agenda: agendaDel12(),
+                });
+                m.openai.chat
+                  .mockResolvedValueOnce(
+                    pide('buscar_cliente', { texto: buscado }),
+                  )
+                  .mockResolvedValue(
+                    texto(`¿Te refieres a ${parecido.nombre}?`),
+                  );
+
+                const r = await escribe(
+                  m,
+                  mensaje,
+                  memoriaNegocioVacia(),
+                  undefined,
+                  { sesion: DUENO },
+                );
+
+                const vio = JSON.stringify(loQueVioElModelo(m));
+                expect(r.mensaje.tarjetas.map((t) => t.tipo)).toContain(
+                  'clientes',
+                );
+                expect(vio).toContain(parecido.nombre);
+                expect(vio).not.toContain('no es un cliente: es de tu equipo');
+                expect(
+                  vio.includes('también se llama así y es de tu equipo'),
+                ).toBe(avisa);
+              },
+            );
+
+            it('R10C-2 · «Busca huecos para Lucia Fernandez…» con Lucía Sanz en la cartera: sigue siendo la profesional, no un cliente', async () => {
+              const m = montar({
+                datos: conUnClienteConTilde(demo(), LUCIA_SANZ),
+                agenda: agendaDel12(),
+              });
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('buscar_cliente', { texto: 'Lucia Fernandez' }),
+                )
+                .mockResolvedValue(
+                  texto(
+                    '¿De qué servicio te busco huecos con Lucia Fernandez?',
+                  ),
+                );
+
+              const r = await escribe(
+                m,
+                'Busca huecos para Lucia Fernandez el martes 12 de enero por la mañana',
+                memoriaNegocioVacia(),
+                undefined,
+                { sesion: DUENO },
+              );
+
+              const vio = JSON.stringify(loQueVioElModelo(m));
+              expect(vio).toContain('no es un cliente: es de tu equipo');
+              expect(r.mensaje.tarjetas.map((t) => t.tipo)).not.toContain(
+                'clientes',
+              );
+            });
+          });
         });
       });
     });
