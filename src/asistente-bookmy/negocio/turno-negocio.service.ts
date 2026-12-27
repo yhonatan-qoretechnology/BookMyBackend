@@ -66,6 +66,7 @@ import {
 import { ChatNegocioDto } from './dto/chat-negocio.dto';
 import { HERRAMIENTAS_NEGOCIO } from './herramientas-negocio';
 import {
+  clienteSinEncontrar,
   EjecutadaEnElTurno,
   HerramientasNegocioService,
   ResultadoNegocio,
@@ -132,6 +133,7 @@ import {
   conLaPreguntaDeSiempreNegocio,
   ParaLosHuecos,
   pideAlgoMasQueElAlta,
+  sinLaPreguntaDelServicioNegocio,
   sinLosHuecosDeLaPropuesta,
   soloInformaJuntoA,
   textoDeOtraHoraNegocio,
@@ -2187,6 +2189,19 @@ export class TurnoNegocioService {
         ? textoNegocioServicioConElProfesional(delEquipo.nombre, idioma)
         : null;
     if (porSuEquipo) textoLimpio = porSuEquipo;
+
+    /* Prueba en vivo del 25/12 por la noche (S4, 3900-3901): el cliente
+       del mensaje no está (buscar_cliente no dio con nadie) y el turno no
+       enseñó ni preparó nada: se le pregunta solo por el cliente, sin el
+       «¿Qué servicio le reservo?» de alguien que aún no se ha encontrado. */
+    if (
+      sinNadaMas &&
+      !tarjetas.length &&
+      !porSuEquipo &&
+      clienteSinEncontrar(turnoHerramientas)
+    ) {
+      textoLimpio = sinLaPreguntaDelServicioNegocio(textoLimpio);
+    }
 
     /* Nunca se dice que algo está hecho o preparado sin respaldo: si aun
        así lo dice, va el texto fijo del filtro. */

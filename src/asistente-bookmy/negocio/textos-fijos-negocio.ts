@@ -1875,6 +1875,29 @@ export function conLaPreguntaDeSiempreNegocio(
 }
 
 /**
+ * El texto del modelo sin sus preguntas de qué servicio, cuando aún no se
+ * sabe quién es el cliente (prueba en vivo del 25/12 por la noche, S4,
+ * 3900-3901): «No encuentro a nadie con ese nombre. ¿Está bien escrito o
+ * prefieres que busque por su email o teléfono? ¿Qué servicio le
+ * reservo?» se queda en lo del cliente. Solo se quitan las que preguntan
+ * qué o cuál servicio; si no queda nada más, tal cual.
+ */
+export function sinLaPreguntaDelServicioNegocio(texto: string): string {
+  const frases = frasesSinPartirAbreviaturas(texto);
+  const quedan = frases.filter((x) => {
+    const f = plano(x);
+    return !(
+      /[?¿]/.test(x) &&
+      /\b(?:servicios?|services?)\b/.test(f) &&
+      /\b(?:que|cual|cuales|what|which)\b/.test(f)
+    );
+  });
+  return quedan.length && quedan.length < frases.length
+    ? quedan.join(' ')
+    : texto;
+}
+
+/**
  * Tras confirmar un alta que pedía algo más, si en ese turno no quedó
  * nada preparado ni huecos para elegir: lo demás no se da por seguido, se
  * dice qué viene ahora (R6B-3).

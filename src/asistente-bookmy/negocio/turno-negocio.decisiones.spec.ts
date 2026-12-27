@@ -12628,6 +12628,85 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
               expect(memoriaFinal(m).propuesta).toBeNull();
             },
           );
+
+          /* S4 (bajo, admin de sede, 3900-3901): Marina Nunez no es de la
+             cartera de Demo Centro, así que buscar_cliente no da con nadie
+             (por diseño). El modelo buscó además el servicio y, con la nota
+             de buscar_servicio («¿Qué servicio le reservo?»), juntó las dos
+             preguntas: el servicio de alguien que aún no ha encontrado.
+             Ahora la nota pide solo el cliente y, si el modelo pregunta el
+             servicio igual, esa pregunta no sale. */
+          const S4_MENSAJE =
+            'Resérvale a Marina Nunez el viernes 15 de enero a las 10';
+          const S4_MODELO =
+            'No encuentro a nadie con ese nombre. ¿Está bien escrito o prefieres que busque por su email o teléfono? ¿Qué servicio le reservo?';
+          const S4_SOLO_EL_CLIENTE =
+            'No encuentro a nadie con ese nombre. ¿Está bien escrito o prefieres que busque por su email o teléfono?';
+          /** La demo sin Marina en la cartera de Demo Centro, como en vivo: ni ella ni parecidos. */
+          const sinMarina = () => {
+            const datos = demo();
+            const suya = datos.users.findMany.getMockImplementation() as (q: {
+              where: unknown;
+            }) => Promise<unknown[]>;
+            datos.users.findMany.mockImplementation((q: { where: unknown }) =>
+              /marina|nunez/i.test(JSON.stringify(q.where))
+                ? Promise.resolve([])
+                : suya(q),
+            );
+            return datos;
+          };
+          it.each([
+            ['sin texto', {}],
+            ['con un texto que no es un servicio («cita»)', { texto: 'cita' }],
+            ['con su nombre', { texto: 'Marina Nunez' }],
+          ] as const)(
+            'S4 · (3900-3901) el admin de Demo Centro: Marina no está y el modelo llama a buscar_servicio %s: la nota pide solo el cliente y la respuesta no pregunta el servicio',
+            async (_como, args) => {
+              const m = montar({ datos: sinMarina(), agenda: agendaDel12() });
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('buscar_cliente', { texto: MARINA.nombre }),
+                )
+                .mockResolvedValueOnce(pide('buscar_servicio', args))
+                .mockResolvedValue(texto(S4_MODELO));
+
+              const r = await escribe(
+                m,
+                S4_MENSAJE,
+                memoriaNegocioVacia(),
+                undefined,
+                { sesion: ADMIN_CENTRO },
+              );
+
+              expect(resumenes(m)).toContain('clientes: ninguno');
+              const vio = JSON.stringify(loQueVioElModelo(m)[1]);
+              expect(vio).toContain('No le preguntes ahora qué servicio');
+              expect(vio).not.toContain('Pregúntale de tú qué servicio');
+              expect(r.mensaje.texto).toBe(S4_SOLO_EL_CLIENTE);
+              expect(r.mensaje.tarjetas).toEqual([]);
+              expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+              expect(memoriaFinal(m).propuesta).toBeNull();
+            },
+          );
+
+          it('S4 · el control: si el modelo solo pregunta por el cliente, su texto se queda tal cual', async () => {
+            const m = montar({ datos: sinMarina(), agenda: agendaDel12() });
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: MARINA.nombre }),
+              )
+              .mockResolvedValue(texto(S4_SOLO_EL_CLIENTE));
+
+            const r = await escribe(
+              m,
+              S4_MENSAJE,
+              memoriaNegocioVacia(),
+              undefined,
+              { sesion: ADMIN_CENTRO },
+            );
+
+            expect(r.mensaje.texto).toBe(S4_SOLO_EL_CLIENTE);
+          });
         });
       });
     });

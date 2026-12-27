@@ -11,6 +11,7 @@ import {
   fechaDeLaCitaAlDia,
   frasesDeLasTarjetasNegocio,
   pideAlgoMasQueElAlta,
+  sinLaPreguntaDelServicioNegocio,
   sinLosHuecosDeLaPropuesta,
   soloInformaJuntoA,
   tarjetaConFechasDeHoy,
@@ -2192,6 +2193,40 @@ describe('conLaPreguntaDeSiempreNegocio · la pregunta de las dos cosas', () => 
     expect(conLaPreguntaDeSiempreNegocio(delModelo, LAS_DOS, idioma)).toBe(
       esperado,
     );
+  });
+});
+
+/* ── Prueba en vivo del 25/12 por la noche (S4, 3900-3901) ──────── */
+
+/* El cliente del mensaje aún no está: del texto del modelo se quitan sus
+   preguntas de qué servicio y se queda lo del cliente. */
+describe('sinLaPreguntaDelServicioNegocio · S4, el cliente aún no está', () => {
+  it.each([
+    [
+      'No encuentro a nadie con ese nombre. ¿Está bien escrito o prefieres que busque por su email o teléfono? ¿Qué servicio le reservo?',
+      'No encuentro a nadie con ese nombre. ¿Está bien escrito o prefieres que busque por su email o teléfono?',
+    ],
+    [
+      "I can't find anyone with that name. Is it spelled right, or should I search by their email or phone? Which service should I book?",
+      "I can't find anyone with that name. Is it spelled right, or should I search by their email or phone?",
+    ],
+    [
+      'No encuentro a la Sra. Nunez. ¿Cuál es su teléfono? ¿Y qué servicio quieres, p. ej. un corte?',
+      'No encuentro a la Sra. Nunez. ¿Cuál es su teléfono?',
+    ],
+  ] as const)('«%s» → «%s»', (delModelo, esperado) => {
+    expect(sinLaPreguntaDelServicioNegocio(delModelo)).toBe(esperado);
+  });
+
+  it.each([
+    /* sin pregunta del servicio */
+    'No encuentro a nadie con ese nombre. ¿Está bien escrito o prefieres que busque por su email o teléfono?',
+    /* no pregunta qué servicio */
+    'No encuentro a Marina Nunez. ¿La doy de alta y luego le reservo el servicio?',
+    /* no queda nada más */
+    '¿Qué servicio le reservo?',
+  ])('«%s» se queda tal cual', (delModelo) => {
+    expect(sinLaPreguntaDelServicioNegocio(delModelo)).toBe(delModelo);
   });
 });
 

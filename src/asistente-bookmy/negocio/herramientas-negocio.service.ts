@@ -675,6 +675,28 @@ const palabrasDe = (texto: string) =>
     .filter((p) => p.length >= 2 && !PALABRAS_VACIAS.has(p));
 
 /**
+ * El cliente del mensaje aún no está (prueba en vivo del 25/12 por la
+ * noche, S4, 3900-3901): buscar_cliente lo buscó en este turno por su
+ * nombre sin dar con nadie (ni era alguien de su equipo) y el mensaje no
+ * nombra a ningún cliente que el chat conozca. Hasta saber quién es, no se
+ * le pregunta el servicio: solo por el cliente.
+ */
+export function clienteSinEncontrar(t: TurnoHerramientasNegocio): boolean {
+  return (
+    !!t.nombresSinCliente?.length &&
+    !t.profesionalSinCliente &&
+    clientesMencionados(t.ctx, t.mensaje).length === 0
+  );
+}
+
+/**
+ * Lo que se le dice al modelo cuando el cliente del mensaje aún no está
+ * (S4, 3900-3901): que pregunte solo por él, no también el servicio.
+ */
+const SOLO_EL_CLIENTE =
+  'buscar_cliente no ha encontrado al cliente de este mensaje: aún no sabes para quién es. No le preguntes ahora qué servicio: pregúntale solo por el cliente, como dice buscar_cliente (si su nombre está bien escrito, o su email o su teléfono), en una sola pregunta. El servicio, cuando sepas quién es.';
+
+/**
  * Palabras que no son de ningún servicio: el día, la hora, la reserva o
  * el hueco («Busca huecos para David el lunes por la tarde»: buscar
  * «tarde» no es buscar un servicio; vivo 24/12, 3641).
@@ -3118,7 +3140,13 @@ export class HerramientasNegocioService {
          si su cliente no tiene uno de siempre, la pregunta, y con la sede
          si también falta (NU2). */
       const falta = await this.preguntaSinServicioDeSiempre(t);
-      if (!falta) return error('Falta texto: qué servicio busca.');
+      if (!falta) {
+        return error(
+          clienteSinEncontrar(t)
+            ? SOLO_EL_CLIENTE
+            : 'Falta texto: qué servicio busca.',
+        );
+      }
       t.preguntaDeSiempre = falta.pregunta;
       return error(
         errorSinServicioDeSiempre(
@@ -3263,9 +3291,12 @@ export class HerramientasNegocioService {
       ),
     );
     if (nombraUno) return false;
-    const deClientes = new Set(
-      t.ctx.clientes.flatMap((c) => palabrasDe(c.nombre)),
-    );
+    /* Con los nombres que buscar_cliente no encontró en este turno: el
+       nombre de quien aún no está no es un servicio (S4, 3900-3901). */
+    const deClientes = new Set([
+      ...t.ctx.clientes.flatMap((c) => palabrasDe(c.nombre)),
+      ...(t.nombresSinCliente ?? []).flatMap((n) => palabrasDe(n.join(' '))),
+    ]);
     const dichas = new Set(dichos.flatMap((d) => palabrasDe(d)));
     return palabrasDe(texto)
       .filter((p) => !NO_SON_DE_UN_SERVICIO.has(p) && !deClientes.has(p))
@@ -3421,6 +3452,9 @@ export class HerramientasNegocioService {
    * que no lo encuentra ni que no existe (vivo 24/12, 3641).
    */
   private notaSinServicio(t: TurnoHerramientasNegocio, texto: string): string {
+    if (clienteSinEncontrar(t)) {
+      return `El mensaje no dice qué servicio (${nombreEntreComillas(texto)} no es un servicio que haya dicho): no le digas que no encuentras ese servicio ni que no existe. ${SOLO_EL_CLIENTE}`;
+    }
     const nombrados = clientesMencionados(t.ctx, t.mensaje);
     const cliente =
       nombrados.length === 1
