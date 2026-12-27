@@ -12430,6 +12430,146 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
               expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
             },
           );
+
+          /* R9C-6 (medio, de d70d3a2): Marina Nunez (nueva) y una pregunta
+             por sus citas. pideUnaCita la tomaba por una reserva («una cita
+             para», «una cita a») y preguntaDeSiempreDelTurno añadía «¿Qué
+             servicio le reservo a Marina Nunez, y en qué sede…?» a una
+             respuesta que solo miró la agenda. El texto del modelo se
+             queda tal cual, como en c0da196 (y en inglés). */
+          const PREGUNTAS_POR_SUS_CITAS = [
+            [
+              '¿Tiene Marina Nunez una cita para mañana?',
+              'No, Marina Nunez no tiene ninguna cita mañana.',
+              DUENO,
+            ],
+            [
+              '¿Marina Nunez tiene una cita para el martes?',
+              'No, Marina Nunez no tiene ninguna cita el martes.',
+              DUENO,
+            ],
+            [
+              '¿Tiene Marina Nunez una cita a las 10?',
+              'No, Marina Nunez no tiene ninguna cita a las 10.',
+              DUENO,
+            ],
+            [
+              '¿Hay una cita para Marina Nunez mañana?',
+              'No, Marina Nunez no tiene ninguna cita mañana.',
+              DUENO,
+            ],
+            [
+              'Does Marina Nunez have an appointment for tomorrow?',
+              'No, Marina Nunez has no appointments tomorrow.',
+              DUENO_EN,
+            ],
+          ] as const;
+          it.each(PREGUNTAS_POR_SUS_CITAS)(
+            'R9C-6 · «%s»: el modelo busca a la clienta y mira su agenda; su texto se queda, sin la pregunta de reservar',
+            async (mensaje, delModelo, sesion) => {
+              const m = montar({ datos: demo(), agenda: agendaDel12() });
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('buscar_cliente', { texto: MARINA.nombre }),
+                )
+                .mockResolvedValueOnce(pide('agenda', { cliente_ref: 'k1' }))
+                .mockResolvedValue(texto(delModelo));
+
+              const r = await escribe(
+                m,
+                mensaje,
+                memoriaNegocioVacia(),
+                undefined,
+                { sesion },
+              );
+
+              expect(r.mensaje.texto).toBe(delModelo);
+              expect(memoriaFinal(m).propuesta).toBeNull();
+              expect(m.agenda.buscarHuecos).not.toHaveBeenCalled();
+            },
+          );
+          it.each(PREGUNTAS_POR_SUS_CITAS)(
+            'R9C-6 · Marina ya en la memoria, «%s»: el modelo solo mira su agenda; su texto se queda',
+            async (mensaje, delModelo, sesion) => {
+              const antes = await conMarinaEnLaMemoria();
+              const m = montar({
+                datos: demo(),
+                agenda: agendaDel12(),
+                historial: antes.historial,
+              });
+              m.openai.chat
+                .mockResolvedValueOnce(pide('agenda', { cliente_ref: 'k1' }))
+                .mockResolvedValue(texto(delModelo));
+
+              const r = await escribe(
+                m,
+                mensaje,
+                antes.tras as unknown as Prisma.JsonValue,
+                undefined,
+                { sesion, turnos: 1 },
+              );
+
+              expect(r.mensaje.texto).toBe(delModelo);
+              expect(memoriaFinal(m).propuesta).toBeNull();
+            },
+          );
+
+          /* R9C-6, de control: si además de preguntar por sus citas pide
+             una («… Si no, quiero una cita para Marina Nunez…»), sigue la
+             pregunta de las dos cosas (R9A-6). */
+          it('R9C-6 · de control: «¿Tiene Marina Nunez una cita para mañana? Si no, quiero una cita para Marina Nunez el martes 12 de enero a las 10»: la pregunta de las dos cosas', async () => {
+            const m = montar({ datos: demo(), agenda: agendaDel12() });
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: MARINA.nombre }),
+              )
+              .mockResolvedValueOnce(pide('agenda', { cliente_ref: 'k1' }))
+              .mockResolvedValue(
+                texto(
+                  'Marina Nunez no tiene ninguna cita mañana. ¿Qué servicio quieres reservarle?',
+                ),
+              );
+
+            const r = await escribe(
+              m,
+              '¿Tiene Marina Nunez una cita para mañana? Si no, quiero una cita para Marina Nunez el martes 12 de enero a las 10',
+              memoriaNegocioVacia(),
+              undefined,
+              { sesion: DUENO },
+            );
+
+            expect(r.mensaje.texto).toBe(
+              `Marina Nunez no tiene ninguna cita mañana. ${UNA_PREGUNTA.es}`,
+            );
+          });
+
+          /* R9C-6, con alguien de su equipo (H1): «¿Tiene Lucia Fernandez
+             una cita a las 10?» pregunta por su agenda. El modelo la busca
+             como clienta y luego mira su agenda: no se le pregunta de qué
+             servicio buscar huecos con ella; su texto se queda. */
+          it('R9C-6 · «¿Tiene Lucia Fernandez una cita a las 10?»: el modelo la busca como clienta y mira su agenda; no se pregunta el servicio', async () => {
+            const m = montar({ datos: demo(), agenda: agendaDel12() });
+            const SUYO = 'Lucia Fernandez no tiene ninguna cita a las 10.';
+            m.openai.chat
+              .mockResolvedValueOnce(
+                pide('buscar_cliente', { texto: 'Lucia Fernandez' }),
+              )
+              .mockResolvedValueOnce(pide('agenda', { profesional_id: 25 }))
+              .mockResolvedValue(texto(SUYO));
+
+            const r = await escribe(
+              m,
+              '¿Tiene Lucia Fernandez una cita a las 10?',
+              memoriaNegocioVacia(),
+              undefined,
+              { sesion: DUENO },
+            );
+
+            expect(resumenes(m)[0]).toBe(
+              'clientes: ninguno («Lucia Fernandez» es el profesional 25, de su equipo: no es un cliente)',
+            );
+            expect(r.mensaje.texto).toBe(SUYO);
+          });
         });
       });
     });

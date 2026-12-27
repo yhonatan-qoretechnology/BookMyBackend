@@ -1362,17 +1362,36 @@ const MESES_DEL_ANO = [
 ];
 
 /**
+ * ¿Pregunta por las citas que ya tiene alguien, sin tildes? «¿Tiene Marina
+ * Nunez una cita para mañana?», «¿Marina Nunez tiene una cita a las 10?»,
+ * «¿Hay una cita para Marina Nunez mañana?», «Does Marina Nunez have an
+ * appointment for tomorrow?», «Is there an appointment for Marina?»
+ * (revisión R9C-6). «Tiene que tener una cita» o «¿hay una cita libre…?»
+ * sí piden una.
+ */
+const PREGUNTA_POR_SUS_CITAS =
+  /\b(?:tiene|tienen|tenia|tenian|tendra|tendran)\b(?!\s+que\b)(?:\s+[\p{L}'-]+){0,4}?\s+(?:una|alguna|otra|ninguna)\s+(?:cita|reserva|turno)s?\b(?!\s+(?:libre|disponible)s?\b)|\b(?:hay|habia|habra)\s+(?:una|alguna|otra|ninguna)\s+(?:cita|reserva|turno)s?\b(?!\s+(?:libre|disponible)s?\b)|\b(?:does|do|did|has|have|had)\b(?:\s+[\p{L}'-]+){1,4}?\s+(?:have|got)\s+(?:an?|any|another)\s+(?:appointment|booking)s?\b(?!\s+(?:free|available|open)\b)|\b(?:is|are|was|were)\s+there\s+(?:an?|any|another)\s+(?:appointment|booking)s?\b(?!\s+(?:free|available|open)\b)/u;
+
+/**
  * ¿Pide una cita con otras palabras que una orden de reservar? «Quiero una
  * cita para Marina Nunez», «Marina Nunez quiere cita», «necesita una hora»,
  * «Marina Nunez wants an appointment», «an appointment for Marina»
  * (ORDEN_DE_RESERVA no los ve). Para la pregunta de lo de siempre (NU2;
- * revisión R9A-6).
+ * revisión R9A-6). Frase a frase, sin las que preguntan por las citas que
+ * ya tiene alguien («¿Tiene Marina Nunez una cita para mañana?»: miran la
+ * agenda, no piden una; revisión R9C-6).
  */
 function pideUnaCita(texto: string | null | undefined): boolean {
   if (!texto) return false;
-  return /\b(?:quiero|quiere|quieren|queria|quisiera|necesito|necesita|necesitan|pide|pido|pidio)\s+(?:una\s+|otra\s+)?(?:cita|reserva|turno|hora)\b|\b(?:una|otra)\s+cita\s+(?:para|a)\b|\b(?:wants?|needs?|would\s+like)\s+(?:an?\s+|another\s+)?(?:appointment|booking)\b|\ban?\s+appointment\s+for\b/.test(
-    normalizarClave(texto),
-  );
+  return normalizarClave(texto)
+    .split(/[.!?¿¡;]+/)
+    .some(
+      (f) =>
+        !PREGUNTA_POR_SUS_CITAS.test(f) &&
+        /\b(?:quiero|quiere|quieren|queria|quisiera|necesito|necesita|necesitan|pide|pido|pidio)\s+(?:una\s+|otra\s+)?(?:cita|reserva|turno|hora)\b|\b(?:una|otra)\s+cita\s+(?:para|a)\b|\b(?:wants?|needs?|would\s+like)\s+(?:an?\s+|another\s+)?(?:appointment|booking)\b|\ban?\s+appointment\s+for\b/.test(
+          f,
+        ),
+    );
 }
 
 /**
