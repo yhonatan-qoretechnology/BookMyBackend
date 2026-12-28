@@ -19,7 +19,6 @@ import { HERRAMIENTAS_ASISTENTE } from './asistente-bookmy.herramientas';
 import {
   instruccionesAsistente,
   textoConfirmarFallido,
-  textoEsPrueba,
   textoSiFaltaAlgo,
   textoSinModelo,
   textoTopeGlobal,
@@ -53,7 +52,6 @@ import {
   DatosDeReserva,
   datosDeCitaGuardada,
   diaDeFecha,
-  diceQueEsPrueba,
   importesEn,
   normalizarTexto,
   notaDeRevision,
@@ -192,9 +190,9 @@ export function textoApagado(
  *    nadie. Así nadie gasta IA fuera de los topes. El dueño y el admin de
  *    sede tienen el suyo en el panel (negocio/); el superadmin, solo el
  *    control.
- * Ya no hay modo prueba: 'prueba' sigue en el tipo pero no sale nunca.
+ * Ya no hay modo prueba: reservar y cancelar siempre son de verdad.
  */
-export function accesoAsistente(role: Role): 'cliente' | 'prueba' | null {
+export function accesoAsistente(role: Role): 'cliente' | null {
   if (role === Role.CLIENT) return 'cliente';
   return null;
 }
@@ -1324,20 +1322,20 @@ export class AsistenteBookmyService {
   ) {}
 
   /**
-   * Siempre false: ya no hay modo prueba (el superadmin no chatea). Se
-   * queda la tubería (modoPrueba, canal PRUEBA, `prueba` de las tarjetas)
-   * porque la app sigue recibiendo `modoPrueba: false` y las
-   * conversaciones de prueba viejas se ven en el historial hasta que
-   * caducan. Para los roles sin acceso lanza el 403, en el idioma de su
-   * cuenta, sin escribir nada ni tocar las conversaciones.
+   * Siempre false: ya no hay modo prueba (el superadmin no chatea), y
+   * reservar y cancelar ya no saben simular: no se puede volver a encender
+   * sin rehacer la simulación. Se queda la tubería (modoPrueba, canal
+   * PRUEBA, `prueba` de las tarjetas) porque la app sigue recibiendo
+   * `modoPrueba: false` y las conversaciones de prueba viejas se ven en el
+   * historial hasta que caducan. Para los roles sin acceso lanza el 403, en
+   * el idioma de su cuenta, sin escribir nada ni tocar las conversaciones.
    */
   private async modoPrueba(sesion: AuthenticatedUser): Promise<boolean> {
-    const acceso = accesoAsistente(sesion.role);
-    if (!acceso) {
+    if (!accesoAsistente(sesion.role)) {
       const idioma = await this.idiomaDeCuenta(sesion.userId);
       throw new ForbiddenException(textoSoloClientes(idioma));
     }
-    return acceso === 'prueba';
+    return false;
   }
 
   /**
@@ -1709,18 +1707,13 @@ export class AsistenteBookmyService {
       ctx.perfil?.idioma ??
       (await this.idiomaDeCuenta(sesion.userId));
 
-    /* El Confirmar repetido: la tarjeta de lo que se hizo, sin el modelo.
-       En modo prueba dice que fue una prueba. */
+    /* El Confirmar repetido: la tarjeta de lo que se hizo, sin el modelo. */
     if (repetida) {
       return this.responder({
         convId: conv.id,
         turno,
         ctx,
-        texto: textoYaHecha(
-          repetida.tipo,
-          await idiomaInicial(),
-          !!repetida.tarjeta.prueba,
-        ),
+        texto: textoYaHecha(repetida.tipo, await idiomaInicial()),
         tarjetas: [repetida.tarjeta],
         restantesHoy,
         modoPrueba,
@@ -2282,19 +2275,6 @@ export class AsistenteBookmyService {
         textoLimpio = fijo.texto;
         tarjetas.push(suya);
       }
-    }
-
-    /* En modo prueba, que quede dicho que la reserva o la cancelación es simulada. */
-    const simulada = tarjetas.find(
-      (x): x is TarjetaConfirmada | TarjetaCancelada =>
-        (x.tipo === 'confirmada' || x.tipo === 'cancelada') && x.prueba,
-    );
-    if (simulada && !diceQueEsPrueba(textoLimpio)) {
-      /* Detrás del texto y en su mismo idioma: sin mezclar dos idiomas. */
-      textoLimpio = `${textoLimpio} ${textoEsPrueba(
-        simulada.tipo === 'cancelada' ? 'CANCELACION' : 'RESERVA',
-        idiomaDelTexto(textoLimpio) ?? idioma,
-      )}`;
     }
 
     /* Se canceló una cita reservada junto con otra (servicio y extra): se

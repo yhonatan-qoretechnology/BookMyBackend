@@ -41,14 +41,13 @@ import {
   TEXTO_TOPE_GLOBAL,
   textoCancelarTambien,
   textoConfirmarFallido,
-  textoEsPrueba,
   textoSigueReservada,
   textoSinModelo,
   textoTopeUsuario,
   textoTurnoLargo,
   textoYaHecha,
 } from './asistente-bookmy.prompt';
-import { afirmacionSinRespaldo, diceQueEsPrueba } from './logica/afirmaciones';
+import { afirmacionSinRespaldo } from './logica/afirmaciones';
 import { contextoVacio, leerContexto } from './logica/memoria';
 import { fechaLarga, fechaRelativa, idiomaClaro } from './logica/formato';
 import { diaEnZona, sumarDias } from './logica/tiempo';
@@ -932,28 +931,27 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
 
     const r = await servicio.chat(CLIENTE, confirmar);
 
-    expect(reservas.reservar).toHaveBeenCalledWith(
-      expect.objectContaining({ modoPrueba: false }),
-    );
+    for (const modoPrueba of [true, false]) {
+      expect(reservas.reservar).toHaveBeenCalledWith(
+        expect.not.objectContaining({ modoPrueba }),
+      );
+    }
     expect(r.modoPrueba).toBe(false);
     expect(r.mensaje.texto).toBe('¡Hecho! Te esperamos.');
-    expect(r.mensaje.texto).not.toContain(textoEsPrueba('RESERVA', 'es'));
-    expect(diceQueEsPrueba(r.mensaje.texto ?? '')).toBe(false);
   });
 
-  it('el Confirmar repetido del cliente no habla de pruebas', async () => {
+  it('el Confirmar repetido del cliente se contesta con el texto fijo, sin el modelo', async () => {
     const { servicio, anthropic } = conPropuesta();
     await servicio.chat(CLIENTE, confirmar);
     const llamadas = anthropic.chat.mock.calls.length;
 
     const r = await servicio.chat(CLIENTE, confirmar);
 
-    expect(r.mensaje.texto).toBe(textoYaHecha('RESERVA', 'es', false));
-    expect(diceQueEsPrueba(r.mensaje.texto ?? '')).toBe(false);
+    expect(r.mensaje.texto).toBe(textoYaHecha('RESERVA', 'es'));
     expect(anthropic.chat).toHaveBeenCalledTimes(llamadas);
   });
 
-  it('en inglés, el cliente tampoco recibe el aviso de prueba', async () => {
+  it('en inglés, el texto del modelo sale tal cual, sin coletillas', async () => {
     const { servicio, anthropic } = conPropuesta();
     anthropic.chat.mockResolvedValueOnce(
       final("Done! We'll see you on Friday at 16:30."),
@@ -965,7 +963,6 @@ describe('AsistenteBookmyService · un turno a la vez', () => {
     });
 
     expect(r.mensaje.texto).toBe("Done! We'll see you on Friday at 16:30.");
-    expect(r.mensaje.texto).not.toContain(textoEsPrueba('RESERVA', 'en'));
   });
 
   it('si el Confirmar no sale, una reserva de antes no respalda «está confirmada»', async () => {

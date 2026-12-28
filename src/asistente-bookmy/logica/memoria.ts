@@ -310,7 +310,7 @@ export function notaDeContexto(ctx: ContextoConversacion, t: DatosTurno): string
   const hecha = ctx.ultimaEjecutada;
   if (hecha) {
     memoria.push(
-      `- Ya ejecutada en este chat: ${hecha.ref} (${hecha.tipo === 'RESERVA' ? 'reserva hecha' : 'cita cancelada'}${hecha.tarjeta.prueba ? ', en modo prueba' : ''}). No se repite.`,
+      `- Ya ejecutada en este chat: ${hecha.ref} (${hecha.tipo === 'RESERVA' ? 'reserva hecha' : 'cita cancelada'}). No se repite.`,
     );
   }
   const p = ctx.propuesta;

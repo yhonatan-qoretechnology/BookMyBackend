@@ -181,18 +181,18 @@ describe('notaDeContexto', () => {
         total: '25 €',
         pago: 'Pagas en el local',
         recordatorio: null,
-        prueba: true,
+        prueba: false,
         avisos: [],
       },
     };
     const texto = notaDeContexto(ctx, {
       ahora: new Date(),
       zona: 'Europe/Madrid',
-      modoPrueba: true,
+      modoPrueba: false,
       indicaciones: null,
     });
     expect(texto).toContain(
-      '- Ya ejecutada en este chat: p4 (reserva hecha, en modo prueba). No se repite.',
+      '- Ya ejecutada en este chat: p4 (reserva hecha). No se repite.',
     );
   });
 });

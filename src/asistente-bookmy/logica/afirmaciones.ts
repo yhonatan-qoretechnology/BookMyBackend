@@ -5385,16 +5385,3 @@ function textoSinTarjeta(
     ? "I haven't cancelled any appointment yet. Tell me which one you want to cancel and I'll show it to you to confirm."
     : 'Todavía no he cancelado ninguna cita. Dime cuál quieres cancelar y te la enseño para que lo confirmes.';
 }
-
-/**
- * ¿Dice el texto que es una prueba o algo simulado? Solo frases que lo
- * avisan («es una reserva de prueba», «es una simulación», «no se ha
- * creado nada de verdad», «no real appointment»): «Prueba a elegir otra
- * hora», «tu clase de prueba de yoga» o «your COVID test appointment» no
- * cuentan.
- */
-export function diceQueEsPrueba(texto: string): boolean {
-  return /\b(simulaci\w*|simulad\w*|simulat\w*|(reserva|cita|cancelacion|anulacion)s? de prueba|(es|era|ha sido|solo) una prueba|modo (de )?prueba|de mentira|no es real|no (se ha \w+|ha sido \w+) de verdad|nada (de verdad|real)|no se ha (creado|hecho|guardado|reservado|cancelado) ningun\w* (cita|reserva|cancelacion)\w*|ningun\w* (cita|reserva|cancelacion)\w* (real|reales|de verdad)|test (booking|mode|cancellation)|in test mode|(is|was|its|just|only) a test|not real|isnt real|not a real|nothing (real|for real)|no real (appointment|booking|reservation|cancellation)s?)\b/.test(
-    normalizarTexto(texto),
-  );
-}

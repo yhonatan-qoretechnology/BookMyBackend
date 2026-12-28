@@ -4,7 +4,6 @@ import {
   textoSigueReservada,
   textoYaHecha,
 } from './asistente-bookmy.prompt';
-import { diceQueEsPrueba } from './logica/afirmaciones';
 
 describe('instruccionesAsistente', () => {
   const texto = instruccionesAsistente('Asistente Bookmy');
@@ -133,19 +132,14 @@ describe('instruccionesAsistente · ronda 4', () => {
 });
 
 describe('textos fijos de la ronda 4', () => {
-  it('un Confirmar repetido en modo prueba dice que fue una prueba', () => {
-    for (const tipo of ['RESERVA', 'CANCELACION'] as const) {
-      for (const idioma of ['es', 'en'] as const) {
-        const conPrueba = textoYaHecha(tipo, idioma, true);
-        expect(diceQueEsPrueba(conPrueba)).toBe(true);
-        expect(diceQueEsPrueba(textoYaHecha(tipo, idioma))).toBe(false);
-      }
-    }
-    expect(textoYaHecha('RESERVA', 'es', true)).toBe(
-      'Esa reserva ya se hizo como prueba: no se ha creado ninguna cita de verdad.',
+  it('un Confirmar repetido dice que ya está hecho (es y en)', () => {
+    expect(textoYaHecha('RESERVA', 'es')).toBe('Esa reserva ya está hecha.');
+    expect(textoYaHecha('CANCELACION', 'es')).toBe(
+      'Esa cita ya está cancelada.',
     );
-    expect(textoYaHecha('CANCELACION', 'en', true)).toBe(
-      'That cancellation was already done as a test: no real appointment was cancelled.',
+    expect(textoYaHecha('RESERVA', 'en')).toBe('That booking is already done.');
+    expect(textoYaHecha('CANCELACION', 'en')).toBe(
+      'That appointment is already cancelled.',
     );
   });
 

@@ -193,12 +193,11 @@ function montarReserva() {
     prisma as never,
     citas as never,
   );
-  const reservar = (modoPrueba = false) =>
+  const reservar = () =>
     servicio.reservar({
       propuesta,
       sesion: cliente,
       conversacionId: 'conv-1',
-      modoPrueba,
     });
   return { reservar, prisma, citas };
 }
@@ -302,23 +301,6 @@ describe('ReservasAsistenteService.reservar · la empresa de cada fila de la app
       ]);
     },
   );
-
-  it('en modo prueba no crea citas ni filas ni pregunta la empresa', async () => {
-    const { reservar, prisma, citas } = montarReserva();
-
-    expect(await reservar(true)).toEqual({
-      creadas: [
-        { id: null, tramo: CORTE },
-        { id: null, tramo: BARBA },
-      ],
-      fallidas: [],
-      recordatorio: null,
-    });
-
-    expect(citas.create).not.toHaveBeenCalled();
-    expect(prisma.sede.findUnique).not.toHaveBeenCalled();
-    expect(prisma.asistenteReserva.create).not.toHaveBeenCalled();
-  });
 
   it('si la cita principal falla, no pregunta la empresa ni apunta nada', async () => {
     const { reservar, prisma, citas } = montarReserva();

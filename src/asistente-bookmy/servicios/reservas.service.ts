@@ -69,7 +69,6 @@ export class ReservasAsistenteService {
     propuesta: PropuestaGuardada;
     sesion: AuthenticatedUser;
     conversacionId: string;
-    modoPrueba: boolean;
     notas?: string | null;
   }): Promise<ResultadoReserva> {
     const { propuesta, sesion } = params;
@@ -85,10 +84,6 @@ export class ReservasAsistenteService {
     let empresaId: number | null | undefined;
 
     for (const [i, tramo] of tramos.entries()) {
-      if (params.modoPrueba) {
-        resultado.creadas.push({ id: null, tramo });
-        continue;
-      }
       const notas = [
         i === 0 ? 'Reservada con el Asistente Bookmy' : 'Extra añadido con el Asistente Bookmy',
         params.notas?.trim() ? params.notas.trim().slice(0, 300) : null,
@@ -235,7 +230,7 @@ export class ReservasAsistenteService {
     return pegada ? [pegada.appointmentId] : [];
   }
 
-  async cancelar(params: { citaId: number; sesion: AuthenticatedUser; modoPrueba: boolean }): Promise<{ ok: boolean; motivo?: string }> {
+  async cancelar(params: { citaId: number; sesion: AuthenticatedUser }): Promise<{ ok: boolean; motivo?: string }> {
     const cita = await this.prisma.appointment.findUnique({
       where: { id: params.citaId },
       select: { userId: true },
@@ -243,7 +238,6 @@ export class ReservasAsistenteService {
     if (!cita || cita.userId !== params.sesion.userId) {
       return { ok: false, motivo: 'Esa cita no es tuya o ya no existe.' };
     }
-    if (params.modoPrueba) return { ok: true };
     try {
       await this.citas.cancel(params.citaId, 'Cancelada por el cliente con el Asistente Bookmy', params.sesion);
       await this.prisma.asistenteReserva.updateMany({

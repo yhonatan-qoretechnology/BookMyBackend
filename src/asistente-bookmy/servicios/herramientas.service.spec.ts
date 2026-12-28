@@ -1548,30 +1548,31 @@ describe('HerramientasService · abrir_en_app solo pone un botón', () => {
   });
 });
 
-describe('HerramientasService · lo simulado se ve en el resumen', () => {
-  it('una reserva en modo prueba queda como «reserva simulada (prueba)»', async () => {
+describe('HerramientasService · lo hecho se ve en el resumen', () => {
+  it('una reserva hecha queda como «reserva» con el id de su cita', async () => {
     const { servicio, agenda, reservas, ctx, turno } = montar();
     agenda.buscarHuecos.mockResolvedValue(agendaOk(false));
-    await servicio.ejecutar(
-      'preparar_reserva',
-      { hueco: 'h1' },
-      turno(2, { modoPrueba: true }),
-    );
+    await servicio.ejecutar('preparar_reserva', { hueco: 'h1' }, turno(2));
     reservas.reservar.mockResolvedValue({
-      creadas: [{ id: null, tramo: hueco.tramos[0] }],
+      creadas: [{ id: 900, tramo: hueco.tramos[0] }],
       fallidas: [],
       recordatorio: null,
     });
     const r = await servicio.ejecutar(
       'confirmar',
       { propuesta: ctx.propuesta!.ref },
-      turno(3, { modoPrueba: true, siClaroPara: ctx.propuesta!.ref }),
+      turno(3, { siClaroPara: ctx.propuesta!.ref }),
     );
-    expect(r.resumen).toBe('reserva simulada (prueba)');
+    expect(r.resumen).toBe('reserva 900');
+    for (const modoPrueba of [true, false]) {
+      expect(reservas.reservar).toHaveBeenCalledWith(
+        expect.not.objectContaining({ modoPrueba }),
+      );
+    }
   });
 
-  it('una cancelación en modo prueba queda como «cancelación simulada»', async () => {
-    const cancelar = async (modoPrueba: boolean) => {
+  it('una cancelación hecha queda como «cita N cancelada»', async () => {
+    const cancelar = async () => {
       const { servicio, reservas, ctx, turno } = montar();
       ctx.propuesta = {
         ref: 'c1',
@@ -1591,14 +1592,16 @@ describe('HerramientasService · lo simulado se ve en el resumen', () => {
       const r = await servicio.ejecutar(
         'confirmar',
         { propuesta: 'c1' },
-        turno(2, { modoPrueba, siClaroPara: 'c1' }),
+        turno(2, { siClaroPara: 'c1' }),
       );
+      for (const modoPrueba of [true, false]) {
+        expect(reservas.cancelar).toHaveBeenCalledWith(
+          expect.not.objectContaining({ modoPrueba }),
+        );
+      }
       return r.resumen;
     };
-    expect(await cancelar(true)).toBe(
-      'cancelación simulada de la cita 44 (prueba)',
-    );
-    expect(await cancelar(false)).toBe('cita 44 cancelada');
+    expect(await cancelar()).toBe('cita 44 cancelada');
   });
 });
 
@@ -2995,8 +2998,8 @@ describe('HerramientasService · cancelar una cita reservada con su extra', () =
   });
 });
 
-describe('HerramientasService · un Confirmar repetido en modo prueba', () => {
-  it('la nota dice que fue una prueba', async () => {
+describe('HerramientasService · un Confirmar repetido', () => {
+  it('la nota dice que ya se hizo y no se repite', async () => {
     const { servicio, ctx, turno } = montar();
     const hecha = (prueba: boolean) => {
       ctx.propuesta = null;
@@ -3018,22 +3021,13 @@ describe('HerramientasService · un Confirmar repetido en modo prueba', () => {
         },
       };
     };
-    hecha(true);
-    const prueba = await servicio.ejecutar(
-      'confirmar',
-      { propuesta: 'p4' },
-      turno(3),
-    );
-    expect(prueba.datos.ya_hecha).toBe(true);
-    expect(prueba.datos.nota).toMatch(
-      /en MODO PRUEBA: no se creó ni se canceló ninguna cita de verdad/,
-    );
     hecha(false);
     const real = await servicio.ejecutar(
       'confirmar',
       { propuesta: 'p4' },
       turno(3),
     );
+    expect(real.datos.ya_hecha).toBe(true);
     expect(real.datos.nota).toBe(
       'Ya se hizo en un mensaje anterior y no se ha repetido. Díselo en una frase.',
     );

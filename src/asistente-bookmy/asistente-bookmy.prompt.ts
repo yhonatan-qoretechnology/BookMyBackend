@@ -125,48 +125,20 @@ export function textoTopeGlobal(idioma: 'es' | 'en'): string {
 
 /**
  * Otra vez el Confirmar de una propuesta que ya se ejecutó: se contesta
- * sin el modelo y sin volver a reservar ni cancelar. Si fue en modo
- * prueba, se dice que fue simulada (el texto solo no puede sonar a una
- * reserva de verdad).
+ * sin el modelo y sin volver a reservar ni cancelar.
  */
 export function textoYaHecha(
   tipo: 'RESERVA' | 'CANCELACION',
   idioma: 'es' | 'en',
-  prueba = false,
 ): string {
   if (tipo === 'CANCELACION') {
-    if (prueba) {
-      return idioma === 'en'
-        ? 'That cancellation was already done as a test: no real appointment was cancelled.'
-        : 'Esa cancelación ya se hizo como prueba: no se ha cancelado ninguna cita de verdad.';
-    }
     return idioma === 'en'
       ? 'That appointment is already cancelled.'
       : 'Esa cita ya está cancelada.';
   }
-  if (prueba) {
-    return idioma === 'en'
-      ? 'That booking was already done as a test: no real appointment was created.'
-      : 'Esa reserva ya se hizo como prueba: no se ha creado ninguna cita de verdad.';
-  }
   return idioma === 'en'
     ? 'That booking is already done.'
     : 'Esa reserva ya está hecha.';
-}
-
-/** Coletilla en modo prueba si el modelo no dijo que era simulado. */
-export function textoEsPrueba(
-  tipo: 'RESERVA' | 'CANCELACION',
-  idioma: 'es' | 'en',
-): string {
-  if (tipo === 'CANCELACION') {
-    return idioma === 'en'
-      ? 'This is a test: no real appointment was cancelled.'
-      : 'Es una prueba: no se ha cancelado ninguna cita de verdad.';
-  }
-  return idioma === 'en'
-    ? 'This is a test: no real appointment was created.'
-    : 'Es una prueba: no se ha creado ninguna cita de verdad.';
 }
 
 /**

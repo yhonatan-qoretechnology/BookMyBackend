@@ -412,7 +412,7 @@ ejecuta lo que la persona ya vio:
   se puede confirmar: pregúntale si confirma la propuesta y espera su
   respuesta en un mensaje nuevo.» («bloqueado (revisión)»).
 - Sin el botón ni un «sí» claro a **esa** propuesta, tampoco, ni en una
-  reserva ni en una cancelación, también en modo prueba: «No lo confirmes
+  reserva ni en una cancelación: «No lo confirmes
   todavía: la persona no ha dicho un sí claro a esta propuesta. Pregúntale
   si la confirma, o que pulse Confirmar. Si su tarjeta no salió en tu
   última respuesta, vuelve a prepararla para que la vea.» («confirmar p3:
@@ -606,7 +606,7 @@ de este turno; «el chat», lo hecho antes en esta conversación:
 | `reserva_hecha` | «Te he reservado…», «I've booked you in», «No hace falta nada más porque te he reservado» | Solo la tarjeta `confirmada` de esta respuesta. |
 | `cancelacion_hecha` | «He cancelado tu cita», «I've cancelled your appointment» | Solo la tarjeta `cancelada` de esta respuesta. |
 | `cita_confirmada` | «Tu cita está confirmada», «Se ha reservado tu cita», «Te esperamos el viernes a las 10:00», «You're booked» | La tarjeta `confirmada` de esta respuesta; una reserva del chat (lo último ejecutado, `ultimaEjecutada`, o una tarjeta `confirmada` de los últimos 24 mensajes que no se canceló después); la tarjeta `citas` de esta respuesta (`mis_citas` solo trae las que siguen en pie), o una cita que de verdad tiene según la memoria del chat (las de la última vez que se miraron y la que sigue tras cancelar otra). Solo con la memoria, la frase tiene que decir de cuál habla (su servicio, su día, su hora o su sede). «Tu reserva es para el viernes a las 10:00. ¿La confirmo?» o «Tu reserva está lista: corte el viernes a las 10:00. ¿La confirmo?» describen la propuesta: valen con ella y con sus datos. |
-| `cita_confirmada` de prueba | «Es una reserva simulada; ya está todo listo» | En modo prueba también hace falta su «sí» (o el botón **Confirmar**) para simularla. La respaldan la tarjeta `resumen` o `confirmada` de esta respuesta, o la reserva simulada antes en el chat, con sus mismos datos. |
+| `cita_confirmada` de prueba | «Es una reserva simulada; ya está todo listo» | Viene del antiguo modo prueba, y el filtro lo sigue mirando en cada respuesta: hace falta su «sí» (o el botón **Confirmar**). La respaldan la tarjeta `resumen` o `confirmada` de esta respuesta, o una reserva anterior del chat, con sus mismos datos. |
 | `cita_cancelada` | «Tu cita está cancelada», «Listo, cancelada.», «It's cancelled» | La tarjeta `cancelada` de esta respuesta o una cancelación del chat (lo último ejecutado o una tarjeta `cancelada` de los últimos 24 mensajes), con sus datos. |
 | `reserva_cambiada` | «He actualizado tu reserva», «He movido tu cita al sábado», «I've moved your booking» | Desde el chat no se cambia ninguna reserva: un cambio es reservar la nueva y cancelar la de antes, cada una con su «sí». Vale solo con las dos hechas (en esta respuesta o en el chat), y cada dato de la frase tiene que ser de lo reservado o de lo cancelado. Si lo cambiado es la **propuesta** (la frase pide confirmarla o dice «propuesta», «resumen», «summary»: «He cambiado la hora de la reserva a las 11:00. ¿La confirmo?»), vale con la tarjeta `resumen` de esta respuesta. |
 | `preparada` | «Te he preparado la reserva», «Tu reserva está lista para confirmar», «I've prepared the details of your booking» | Una reserva, con la tarjeta `resumen` de esta respuesta o la propuesta de reserva pendiente; una cancelación, con la tarjeta `cancelacion` o la cancelación pendiente; si no dice cuál, con cualquiera de ellas. La pendiente **no** vale si en esta respuesta tocó otro hueco, otra opción o el extra, o se enseñan opciones, huecos o un extra: la frase habla de lo nuevo. «Está lista» vale también con la tarjeta `confirmada` (o `cancelada`) de esta respuesta: lo hecho estuvo preparado. «He preparado» otra cosa: ver abajo. |
@@ -1071,15 +1071,6 @@ Con textos de 5.000 letras hechos para atascar las expresiones tarda unos
 30 ms en el peor caso en una máquina de desarrollo (algo más la primera
 vez); la prueba deja margen hasta 250 ms.
 
-En el antiguo modo prueba (ya no se alcanza: ver [Ya no hay modo
-prueba](#ya-no-hay-modo-prueba)), si hay una reserva o una cancelación
-simulada y el texto no dice ya que es de prueba («reserva de prueba», «es una prueba», «simulada»,
-«es una simulación», «no se ha creado ninguna cita real», «no se ha reservado
-nada de verdad», «not real», «nothing real», «no real appointment», «test
-booking»…), se le añade el aviso en el idioma del texto. «Prueba a elegir otra
-hora» o «tu clase de prueba de yoga» (un servicio que se llama así) no cuentan
-como decirlo.
-
 ### Herramientas
 
 | Herramienta | Qué hace |
@@ -1521,8 +1512,7 @@ es un aviso, no frena la cancelación.
   también», «if you want», «would you like», «shall I», «I can cancel»…;
   entonces va «Si quieres, cancelo también esa cita.» («If you want, I can
   cancel that one too.»). La nota le pide al modelo confirmar solo esta
-  cancelación, en una frase. En el antiguo modo prueba, la frase iba también,
-  detrás del aviso de prueba.
+  cancelación, en una frase.
 - La otra **nunca** se cancela sola: necesita su `preparar_cancelacion` y su
   «sí». Las instrucciones lo dicen («Un servicio y su extra son dos citas:
   cancelar una no cancela la otra, y cada una necesita su propio «sí».»).
@@ -1574,11 +1564,21 @@ verdad. Desde el 22/12/2026, no:
   enviando, siempre `false`, para que la app no cambie. El campo `prueba` de
   las tarjetas, igual: siempre `false` (un mensaje viejo lo puede traer en
   `true`).
-- El código del modo prueba sigue ahí, pero ya no se alcanza: el aviso «Es una
+- El código que ya no se alcanzaba se quitó el 27/12: el aviso «Es una
   prueba: no se ha creado ninguna cita de verdad.», la «reserva simulada
   (prueba)» de las herramientas, el texto de un **Confirmar** repetido de algo
-  simulado («Esa reserva ya se hizo como prueba…») y la nota de `ya_hecha` en
-  modo prueba. Lo que este documento dice del modo prueba describe ese código.
+  simulado («Esa reserva ya se hizo como prueba…»), la nota de `ya_hecha` en
+  modo prueba y el parámetro `modoPrueba` de reservar y cancelar. Quedan,
+  porque son contrato o los lee el modelo: los campos `modoPrueba` y `prueba`
+  (siempre `false`), la línea «- Modo prueba: no.» de la nota de contexto (su
+  rama «MODO PRUEBA» ya no se alcanza) y la regla del modo prueba de las
+  instrucciones. También el detector «simulada» del filtro, que corre en cada
+  respuesta sobre el texto del modelo (ver la tabla de afirmaciones). Las
+  conversaciones viejas del canal `PRUEBA` se siguen viendo en el control del
+  superadmin hasta que caducan.
+- `modoPrueba()` devuelve siempre `false` y `accesoAsistente` ya no tiene la
+  opción `'prueba'`: como reservar y cancelar ya no simulan, el modo prueba no
+  se puede volver a encender sin rehacer esa simulación.
 
 ### Un turno a la vez
 
@@ -1605,9 +1605,7 @@ vuelve a intentar.
   el botón de una tarjeta vieja), se contesta **sin el modelo** y sin volver a
   reservar ni cancelar: «Esa reserva ya está hecha.» / «That booking is
   already done.» (o «Esa cita ya está cancelada.»), con la tarjeta
-  `confirmada` o `cancelada` otra vez, en el idioma de la conversación. (En
-  el antiguo modo prueba, el texto decía que fue una prueba: «Esa reserva ya
-  se hizo como prueba: no se ha creado ninguna cita de verdad.».) Si el
+  `confirmada` o `cancelada` otra vez, en el idioma de la conversación. Si el
   modelo intenta `confirmar` esa referencia, la herramienta le dice que ya
   está hecha (`ya_hecha`). Ese
   mensaje no gasta el tope del día (ver [Gasto y privacidad](#gasto-y-privacidad)).
@@ -2639,8 +2637,8 @@ una tarjeta no cuenta como escrito por él, ni un mensaje en otro idioma
 (portugués, francés, ruso…). Con el historial ya leído (el texto vacío, el
 corte por tiempo), a falta de `idiomaEscrito` vale el de la última respuesta
 clara (ver [Cómo funciona](#cómo-funciona)). El texto que sustituye una
-afirmación sin respaldo, el aviso de modo prueba y la frase de la cita que
-sigue reservada van en el idioma del texto del modelo, que contesta en el del
+afirmación sin respaldo y la frase de la cita que sigue reservada van en el
+idioma del texto del modelo, que contesta en el del
 usuario (`idiomaDelTexto`: el de esos dos que tenga más palabras corrientes;
 si no se ve, el del mensaje o el de la conversación): así no se mezclan el
 español y el inglés en el mismo mensaje. Solo hay textos fijos en español y
@@ -2828,8 +2826,8 @@ cuando el campo del panel está vacío: `ASISTENTE_BOOKMY_MODEL` si está; si no
 `npm test -- asistente-bookmy` corre los specs de la lógica de huecos, horarios,
 extra, formato, la confirmación en dos pasos, el ciclo modelo ↔ herramientas,
 quién puede usarlo, un turno a la vez (`409`, una sola cita con dos
-**Confirmar**, un **Confirmar** repetido que no reserva otra vez, también en
-modo prueba, nada que confirmar que el usuario no viera si el turno falla), el
+**Confirmar**, un **Confirmar** repetido que no reserva otra vez, nada que
+confirmar que el usuario no viera si el turno falla), el
 tiempo del turno, las herramientas obligadas (`confirmar` con un «sí» a secas,
 `sugerir_extra` al pedir añadir algo, `mis_citas` al preguntar por sus citas, y
 lo que se les parece y no lo es: un «sí» a otra pregunta o a un texto sin

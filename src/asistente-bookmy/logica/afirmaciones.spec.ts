@@ -5,7 +5,6 @@ import {
   DatosDeReserva,
   datosDeCitaGuardada,
   diaDeFecha,
-  diceQueEsPrueba,
   importesEn,
   notaDeRevision,
   respuestaSinRespaldo,
@@ -1873,59 +1872,6 @@ describe('textoSinRespaldo', () => {
         }
       }
     }
-  });
-});
-
-describe('diceQueEsPrueba', () => {
-  it('reconoce que el modelo ya dijo que es simulado', () => {
-    expect(
-      diceQueEsPrueba('Reserva simulada: en modo prueba no se crea nada.'),
-    ).toBe(true);
-    expect(diceQueEsPrueba('This was only a test booking.')).toBe(true);
-    expect(diceQueEsPrueba('Es una reserva de prueba.')).toBe(true);
-    expect(diceQueEsPrueba("It's not real: nothing was booked.")).toBe(true);
-  });
-
-  it('reconoce «simulación», «modo prueba» y «ninguna cita real»', () => {
-    expect(
-      diceQueEsPrueba(
-        'Recuerda que esto es una simulación y no se ha creado ninguna cita real.',
-      ),
-    ).toBe(true);
-    expect(
-      diceQueEsPrueba('Esto es solo una simulación: no se ha reservado nada.'),
-    ).toBe(true);
-    expect(diceQueEsPrueba('Listo. Estás en modo prueba.')).toBe(true);
-    expect(
-      diceQueEsPrueba('¡Hecho! No se ha creado ninguna cita de verdad.'),
-    ).toBe(true);
-    expect(
-      diceQueEsPrueba('Done! It was simulated: no real appointment was made.'),
-    ).toBe(true);
-    expect(diceQueEsPrueba('No real booking was made.')).toBe(true);
-    expect(diceQueEsPrueba('Remember you are in test mode.')).toBe(true);
-  });
-
-  it('«prueba» como verbo o «test» suelto no cuentan', () => {
-    expect(diceQueEsPrueba('¡Hecho! Te esperamos el viernes.')).toBe(false);
-    expect(
-      diceQueEsPrueba('Prueba a elegir otra hora si esa no te va bien.'),
-    ).toBe(false);
-    expect(diceQueEsPrueba('Si quieres, pruébalo con otro día.')).toBe(false);
-    expect(diceQueEsPrueba('Your COVID test appointment is on Friday.')).toBe(
-      false,
-    );
-    /* Una clase «de prueba» es un servicio, no un aviso. */
-    expect(
-      diceQueEsPrueba('Tu clase de prueba de yoga es el viernes a las 10:00.'),
-    ).toBe(false);
-  });
-
-  it('reconoce «nada de verdad» y «nothing real»', () => {
-    expect(diceQueEsPrueba('Listo. No se ha reservado nada de verdad.')).toBe(
-      true,
-    );
-    expect(diceQueEsPrueba('Done. Nothing real was booked.')).toBe(true);
   });
 });
 

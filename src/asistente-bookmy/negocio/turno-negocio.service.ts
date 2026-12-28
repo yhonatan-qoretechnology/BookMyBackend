@@ -153,13 +153,6 @@ const COGEN_UNA_HORA = new Set([
   'preparar_cambio',
 ]);
 
-/** Lo que contestaba el turno antes de tener motor (ya no se usa). */
-export function textoNegocioNoListo(idioma: Idioma): string {
-  return idioma === 'en'
-    ? 'The business assistant is not ready yet.'
-    : 'El asistente del negocio aún no está listo.';
-}
-
 /**
  * La conversación del turno tal como se leyó: del usuario, de su empresa,
  * de su sede (admin de sede) y del canal NEGOCIO (ya comprobado).

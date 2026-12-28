@@ -1796,9 +1796,7 @@ export class HerramientasService {
             ya_hecha: true,
             tipo: hecha.tipo === 'RESERVA' ? 'reserva' : 'cancelacion',
             prueba: hecha.tarjeta.prueba,
-            nota: hecha.tarjeta.prueba
-              ? 'Ya se hizo en un mensaje anterior, en MODO PRUEBA: no se creó ni se canceló ninguna cita de verdad. No se ha repetido. Díselo en una frase y di que fue una prueba.'
-              : 'Ya se hizo en un mensaje anterior y no se ha repetido. Díselo en una frase.',
+            nota: 'Ya se hizo en un mensaje anterior y no se ha repetido. Díselo en una frase.',
           },
           tarjetas: [hecha.tarjeta],
           resumen: `confirmar ${ref}: ya estaba hecha, no se repite`,
@@ -1844,7 +1842,7 @@ export class HerramientasService {
     await t.guardarContexto();
 
     if (p.tipo === 'CANCELACION') {
-      const r = await this.reservas.cancelar({ citaId: p.citaId!, sesion: t.sesion, modoPrueba: t.modoPrueba });
+      const r = await this.reservas.cancelar({ citaId: p.citaId!, sesion: t.sesion });
       if (!r.ok) return error(r.motivo ?? 'No se pudo cancelar.', `cancelar ${p.citaId}: ${r.motivo}`);
       const cancelada: TarjetaCancelada = {
         tipo: 'cancelada',
@@ -1861,9 +1859,6 @@ export class HerramientasService {
          del texto y ofrece cancelarla (con su propio «sí»). */
       const sigue = await this.otraCitaDeLaReserva(p.citaId!, t);
       const nota = [
-        t.modoPrueba
-          ? 'MODO PRUEBA: no se ha cancelado nada de verdad. Dilo.'
-          : null,
         sigue
           ? `La cita de ${sigue.servicio} que se reservó con esta sigue activa: NO se ha cancelado. El sistema lo dice al final de tu respuesta y ofrece cancelarla. Tú confirma solo esta cancelación, en una frase, y no preguntes nada más.`
           : null,
@@ -1881,11 +1876,7 @@ export class HerramientasService {
           ...(nota ? { nota } : {}),
         },
         tarjetas: [cancelada],
-        resumen: `${
-          t.modoPrueba
-            ? `cancelación simulada de la cita ${p.citaId} (prueba)`
-            : `cita ${p.citaId} cancelada`
-        }${sigue ? ` · sigue la de ${sigue.servicio} (${sigue.dia} ${sigue.hora})` : ''}`,
+        resumen: `cita ${p.citaId} cancelada${sigue ? ` · sigue la de ${sigue.servicio} (${sigue.dia} ${sigue.hora})` : ''}`,
         sigueReservada: sigue,
       };
     }
@@ -1894,7 +1885,6 @@ export class HerramientasService {
       propuesta: p,
       sesion: t.sesion,
       conversacionId: t.conversacionId,
-      modoPrueba: t.modoPrueba,
       notas: p.notas,
     });
 
@@ -1946,12 +1936,10 @@ export class HerramientasService {
         pago: t.idioma === 'en' ? 'at the venue' : 'en el local',
         recordatorio: !!r.recordatorio,
         no_se_pudo_anadir: r.fallidas.map((f) => ({ servicio: f.tramo.servicio, motivo: f.motivo })),
-        nota: t.modoPrueba
-          ? 'MODO PRUEBA: no se ha creado ninguna cita de verdad. Dilo al confirmar.'
-          : 'Reserva hecha. Confírmaselo en una frase con el total y la hora; menciona el recordatorio.',
+        nota: 'Reserva hecha. Confírmaselo en una frase con el total y la hora; menciona el recordatorio.',
       },
       tarjetas: [confirmada],
-      resumen: `${t.modoPrueba ? 'reserva simulada (prueba)' : `reserva ${r.creadas.map((c) => c.id ?? '—').join(', ')}`}${avisos.length ? ` · ${avisos.join(' · ')}` : ''}`,
+      resumen: `reserva ${r.creadas.map((c) => c.id ?? '—').join(', ')}${avisos.length ? ` · ${avisos.join(' · ')}` : ''}`,
       citasCreadas: realesCreadas,
     };
   }
