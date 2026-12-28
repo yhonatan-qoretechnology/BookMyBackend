@@ -409,6 +409,21 @@ export function esNombreDeMujerNegocio(
   return sexo === null ? null : sexo === 'mujer';
 }
 
+/**
+ * El sexo que dice un tratamiento escrito («Sra.», «Don», «Mrs»), con su
+ * artículo si lo lleva («la», «el»); null si no lo dice («Dr López»). Para
+ * buscar_cliente: «la Sra. Soto» nunca es David Soto (revisión REV-F-2).
+ */
+export function sexoDelTratamientoNegocio(
+  tratamiento: string,
+  articulo?: string,
+): Sexo | null {
+  return sexoDelTratamiento(
+    normalizarClave(tratamiento).replace(/[.\s]+$/, ''),
+    articulo ? normalizarClave(articulo) : undefined,
+  );
+}
+
 /** El sexo de un tratamiento, con el artículo de delante si lo lleva; null si no lo dice. */
 function sexoDelTratamiento(
   tratamiento: string,

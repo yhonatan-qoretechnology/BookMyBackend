@@ -14698,6 +14698,197 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
                 'Pedro Vidal',
               ]);
             });
+            /* Segunda revisión de la ronda 11 (REV-F-1): las palabras del
+               cliente solo dejan de contar donde se dice su nombre. Con
+               «Jordi Mas», el «más» de «una hora más» sí pide otra cosa. */
+            it.each([
+              ['Ese hueco es para Jordi Mas, una hora más', JORDI_MAS],
+              ['Ese hueco es para Jordi Ortega, una hora más', JORDI_ORTEGA],
+            ] as const)(
+              'REV-F-1 · tras tocar el corte de Marco, «%s» pide otra cosa: no se fuerza el que tocó',
+              async (mensaje, quien) => {
+                const sesion = DUENO;
+                const antes = await quienEstaLibre(sesion);
+                const tocado = await tocaElDeMarco(sesion, antes);
+                const m = montar({
+                  datos: conJordis(demo()),
+                  agenda: agendaDel12(),
+                  historial: tocado.historial,
+                });
+                comoElModelo(m, quien.nombre, quien.nombre);
+
+                await escribe(
+                  m,
+                  mensaje,
+                  tocado.tras as unknown as Prisma.JsonValue,
+                  undefined,
+                  { sesion, turnos: 2 },
+                );
+
+                expect(laPropuesta(m)).not.toEqual(EL_QUE_TOCO);
+                expect(m.acciones.reservar).not.toHaveBeenCalled();
+              },
+            );
+
+            it('REV-F-1 · tras tocar el corte de Marco, «Es para el Sr. Mas» solo dice para quién es: se prepara el corte que tocó', async () => {
+              const sesion = DUENO;
+              const antes = await quienEstaLibre(sesion);
+              const tocado = await tocaElDeMarco(sesion, antes);
+              const m = montar({
+                datos: conJordis(demo()),
+                agenda: agendaDel12(),
+                historial: tocado.historial,
+              });
+              comoElModelo(m, JORDI_MAS.nombre, JORDI_MAS.nombre);
+
+              await escribe(
+                m,
+                'Es para el Sr. Mas',
+                tocado.tras as unknown as Prisma.JsonValue,
+                undefined,
+                { sesion, turnos: 2 },
+              );
+
+              expect(laPropuesta(m)).toEqual(EL_QUE_TOCO);
+              expect(memoriaFinal(m).propuesta?.clienteId).toBe(JORDI_MAS.id);
+            });
+
+            /* REV-F-2 (alto): sin el tratamiento, «la Sra. Soto» encontraba
+               a David Soto como el único y se le preparaba la reserva. El
+               tratamiento dice el sexo: alguien del otro no sale. */
+            it('REV-F-2 · tras tocar el corte de Marco, «Es para la Sra. Soto» con solo David Soto en la cartera: no se prepara para David Soto', async () => {
+              const DAVID_SOTO = { id: 170, nombre: 'David Soto' };
+              const sesion = DUENO;
+              const antes = await quienEstaLibre(sesion);
+              const tocado = await tocaElDeMarco(sesion, antes);
+              const m = montar({
+                datos: conCartera(demo(), [DAVID_SOTO]),
+                agenda: agendaDel12(),
+                historial: tocado.historial,
+              });
+              comoElModelo(m, 'la Sra. Soto', DAVID_SOTO.nombre);
+
+              await escribe(
+                m,
+                'Es para la Sra. Soto',
+                tocado.tras as unknown as Prisma.JsonValue,
+                undefined,
+                { sesion, turnos: 2 },
+              );
+
+              const vistos = loQueVioElModelo(m) as Array<{
+                clientes?: Array<{ nombre: string }>;
+              }>;
+              expect(
+                (vistos[0].clientes ?? []).map((c) => c.nombre),
+              ).not.toContain(DAVID_SOTO.nombre);
+              expect(memoriaFinal(m).propuesta?.clienteId).not.toBe(
+                DAVID_SOTO.id,
+              );
+            });
+
+            /* REV-F-3: «Dr», «Dra» o «Sra» sin punto están dentro de Pedro,
+               Sandra o Israel. Tal cual solo vale quien lleva el tratamiento
+               en el nombre; si no, se busca por el apellido, sin nadie del
+               otro sexo. */
+            it.each([
+              [
+                'Dr Ortiz',
+                [
+                  { id: 171, nombre: 'Pedro Ortiz' },
+                  { id: 172, nombre: 'Luis Ortiz' },
+                ],
+                ['Luis Ortiz', 'Pedro Ortiz'],
+              ],
+              [
+                'Dra Soto',
+                [
+                  { id: 173, nombre: 'Sandra Soto' },
+                  { id: 174, nombre: 'Marta Soto' },
+                ],
+                ['Marta Soto', 'Sandra Soto'],
+              ],
+              [
+                'la Sra Soto',
+                [
+                  { id: 175, nombre: 'Pedro Soto' },
+                  { id: 176, nombre: 'Marta Soto' },
+                ],
+                ['Marta Soto'],
+              ],
+            ] as const)(
+              'REV-F-3 · el modelo busca «%s» con la cartera %j: salen %j',
+              async (buscado, cartera, salen) => {
+                const m = montar({
+                  datos: conCartera(demo(), [...cartera]),
+                  agenda: agendaDel12(),
+                });
+                m.openai.chat
+                  .mockResolvedValueOnce(
+                    pide('buscar_cliente', { texto: buscado }),
+                  )
+                  .mockResolvedValue(texto('Vale.'));
+
+                await escribe(
+                  m,
+                  `Resérvale a ${buscado} un corte el martes 12 de enero a las 10`,
+                  memoriaNegocioVacia(),
+                  undefined,
+                  { sesion: DUENO },
+                );
+
+                const vistos = loQueVioElModelo(m) as Array<{
+                  clientes?: Array<{ nombre: string }>;
+                }>;
+                expect(
+                  (vistos[0].clientes ?? []).map((c) => c.nombre).sort(),
+                ).toEqual([...salen]);
+              },
+            );
+
+            /* REV-G-1: sin el tratamiento quedaba el apellido, y «Fernandez»
+               o «Ruiz» se tomaban por Lucia Fernandez o Marco Ruiz, del
+               equipo. Lo del equipo se mira con el texto tal cual. */
+            it.each([
+              [
+                'Resérvale a la Sra. Fernandez un corte el martes 12 de enero a las 10',
+                'Sra. Fernandez',
+                DUENO,
+              ],
+              [
+                'Resérvale al Sr. Ruiz un corte el martes 12 de enero a las 10',
+                'Sr. Ruiz',
+                DUENO,
+              ],
+              [
+                'Resérvale al Sr. Ruiz un corte el martes 12 de enero a las 10',
+                'Sr. Ruiz',
+                ADMIN_CENTRO,
+              ],
+              [
+                'Book Mrs Fernandez a haircut on Tuesday 12 January at 10',
+                'Mrs Fernandez',
+                DUENO_EN,
+              ],
+            ] as const)(
+              'REV-G-1 · «%s», el modelo busca «%s», sin nadie así en la cartera: no se toma por alguien del equipo',
+              async (mensaje, buscado, sesion) => {
+                const m = montar({ datos: demo(), agenda: agendaDel12() });
+                m.openai.chat
+                  .mockResolvedValueOnce(
+                    pide('buscar_cliente', { texto: buscado }),
+                  )
+                  .mockResolvedValue(texto('Ok.'));
+
+                await escribe(m, mensaje, memoriaNegocioVacia(), undefined, {
+                  sesion,
+                });
+
+                const vio = JSON.stringify(loQueVioElModelo(m));
+                expect(vio).not.toContain('no es un cliente: es de tu equipo');
+                expect(vio).toContain('No hay ningún cliente así');
+              },
+            );
           });
         });
       });

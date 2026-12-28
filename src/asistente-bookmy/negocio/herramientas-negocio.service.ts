@@ -22,7 +22,9 @@ import {
 import { normalizarClave, resumenSemanal } from '../logica/horario';
 import { elegirHuecos } from '../logica/huecos';
 import {
+  esNombreDeMujerNegocio,
   esSoloUnSiNegocio,
+  sexoDelTratamientoNegocio,
   TipoPropuestaNegocio,
 } from '../logica/negocio/consentimiento-negocio';
 import { horaYDiaDelMensaje } from '../logica/negocio/otra-hora-negocio';
@@ -1545,17 +1547,35 @@ const TRATAMIENTO = String.raw`(?:[Ss]e[ñn]or(?:it)?a|[Ss]e[ñn]or|[Dd]o[ñn]a|
  * nombre, el texto tal cual. En inglés, «Don» y «Dona» se quedan.
  */
 export function sinTratamientoDelante(texto: string, idioma = 'es'): string {
+  return tratamientoDelante(texto, idioma)?.sin ?? texto;
+}
+
+/**
+ * El tratamiento de delante de un nombre: el nombre sin él (`sin`), el
+ * tratamiento sin tildes ni punto (`palabra`: «sra», «dr», «don») y el
+ * sexo que dice con su artículo («la Sra.», «el Dr.»; null si no lo dice).
+ * Null si no lleva, si no queda un nombre o si es «Don» o «Dona» en inglés.
+ */
+export function tratamientoDelante(
+  texto: string,
+  idioma = 'es',
+): {
+  sin: string;
+  palabra: string;
+  sexo: 'mujer' | 'hombre' | null;
+} | null {
   const m = new RegExp(
-    String.raw`^\s*(?:(?:[Ll]a|[Ee]l|[Tt]he)\s+)?(${TRATAMIENTO})`,
+    String.raw`^\s*(?:([Ll]a|[Ee]l|[Tt]he)\s+)?(${TRATAMIENTO})`,
     'u',
   ).exec(texto);
-  if (!m) return texto;
+  if (!m) return null;
   /* En inglés, «Don» y «Dona» son nombres de pila («Don Johnson»):
      revisión R11C-3. */
-  const tratamiento = normalizarClave(m[1]).replace(/[.\s]+$/, '');
-  if (idioma === 'en' && /^(?:don|dona|dna)$/.test(tratamiento)) return texto;
+  const palabra = normalizarClave(m[2]).replace(/[.\s]+$/, '');
+  if (idioma === 'en' && /^(?:don|dona|dna)$/.test(palabra)) return null;
   const sin = texto.slice(m[0].length).trim();
-  return sin.length >= 2 ? sin : texto;
+  if (sin.length < 2) return null;
+  return { sin, palabra, sexo: sexoDelTratamientoNegocio(palabra, m[1]) };
 }
 
 /**
@@ -1623,6 +1643,16 @@ const DICE_OTRA_COSA =
   /\b(?:pero|sino|aunque|sin|ni|no|nunca|but|not|nor|never|without|instead|rather|except|unless|otro|otra|otros|otras|other|others|another|different|distint[oa]s?|diferentes?|cambi\w*|change\w*|else|mejor|better|prefier\w*|prefer\w*|antes|despues|luego|tarde|temprano|pronto|siguiente|proxim[oa]s?|viene|later|earlier|sooner|before|after|next|following|mas|more|menos|less|mediodia|noon|midday|semana|semanas|mes|meses|week|weeks|month|months|weekend|finde)\b/;
 
 /**
+ * Lo que va justo delante del nombre de un cliente: «para», «a», el
+ * artículo y los tratamientos, sin tildes ni punto (revisión REV-F-1).
+ */
+const DELANTE_DEL_NOMBRE = new Set(
+  'para a al la el for to sr sra srta sres sras senor senora senorita don dona d dna dr dra doctor doctora mr mrs ms miss'.split(
+    ' ',
+  ),
+);
+
+/**
  * El texto sin tildes ni mayúsculas y sin lo que no dice nada del hueco:
  * los saludos («buenos días», «good morning»), «en punto», «o'clock» y lo
  * que es de su misma hora («de la mañana» a las 10, «de la tarde» a las
@@ -1678,21 +1708,36 @@ function soloDiceElHueco(
   const numeros = new Set([...horas, mm, dia, anio]);
   const limpio = sinLoQueNoCambiaElHueco(texto, hh);
   /* No dicen otra cosa los nombres del hueco dichos enteros («Corte sin
-     lavado», «Haircut (no wash)») ni cada palabra del nombre del cliente
-     («Jordi Mas», «el Sr. Mas»). Un «sin» o un «no» sueltos, sí («…, sin
-     Marco»): revisiones R10C-1 y R11C-1. */
-  let loDemas = ` ${palabrasSueltas(limpio).join(' ')} `;
+     lavado», «Haircut (no wash)») ni las palabras del cliente donde se dice
+     su nombre: pegadas a otra suya o tras «para», el artículo o el
+     tratamiento («para Jordi Mas», «el Sr. Mas»). Un «sin», un «no» o un
+     «más» sueltos, sí («…, sin Marco», «una hora más»): revisiones R10C-1,
+     R11C-1 y REV-F-1. */
+  const palabras = palabrasSueltas(limpio);
+  const quitar = palabras.map(() => false);
   for (const n of nombres) {
-    const frase = palabrasSueltas(n).join(' ');
-    while (frase && loDemas.includes(` ${frase} `)) {
-      loDemas = loDemas.replace(` ${frase} `, ' ');
+    const frase = palabrasSueltas(n);
+    if (!frase.length) continue;
+    for (let i = 0; i + frase.length <= palabras.length; i++) {
+      if (frase.every((w, j) => palabras[i + j] === w)) {
+        for (let j = 0; j < frase.length; j++) quitar[i + j] = true;
+      }
     }
   }
   const delCliente = new Set(palabrasSueltas(cliente));
-  loDemas = loDemas
-    .split(' ')
-    .filter((w) => w && !delCliente.has(w))
-    .join(' ');
+  palabras.forEach((w, i) => {
+    if (!delCliente.has(w)) return;
+    const antes = palabras[i - 1];
+    const despues = palabras[i + 1];
+    if (
+      (antes !== undefined &&
+        (delCliente.has(antes) || DELANTE_DEL_NOMBRE.has(antes))) ||
+      (despues !== undefined && delCliente.has(despues))
+    ) {
+      quitar[i] = true;
+    }
+  });
+  const loDemas = palabras.filter((_, i) => !quitar[i]).join(' ');
   if (DICE_OTRA_COSA.test(loDemas)) return false;
   /* «a la una», «at one»: «una» y «one» también son «una cita», «that one». */
   if (/\b(?:a la una|at one)\b/.test(limpio) && !horas.has(1)) {
@@ -3617,18 +3662,30 @@ export class HerramientasNegocioService {
         take: MAX_CLIENTES_BUSQUEDA,
         select,
       });
-    /* Si nadie se llama así, sin el artículo ni el tratamiento de delante:
-       «la Sra. Soto» se busca por «Soto» (prueba en vivo del 27/12, R9C-8).
-       Si alguien se llama así («Don Johnson»), solo ese (revisión R11C-3). */
+    /* Con un tratamiento delante («la Sra. Soto», «Dr Ortiz», «Don
+       Johnson»), tal cual solo vale quien lo lleva en el nombre («Don
+       Johnson», revisión R11C-3), no quien lo tiene dentro de otra palabra
+       («Dr» en Pedro, «Sra» en Israel: revisión REV-F-3). Si no hay nadie,
+       sin el tratamiento («Soto»: prueba en vivo del 27/12, R9C-8) y nunca
+       alguien del otro sexo («la Sra. Soto» no es David Soto: REV-F-2). */
     let nombre = texto;
     let deLaCartera = await enLaCartera(texto);
-    const sinTratamiento =
+    const tratamiento =
       email || telefono || pareceTelefono
-        ? texto
-        : sinTratamientoDelante(texto, t.idioma);
-    if (!deLaCartera.length && sinTratamiento !== texto) {
-      nombre = sinTratamiento;
-      deLaCartera = await enLaCartera(nombre);
+        ? null
+        : tratamientoDelante(texto, t.idioma);
+    if (tratamiento) {
+      deLaCartera = deLaCartera.filter((u) =>
+        palabrasSueltas(u.UserData?.name ?? '').includes(tratamiento.palabra),
+      );
+      if (!deLaCartera.length) {
+        nombre = tratamiento.sin;
+        deLaCartera = (await enLaCartera(nombre)).filter((u) => {
+          if (!tratamiento.sexo) return true;
+          const mujer = esNombreDeMujerNegocio(u.UserData?.name);
+          return mujer === null || mujer === (tratamiento.sexo === 'mujer');
+        });
+      }
     }
 
     /* Fuera de la cartera, solo con el email o el teléfono COMPLETOS y
@@ -3703,7 +3760,9 @@ export class HerramientasNegocioService {
         /* Prueba en vivo del 25/12 por la noche (H1, H4): es alguien de su
            equipo («Busca huecos para Lucia Fernandez…», «El de las 10 con
            Ivan Torres»), no un cliente. Ni parecidos ni el alta. */
-        const delEquipo = await this.profesionalQueSeLlamaAsi(t, nombre);
+        /* Con el texto tal cual: «la Sra. Fernandez» no es Lucia Fernandez,
+           de su equipo, por el apellido (revisión REV-G-1). */
+        const delEquipo = await this.profesionalQueSeLlamaAsi(t, texto);
         /* Revisión R10C-2: si el mensaje dice que es un cliente («Busca a la
            clienta Lucia») o en su cartera hay alguien que se llama así sin
            mirar las tildes («Lucia» también es Lucía Sanz), primero sus

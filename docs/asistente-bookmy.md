@@ -1992,10 +1992,14 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
     equipo se llama igual. «Con Lucia» o «with Ivan» es siempre el
     profesional, aunque el mensaje hable de un cliente («Busca huecos con
     Lucia Fernandez para un cliente nuevo»).
-  - Si nadie se llama así, `buscar_cliente` busca sin el artículo ni el
-    tratamiento de delante: «la Sra. Soto», «Sr. Ortiz» o «Mrs Nunez» se
-    buscan como «Soto», «Ortiz» y «Nunez». Si alguien se llama así («Don
-    Johnson»), sale solo ese; en inglés, «Don» y «Dona» son nombres.
+  - Con un tratamiento delante, `buscar_cliente` da tal cual solo a quien
+    lo lleva en el nombre («Don Johnson»; en inglés, «Don» y «Dona» son
+    nombres), no a quien lo tiene dentro de otra palabra («Dr» en Pedro).
+    Si no hay nadie, busca sin el artículo ni el tratamiento («la Sra.
+    Soto», «Sr. Ortiz» o «Mrs Nunez» se buscan como «Soto», «Ortiz» y
+    «Nunez»), y nunca saca a alguien del otro sexo: «la Sra. Soto» no es
+    David Soto. Lo del equipo se mira con el texto tal cual: «la Sra.
+    Fernandez» no es Lucia Fernandez.
 - **Lo que dice el mensaje manda** sobre lo de siempre:
   - una sede nombrada («en el centro», «en la de la playa») o excluida
     («pero no en la playa»);
@@ -2013,10 +2017,11 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
   propio hueco («a las 10 de la mañana»). Lo que pide otra cosa
   (`DICE_OTRA_COSA`: «pero», «no», «sin», «otro» u «otra», «mejor», «antes»,
   «después», «más tarde», «mediodía», otra semana o mes, y lo mismo en
-  inglés) se busca, sin la regla. No cuentan las palabras del nombre del
-  cliente («Ese hueco es para Jordi Mas») ni los nombres enteros del hueco
-  («Ese corte sin lavado es para…»); un «sin» o un «no» sueltos sí («…, sin
-  Marco»). Una palabra que no esté en la lista también se busca.
+  inglés) se busca, sin la regla. No cuentan las palabras del cliente donde
+  se dice su nombre («Ese hueco es para Jordi Mas», «el Sr. Mas») ni los
+  nombres enteros del hueco («Ese corte sin lavado es para…»); un «sin», un
+  «no» o un «más» sueltos sí («…, sin Marco», «una hora más»). Una palabra
+  que no esté en la lista también se busca.
 - **El admin de sede**: solo se le aplica el servicio, porque su sede es fija.
 - **«Lo de siempre»** dicho por el dueño da lo mismo que la regla
   (`lo_habitual.lo_de_siempre` de `buscar_cliente`), también tras elegir un
