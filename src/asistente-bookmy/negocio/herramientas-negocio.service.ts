@@ -1551,6 +1551,19 @@ export function sinTratamientoDelante(texto: string, idioma = 'es'): string {
 }
 
 /**
+ * ¿Puede ser de ese sexo quien se llama así? Sí si el tratamiento no lo
+ * dice o si su nombre de pila no se sabe (revisiones REV-F-2 y REV-H-5).
+ */
+function delSexoDelTratamiento(
+  sexo: 'mujer' | 'hombre' | null,
+  nombre: string | null | undefined,
+): boolean {
+  if (!sexo) return true;
+  const mujer = esNombreDeMujerNegocio(nombre);
+  return mujer === null || mujer === (sexo === 'mujer');
+}
+
+/**
  * El tratamiento de delante de un nombre: el nombre sin él (`sin`), el
  * tratamiento sin tildes ni punto (`palabra`: «sra», «dr», «don») y el
  * sexo que dice con su artículo («la Sra.», «el Dr.»; null si no lo dice).
@@ -1643,11 +1656,12 @@ const DICE_OTRA_COSA =
   /\b(?:pero|sino|aunque|sin|ni|no|nunca|but|not|nor|never|without|instead|rather|except|unless|otro|otra|otros|otras|other|others|another|different|distint[oa]s?|diferentes?|cambi\w*|change\w*|else|mejor|better|prefier\w*|prefer\w*|antes|despues|luego|tarde|temprano|pronto|siguiente|proxim[oa]s?|viene|later|earlier|sooner|before|after|next|following|mas|more|menos|less|mediodia|noon|midday|semana|semanas|mes|meses|week|weeks|month|months|weekend|finde)\b/;
 
 /**
- * Lo que va justo delante del nombre de un cliente: «para», «a», el
- * artículo y los tratamientos, sin tildes ni punto (revisión REV-F-1).
+ * Lo que va justo delante del nombre de un cliente: «para», «a», «de» («a
+ * nombre de Mas»), «es», «cliente», el artículo y los tratamientos, sin
+ * tildes ni punto (revisiones REV-F-1 y REV-H-3).
  */
 const DELANTE_DEL_NOMBRE = new Set(
-  'para a al la el for to sr sra srta sres sras senor senora senorita don dona d dna dr dra doctor doctora mr mrs ms miss'.split(
+  'para a al la el de del es for to of is under cliente clienta client customer sr sra srta sres sras senor senora senorita don dona d dna dr dra doctor doctora mr mrs ms miss'.split(
     ' ',
   ),
 );
@@ -1729,9 +1743,11 @@ function soloDiceElHueco(
     if (!delCliente.has(w)) return;
     const antes = palabras[i - 1];
     const despues = palabras[i + 1];
+    /* También al empezar el mensaje: la respuesta «Mas» (REV-I-1). */
     if (
-      (antes !== undefined &&
-        (delCliente.has(antes) || DELANTE_DEL_NOMBRE.has(antes))) ||
+      antes === undefined ||
+      delCliente.has(antes) ||
+      DELANTE_DEL_NOMBRE.has(antes) ||
       (despues !== undefined && delCliente.has(despues))
     ) {
       quitar[i] = true;
@@ -3653,13 +3669,13 @@ export class HerramientasNegocioService {
         },
       },
     } satisfies Prisma.UsersSelect;
-    const enLaCartera = (buscado: string) =>
+    const enLaCartera = (buscado: string, take = MAX_CLIENTES_BUSQUEDA) =>
       this.prisma.users.findMany({
         where: {
           AND: [carteraDelAlcance(a), { OR: condicionesPara(buscado) }],
         },
         orderBy: [{ UserData: { name: 'asc' } }, { id: 'asc' }],
-        take: MAX_CLIENTES_BUSQUEDA,
+        take,
         select,
       });
     /* Con un tratamiento delante («la Sra. Soto», «Dr Ortiz», «Don
@@ -3680,11 +3696,20 @@ export class HerramientasNegocioService {
       );
       if (!deLaCartera.length) {
         nombre = tratamiento.sin;
-        deLaCartera = (await enLaCartera(nombre)).filter((u) => {
-          if (!tratamiento.sexo) return true;
-          const mujer = esNombreDeMujerNegocio(u.UserData?.name);
-          return mujer === null || mujer === (tratamiento.sexo === 'mujer');
-        });
+        /* Con más filas antes de cortar: ocho García mujeres no esconden a
+           Pedro García para «el Sr. García» (revisión REV-H-2). */
+        deLaCartera = (
+          await enLaCartera(
+            nombre,
+            tratamiento.sexo
+              ? MAX_CLIENTES_BUSQUEDA * 5
+              : MAX_CLIENTES_BUSQUEDA,
+          )
+        )
+          .filter((u) =>
+            delSexoDelTratamiento(tratamiento.sexo, u.UserData?.name),
+          )
+          .slice(0, MAX_CLIENTES_BUSQUEDA);
       }
     }
 
@@ -3760,9 +3785,21 @@ export class HerramientasNegocioService {
         /* Prueba en vivo del 25/12 por la noche (H1, H4): es alguien de su
            equipo («Busca huecos para Lucia Fernandez…», «El de las 10 con
            Ivan Torres»), no un cliente. Ni parecidos ni el alta. */
-        /* Con el texto tal cual: «la Sra. Fernandez» no es Lucia Fernandez,
-           de su equipo, por el apellido (revisión REV-G-1). */
-        const delEquipo = await this.profesionalQueSeLlamaAsi(t, texto);
+        /* Con un tratamiento, del equipo solo si dice su nombre de pila: «el
+           Dr. Marco Ruiz» o «la Dra. Lucia» sí, «la Sra. Fernandez» por el
+           apellido no (revisiones REV-G-1 y REV-H-1). */
+        let delEquipo = await this.profesionalQueSeLlamaAsi(
+          t,
+          tratamiento ? tratamiento.sin : texto,
+        );
+        if (
+          delEquipo &&
+          tratamiento &&
+          palabrasSueltas(delEquipo.nombre)[0] !==
+            palabrasSueltas(tratamiento.sin)[0]
+        ) {
+          delEquipo = null;
+        }
         /* Revisión R10C-2: si el mensaje dice que es un cliente («Busca a la
            clienta Lucia») o en su cartera hay alguien que se llama así sin
            mirar las tildes («Lucia» también es Lucía Sanz), primero sus
@@ -3778,6 +3815,7 @@ export class HerramientasNegocioService {
           nombre,
           select,
           comoCliente === 'se-llama-igual' ? delEquipo : null,
+          tratamiento?.sexo ?? null,
         );
         if (aproximados) return aproximados;
       }
@@ -4040,7 +4078,8 @@ export class HerramientasNegocioService {
    * (clientesParecidos), en una tarjeta «¿Te refieres a…?» para que elija o
    * diga que no. Ninguno queda en foco: primero tiene que decir cuál.
    * Con `pro`, alguien de su equipo que también se llama así: la nota lo
-   * avisa (revisión R10C-2). Null si no hay ninguno.
+   * avisa (revisión R10C-2). Con `sexo`, el del tratamiento, nadie del
+   * otro. Null si no hay ninguno.
    */
   private async clientesAproximados(
     t: TurnoHerramientasNegocio,
@@ -4054,9 +4093,14 @@ export class HerramientasNegocioService {
       };
     },
     pro: ProfesionalDelEquipo | null = null,
+    sexo: 'mujer' | 'hombre' | null = null,
   ): Promise<ResultadoNegocio | null> {
     const a = t.sesion.alcance;
-    const parecidos = await this.clientesParecidos(a, texto);
+    /* Tampoco entre los parecidos sale alguien del otro sexo que el del
+       tratamiento: «la Sra. Soto» no es David Soto (revisión REV-H-5). */
+    const parecidos = (await this.clientesParecidos(a, texto)).filter((p) =>
+      delSexoDelTratamiento(sexo, p.nombre),
+    );
     if (!parecidos.length) return null;
     const orden = parecidos.map((p) => p.id);
     let filas: unknown;

@@ -1997,9 +1997,12 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
     nombres), no a quien lo tiene dentro de otra palabra («Dr» en Pedro).
     Si no hay nadie, busca sin el artículo ni el tratamiento («la Sra.
     Soto», «Sr. Ortiz» o «Mrs Nunez» se buscan como «Soto», «Ortiz» y
-    «Nunez»), y nunca saca a alguien del otro sexo: «la Sra. Soto» no es
-    David Soto. Lo del equipo se mira con el texto tal cual: «la Sra.
-    Fernandez» no es Lucia Fernandez.
+    «Nunez»), y nunca saca a alguien del otro sexo, tampoco entre los
+    parecidos: «la Sra. Soto» no es David Soto. El sexo se mira antes de
+    cortar la lista, así que ocho García mujeres no esconden a Pedro García
+    para «el Sr. García». Con un tratamiento, es del equipo solo si dice su
+    nombre de pila («el Dr. Marco Ruiz», «la Sra. Lucia Fernandez»): «la
+    Sra. Fernandez» no es Lucia Fernandez.
 - **Lo que dice el mensaje manda** sobre lo de siempre:
   - una sede nombrada («en el centro», «en la de la playa») o excluida
     («pero no en la playa»);
@@ -2018,7 +2021,8 @@ en `buscar_huecos` y `preparar_reserva` (`loDeSiempreDe` y `sedeDeSiempre`, en
   (`DICE_OTRA_COSA`: «pero», «no», «sin», «otro» u «otra», «mejor», «antes»,
   «después», «más tarde», «mediodía», otra semana o mes, y lo mismo en
   inglés) se busca, sin la regla. No cuentan las palabras del cliente donde
-  se dice su nombre («Ese hueco es para Jordi Mas», «el Sr. Mas») ni los
+  se dice su nombre («Ese hueco es para Jordi Mas», «el Sr. Mas», «a nombre
+  de Mas», «mi cliente Mas» o «Mas» a secas al empezar) ni los
   nombres enteros del hueco («Ese corte sin lavado es para…»); un «sin», un
   «no» o un «más» sueltos sí («…, sin Marco», «una hora más»). Una palabra
   que no esté en la lista también se busca.

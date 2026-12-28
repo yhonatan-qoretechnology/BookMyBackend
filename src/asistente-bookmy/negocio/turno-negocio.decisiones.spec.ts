@@ -14889,6 +14889,175 @@ describe('octava ronda · los cuatro altos (M1-M4) y P1, juntos en el turno', ()
                 expect(vio).toContain('No hay ningún cliente así');
               },
             );
+            /* Tercera revisión de la ronda 11 (REV-H-3, REV-I-1): el
+               apellido del cliente también se dice solo («Mas»), tras «de»
+               («a nombre de Mas») o tras «cliente». */
+            it.each([
+              ['Mas'],
+              ['Ponlo a nombre de Mas'],
+              ['Es a nombre de Mas'],
+              ['Es para mi cliente Mas'],
+              ['Es para Jordi Mas'],
+            ] as const)(
+              'REV-H-3 · tras tocar el corte de Marco, «%s» con Jordi Mas: se prepara el corte que tocó',
+              async (mensaje) => {
+                const sesion = DUENO;
+                const antes = await quienEstaLibre(sesion);
+                const tocado = await tocaElDeMarco(sesion, antes);
+                const m = montar({
+                  datos: conJordis(demo()),
+                  agenda: agendaDel12(),
+                  historial: tocado.historial,
+                });
+                comoElModelo(m, JORDI_MAS.nombre, JORDI_MAS.nombre);
+
+                await escribe(
+                  m,
+                  mensaje,
+                  tocado.tras as unknown as Prisma.JsonValue,
+                  undefined,
+                  { sesion, turnos: 2 },
+                );
+
+                expect(laPropuesta(m)).toEqual(EL_QUE_TOCO);
+                expect(memoriaFinal(m).propuesta?.clienteId).toBe(JORDI_MAS.id);
+              },
+            );
+
+            /* REV-H-5 (alto): sin nadie de su sexo, David Soto volvía como
+               «parecido» de «la Sra. Soto» y se le preparaba el hueco. Los
+               parecidos tampoco son del otro sexo. */
+            it('REV-H-5 · tras tocar el corte de Marco, «Es para la Sra. Soto» con David Soto solo como parecido: no se prepara para él', async () => {
+              const DAVID_SOTO = { id: 170, nombre: 'David Soto' };
+              const sesion = DUENO;
+              const antes = await quienEstaLibre(sesion);
+              const tocado = await tocaElDeMarco(sesion, antes);
+              const m = montar({
+                datos: conUnClienteConTilde(
+                  conCartera(demo(), [DAVID_SOTO]),
+                  DAVID_SOTO,
+                ),
+                agenda: agendaDel12(),
+                historial: tocado.historial,
+              });
+              comoElModelo(m, 'la Sra. Soto', DAVID_SOTO.nombre);
+
+              await escribe(
+                m,
+                'Es para la Sra. Soto',
+                tocado.tras as unknown as Prisma.JsonValue,
+                undefined,
+                { sesion, turnos: 2 },
+              );
+
+              expect(JSON.stringify(loQueVioElModelo(m))).not.toContain(
+                DAVID_SOTO.nombre,
+              );
+              expect(memoriaFinal(m).propuesta?.clienteId).not.toBe(
+                DAVID_SOTO.id,
+              );
+            });
+
+            /* REV-H-1: con el tratamiento y su nombre de pila, sigue siendo
+               del equipo («el Dr. Marco Ruiz»). */
+            it.each([
+              [
+                'Busca huecos con el Dr. Marco Ruiz para un corte el martes 12 de enero',
+                'el Dr. Marco Ruiz',
+                DUENO,
+              ],
+              [
+                'Busca huecos con D. Marco Ruiz para un corte el martes 12 de enero',
+                'D. Marco Ruiz',
+                DUENO,
+              ],
+              [
+                'Busca huecos con la Sra. Lucia Fernandez para un corte el martes 12 de enero',
+                'la Sra. Lucia Fernandez',
+                DUENO,
+              ],
+              [
+                'Find slots with Mrs Lucia Fernandez for a haircut on Tuesday 12 January',
+                'Mrs Lucia Fernandez',
+                DUENO_EN,
+              ],
+              [
+                'Busca huecos con Marco Ruiz para un corte el martes 12 de enero',
+                'Marco Ruiz',
+                DUENO,
+              ],
+            ] as const)(
+              'REV-H-1 · «%s», el modelo busca «%s»: es de su equipo, sin el alta',
+              async (mensaje, buscado, sesion) => {
+                const m = montar({ datos: demo(), agenda: agendaDel12() });
+                m.openai.chat
+                  .mockResolvedValueOnce(
+                    pide('buscar_cliente', { texto: buscado }),
+                  )
+                  .mockResolvedValue(texto('Ok.'));
+
+                await escribe(m, mensaje, memoriaNegocioVacia(), undefined, {
+                  sesion,
+                });
+
+                const vio = JSON.stringify(loQueVioElModelo(m));
+                expect(vio).toContain('no es un cliente: es de tu equipo');
+                expect(vio).not.toContain('No hay ningún cliente así');
+              },
+            );
+
+            /* REV-H-2: el sexo se miraba en las ocho primeras filas: ocho
+               García mujeres escondían a Pedro García («el Sr. Garcia») y se
+               decía que no había nadie. */
+            it('REV-H-2 · «al Sr. Garcia» con ocho Garcia mujeres antes que Pedro Garcia: sale Pedro Garcia', async () => {
+              const GARCIAS = [
+                'Alba',
+                'Alicia',
+                'Ana',
+                'Andrea',
+                'Carmen',
+                'Elena',
+                'Laura',
+                'Lucia',
+                'Pedro',
+              ].map((n, i) => ({ id: 180 + i, nombre: `${n} Garcia` }));
+              const datos = conCartera(demo(), GARCIAS);
+              const sinTope =
+                datos.users.findMany.getMockImplementation() as (q: {
+                  where: unknown;
+                  take?: number;
+                }) => Promise<Array<{ UserData: { name: string } }>>;
+              datos.users.findMany.mockImplementation(
+                async (q: { where: unknown; take?: number }) =>
+                  (await sinTope(q))
+                    .slice()
+                    .sort((x, y) =>
+                      x.UserData.name.localeCompare(y.UserData.name),
+                    )
+                    .slice(0, q.take ?? 100),
+              );
+              const m = montar({ datos, agenda: agendaDel12() });
+              m.openai.chat
+                .mockResolvedValueOnce(
+                  pide('buscar_cliente', { texto: 'el Sr. Garcia' }),
+                )
+                .mockResolvedValue(texto('Vale.'));
+
+              await escribe(
+                m,
+                'Resérvale al Sr. Garcia un corte el martes 12 de enero a las 10',
+                memoriaNegocioVacia(),
+                undefined,
+                { sesion: DUENO },
+              );
+
+              const vistos = loQueVioElModelo(m) as Array<{
+                clientes?: Array<{ nombre: string }>;
+              }>;
+              expect((vistos[0].clientes ?? []).map((c) => c.nombre)).toEqual([
+                'Pedro Garcia',
+              ]);
+            });
           });
         });
       });
