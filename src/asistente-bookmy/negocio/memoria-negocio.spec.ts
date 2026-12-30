@@ -1477,6 +1477,19 @@ describe('rechazaLaPropuesta: más formas de decir que no (FL-11)', () => {
   ])('«%s» no la descarta', (t) => {
     expect(rechazaLaPropuesta(t, 'RESERVA', 'Ana López')).toBe(false);
   });
+
+  /* Con treinta «no» sin comas el servidor se paraba más de diez segundos, y
+     cada uno de más lo doblaba. */
+  it.each(['no ', 'no, ', 'no  ,  ', 'no'])(
+    'mil letras de «%s» no paran el servidor',
+    (no) => {
+      const muchos = no.repeat(1_000).slice(0, 990);
+      const inicio = Date.now();
+      expect(rechazaLaPropuesta(muchos, 'RESERVA', 'Ana López')).toBe(false);
+      expect(rechazaLaPropuesta(`${muchos}. esa no`, 'RESERVA')).toBe(true);
+      expect(Date.now() - inicio).toBeLessThan(2_000);
+    },
+  );
 });
 
 describe('lo que pide el mensaje al buscar huecos (FL-08, FL-09, FL-04)', () => {

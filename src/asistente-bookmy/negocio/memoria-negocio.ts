@@ -3909,17 +3909,19 @@ const SOLO_UNA_PARTE =
  * secas), «no la toques», «esa no», «eso no.», «eso no es para Carlos»,
  * «not that one», «don't touch it», «forget it». Un «eso no» que sigue
  * con otra cosa («eso no hace falta») no: puede contestar a otra pregunta.
+ * Los «no» repetidos, con una sola manera de leer cada espacio: si no, treinta
+ * seguidos paraban el servidor diez segundos.
  */
 const RECHAZA_CUALQUIERA: RegExp[] = [
   /^(?:\W*(?:no|vale|bueno|pues|mejor|uf|ay)\b)*\W*olvidal[oa]s?\b/,
   /(?:^|[.,;:!?¡¿…]\s*)olvidal[oa]s?(?:\s+(?:todo|entonces|mejor))?\s*(?:[.,;:!?…]|$)/,
   /\bno\s+(?:la|lo|las|los|le|les)\s+toques\b/,
-  /(?:^|[.,;:!?¡¿…]\s*)(?:no\s*,?\s*)*(?:esa|ese|esta|este)\s+no\b(?!\s+(?:hace|importa|pasa|lo\s+se|se)\b)/,
-  /(?:^|[.,;:!?¡¿…]\s*)(?:no\s*,?\s*)*eso\s+no\s*(?:[.,;:!?…]|$)/,
+  /(?:^|[.,;:!?¡¿…]\s*)(?:no(?:\s*,)?\s*)*(?:esa|ese|esta|este)\s+no\b(?!\s+(?:hace|importa|pasa|lo\s+se|se)\b)/,
+  /(?:^|[.,;:!?¡¿…]\s*)(?:no(?:\s*,)?\s*)*eso\s+no\s*(?:[.,;:!?…]|$)/,
   /\b(?:eso|esa|esto|esta)\s+no\s+es\s+(?:para|de)\b/,
   /\bnot\s+(?:that|this)\s+one\b/,
   /\b(?:don'?t|do\s+not)\s+touch\s+(?:it|that|this|her|him|them)\b/,
-  /(?:^|[.,;:!?…]\s*)(?:no\s*,?\s*)*forget\s+(?:it|that|about\s+it)\b/,
+  /(?:^|[.,;:!?…]\s*)(?:no(?:\s*,)?\s*)*forget\s+(?:it|that|about\s+it)\b/,
 ];
 
 /** «Olvida lo de Carlos», «olvida la de Marta»: el nombre que va detrás. */
