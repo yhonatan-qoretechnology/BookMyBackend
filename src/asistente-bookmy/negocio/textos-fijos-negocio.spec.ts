@@ -21,6 +21,7 @@ import {
   textoFijoNegocio,
   textoNegocioLoQueFalta,
   textoNegocioOfreceCancelar,
+  textoNegocioQuienAvisa,
   textoNegocioPreguntaDeSiempre,
   textoNegocioPropuestaQueYaNoEsta,
   textoNegocioRechazada,
@@ -2308,6 +2309,23 @@ describe('M1: el «Ojo» del primer paso de llevar una cita a otra sede, y la pr
     }
   });
 
+  it('textoNegocioQuienAvisa: de una cita cancelada o movida, Bookmy avisa al cliente; de una nueva, no', () => {
+    for (const hecho of ['CANCELACION', 'CAMBIO'] as const) {
+      expect(textoNegocioQuienAvisa(hecho, 'es')).toBe(
+        'Le llega un aviso en la app de Bookmy. Si además quieres mandarle un mensaje, te lo escribo.',
+      );
+      expect(textoNegocioQuienAvisa(hecho, 'en')).toMatch(
+        /^They'll get a notice in the Bookmy app\./,
+      );
+    }
+    expect(textoNegocioQuienAvisa('RESERVA', 'es')).toMatch(
+      /^De una reserva nueva, Bookmy no avisa al cliente\./,
+    );
+    expect(textoNegocioQuienAvisa('RESERVA', 'en')).toMatch(
+      /^Bookmy doesn't notify the client about a new booking\./,
+    );
+  });
+
   it('el filtro de afirmaciones de verdad no ve nada sin respaldo en ellos', () => {
     for (const idioma of ['es', 'en'] as const) {
       const resumen = idioma === 'en' ? RESUMEN_EN : RESUMEN;
@@ -2359,6 +2377,24 @@ describe('M1: el «Ojo» del primer paso de llevar una cita a otra sede, y la pr
           ejecutada: { tipo: 'RESERVA', clienteNombre: 'Ana López' },
         }),
       ).toBeNull();
+      for (const [tipo, carta] of [
+        ['RESERVA', CONFIRMADA],
+        ['CANCELACION', CANCELADA],
+        ['CAMBIO', CAMBIADA],
+      ] as const) {
+        const quien = `${fijo([carta], null, idioma) ?? ''} ${textoNegocioQuienAvisa(tipo, idioma)}`;
+        expect([
+          quien,
+          afirmacionNegocioSinRespaldo(quien, {
+            idioma,
+            hoy: HOY,
+            tarjetas: [carta],
+            herramientas: ['confirmar'],
+            pendiente: null,
+            ejecutada: { tipo, clienteNombre: null },
+          }),
+        ]).toEqual([quien, null]);
+      }
     }
   });
 });

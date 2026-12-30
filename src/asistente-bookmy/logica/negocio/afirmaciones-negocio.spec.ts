@@ -24,6 +24,7 @@ import {
   TarjetaClienteCreado,
   TarjetaNegocio,
 } from '../../negocio/asistente-negocio.tipos';
+import { encargoDeMensaje } from '../../../assistant/tema/mensaje-para-otro';
 import {
   AfirmacionNegocio,
   afirmacionNegocioSinRespaldo,
@@ -31,8 +32,10 @@ import {
   AgendaMirada,
   BusquedaDeHuecos,
   busquedaDeHuecosDe,
+  daPorHechoNegocio,
   detallesDePropuesta,
   fallaPorHoraOcupada,
+  notaDeHacerloAntesNegocio,
   notaDeRevisionNegocio,
   RespaldoNegocio,
   textoNegocioSinRespaldo,
@@ -5701,5 +5704,111 @@ describe('séptima ronda de arreglos del filtro (23/12)', () => {
          tarda segundos. */
       expect([trozo, mejor < 250]).toEqual([trozo, true]);
     }
+  });
+});
+
+describe('un mensaje para una clienta', () => {
+  const tras = (pedido: string, e: Partial<RespaldoNegocio> = {}) =>
+    escena({
+      encargo: encargoDeMensaje({
+        canal: 'negocio',
+        texto: pedido,
+        suNombre: 'Marta',
+      }),
+      ...e,
+    });
+  const A_ANA = 'escríbele un WhatsApp a Ana para avisarla';
+
+  it.each([
+    'Hola, Ana. Hemos cancelado tu cita de mañana a las 10:00.',
+    'Hola, Ana. ¿Nos confirmas tu cita de mañana a las 10:00?',
+    'Hola, Ana. Esta semana no nos quedan huecos libres.',
+    'Puedes enviarle: «Hola, Ana. Te hemos cambiado la cita a las 12:00».',
+    'Hi Ana, we’ve booked your haircut for tomorrow at 12:00.',
+  ])('lo de dentro no lo dice el asistente: «%s»', (texto) => {
+    expect(tipo(texto, NADA)).not.toBeNull();
+    expect(tipo(texto, tras(A_ANA))).toBeNull();
+  });
+
+  it.each([
+    [
+      'He cancelado la cita de Ana. «Hola, Ana. Hemos cancelado tu cita».',
+      'cancelacion_hecha',
+    ],
+    ['¡Hola, Marta! He cancelado la cita de Ana.', 'cancelacion_hecha'],
+    ['Listo, ya envié el mensaje a las dos.', 'mensaje_enviado'],
+    ['Ana ya está avisada.', 'mensaje_enviado'],
+  ])('lo de fuera, sí: «%s»', (texto, esperado) => {
+    expect(tipo(texto, tras(A_ANA))).toBe(esperado);
+  });
+
+  it('«ya lo he enviado»: se le explica al modelo y, si insiste, va el mensaje para que lo mande el dueño', () => {
+    const texto = 'Ya se lo he enviado: «Hola, Ana. Te esperamos mañana».';
+    const r = tras(A_ANA);
+    const a = afirmacionNegocioSinRespaldo(texto, r) as AfirmacionNegocio;
+    expect(a).toEqual({ tipo: 'mensaje_enviado', accion: null });
+    expect(notaDeRevisionNegocio(a, texto, r)).toMatch(
+      /desde este chat no se envía nada/,
+    );
+    expect(textoNegocioSinRespaldo(a, r, texto)).toMatch(
+      /no puedo enviar mensajes.*\n\n«Hola, Ana\. Te esperamos mañana»$/s,
+    );
+  });
+
+  it('al cancelar o mover, Bookmy avisa a la clienta; al reservar, no', () => {
+    const texto = 'Ana ya está avisada.';
+    expect(tipo(texto, { ...CANCELADA, encargo: null })).toBeNull();
+    expect(tipo(texto, escena({ tarjetasDeAntes: [cancelada()] }))).toBeNull();
+    expect(tipo(texto, RESERVADA)).toBe('mensaje_enviado');
+  });
+
+  describe('lo que el mensaje da por hecho', () => {
+    const CANCELADA_LA_SUYA = 'Hola, Ana. Hemos cancelado tu cita de mañana.';
+    const TUVO_QUE = 'Hola, Ana. Hemos tenido que cancelar tu cita.';
+    const MOVIDA = 'Hola, Ana. Te hemos cambiado la cita a las 12:00.';
+    const DADA = 'Hola, Ana. Te hemos reservado un corte mañana a las 12:00.';
+
+    it.each<[string, Partial<RespaldoNegocio>, string | null]>([
+      [CANCELADA_LA_SUYA, {}, 'CANCELACION'],
+      [TUVO_QUE, {}, 'CANCELACION'],
+      [MOVIDA, {}, 'CAMBIO'],
+      [DADA, {}, 'RESERVA'],
+      /* consta en este turno, en uno de antes o en la agenda que se miró */
+      [CANCELADA_LA_SUYA, { tarjetas: [cancelada()] }, null],
+      [CANCELADA_LA_SUYA, { tarjetasDeAntes: [cancelada()] }, null],
+      [TUVO_QUE, { tarjetas: [citas([ANA, 'Cancelada'])] }, null],
+      [DADA, { tarjetas: [citas([ANA, 'Confirmada'])] }, null],
+      /* lo hecho es de otra, o la agenda la enseña en pie */
+      [
+        CANCELADA_LA_SUYA,
+        { tarjetasDeAntes: [cancelada('Marta Ruiz')] },
+        'CANCELACION',
+      ],
+      [
+        CANCELADA_LA_SUYA,
+        { tarjetas: [citas([ANA, 'Confirmada'])] },
+        'CANCELACION',
+      ],
+      /* sin nombre vale cualquiera; recordar una cita no da nada por hecho */
+      [
+        'Hola. Hemos tenido que cancelar tu cita.',
+        { tarjetasDeAntes: [cancelada()] },
+        null,
+      ],
+      ['Hola, Ana. Te recordamos tu cita de mañana a las 10:00.', {}, null],
+      ['Hola, Ana. Mañana no podremos atenderte. ¿Otro día?', {}, null],
+    ])('«%s» (%#) → %s', (texto, e, hecho) => {
+      expect(daPorHechoNegocio(texto, tras(A_ANA, e))).toBe(hecho);
+    });
+
+    it('si no es un mensaje, no lo mira: lo dice él, y ya se mira aparte', () => {
+      expect(daPorHechoNegocio(CANCELADA_LA_SUYA, NADA)).toBeNull();
+    });
+
+    it('si además pedía hacerlo, la nota dice cómo se prepara, sin confirmar', () => {
+      const nota = notaDeHacerloAntesNegocio('CANCELACION');
+      expect(nota).toContain('preparar_cancelacion');
+      expect(nota).toContain('No llames a confirmar');
+    });
   });
 });

@@ -1,3 +1,4 @@
+import { reglasSoloBookmy } from '../../assistant/tema/filtro-tema';
 import {
   afirmacionNegocioSinRespaldo,
   RespaldoNegocio,
@@ -158,6 +159,11 @@ describe('instruccionesNegocio', () => {
     expect(texto).toContain(
       'nunca escribas el teléfono ni el email completos de un cliente, tampoco al preparar un alta',
     );
+  });
+
+  it('solo Bookmy: lleva la regla común, y ya no contesta a otra cosa ni en una frase', () => {
+    expect(texto).toContain(`\n${reglasSoloBookmy('negocio')}`);
+    expect(texto).not.toContain('contesta en una frase');
   });
 });
 

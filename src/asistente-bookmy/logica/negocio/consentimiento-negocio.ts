@@ -37,7 +37,7 @@
         ya me lo confirmó») vale la orden (octava ronda, 23/12).
 ============================================================ */
 
-import { esSoloUnSi } from '../intencion';
+import { diceSiOSuVerbo, esSoloUnSi } from '../intencion';
 import { normalizarClave } from '../horario';
 import { DIA_DE_LA_SEMANA } from '../tiempo';
 
@@ -139,6 +139,9 @@ const LO_DICE_DE_OTRO = new Set([
   'registra',
   'anade',
   'agrega',
+  'reservo',
+  'cancelo',
+  'anulo',
   'confirmo',
   'confirma',
   'confirman',
@@ -510,6 +513,15 @@ const AMBIGUAS = new Set([
   'porfavor',
   'please',
   'quiero',
+  'estoy',
+  'seguro',
+  'segura',
+  'todo',
+  'exacto',
+  'puedes',
+  'podes',
+  'hagalo',
+  'hacelo',
   /* las acciones y sus cosas */
   'confirmo',
   'confirma',
@@ -1323,6 +1335,14 @@ const VERBOS_DE_RESERVAR = [
   'book',
   'schedule',
   'reserve',
+  /* como los lee esSoloUnSi: «la reservo», «resérvela», «me la quedo» */
+  'reservo',
+  'reserves',
+  'reservela',
+  'reservelo',
+  'reservemela',
+  'reservemelo',
+  'quedo',
 ];
 const VERBOS_DE_CANCELAR = [
   'cancela',
@@ -1350,6 +1370,20 @@ const VERBOS_DE_CANCELAR = [
   'borrala',
   'borralo',
   'borrar',
+  'cancelo',
+  'canceles',
+  'cancele',
+  'cancelela',
+  'cancelelo',
+  'cancelemela',
+  'cancelemelo',
+  'anulo',
+  'anules',
+  'anule',
+  'anulela',
+  'anulelo',
+  'anulemela',
+  'anulemelo',
 ];
 
 /**
@@ -1877,4 +1911,16 @@ export function esSoloUnSiNegocio(
     return !!palabras && esUnaOrden(palabras);
   }
   return palabrasDelSi(limpio, p) !== null;
+}
+
+/** diceSiOSuVerbo, de un «sí» claro en el panel (esSoloUnSiNegocio). */
+export function diceSiOSuVerboNegocio(
+  texto: string,
+  p: PropuestaParaConsentimiento,
+): boolean {
+  const limpio = textoDelSi(texto);
+  const palabras = limpio === null ? null : palabrasDelSi(limpio, p);
+  return (
+    !palabras || diceSiOSuVerbo(palabras.join(' '), COMO_EN_LA_APP[p.tipo])
+  );
 }

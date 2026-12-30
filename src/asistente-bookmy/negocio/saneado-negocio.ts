@@ -12,7 +12,7 @@
    · En el texto en español del modelo, «a el jueves» pasa a «al
      jueves» y las formas de usted más comunes, a tú.
 ============================================================ */
-import { Idioma } from '../logica/formato';
+import { enUnaLinea, Idioma } from '../logica/formato';
 import { SesionNegocio } from './asistente-negocio.tipos';
 import { MemoriaNegocio, PropuestaNegocio } from './memoria-negocio';
 
@@ -22,28 +22,6 @@ const MAX_NOMBRE = 60;
 const MAX_ETIQUETA = 80;
 /** Del resumen de una cita (lleva varios nombres). */
 const MAX_RESUMEN = 200;
-
-/**
- * Lo que no se ve o rompe la línea: controles (saltos, tabuladores),
- * formato (bidi, ancho cero) y separadores de línea o de párrafo.
- */
-const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-
-/** En una línea, sin «» dentro y como mucho `max` caracteres (con «…»). */
-function enUnaLinea(valor: string, max: number): string {
-  const limpio = valor
-    .replace(INVISIBLE, ' ')
-    .replace(/[«»]/g, '"')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const letras = [...limpio];
-  return letras.length > max
-    ? `${letras
-        .slice(0, max - 1)
-        .join('')
-        .trimEnd()}…`
-    : limpio;
-}
 
 /** Un dato para la nota: en una línea, corto y entre «». */
 export function datoDeLaNota(valor: string, max = MAX_NOMBRE): string {

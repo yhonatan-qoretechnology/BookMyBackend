@@ -616,10 +616,11 @@ describe('FL-06: los «sí» informales', () => {
     }
   });
 
-  it('la puerta de la app sigue igual: no lee «pls» ni «q sí»', () => {
-    expect(esSoloUnSi('yes pls', 'RESERVA')).toBe(false);
+  it('la puerta de la app no lee «q sí»; «yes pls» y «¡que sí!», desde el 30/12/2026', () => {
     expect(esSoloUnSi('q si', 'RESERVA')).toBe(false);
-    expect(esSoloUnSi('que si', 'CANCELACION')).toBe(false);
+    expect(esSoloUnSi('yes pls', 'RESERVA')).toBe(true);
+    expect(esSoloUnSi('que si', 'CANCELACION')).toBe(true);
+    expect(esSoloUnSi('creo que si', 'CANCELACION')).toBe(false);
     expect(esSoloUnSi('yes please', 'RESERVA')).toBe(true);
   });
 

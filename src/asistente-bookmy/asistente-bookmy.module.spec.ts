@@ -25,6 +25,7 @@ import { Global, Module, Type } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test, TestingModule } from '@nestjs/testing';
+import { FiltroDeTemaService } from '../assistant/tema/filtro-tema.service';
 import { RecaptchaModule } from '../common/recaptcha/recaptcha.module';
 import { PaisModule } from '../data/pais/pais.module';
 import { PrismaService } from '../prisma/prisma.service';
@@ -109,5 +110,11 @@ describe('AsistenteBookmyModule', () => {
     ['AccionesNegocioService', AccionesNegocioService],
   ])('resuelve %s', (_nombre, clase) => {
     expect(modulo.get(clase)).toBeInstanceOf(clase);
+  });
+
+  it('el chat de la app lleva el filtro de tema de AssistantModule', () => {
+    expect(modulo.get(AsistenteBookmyService)['filtro']).toBe(
+      modulo.get(FiltroDeTemaService),
+    );
   });
 });

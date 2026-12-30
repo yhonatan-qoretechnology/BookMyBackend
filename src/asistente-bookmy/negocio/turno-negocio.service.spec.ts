@@ -22,6 +22,7 @@ jest.mock('../logica/negocio/afirmaciones-negocio', () => {
   >('../logica/negocio/afirmaciones-negocio');
   return {
     afirmacionNegocioSinRespaldo: jest.fn(() => null),
+    daPorHechoNegocio: jest.fn(() => null),
     notaDeRevisionNegocio: jest.fn(() => 'NOTA DE REVISIÓN'),
     textoNegocioSinRespaldo: jest.fn(() => 'Texto fijo del filtro.'),
     busquedaDeHuecosDe: real.busquedaDeHuecosDe,
@@ -297,14 +298,30 @@ function montar(op: { proveedor?: string; clave?: boolean } = {}) {
   };
   const openai = { chat: jest.fn<ReturnType<Chat>, Parameters<Chat>>() };
   const anthropic = { chat: jest.fn<ReturnType<Chat>, Parameters<Chat>>() };
+  /* el filtro de tema (turno-negocio.tema.spec.ts): aquí todo es de Bookmy */
+  const filtroDeTema = {
+    mirar: jest.fn().mockResolvedValue({
+      tema: 'bookmy',
+      tokens: { entrada: 0, salida: 0 },
+    }),
+  };
   const servicio = new TurnoNegocioService(
     prisma as never,
     config as never,
     herramientas as never,
     anthropic as never,
     openai as never,
+    filtroDeTema as never,
   );
-  return { prisma, config, herramientas, openai, anthropic, servicio };
+  return {
+    prisma,
+    config,
+    herramientas,
+    openai,
+    anthropic,
+    filtroDeTema,
+    servicio,
+  };
 }
 
 type Montaje = ReturnType<typeof montar>;
@@ -1079,7 +1096,7 @@ describe('turno del chat del negocio · botones', () => {
     const r = await m.servicio.responder(
       entrada({
         contexto: memoria({ propuesta: propuesta() }),
-        texto: 'Confirmar',
+        texto: 'Confirmo',
         accion: { tipo: 'confirmar', ref: 'p5' },
       }),
     );
@@ -1094,7 +1111,7 @@ describe('turno del chat del negocio · botones', () => {
     expect(opciones?.herramientaObligatoria).toBeUndefined();
     expect(mensajes).toContainEqual({
       role: 'user',
-      content: 'Confirmar\n\n(En pantalla: pulsó Confirmar en la propuesta p5)',
+      content: 'Confirmo\n\n(En pantalla: pulsó Confirmar en la propuesta p5)',
     });
     expect(mensajes).toContainEqual({
       role: 'assistant',
@@ -1594,6 +1611,7 @@ describe('turno del chat del negocio · filtro de afirmaciones', () => {
       /* lo que escribió: el texto del filtro ofrece la hora que dio (FS-09) */
       mensaje: 'Reserva a Ana',
       tarjetas: [],
+      tarjetasDeAntes: [],
       herramientas: [],
       resultados: [],
       pendiente: { tipo: 'RESERVA', clienteNombre: 'Ana López' },
@@ -1722,6 +1740,7 @@ describe('turno del chat del negocio · filtro de afirmaciones', () => {
     expect(textoFijoMock).toHaveBeenCalledWith(
       { tipo: 'reserva_hecha', accion: 'RESERVA' },
       expect.objectContaining({ idioma: 'es' }),
+      'Ya está reservada.',
     );
     expect(mensajeGuardado(m).herramientas).toEqual([
       {
@@ -1847,6 +1866,7 @@ describe('turno del chat del negocio · lo hecho en un mensaje anterior (ya_hech
     expect(textoFijoMock).toHaveBeenCalledWith(
       { tipo: 'reserva_hecha', accion: 'RESERVA' },
       expect.objectContaining({ tarjetas: [], ejecutada: null }),
+      'Le he reservado a Ana otra cita para el lunes a las 12.',
     );
     /* La tarjeta de lo que ya estaba hecho se sigue enseñando, y el texto
        dice antes que eso ya estaba hecho: si no, no casaría con ella. */
@@ -3010,6 +3030,7 @@ describe('turno del chat del negocio · mover una cita pedida con palabras, de p
       ),
       m.anthropic as never,
       m.openai as never,
+      m.filtroDeTema as never,
     );
     return { ...m, servicio, datos, agenda, acciones };
   }

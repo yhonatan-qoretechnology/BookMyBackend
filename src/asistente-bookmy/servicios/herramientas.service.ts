@@ -67,6 +67,14 @@ import { ReservasAsistenteService } from './reservas.service';
 /** Minutos que vale una propuesta antes de tener que volver a comprobarla. */
 const VIGENCIA_PROPUESTA_MIN = 20;
 
+/* «Cancélala y escríbele a mi marido»: con el mensaje detrás de la pregunta,
+   el «sí» no se sabe a qué contesta y no cancela. Y hasta que no esté hecho,
+   el mensaje cuenta algo que no ha pasado. */
+const EL_MENSAJE_DESPUES =
+  'Pregunta solo eso: si además te ha pedido un mensaje o que avises a alguien, no digas nada de ello hasta que esté hecho.';
+const EL_MENSAJE_AHORA =
+  'Si te había pedido un mensaje para alguien o que lo avisaras, escribe ahora ese mensaje y di que lo mande la persona.';
+
 export interface TurnoHerramientas {
   ctx: ContextoConversacion;
   sesion: AuthenticatedUser;
@@ -1760,7 +1768,7 @@ export class HerramientasService {
         lineas: tramos.map((x) => ({ servicio: x.servicio, profesional: x.profesional, precio: formatearPrecio(x.importe, x.moneda, t.idioma) })),
         total: formatearPrecio(total, moneda, t.idioma),
         pago: t.idioma === 'en' ? 'at the venue' : 'en el local',
-        nota: 'Enseñado en una tarjeta con el botón Confirmar. Pregunta si lo confirma y espera su respuesta: NO llames a confirmar en esta misma respuesta.',
+        nota: `Enseñado en una tarjeta con el botón Confirmar. Pregunta si lo confirma y espera su respuesta: NO llames a confirmar en esta misma respuesta. ${EL_MENSAJE_DESPUES}`,
       },
       tarjetas: [
         {
@@ -1861,7 +1869,7 @@ export class HerramientasService {
       const nota = [
         sigue
           ? `La cita de ${sigue.servicio} que se reservó con esta sigue activa: NO se ha cancelado. El sistema lo dice al final de tu respuesta y ofrece cancelarla. Tú confirma solo esta cancelación, en una frase, y no preguntes nada más.`
-          : null,
+          : EL_MENSAJE_AHORA,
       ]
         .filter(Boolean)
         .join(' ');
@@ -1936,7 +1944,7 @@ export class HerramientasService {
         pago: t.idioma === 'en' ? 'at the venue' : 'en el local',
         recordatorio: !!r.recordatorio,
         no_se_pudo_anadir: r.fallidas.map((f) => ({ servicio: f.tramo.servicio, motivo: f.motivo })),
-        nota: 'Reserva hecha. Confírmaselo en una frase con el total y la hora; menciona el recordatorio.',
+        nota: `Reserva hecha. Confírmaselo en una frase con el total y la hora; menciona el recordatorio. ${EL_MENSAJE_AHORA}`,
       },
       tarjetas: [confirmada],
       resumen: `reserva ${r.creadas.map((c) => c.id ?? '—').join(', ')}${avisos.length ? ` · ${avisos.join(' · ')}` : ''}`,
@@ -1985,6 +1993,9 @@ export class HerramientasService {
       ref: `c${i + 1}`,
       id: c.id,
       resumen: `${c.servicio} en ${c.sede}, ${c.fecha} a las ${c.hora} con ${c.profesional}`,
+      servicio: c.servicio,
+      fecha: c.fecha,
+      hora: c.hora,
     }));
     if (citas.length === 0) {
       return { datos: { citas: [], nota: 'No tiene citas próximas. Ofrécele buscar una.' }, tarjetas: [], resumen: 'mis citas: ninguna' };
@@ -2047,7 +2058,7 @@ export class HerramientasService {
           ? { reservada_junto_con: this.citaParaElModelo(junto, t) }
           : {}),
         nota: [
-          'Pregúntale si confirma la cancelación y espera su respuesta: NO llames a confirmar en esta misma respuesta.',
+          `Pregúntale si confirma la cancelación y espera su respuesta: NO llames a confirmar en esta misma respuesta. ${EL_MENSAJE_DESPUES}`,
           junto
             ? `Esta cita se reservó junto con la de ${junto.servicio} (en reservada_junto_con), que sigue activa y NO se cancela con esta. Díselo al preguntarle, y ofrécele cancelar también esa después, con su propia confirmación.`
             : null,

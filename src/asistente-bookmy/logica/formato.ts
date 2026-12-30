@@ -149,6 +149,28 @@ export function idiomaClaro(texto: string | null | undefined): Idioma | null {
 }
 
 /**
+ * Lo que no se ve o rompe la línea: controles (saltos, tabuladores),
+ * formato (bidi, ancho cero) y separadores de línea o de párrafo.
+ */
+export const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/** En una línea, sin «» dentro y como mucho `max` caracteres (con «…»). */
+export function enUnaLinea(valor: string, max: number): string {
+  const limpio = valor
+    .replace(INVISIBLE, ' ')
+    .replace(/[«»]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const letras = [...limpio];
+  return letras.length > max
+    ? `${letras
+        .slice(0, max - 1)
+        .join('')
+        .trimEnd()}…`
+    : limpio;
+}
+
+/**
  * 25 € · 33,50 € · 45.000 COP. Sin decimales cuando el importe es
  * redondo o la moneda no los usa (peso colombiano).
  */

@@ -15,6 +15,24 @@ import {
   LlmToolCall,
 } from '../assistant/providers/llm-provider.interface';
 import { OpenAiProvider } from '../assistant/providers/openai.provider';
+import {
+  esTextoFueraDeTema,
+  loQueVeElFiltro,
+  NOTA_DE_MEZCLA,
+  sinLoFueraDeTema,
+  textoFueraDeTema,
+} from '../assistant/tema/filtro-tema';
+import {
+  FiltroDeTemaService,
+  siLlegaEnseguida,
+} from '../assistant/tema/filtro-tema.service';
+import {
+  AVISO_DE_LA_QUE_FALTA,
+  avisoDeSoloElMensaje,
+  type Encargo,
+  encargoDeMensaje,
+  mensajeAparte,
+} from '../assistant/tema/mensaje-para-otro';
 import { HERRAMIENTAS_ASISTENTE } from './asistente-bookmy.herramientas';
 import {
   instruccionesAsistente,
@@ -49,12 +67,15 @@ import { ChatAsistenteDto } from './dto/chat-asistente.dto';
 import {
   Afirmacion,
   afirmacionSinRespaldo,
+  daPorHecho,
   DatosDeReserva,
   datosDeCitaGuardada,
   diaDeFecha,
   importesEn,
   normalizarTexto,
+  notaDeHacerloAntes,
   notaDeRevision,
+  pideUnaCuenta,
   precioDeTotal,
   ProfesionalesDelTurno,
   Respaldo,
@@ -74,6 +95,10 @@ import {
 } from './logica/formato';
 import { normalizarClave } from './logica/horario';
 import {
+  daVueltasConElSi,
+  diceSiOSuVerbo,
+  rechazaLaPropuesta,
+  yaNoVaConEso,
   herramientaObligada,
   pideAnadir,
   vuelveAPedirElSi,
@@ -220,6 +245,67 @@ function pistaDeAccion(dto: ChatAsistenteDto): string | null {
 }
 
 /**
+ * Lo que dice la app al tocar una tarjeta de este chat, en sus dos idiomas
+ * (los textos de su tema.ts); null si no hay tal tarjeta. Lo de un botón no
+ * pasa por el filtro de tema, así que su texto se escribe aquí: quien llame
+ * a la API a mano podría mandar cualquier cosa con un botón de verdad.
+ */
+function textosDelToque(
+  accion: ChatAsistenteDto['accion'],
+  ctx: ContextoConversacion,
+): Record<Idioma, string> | null {
+  if (!accion) return null;
+  const { tipo, ref } = accion;
+  const enLaMemoria = <T extends { ref: string }>(lista: T[]) =>
+    ref ? lista.find((x) => x?.ref === ref) : undefined;
+  switch (tipo) {
+    case 'elegir_hueco': {
+      const h = enLaMemoria(ctx.huecos);
+      return h
+        ? {
+            es: `A las ${h.hora} con ${h.profesional}`,
+            en: `At ${h.hora} with ${h.profesional}`,
+          }
+        : null;
+    }
+    case 'elegir_opcion': {
+      const o = enLaMemoria(ctx.opciones);
+      return o
+        ? {
+            es: `${o.servicio} en ${o.sede}`,
+            en: `${o.servicio} at ${o.sede}`,
+          }
+        : null;
+    }
+    case 'cancelar_cita': {
+      const c = enLaMemoria(ctx.citas);
+      return c?.servicio
+        ? {
+            es: `Quiero cancelar la cita de ${c.servicio} (${c.fecha} a las ${c.hora})`,
+            en: `I want to cancel my ${c.servicio} appointment (${c.fecha} at ${c.hora})`,
+          }
+        : null;
+    }
+    case 'confirmar': {
+      const suya = [ctx.propuesta, ctx.ultimaEjecutada].find(
+        (x) => !!ref && x?.ref === ref,
+      );
+      if (!suya) return null;
+      return suya.tipo === 'CANCELACION'
+        ? { es: 'Sí, cancélala', en: 'Yes, cancel it' }
+        : { es: 'Confirmo', en: 'I confirm' };
+    }
+    /* Un extra no lleva referencia, y decirle que sí a nada no hace nada. */
+    case 'aceptar_extra':
+      return { es: 'Sí, añádelo', en: 'Yes, add it' };
+    case 'rechazar_extra':
+      return { es: 'No, gracias', en: 'No, thanks' };
+    default:
+      return null;
+  }
+}
+
+/**
  * Texto cuando el modelo no escribe nada: si hay tarjetas, una frase
  * que les dé paso (nunca un "no puedo ayudarte" encima de una reserva
  * que sí se hizo); si no hay nada, el texto de reserva.
@@ -312,6 +398,10 @@ export function respaldoDelTurno(
      * sus huecos en la memoria o su nombre entero.
      */
     serviciosDeLosHuecos?: string[] | null;
+    /** pidió una cuenta con el precio (ver pideUnaCuenta) */
+    cuenta?: boolean;
+    /** pidió un mensaje para otra persona (ver encargoDeMensaje) */
+    encargo?: Encargo | null;
   } = {},
   ahora = Date.now(),
 ): Respaldo {
@@ -389,6 +479,9 @@ export function respaldoDelTurno(
     pendiente,
     ejecutada: ejecutada?.tipo ?? null,
     hoy,
+    cuenta: turno.cuenta,
+    encargo: turno.encargo,
+    tieneCitas: (ctx.perfil?.proximas ?? 0) > 0,
     huecos: huecos.length
       ? {
           dias: [...new Set(turno.diasDeHuecos ?? [])],
@@ -619,6 +712,74 @@ export function tarjetaQueFalta(
     total: formatearPrecio(total, moneda, p.idioma),
     pago: p.idioma === 'en' ? 'Pay at the venue' : 'Pagas en el local',
     prueba: p.modoPrueba,
+  };
+}
+
+/** ¿Esa respuesta enseñaba la propuesta que aún espera su «sí»? */
+export function ensenaLaPropuesta(
+  respuesta: { tarjetas?: unknown } | undefined,
+  propuesta: { ref: string } | null,
+): boolean {
+  return (
+    !!propuesta &&
+    Array.isArray(respuesta?.tarjetas) &&
+    (respuesta.tarjetas as Array<{ propuesta?: unknown } | null>).some(
+      (t) => t?.propuesta === propuesta.ref,
+    )
+  );
+}
+
+/**
+ * La propuesta que sigue esperando, con su tarjeta y una pregunta fija a la
+ * que un «Sí» le vale: se mira con la misma regla que lo obliga
+ * (herramientaObligada). Si no le valdría, la que pide pulsar Confirmar.
+ * Null si no hay ninguna viva o su tarjeta ya va en esta respuesta.
+ */
+function preguntaConSuTarjeta(p: {
+  ctx: ContextoConversacion;
+  tarjetas: Tarjeta[];
+  anteriores: Array<{ tarjetas?: unknown }>;
+  respaldo: Respaldo;
+  idioma: Idioma;
+  idiomaDeLaApp: Idioma;
+  modoPrueba: boolean;
+  /** El texto entero, si la pregunta lleva algo delante. */
+  conLoDeDelante?: (pregunta: string) => string;
+  /** Con el «Aún no está cancelada» delante: se acaba de dar por hecho. */
+  aunNo?: boolean;
+}): { texto: string; tarjeta: TarjetaResumen | TarjetaCancelacion } | null {
+  const sobre = p.ctx.propuesta?.tipo;
+  if (!sobre) return null;
+  const tarjeta = tarjetaQueFalta(sobre, p.ctx, p.tarjetas, p.anteriores, {
+    idioma: p.idiomaDeLaApp,
+    modoPrueba: p.modoPrueba,
+  });
+  if (!tarjeta) return null;
+  /* El camino de un texto que lo daba por hecho, sin el «aún no» (salvo
+     aunNo): enseña lo preparado y pregunta si lo confirma. */
+  const comoHecho: Afirmacion = {
+    tipo: sobre === 'CANCELACION' ? 'cancelacion_hecha' : 'reserva_hecha',
+    sobre,
+    ...(!p.aunNo && { deLoPreparado: false }),
+  };
+  const conRespaldo = (respaldo: Respaldo) => {
+    const { texto } = respuestaSinRespaldo(comoHecho, respaldo, p.idioma);
+    return p.conLoDeDelante?.(texto) ?? texto;
+  };
+  const texto = conRespaldo(p.respaldo);
+  const confirmaria =
+    herramientaObligada({
+      texto: 'Sí',
+      toque: false,
+      ctx: p.ctx,
+      anterior: { texto, tarjetas: [...p.tarjetas, tarjeta] },
+      mensajeAnterior: null,
+    }) === 'confirmar';
+  return {
+    texto: confirmaria
+      ? texto
+      : conRespaldo({ ...p.respaldo, soloLaPropuesta: false }),
+    tarjeta,
   };
 }
 
@@ -1319,6 +1480,7 @@ export class AsistenteBookmyService {
     private readonly herramientas: HerramientasService,
     private readonly anthropic: AnthropicProvider,
     private readonly openai: OpenAiProvider,
+    private readonly filtro: FiltroDeTemaService,
   ) {}
 
   /**
@@ -1634,7 +1796,12 @@ export class AsistenteBookmyService {
     inicio: number;
   }): Promise<RespuestaChat> {
     const { sesion, dto, config, conv, ctx, turno, modoPrueba } = t;
-    const texto = dto.texto.trim();
+    const recibido = dto.texto.trim();
+    const delToque = textosDelToque(dto.accion, ctx);
+    const texto =
+      !delToque || Object.values(delToque).includes(recibido)
+        ? recibido
+        : delToque[idiomaDelTexto(recibido) ?? ctx.perfil?.idioma ?? 'es'];
 
     /* Otra vez el Confirmar de algo que ya se hizo (un doble toque o el
        botón de una tarjeta vieja): se contesta más abajo sin el modelo y
@@ -1777,11 +1944,13 @@ export class AsistenteBookmyService {
         select: { rol: true, texto: true, tarjetas: true, createdAt: true },
       })
     ).reverse();
-    const historial = recortarHistorial(
-      anteriores
-        .filter((m) => m.texto)
-        .map((m) => ({ rol: m.rol === 'user' ? ('user' as const) : ('assistant' as const), texto: m.texto! })),
-    );
+    const dicho = anteriores
+      .filter((m) => m.texto)
+      .map((m) => ({ rol: m.rol === 'user' ? ('user' as const) : ('assistant' as const), texto: m.texto! }));
+    /* Lo que cortó el filtro de tema no vuelve al modelo. */
+    const deBookmy = sinLoFueraDeTema(dicho, (m) => m);
+    const historial = recortarHistorial(deBookmy);
+    const antesParaElFiltro = loQueVeElFiltro(dicho, historial);
     /* Un toque, o un mensaje sin idioma claro («ok»), sigue en el idioma
        en que se venía hablando: el último en que escribió claro o, si no
        se sabe, el de la última respuesta clara. */
@@ -1843,9 +2012,9 @@ export class AsistenteBookmyService {
       /* buscar_huecos mira el día que nombra lo que escribió (no un toque) */
       mensaje: dto.accion ? null : texto,
       /* y, si un profesional_id no lo hace, a quién nombró antes */
-      mensajesAnteriores: anteriores
-        .filter((m) => m.rol === 'user' && m.texto?.trim())
-        .map((m) => m.texto!)
+      mensajesAnteriores: deBookmy
+        .filter((m) => m.rol === 'user' && m.texto.trim())
+        .map((m) => m.texto)
         .reverse()
         .slice(0, 3),
       categorias,
@@ -1884,7 +2053,12 @@ export class AsistenteBookmyService {
     let modelo: string | null = null;
     let fallo = false;
     let cortadoPorTiempo = false;
+    let fueraDeTema = false;
     const tokens = { entrada: 0, salida: 0 };
+    const sumarTokens = (gasto?: { entrada: number; salida: number }) => {
+      tokens.entrada += gasto?.entrada ?? 0;
+      tokens.salida += gasto?.salida ?? 0;
+    };
     const opciones: LlmOpcionesChat = {
       modelo: this.config.modeloElegido(config),
       maxTokens: 700,
@@ -1905,6 +2079,8 @@ export class AsistenteBookmyService {
       posUltima > 0 && anteriores[posUltima - 1]?.rol === 'user'
         ? anteriores[posUltima - 1].texto
         : null;
+    /* La que esperaba su respuesta, antes de que el modelo prepare otra. */
+    const propuestaAlEmpezar = ctx.propuesta;
     let obligada: string | null = herramientaObligada({
       texto,
       toque: !!dto.accion,
@@ -1920,6 +2096,9 @@ export class AsistenteBookmyService {
        la primera llamada. */
     turnoHerramientas.siClaroPara =
       obligada === 'confirmar' ? (ctx.propuesta?.ref ?? null) : null;
+    /* El filtro de tema mira todo lo demás: ese «sí» ya se sabe de qué va,
+       y el texto de un toque lo ha puesto el servidor. */
+    const seFiltra = obligada !== 'confirmar' && !delToque;
     /* Lo que pidió añadir, para sugerir_extra si el modelo no lo pasa.
        Con la memoria, como en herramientaObligada: el servicio que ya va
        a reservar («añade también un corte» con el corte preparado) no es
@@ -1960,7 +2139,65 @@ export class AsistenteBookmyService {
       sedeDelHabitual,
       /* los servicios de la última tarjeta de huecos, por sus tramos */
       serviciosDeLosHuecos: null as string[] | null,
+      cuenta: !dto.accion && pideUnaCuenta(texto),
+      /* «Escríbele a mi marido…»: lo de dentro no lo dice el asistente */
+      encargo: dto.accion
+        ? null
+        : encargoDeMensaje({
+            canal: 'cliente',
+            texto,
+            anterior: ultimaRespuesta?.texto,
+            suNombre: perfil.nombre,
+          }),
     };
+
+    /** La propuesta que enseñó la última respuesta, otra vez con su tarjeta. */
+    const laPendiente = (conLoDeDelante?: (pregunta: string) => string) =>
+      ensenaLaPropuesta(ultimaRespuesta, ctx.propuesta)
+        ? preguntaConSuTarjeta({
+            ctx,
+            tarjetas: [],
+            anteriores,
+            respaldo: respaldoDelTurno([], ctx, enEsteTurno),
+            idioma,
+            idiomaDeLaApp: perfil.idioma,
+            modoPrueba,
+            conLoDeDelante,
+          })
+        : null;
+
+    /* Justo detrás de un «no» del filtro, un «vale» o un «hazlo» puede ir por
+       lo que no se le contestó: se le vuelve a preguntar, sin el modelo. Con
+       un «sí», con el verbo de la propuesta o con el botón, adelante. */
+    if (
+      obligada === 'confirmar' &&
+      ctx.propuesta &&
+      esTextoFueraDeTema(ultimaRespuesta?.texto) &&
+      !diceSiOSuVerbo(texto, ctx.propuesta.tipo)
+    ) {
+      const pregunta = laPendiente();
+      if (pregunta) {
+        return this.responder({
+          convId: conv.id,
+          turno,
+          ctx,
+          texto: pregunta.texto,
+          tarjetas: [pregunta.tarjeta],
+          restantesHoy,
+          modoPrueba,
+          error: false,
+          herramientas: [
+            {
+              herramienta: 'revisión',
+              resumen:
+                'un «vale» detrás de un «no» del filtro: vuelve a preguntar',
+            },
+          ],
+          modelo,
+          tokens,
+        });
+      }
+    }
 
     try {
       for (let vuelta = 1; vuelta <= MAX_VUELTAS; vuelta++) {
@@ -1974,7 +2211,7 @@ export class AsistenteBookmyService {
         }
         /* Las herramientas van siempre: Anthropic rechaza una conversación
            con tool_use si la petición no las declara. */
-        const r = await this.proveedor().chat(
+        const llamada = this.proveedor().chat(
           conNotaDeIdioma(mensajes),
           HERRAMIENTAS_ASISTENTE,
           true,
@@ -1982,10 +2219,46 @@ export class AsistenteBookmyService {
             ? { ...opciones, herramientaObligatoria: obligada }
             : opciones,
         );
+        if (vuelta === 1 && seFiltra) {
+          /* Nada de la primera llamada se usa sin saber el tema, tampoco su
+             fallo: si es de Bookmy, salta en el `await` de más abajo. */
+          llamada.catch(() => undefined);
+          /* El filtro va a la vez que ella: así no alarga el turno. */
+          const { tema, tokens: delFiltro } = await this.filtro.mirar({
+            canal: 'cliente',
+            texto,
+            antes: antesParaElFiltro,
+            proveedor: this.proveedor(),
+            modelo: opciones.modelo,
+            mientras: llamada,
+          });
+          sumarTokens(delFiltro);
+          /* Con su modelo, aunque la llamada fallara: con tokens sin modelo
+             el panel no puede estimar el gasto de todo el periodo. */
+          if (delFiltro.entrada) modelo = opciones.modelo ?? proveedor.modelo;
+          if (tema !== 'bookmy') {
+            /* Lo que conteste ya no se usa, pero se gasta y se apunta. */
+            const apuntada = llamada.then(
+              (r) => {
+                modelo = r.model;
+                sumarTokens(r.usage);
+              },
+              () => undefined,
+            );
+            if (tema === 'fuera') {
+              fueraDeTema = true;
+              await siLlegaEnseguida(apuntada);
+              break;
+            }
+            /* Otra vuelta, con la nota y la misma herramienta obligada. */
+            mensajes.push({ role: 'system', content: NOTA_DE_MEZCLA });
+            continue;
+          }
+        }
+        const r = await llamada;
         obligada = null;
         modelo = r.model;
-        tokens.entrada += r.usage?.entrada ?? 0;
-        tokens.salida += r.usage?.salida ?? 0;
+        sumarTokens(r.usage);
         if (r.content) ultimoTexto = r.content;
 
         const llamadas: LlmToolCall[] = r.toolCalls ?? [];
@@ -2015,6 +2288,30 @@ export class AsistenteBookmyService {
             mensajes.push({
               role: 'system',
               content: notaDeRevision(sinRespaldo, propio, respaldo),
+            });
+            continue;
+          }
+          /* «Cancela la cita y avisa a mi madre»: el mensaje ya la da por
+             cancelada y no lo está. Una vuelta para prepararlo antes. */
+          const sinHacerAntes =
+            propio && enEsteTurno.encargo?.yHacerlo
+              ? daPorHecho(propio, respaldo)
+              : null;
+          if (
+            sinHacerAntes &&
+            !revisado &&
+            vuelta < MAX_VUELTAS &&
+            Date.now() - t.inicio <= PRESUPUESTO_TURNO_MS
+          ) {
+            revisado = true;
+            turnoHerramientas.enRevision = true;
+            usadas.push({
+              herramienta: 'revisión',
+              resumen: `el mensaje da por hecho «${sinHacerAntes}»: se le pide prepararlo antes`,
+            });
+            mensajes.push({
+              role: 'system',
+              content: notaDeHacerloAntes(sinHacerAntes),
             });
             continue;
           }
@@ -2117,6 +2414,34 @@ export class AsistenteBookmyService {
       this.logger.error(`Asistente Bookmy: el modelo no respondió (conversación ${conv.id}): ${e instanceof Error ? e.message : e}`);
     }
 
+    /* No es de Bookmy: el «no» es un texto fijo y sale tal cual, sin la
+       revisión de más abajo. Si la última respuesta esperaba un «sí»,
+       vuelve con su tarjeta: la de antes ya no tiene los botones
+       encendidos. */
+    if (fueraDeTema) {
+      /* «No, déjala. ¿Quién ganó ayer?»: ya ha dicho que no */
+      const pendiente = rechazaLaPropuesta(texto)
+        ? null
+        : laPendiente((pregunta) =>
+            textoFueraDeTema('cliente', idioma, pregunta),
+          );
+      return this.responder({
+        convId: conv.id,
+        turno,
+        ctx,
+        texto: pendiente?.texto ?? textoFueraDeTema('cliente', idioma),
+        tarjetas: pendiente ? [pendiente.tarjeta] : [],
+        restantesHoy,
+        modoPrueba,
+        error: false,
+        herramientas: [
+          { herramienta: 'filtro de tema', resumen: 'fuera de tema' },
+        ],
+        modelo,
+        tokens,
+      });
+    }
+
     /* Cortado por tiempo: un texto fijo que encaje con lo que pasó y todas
        las tarjetas que ya hay (una reserva hecha nunca se pierde). */
     let textoLimpio = cortadoPorTiempo
@@ -2127,6 +2452,55 @@ export class AsistenteBookmyService {
       textoLimpio = textoDeRespaldo(tarjetas, idioma);
       if (tarjetas.length === 0) fallo = true;
     }
+
+    /* La pregunta fija por lo que aún espera su «sí», con su tarjeta y algo
+       delante (el mensaje que ha escrito, o que no puede avisar a nadie). */
+    const vaLaPreguntaFija = (
+      conLoDeDelante: ((pregunta: string) => string) | undefined,
+      porque: string,
+      aunNo = false,
+    ): boolean => {
+      const ref = ctx.propuesta?.ref;
+      const lasDemas = tarjetas.filter(
+        (x) => !('propuesta' in x) || x.propuesta !== ref,
+      );
+      const pregunta = preguntaConSuTarjeta({
+        ctx,
+        tarjetas: lasDemas,
+        anteriores,
+        /* La respuesta ya volvía a esa propuesta: ver además sus citas no lo
+           cambia (y si con esas tarjetas el «sí» no valiera, lo mira
+           preguntaConSuTarjeta). */
+        respaldo: {
+          ...respaldoDelTurno(tarjetas, ctx, enEsteTurno),
+          soloLaPropuesta: true,
+        },
+        idioma: idiomaDelTexto(textoLimpio) ?? idioma,
+        idiomaDeLaApp: perfil.idioma,
+        modoPrueba,
+        conLoDeDelante,
+        aunNo,
+      });
+      if (!pregunta) return false;
+      this.logger.warn(
+        `Asistente Bookmy: ${porque}; va la pregunta fija (conversación ${conv.id}).`,
+      );
+      usadas.push({
+        herramienta: 'revisión',
+        resumen: `${porque}: pregunta fija`,
+      });
+      textoLimpio = pregunta.texto;
+      if (lasDemas.length === tarjetas.length) tarjetas.push(pregunta.tarjeta);
+      return true;
+    };
+    /* ¿Se le está preguntando por la propuesta? La prepara ahora, o se la
+       acababa de enseñar y no ha dicho que no. */
+    const sigueEnElAire = () =>
+      !dto.accion &&
+      !confirmarFallido &&
+      (ensenaLaPropuesta({ tarjetas }, ctx.propuesta ?? null) ||
+        (ensenaLaPropuesta(ultimaRespuesta, ctx.propuesta ?? null) &&
+          !rechazaLaPropuesta(texto)));
 
     /* Nunca se dice que algo está preparado o hecho si ninguna tarjeta lo
        respalda: si aun así lo dice, va un texto fijo que pide elegir de
@@ -2148,10 +2522,30 @@ export class AsistenteBookmyService {
            el texto: si solo sobra la frase de un botón, se quita esa. Con
            el aviso de un confirmar que no salió delante, el texto ya no
            solo pregunta por lo preparado: no se le pide un «sí». */
-        const idiomaTexto = idiomaDelTexto(textoLimpio) ?? idioma;
-        const respaldoFijo: Respaldo = confirmarFallido
-          ? { ...respaldo, soloLaPropuesta: false }
-          : respaldo;
+        const idiomaTexto =
+          idiomaDelTexto(
+            mensajeAparte(textoLimpio, enEsteTurno.encargo).suyo,
+          ) ?? idioma;
+        /* «Esa no, la otra», y el modelo no ha preparado la otra: con lo que
+           acaba de descartar delante, un «Sí» distraído haría justo eso. */
+        const descartada =
+          !ensenaLaPropuesta({ tarjetas }, ctx.propuesta ?? null) &&
+          yaNoVaConEso({
+            mensaje: dto.accion ? null : texto,
+            anterior: ultimaRespuesta ?? null,
+            ctx,
+          });
+        const respaldoFijo: Respaldo = descartada
+          ? {
+              ...respaldo,
+              pendiente: null,
+              propuesta: null,
+              cancelacion: null,
+              soloLaPropuesta: false,
+            }
+          : confirmarFallido
+            ? { ...respaldo, soloLaPropuesta: false }
+            : respaldo;
         let fijo = respuestaSinRespaldo(
           sinRespaldo,
           respaldoFijo,
@@ -2205,6 +2599,15 @@ export class AsistenteBookmyService {
             })
           : null;
         if (falta) tarjetas.push(falta);
+        /* «He avisado al salón. ¿Confirmas que la cancele?»: el aviso no era
+           verdad, pero la pregunta sí hacía falta. */
+        if (sinRespaldo.tipo === 'mensaje_enviado' && sigueEnElAire()) {
+          const aviso = textoLimpio;
+          vaLaPreguntaFija(
+            (pregunta) => `${aviso}\n\n${pregunta}`,
+            'decía que avisaba y perdía la pregunta',
+          );
+        }
       }
     }
 
@@ -2230,41 +2633,21 @@ export class AsistenteBookmyService {
       vuelveAPedirElSi({
         texto: textoLimpio,
         mensaje: dto.accion ? null : texto,
+        anterior: ultimaRespuesta ?? null,
         ctx,
         confirmarBloqueado,
       })
     ) {
-      const sobre = ctx.propuesta.tipo;
-      const suya = tarjetaQueFalta(sobre, ctx, tarjetas, anteriores, {
-        idioma: perfil.idioma,
+      const pregunta = preguntaConSuTarjeta({
+        ctx,
+        tarjetas,
+        anteriores,
+        respaldo: respaldoDelTurno(tarjetas, ctx, enEsteTurno),
+        idioma: idiomaDelTexto(textoLimpio) ?? idioma,
+        idiomaDeLaApp: perfil.idioma,
         modoPrueba,
       });
-      if (suya) {
-        const confirmaria = (texto: string) =>
-          herramientaObligada({
-            texto: 'Sí',
-            toque: false,
-            ctx,
-            anterior: { texto, tarjetas: [...tarjetas, suya] },
-            mensajeAnterior: null,
-          }) === 'confirmar';
-        const respaldo = respaldoDelTurno(tarjetas, ctx, enEsteTurno);
-        const idiomaTexto = idiomaDelTexto(textoLimpio) ?? idioma;
-        /* El camino de un texto que lo daba por hecho, sin el «aún no»:
-           enseña lo preparado y pregunta si lo confirma. */
-        const comoHecho: Afirmacion = {
-          tipo: sobre === 'CANCELACION' ? 'cancelacion_hecha' : 'reserva_hecha',
-          sobre,
-          deLoPreparado: false,
-        };
-        let fijo = respuestaSinRespaldo(comoHecho, respaldo, idiomaTexto);
-        if (!confirmaria(fijo.texto)) {
-          fijo = respuestaSinRespaldo(
-            comoHecho,
-            { ...respaldo, soloLaPropuesta: false },
-            idiomaTexto,
-          );
-        }
+      if (pregunta) {
         this.logger.warn(
           `Asistente Bookmy: pedía el «sí» sin su tarjeta; va la pregunta fija con ella (conversación ${conv.id}).`,
         );
@@ -2272,9 +2655,43 @@ export class AsistenteBookmyService {
           herramienta: 'revisión',
           resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
         });
-        textoLimpio = fijo.texto;
-        tarjetas.push(suya);
+        textoLimpio = pregunta.texto;
+        tarjetas.push(pregunta.tarjeta);
       }
+    }
+
+    /* Ya dijo que sí a esto mismo y el modelo lo vuelve a preguntar de una
+       forma a la que otro «sí» tampoco valdría: la pregunta fija, con su
+       tarjeta (daVueltasConElSi). Si además ha escrito el mensaje para otra
+       persona, va delante: eso también se lo habían pedido. */
+    if (
+      !cortadoPorTiempo &&
+      !fallo &&
+      !sustituido &&
+      !confirmarFallido &&
+      daVueltasConElSi({
+        texto: textoLimpio,
+        tarjetas,
+        mensaje: dto.accion ? null : texto,
+        anterior: ultimaRespuesta ?? null,
+        alEmpezar: propuestaAlEmpezar,
+        ctx,
+        confirmarBloqueado,
+      })
+    ) {
+      const { mensaje } = mensajeAparte(
+        textoLimpio,
+        enEsteTurno.encargo ?? {
+          canal: 'cliente',
+          pedido: '',
+          suNombre: perfil.nombre,
+          yHacerlo: false,
+        },
+      );
+      vaLaPreguntaFija(
+        mensaje ? (x) => `${mensaje}\n\n${x}` : undefined,
+        'volvía a pedir un «sí» ya dado',
+      );
     }
 
     /* Se canceló una cita reservada junto con otra (servicio y extra): se
@@ -2298,6 +2715,54 @@ export class AsistenteBookmyService {
         )}`;
       } else if (!dice.ofrece) {
         textoLimpio = `${textoLimpio} ${textoCancelarTambien(idiomaTexto)}`;
+      }
+    }
+
+    /* El mensaje para otra persona da por hecho algo que aquí no se ha
+       hecho. Si es lo que aún espera su «sí», detrás del mensaje va la
+       pregunta fija con su tarjeta: con un aviso («si quieres cancelarla,
+       dímelo») el «Sí» no valdría. Si no, se le dice que es solo el mensaje,
+       para que no crea que ya está. */
+    const respaldoFinal = respaldoDelTurno(tarjetas, ctx, enEsteTurno);
+    const soloElMensaje =
+      cortadoPorTiempo || sustituido
+        ? null
+        : daPorHecho(textoLimpio, respaldoFinal);
+    if (soloElMensaje) {
+      const { mensaje } = mensajeAparte(textoLimpio, enEsteTurno.encargo);
+      /* con su tarjeta ya en la respuesta, un aviso detrás de la pregunta
+         haría que el «Sí» no valiera nunca */
+      const ensenaLaSuya = ensenaLaPropuesta({ tarjetas }, ctx.propuesta ?? null);
+      const yaLoPregunta =
+        ensenaLaSuya &&
+        herramientaObligada({
+          texto: 'Sí',
+          toque: false,
+          ctx,
+          anterior: { texto: textoLimpio, tarjetas },
+          mensajeAnterior: null,
+        }) === 'confirmar';
+      const vaLaPregunta =
+        !yaLoPregunta &&
+        soloElMensaje === ctx.propuesta?.tipo &&
+        sigueEnElAire() &&
+        vaLaPreguntaFija(
+          (x) => `${mensaje}\n\n${x}`,
+          `el mensaje da por hecho «${soloElMensaje}» y aún espera su «sí»`,
+          true,
+        );
+      if (!vaLaPregunta && !ensenaLaSuya) {
+        usadas.push({
+          herramienta: 'revisión',
+          resumen: `el mensaje da por hecho «${soloElMensaje}»: se dice que es solo el mensaje`,
+        });
+        const yaHizoOtra =
+          soloElMensaje !== 'CAMBIO' &&
+          !!respaldoFinal.hechoEnElChat?.includes(soloElMensaje);
+        const aviso = yaHizoOtra
+          ? AVISO_DE_LA_QUE_FALTA[idioma][soloElMensaje]
+          : avisoDeSoloElMensaje('cliente', idioma, soloElMensaje);
+        textoLimpio = `${textoLimpio}\n\n${aviso}`;
       }
     }
 

@@ -50,6 +50,16 @@ import { fechaRelativa } from '../formato';
 import { ventanaDeFranja } from '../huecos';
 import { DIA_DE_LA_SEMANA, diaSemanaDeDia, sumarDias } from '../tiempo';
 import { TarjetaNegocio } from '../../negocio/asistente-negocio.tipos';
+import {
+  aQuienVa,
+  diceQueAvisa,
+  type Encargo,
+  type Hecho as HechoDelMensaje,
+  huboQueHacer,
+  mensajeAparte,
+  NOTA_NO_AVISAS,
+  textoNoEnvio,
+} from '../../../assistant/tema/mensaje-para-otro';
 import { textoDeOtraHoraNegocio } from './otra-hora-negocio';
 import { botonDelPanelNegocio } from './botones-negocio';
 import {
@@ -127,6 +137,13 @@ export interface RespaldoNegocio {
    * cliente o de todos que cubra ese día.
    */
   agendas?: AgendaMirada[];
+  /**
+   * Opcional: el mensaje que le pide para otra persona («escríbele a Ana»).
+   * Lo de dentro no lo dice el asistente: aquí no se mira.
+   */
+  encargo?: Encargo | null;
+  /** Opcional: las tarjetas de los mensajes anteriores del chat. */
+  tarjetasDeAntes?: TarjetaNegocio[];
 }
 
 /** Lo que miró una búsqueda de huecos (de `datos.buscado` y lo que devolvió). */
@@ -7634,7 +7651,92 @@ export function afirmacionNegocioSinRespaldo(
   texto: string,
   r: RespaldoNegocio,
 ): AfirmacionNegocio | null {
-  return buscarSinRespaldo(texto, r)?.afirmacion ?? null;
+  const { suyo } = mensajeAparte(texto, r.encargo);
+  if (diceQueAvisa(suyo, avisaBookmy(r))) {
+    return { tipo: 'mensaje_enviado', accion: null };
+  }
+  return buscarSinRespaldo(suyo, r)?.afirmacion ?? null;
+}
+
+/* ── El mensaje que escribe para otra persona ──────────────── */
+
+/** Las tarjetas del chat, de la primera a la última. */
+const tarjetasDelChat = (r: RespaldoNegocio): TarjetaNegocio[] => [
+  ...lista(r.tarjetasDeAntes),
+  ...r.tarjetas,
+];
+
+/** Bookmy avisa al cliente al cancelar o mover su cita desde aquí. */
+const avisaBookmy = (r: RespaldoNegocio): boolean =>
+  r.ejecutada?.tipo === 'CANCELACION' ||
+  r.ejecutada?.tipo === 'CAMBIO' ||
+  tarjetasDelChat(r).some(
+    (t) => t.tipo === 'cancelada' || t.tipo === 'cambiada',
+  );
+
+/** Lo que consta en el chat de las citas de ese cliente (o de todos, sin nombre). */
+function constaEnElChat(
+  r: RespaldoNegocio,
+  quien: string | null,
+): Set<HechoDelMensaje> {
+  const es = (nombre?: string | null) =>
+    !quien ||
+    !nombre ||
+    palabrasDeNombre(nombre).some((p) => mismaPalabra(p, quien));
+  const consta = new Set<HechoDelMensaje>();
+  for (const t of tarjetasDelChat(r)) {
+    if (t.tipo === 'citas') {
+      for (const x of lista(t.citas)) {
+        if (!x || !es(x.cliente?.nombre)) continue;
+        consta.add(ANULADA.test(x.estado ?? '') ? 'CANCELACION' : 'RESERVA');
+      }
+      continue;
+    }
+    const hecho = HECHA_POR_TARJETA[t.tipo];
+    if (!hecho || hecho === 'ALTA_CLIENTE') continue;
+    if (!es('cliente' in t ? t.cliente?.nombre : null)) continue;
+    consta.add(hecho);
+    if (hecho === 'CAMBIO') consta.add('RESERVA');
+  }
+  return consta;
+}
+
+/**
+ * Lo que el mensaje para otra persona da por hecho y en este chat no consta:
+ * «Hola, Ana. Hemos cancelado tu cita» sin haberla cancelado. El mensaje se
+ * queda como está (puede que ya la haya cancelado por su cuenta), pero se dice.
+ */
+export function daPorHechoNegocio(
+  texto: string,
+  r: RespaldoNegocio,
+): HechoDelMensaje | null {
+  const { mensaje } = mensajeAparte(texto, r.encargo);
+  if (!mensaje) return null;
+  const preparado = prepararTexto(mensaje);
+  const t = normalizarTexto(enfatico(preparado));
+  const frases = frasesDe(t);
+  const originales = frasesDe(preparado);
+  const dichos = halladas(
+    t,
+    frases,
+    originales.length === frases.length ? originales : null,
+  ).flatMap((h): HechoDelMensaje[] => {
+    const loDaPorHecho =
+      h.clase === 'accion' ||
+      h.clase === 'resultado' ||
+      (h.clase === 'estado' && h.accion === 'CANCELACION');
+    return loDaPorHecho &&
+      !h.negada &&
+      !h.anuncia &&
+      h.accion &&
+      h.accion !== 'ALTA_CLIENTE'
+      ? [h.accion]
+      : [];
+  });
+  const consta = constaEnElChat(r, aQuienVa(mensaje));
+  return (
+    [huboQueHacer(mensaje), ...dichos].find((x) => x && !consta.has(x)) ?? null
+  );
 }
 
 /* ── La nota para el modelo ────────────────────────────────── */
@@ -7660,6 +7762,13 @@ const COMO_SE_PREPARA: Record<TipoPropuestaNegocio, string> = {
   CANCELACION: 'llama a agenda y a preparar_cancelacion con esa cita',
   CAMBIO: 'llama a buscar_huecos con cita_ref y después a preparar_cambio',
   ALTA_CLIENTE: 'llama a preparar_alta_cliente con su nombre, teléfono y email',
+};
+
+/** Lo que da por hecho un mensaje, después de «da por hecho que». */
+const HECHO_EN_EL_MENSAJE: Record<HechoDelMensaje, string> = {
+  RESERVA: 'la cita está reservada',
+  CANCELACION: 'la cita está cancelada',
+  CAMBIO: 'la cita está cambiada',
 };
 
 /** Lo hecho, dicho para la nota: «reservar la cita de Ana López». */
@@ -7792,6 +7901,13 @@ function sinLlamar(r: RespaldoNegocio, herramienta: string): string {
 }
 
 /**
+ * Pedía hacer algo y, además, un mensaje («cancela la cita de Ana y
+ * avísala»), y el mensaje lo da por hecho: primero se prepara.
+ */
+export const notaDeHacerloAntesNegocio = (hecho: HechoDelMensaje): string =>
+  `REVISIÓN DEL SISTEMA: el mensaje que has escrito da por hecho que ${HECHO_EN_EL_MENSAJE[hecho]}, pero en este chat no se ha hecho. Si quien te escribe te ha pedido hacerlo, ${COMO_SE_PREPARA[hecho]} y preséntalo como propuesta: el mensaje va después, cuando esté hecho. Si solo te ha pedido el mensaje, repítelo tal cual. ${SIN_CONFIRMAR}`;
+
+/**
  * Nota de sistema para que el modelo lo arregle en una llamada más.
  * Nunca le empuja a confirmar.
  */
@@ -7800,7 +7916,10 @@ export function notaDeRevisionNegocio(
   texto: string,
   r: RespaldoNegocio,
 ): string {
-  const hallada = buscarSinRespaldo(texto, r);
+  if (a.tipo === 'mensaje_enviado') {
+    return `REVISIÓN DEL SISTEMA: tu respuesta («${texto.trim().slice(0, 300)}») ${NOTA_NO_AVISAS} ${SIN_CONFIRMAR}`;
+  }
+  const hallada = buscarSinRespaldo(mensajeAparte(texto, r.encargo).suyo, r);
   const lo =
     hallada &&
     hallada.afirmacion.tipo === a.tipo &&
@@ -8034,12 +8153,17 @@ const COMPROBAR: Record<string, { es: string; en: string }> = {
 
 /**
  * Texto fijo cuando, aun así, el texto afirma algo sin respaldo: nunca
- * dice que algo está hecho o preparado si no lo está.
+ * dice que algo está hecho o preparado si no lo está. Con el texto
+ * original, si decía que ya ha enviado un mensaje, el mensaje no se pierde.
  */
 export function textoNegocioSinRespaldo(
   a: AfirmacionNegocio,
   r: RespaldoNegocio,
+  original = '',
 ): string {
+  if (a.tipo === 'mensaje_enviado') {
+    return textoNoEnvio(r.idioma, original, r.encargo);
+  }
   const en = r.idioma === 'en';
   const hechos = loHecho(r);
   const partes = hechos.map((h) => hechoParaElDueno(h, en));

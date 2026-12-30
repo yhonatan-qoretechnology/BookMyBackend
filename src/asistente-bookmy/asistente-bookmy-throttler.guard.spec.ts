@@ -1,6 +1,11 @@
 import { ExecutionContext, HttpException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ThrottlerModuleOptions, ThrottlerStorage } from '@nestjs/throttler';
+import {
+  ThrottlerModuleOptions,
+  ThrottlerStorage,
+  ThrottlerStorageService,
+} from '@nestjs/throttler';
+import { conRelojesPropios } from '../assistant/guards/relojes-propios';
 import { PrismaService } from '../prisma/prisma.service';
 import { AsistenteThrottlerGuard } from './asistente-bookmy-throttler.guard';
 
@@ -139,5 +144,42 @@ describe('AsistenteThrottlerGuard', () => {
     expect(
       (sinIdioma.error?.getResponse() as { message: string }).message,
     ).toContain('Vas muy rápido');
+  });
+
+  it('cada persona lleva sus propios relojes', async () => {
+    const { storage } = await bloquear({ idioma: 'es' });
+    const [clave, , , , nombre] = (
+      storage.increment.mock.calls as unknown[][]
+    )[0];
+    expect(nombre).toBe(clave);
+  });
+});
+
+/* Con el almacén de verdad: el bloqueo de Ana no puede tocar la cuenta de Luis. */
+describe('conRelojesPropios', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  /** Los mensajes que lleva Luis tras descansar, con Ana bloqueada por medio. */
+  async function luisDescansado(almacen: ThrottlerStorage) {
+    const escribe = (quien: string) =>
+      almacen.increment(quien, 60_000, 3, 60_000, 'default');
+    for (let i = 0; i < 4; i += 1) await escribe('ana');
+    jest.advanceTimersByTime(30_000);
+    for (let i = 0; i < 2; i += 1) await escribe('luis');
+    jest.advanceTimersByTime(35_000);
+    await escribe('ana'); // se le acabó el bloqueo y vuelve
+    jest.advanceTimersByTime(90_000);
+    return (await escribe('luis')).totalHits;
+  }
+
+  it('la librería sola congela la cuenta de los demás', async () => {
+    expect(await luisDescansado(new ThrottlerStorageService())).toBe(3);
+  });
+
+  it('con relojes propios, Luis empieza de cero', async () => {
+    expect(
+      await luisDescansado(conRelojesPropios(new ThrottlerStorageService())),
+    ).toBe(1);
   });
 });

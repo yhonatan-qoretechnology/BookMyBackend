@@ -187,6 +187,10 @@ export interface CitaRecordada {
   clienteNombre: string;
   /** una línea para la nota de contexto */
   resumen: string;
+  /** Lo que dicen sus botones, como en su tarjeta (las de la agenda). */
+  servicio?: string;
+  fecha?: string;
+  hora?: string;
   /*
    * Lo que se vio al enseñarla (las guardadas antes de existir estos
    * campos no los traen: no cuentan para mover una cita por palabras).

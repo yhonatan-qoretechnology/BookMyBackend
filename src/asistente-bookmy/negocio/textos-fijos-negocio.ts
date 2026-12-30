@@ -1256,6 +1256,27 @@ export function textoNegocioOfreceCancelar(
   return `¿Te preparo ahora la cancelación de su cita ${deLaFecha(cuando)} a las ${hora}${sede ? ` en ${sede}` : ''}?`;
 }
 
+/**
+ * «Cancélala y avísala», ya hecho: a quién avisa Bookmy y a quién no. De una
+ * cita cancelada o movida desde el panel avisa a su cliente, en la app
+ * (AppointmentService.notifyClientAboutChange); de una reserva nueva, solo al
+ * equipo (notifyNewReservation). El mensaje se lo escribe si lo quiere: ya se
+ * sabe que está hecho.
+ */
+export function textoNegocioQuienAvisa(
+  hecho: 'RESERVA' | 'CANCELACION' | 'CAMBIO',
+  idioma: Idioma,
+): string {
+  if (hecho === 'RESERVA') {
+    return idioma === 'en'
+      ? "Bookmy doesn't notify the client about a new booking. If you want, I'll write the message for you to send."
+      : 'De una reserva nueva, Bookmy no avisa al cliente. Si quieres, te escribo el mensaje para que se lo mandes.';
+  }
+  return idioma === 'en'
+    ? "They'll get a notice in the Bookmy app. If you also want to send them a message, I'll write it for you."
+    : 'Le llega un aviso en la app de Bookmy. Si además quieres mandarle un mensaje, te lo escribo.';
+}
+
 /* ── El texto del turno ───────────────────────────────────── */
 
 /** Las tarjetas de algo hecho. */

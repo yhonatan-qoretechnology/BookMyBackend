@@ -2120,7 +2120,11 @@ describe('memoria del negocio · cuándo un mensaje señala al cliente sin nombr
     ]) {
       expect([solo, soloNombraAlCliente(ctx, solo, 36)]).toEqual([solo, true]);
     }
-    for (const otro of ['cuando viene ana molina?', 'Ana Molina quiere cancelar', 'para Luis']) {
+    for (const otro of [
+      'cuando viene ana molina?',
+      'Ana Molina quiere cancelar',
+      'para Luis',
+    ]) {
       expect([otro, soloNombraAlCliente(ctx, otro, 36)]).toEqual([otro, false]);
     }
   });

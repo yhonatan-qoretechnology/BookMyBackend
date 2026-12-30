@@ -8093,6 +8093,9 @@ export class HerramientasNegocioService {
       clienteId: v.cliente.id,
       clienteNombre: v.cliente.nombre,
       resumen: `${v.servicio} de ${v.cliente.nombre} en ${v.sede}, ${v.dia} a las ${v.hora} con ${v.profesional} (${v.estado})`,
+      servicio: v.servicio,
+      fecha: v.fecha,
+      hora: v.hora,
       /* Lo que se vio ahora: para mover una cita pedida con palabras y
          para ordenar las citas de varias agendas del turno. */
       turno: t.turno,

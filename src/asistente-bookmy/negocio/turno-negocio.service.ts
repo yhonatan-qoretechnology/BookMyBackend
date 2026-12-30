@@ -8,7 +8,8 @@
    puerta de consentimiento, el filtro de afirmaciones y la
    respuesta guardada soltando el turno. Las herramientas pasan
    SIEMPRE por HerramientasNegocioService, también las que pone el
-   servidor al tocar un botón.
+   servidor al tocar un botón. Lo que no es de Bookmy lo corta el
+   filtro de tema (assistant/tema) antes de usar nada del modelo.
 ============================================================ */
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { AsistenteBookmyConfig, Prisma } from '@prisma/client';
@@ -20,11 +21,30 @@ import {
   LlmToolCall,
 } from '../../assistant/providers/llm-provider.interface';
 import { OpenAiProvider } from '../../assistant/providers/openai.provider';
+import {
+  esTextoFueraDeTema,
+  loQueVeElFiltro,
+  NOTA_DE_MEZCLA,
+  sinLoFueraDeTema,
+  textoFueraDeTema,
+} from '../../assistant/tema/filtro-tema';
+import {
+  FiltroDeTemaService,
+  siLlegaEnseguida,
+} from '../../assistant/tema/filtro-tema.service';
+import {
+  avisoDeSoloElMensaje,
+  encargoDeMensaje,
+  pideAvisarle,
+  mensajeAparte,
+  trozosDeLaRespuesta,
+} from '../../assistant/tema/mensaje-para-otro';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CONFIRMAR_REPETIDO,
   diceQueNoSalio,
   enOtroIdioma,
+  ensenaLaPropuesta,
   notaDeIdiomaDelTurno,
   PRESUPUESTO_TURNO_MS,
   textoTurnoOcupado,
@@ -43,13 +63,16 @@ import {
   agendaMiradaDe,
   BusquedaDeHuecos,
   busquedaDeHuecosDe,
+  daPorHechoNegocio,
   detallesDePropuesta,
   fallaPorHoraOcupada,
+  notaDeHacerloAntesNegocio,
   notaDeRevisionNegocio,
   RespaldoNegocio,
   textoNegocioSinRespaldo,
 } from '../logica/negocio/afirmaciones-negocio';
 import {
+  diceSiOSuVerboNegocio,
   esSoloUnSiNegocio,
   TipoPropuestaNegocio,
 } from '../logica/negocio/consentimiento-negocio';
@@ -140,6 +163,7 @@ import {
   textoFijoNegocio,
   textoNegocioLoDemasSinPreparar,
   textoNegocioOfreceCancelar,
+  textoNegocioQuienAvisa,
   textoNegocioPreguntaDeSiempre,
   textoNegocioPropuestaQueYaNoEsta,
   textoNegocioRechazada,
@@ -1009,6 +1033,97 @@ export function prepararBoton(
 }
 
 /**
+ * Lo que manda el panel al tocar una tarjeta de este chat, en sus dos
+ * idiomas (los textos de su acciones.ts); null si lo que toca no está en la
+ * memoria. Lo de un botón no pasa por el filtro de tema, así que su texto se
+ * escribe aquí: quien llame a la API a mano podría mandar cualquier cosa con
+ * un botón de verdad.
+ */
+function textosDelBoton(
+  accion: NonNullable<ChatNegocioDto['accion']>,
+  ctx: MemoriaNegocio,
+): Record<Idioma, string> | null {
+  const esSuya = (x: { ref: string } | null) => x?.ref === accion.ref;
+  switch (accion.tipo) {
+    case 'elegir_hueco': {
+      const h = ctx.huecos.find(esSuya);
+      return h
+        ? {
+            es: `A las ${h.hora} con ${h.profesional}`,
+            en: `At ${h.hora} with ${h.profesional}`,
+          }
+        : null;
+    }
+    case 'elegir_cliente': {
+      const c = ctx.clientes.find(esSuya);
+      if (!c) return null;
+      const quien = c.contacto ? `${c.nombre} (${c.contacto})` : c.nombre;
+      return { es: quien, en: quien };
+    }
+    case 'cancelar_cita':
+    case 'mover_cita': {
+      const c = ctx.citas.find(esSuya);
+      if (!c?.servicio) return null;
+      const [es, en] =
+        accion.tipo === 'mover_cita'
+          ? ['mover', 'move']
+          : ['cancelar', 'cancel'];
+      const cual = `${c.servicio}, ${c.fecha}`;
+      return {
+        es: `Quiero ${es} la cita de ${c.clienteNombre}: ${cual} a las ${c.hora}`,
+        en: `I want to ${en} ${c.clienteNombre}'s appointment: ${cual} at ${c.hora}`,
+      };
+    }
+    /* El de algo que ya no está cierra el turno sin el modelo, pero su
+       texto se guarda igual en la conversación. */
+    case 'confirmar': {
+      const suya = [
+        ctx.propuesta,
+        ctx.ultimaEjecutada,
+        ...(ctx.descartadas ?? []),
+      ].find(esSuya);
+      return suya?.tipo === 'CANCELACION'
+        ? { es: 'Sí, cancélala', en: 'Yes, cancel it' }
+        : { es: 'Confirmo', en: 'I confirm' };
+    }
+  }
+}
+
+/**
+ * La propuesta que sigue esperando, con su tarjeta y su pregunta fija: sin
+ * ellas, el botón de antes ya no está encendido y un «sí» no valdría. Null
+ * si no hay ninguna.
+ */
+function repreguntaConSuTarjeta(p: {
+  ctx: MemoriaNegocio;
+  sesion: SesionNegocio;
+  anteriores: Array<{ rol: string; tarjetas: unknown }>;
+  idioma: Idioma;
+  /** Quería que saliera: dice antes que aún no está hecha. */
+  aunNo: (pendiente: PropuestaNegocio) => boolean;
+}): { texto: string; tarjeta: TarjetaNegocio } | null {
+  const pendiente = propuestaVigente(p.ctx);
+  if (!pendiente) return null;
+  const zona = zonaDeLaPropuestaNegocio(pendiente, p.ctx, p.sesion);
+  const tarjeta = tarjetaQueFaltaNegocio({
+    propuesta: pendiente,
+    anteriores: p.anteriores,
+    idioma: p.idioma,
+    zona,
+  });
+  if (!tarjeta) return null;
+  return {
+    tarjeta,
+    texto: textoNegocioRepregunta(
+      pendiente,
+      p.idioma,
+      diaEnZona(new Date(), zona),
+      { tarjeta, zona, panel: p.sesion.idioma, aunNo: p.aunNo(pendiente) },
+    ),
+  };
+}
+
+/**
  * Un turno del chat del negocio: el cerrojo del turno (409 si hay otro en
  * curso), guardar el mensaje, los topes, el modelo con las herramientas
  * del negocio, la puerta de consentimiento, el filtro de afirmaciones y
@@ -1024,6 +1139,7 @@ export class TurnoNegocioService {
     private readonly herramientas: HerramientasNegocioService,
     private readonly anthropic: AnthropicProvider,
     private readonly openai: OpenAiProvider,
+    private readonly filtroDeTema: FiltroDeTemaService,
   ) {}
 
   private proveedor(): LlmProvider {
@@ -1156,8 +1272,13 @@ export class TurnoNegocioService {
   ): Promise<RespuestaChatNegocio> {
     const { sesion, dto, config } = entrada;
     const convId = entrada.conversacion.id;
-    const texto = dto.texto.trim();
     const accion = dto.accion ?? null;
+    const recibido = dto.texto.trim();
+    const delBoton = accion && textosDelBoton(accion, ctx);
+    const texto =
+      !delBoton || Object.values(delBoton).includes(recibido)
+        ? recibido
+        : delBoton[idiomaDelTexto(recibido) ?? sesion.idioma];
 
     /* Otra vez el Confirmar de algo ya hecho (doble toque o una tarjeta
        vieja): se contesta sin el modelo, sin repetirlo y sin gastar tope. */
@@ -1257,14 +1378,14 @@ export class TurnoNegocioService {
         select: { rol: true, texto: true, tarjetas: true },
       })
     ).reverse();
-    const historial = recortarHistorial(
-      anteriores
-        .filter((m) => m.texto)
-        .map((m) => ({
-          rol: m.rol === 'user' ? ('user' as const) : ('assistant' as const),
-          texto: m.texto ?? '',
-        })),
-    );
+    const dichos = anteriores
+      .filter((m) => m.texto)
+      .map((m) => ({
+        rol: m.rol === 'user' ? ('user' as const) : ('assistant' as const),
+        texto: m.texto ?? '',
+      }));
+    /* Al modelo, sin las preguntas que cortó el filtro de tema. */
+    const historial = recortarHistorial(sinLoFueraDeTema(dichos, (m) => m));
     const idiomaConversacion =
       ctx.idiomaEscrito ?? idiomaDeLaConversacion(anteriores);
     if (!idiomaEscrito && idiomaConversacion) idioma = idiomaConversacion;
@@ -1369,38 +1490,22 @@ export class TurnoNegocioService {
          en la de la playa») se perdía sin decirlo y su botón ya no valía.
          No se confirma nada: hace falta el botón o un «sí» tras ella
          (R7A-10). */
-      const pendiente = propuestaVigente(ctx);
-      const zonaDeSuSede = zonaDeLaPropuestaNegocio(pendiente, ctx, sesion);
-      const suya = pendiente
-        ? tarjetaQueFaltaNegocio({
-            propuesta: pendiente,
-            anteriores,
-            idioma,
-            zona: zonaDeSuSede,
-          })
-        : null;
+      const suya = repreguntaConSuTarjeta({
+        ctx,
+        sesion,
+        anteriores,
+        idioma,
+        /* con su «sí» en el mensaje, dice antes que aún no la ha
+           confirmado (undécima ronda, 3699) */
+        aunNo: (pendiente) => quiereConfirmarNegocio(texto, pendiente),
+      });
       const ajena = textoSedeAjena(sesion.alcance, idioma);
       return this.cerrarTurno({
         convId,
         turno,
         ctx,
-        /* con su «sí» en el mensaje, dice antes que aún no la ha
-           confirmado (undécima ronda, 3699) */
-        texto:
-          pendiente && suya
-            ? `${ajena} ${textoNegocioRepregunta(
-                pendiente,
-                idioma,
-                diaEnZona(new Date(), zonaDeSuSede),
-                {
-                  tarjeta: suya,
-                  zona: zonaDeSuSede,
-                  panel: sesion.idioma,
-                  aunNo: quiereConfirmarNegocio(texto, pendiente),
-                },
-              )}`
-            : ajena,
-        tarjetas: suya ? [suya] : [],
+        texto: suya ? `${ajena} ${suya.texto}` : ajena,
+        tarjetas: suya ? [suya.tarjeta] : [],
         restantesHoy: topes.restantesHoy,
         error: false,
         herramientas: [
@@ -1722,6 +1827,39 @@ export class TurnoNegocioService {
       turno,
       tarjetasAnteriores: ultimaRespuesta?.tarjetas ?? null,
     });
+    /* Justo detrás de un «no» del filtro, un «vale» o un «hazlo» puede ir por
+       lo que no se le contestó: se le vuelve a preguntar, sin el modelo. Con
+       un «sí», con el verbo de la propuesta o con el botón, adelante. */
+    if (
+      siClaro &&
+      ctx.propuesta &&
+      esTextoFueraDeTema(ultimaRespuesta?.texto) &&
+      !diceSiOSuVerboNegocio(texto, ctx.propuesta)
+    ) {
+      const suya = repreguntaConSuTarjeta({
+        ctx,
+        sesion,
+        anteriores,
+        idioma,
+        aunNo: () => true,
+      });
+      if (suya) {
+        usadas.push({
+          herramienta: 'revisión',
+          resumen: 'un «vale» detrás de un «no» del filtro: vuelve a preguntar',
+        });
+        return this.cerrarTurno({
+          convId,
+          turno,
+          ctx,
+          texto: suya.texto,
+          tarjetas: [suya.tarjeta],
+          restantesHoy: topes.restantesHoy,
+          error: false,
+          herramientas: usadas,
+        });
+      }
+    }
     turnoHerramientas.siClaroPara = siClaro;
     let obligada: string | null = siClaro ? 'confirmar' : null;
 
@@ -1758,11 +1896,26 @@ export class TurnoNegocioService {
       });
     }
 
+    /* «Escríbele a Ana…»: lo de dentro del mensaje no lo dice el asistente. */
+    const encargo = accion
+      ? null
+      : encargoDeMensaje({
+          canal: 'negocio',
+          texto,
+          anterior: ultimaRespuesta?.texto,
+          suNombre: sesion.nombre,
+        });
+    const tarjetasDeAntes = anteriores.flatMap((m) =>
+      Array.isArray(m.tarjetas)
+        ? (m.tarjetas as unknown as TarjetaNegocio[])
+        : [],
+    );
+
     const zona = zonaPrincipal(sesion);
     const respaldo = (propio: string): RespaldoNegocio => {
       const pendiente = propuestaVigente(ctx);
       return {
-        idioma: idiomaDelTexto(propio) ?? idioma,
+        idioma: idiomaDelTexto(mensajeAparte(propio, encargo).suyo) ?? idioma,
         /* el de la cuenta: el de los botones del panel (V10) */
         panel: sesion.idioma,
         hoy: diaEnZona(new Date(), zona),
@@ -1782,6 +1935,8 @@ export class TurnoNegocioService {
         ejecutada,
         busquedas: [...busquedas],
         agendas: [...agendas],
+        ...(encargo ? { encargo } : {}),
+        tarjetasDeAntes,
       };
     };
 
@@ -1842,7 +1997,15 @@ export class TurnoNegocioService {
     let revisado = false;
     /* ya tuvo su vuelta para lo que faltaba de otro cliente (H1) */
     let completado = false;
+    /* Un «sí» claro ya se sabe de qué va, y el texto de un botón lo ha
+       puesto el servidor: lo demás pasa por el filtro de tema. */
+    const pasaPorElFiltro = !siClaro && !delBoton;
+    let fueraDeTema = false;
     const tokens = { entrada: 0, salida: 0 };
+    const sumarTokens = (gasto?: { entrada: number; salida: number }) => {
+      tokens.entrada += gasto?.entrada ?? 0;
+      tokens.salida += gasto?.salida ?? 0;
+    };
     const opciones: LlmOpcionesChat = {
       modelo: this.config.modeloElegido(config),
       maxTokens: 700,
@@ -1859,7 +2022,7 @@ export class TurnoNegocioService {
           );
           break;
         }
-        const r = await this.proveedor().chat(
+        const llamada = this.proveedor().chat(
           conNotaDeIdioma(mensajes),
           HERRAMIENTAS_NEGOCIO,
           true,
@@ -1867,10 +2030,47 @@ export class TurnoNegocioService {
             ? { ...opciones, herramientaObligatoria: obligada }
             : opciones,
         );
+        if (vuelta === 1 && pasaPorElFiltro) {
+          llamada.catch(() => undefined); // si falla, salta más abajo
+          /* El filtro de tema va a la vez que ella, para no alargar el
+             turno, y se espera antes de usar nada de lo que diga. */
+          const { tema, tokens: delFiltro } = await this.filtroDeTema.mirar({
+            canal: 'negocio',
+            texto,
+            antes: loQueVeElFiltro(dichos, historial),
+            proveedor: this.proveedor(),
+            modelo: opciones.modelo,
+            mientras: llamada,
+          });
+          sumarTokens(delFiltro);
+          /* Con su modelo, aunque la llamada falle: unos tokens sin él
+             dejan al superadmin sin estimación del gasto. */
+          if (delFiltro.entrada) {
+            modelo = opciones.modelo ?? this.config.proveedor().modelo;
+          }
+          if (tema !== 'bookmy') {
+            /* Lo que conteste ya no se usa, pero se gasta y se apunta. */
+            const apuntada = llamada.then(
+              (r) => {
+                modelo = r.model;
+                sumarTokens(r.usage);
+              },
+              () => undefined,
+            );
+            if (tema === 'fuera') {
+              fueraDeTema = true;
+              await siLlegaEnseguida(apuntada);
+              break;
+            }
+            /* Otra vuelta, con la nota y la misma herramienta obligada. */
+            mensajes.push({ role: 'system', content: NOTA_DE_MEZCLA });
+            continue;
+          }
+        }
+        const r = await llamada;
         obligada = null;
         modelo = r.model;
-        tokens.entrada += r.usage?.entrada ?? 0;
-        tokens.salida += r.usage?.salida ?? 0;
+        sumarTokens(r.usage);
 
         const pedidas: LlmToolCall[] = r.toolCalls ?? [];
         if (pedidas.length === 0) {
@@ -1900,6 +2100,30 @@ export class TurnoNegocioService {
             mensajes.push({
               role: 'system',
               content: notaDeRevisionNegocio(sinRespaldo, propio, r0),
+            });
+            continue;
+          }
+          /* «Cancela la cita de Ana y avísala»: el mensaje ya la da por
+             cancelada y no lo está. Una vuelta para prepararlo antes. */
+          const sinHacerAntes =
+            propio && encargo?.yHacerlo && !textoFijoDelTurno(r0.idioma)
+              ? daPorHechoNegocio(propio, r0)
+              : null;
+          if (
+            sinHacerAntes &&
+            !revisado &&
+            vuelta < MAX_VUELTAS &&
+            Date.now() - entrada.inicio <= PRESUPUESTO_TURNO_MS
+          ) {
+            revisado = true;
+            turnoHerramientas.enRevision = true;
+            usadas.push({
+              herramienta: 'revisión',
+              resumen: `el mensaje da por hecho «${sinHacerAntes}»: se le pide prepararlo antes`,
+            });
+            mensajes.push({
+              role: 'system',
+              content: notaDeHacerloAntesNegocio(sinHacerAntes),
             });
             continue;
           }
@@ -2016,6 +2240,34 @@ export class TurnoNegocioService {
       this.logger.error(
         `Asistente del negocio: el modelo no respondió (conversación ${convId}): ${e instanceof Error ? e.message : String(e)}`,
       );
+    }
+
+    /* No es de Bookmy: el texto fijo y nada más. Si la última respuesta
+       esperaba un «sí», vuelve con su tarjeta: la de antes ya no tiene los
+       botones encendidos. */
+    if (fueraDeTema) {
+      usadas.push({ herramienta: 'filtro de tema', resumen: 'fuera de tema' });
+      const suya = ensenaLaPropuesta(ultimaRespuesta, ctx.propuesta)
+        ? repreguntaConSuTarjeta({
+            ctx,
+            sesion,
+            anteriores,
+            idioma,
+            aunNo: () => false,
+          })
+        : null;
+      return this.cerrarTurno({
+        convId,
+        turno,
+        ctx,
+        texto: textoFueraDeTema('negocio', idioma, suya?.texto),
+        tarjetas: suya ? [suya.tarjeta] : [],
+        restantesHoy: topes.restantesHoy,
+        error: false,
+        herramientas: usadas,
+        modelo,
+        tokens,
+      });
     }
 
     /* El turno del primer paso de llevar una cita a otra sede (su reserva
@@ -2150,6 +2402,18 @@ export class TurnoNegocioService {
           };
         }
       }
+      /* «Cancélala y avísala»: el texto fijo no decía nada de lo segundo.
+         Lo pidió con la propuesta, o al confirmarla. */
+      if (
+        hecha &&
+        hecha.tipo !== 'ALTA_CLIENTE' &&
+        !otra &&
+        !propuestaVigente(ctx) &&
+        (pideAvisarle(turnoHerramientas.mensajeAnterior) ||
+          pideAvisarle(mensaje))
+      ) {
+        textoLimpio = `${textoLimpio} ${textoNegocioQuienAvisa(hecha.tipo, idiomaFijo)}`;
+      }
     }
     if (!textoLimpio) {
       textoLimpio = textoDeRespaldoNegocio(tarjetas, idioma, yaHechas);
@@ -2247,7 +2511,11 @@ export class TurnoNegocioService {
           herramienta: 'revisión',
           resumen: `texto sustituido: decía «${sinRespaldo.tipo}» sin respaldo`,
         });
-        const delFiltro = textoNegocioSinRespaldo(sinRespaldo, r1);
+        const delFiltro = textoNegocioSinRespaldo(
+          sinRespaldo,
+          r1,
+          textoLimpio,
+        );
         /* Un confirmar que no salió en este turno: el aviso no se pierde.
            Si se enseña la tarjeta de algo hecho antes, el texto lo dice. */
         const yaHecha =
@@ -2272,7 +2540,13 @@ export class TurnoNegocioService {
       !porSuEquipo &&
       (idiomaDelTexto(textoLimpio) ?? idioma) === 'es'
     ) {
-      textoLimpio = deTuNegocio(conContraccionesNegocio(textoLimpio));
+      /* De tú al dueño; a su clienta, como él haya pedido. */
+      textoLimpio = trozosDeLaRespuesta(
+        conContraccionesNegocio(textoLimpio),
+        encargo,
+      )
+        .map((t) => (t.paraOtro ? t.texto : deTuNegocio(t.texto)))
+        .join('');
     }
 
     /* Lo de este turno y, detrás, lo hecho antes (si es del mismo tipo,
@@ -2317,13 +2591,18 @@ export class TurnoNegocioService {
         confirmarBloqueado,
       })
     ) {
-      const zonaDeSuSede = zonaDeLaPropuestaNegocio(pendiente, ctx, sesion);
-      /* Si hay que rehacerla, en el idioma del turno, como las demás. */
-      const suya = tarjetaQueFaltaNegocio({
-        propuesta: pendiente,
+      /* Lo dice igual que la tarjeta que vuelve (sus fechas, ya de hoy), en
+         el idioma del turno, como ella. Si quería que saliera (la puerta
+         paró su confirmar, o lo que escribió era un «sí»), dice antes que
+         aún no está hecha (undécima ronda, 3727). */
+      const suya = repreguntaConSuTarjeta({
+        ctx,
+        sesion,
         anteriores,
         idioma,
-        zona: zonaDeSuSede,
+        aunNo: (p) =>
+          confirmarBloqueado ||
+          quiereConfirmarNegocio(accion ? null : texto, p),
       });
       if (suya) {
         this.logger.warn(
@@ -2334,24 +2613,8 @@ export class TurnoNegocioService {
           resumen: 'pedía el «sí» sin su tarjeta: pregunta fija con ella',
         });
         /* con lo que solo informa al lado, si lo había (FD-09) */
-        mostradas = [suya, ...mostradas];
-        /* Lo dice igual que la tarjeta que vuelve (sus fechas, ya de hoy),
-           en el idioma del turno, como ella. Si quería que saliera (la
-           puerta paró su confirmar, o lo que escribió era un «sí»), dice
-           antes que aún no está hecha (undécima ronda, 3727). */
-        textoLimpio = textoNegocioRepregunta(
-          pendiente,
-          idioma,
-          diaEnZona(new Date(), zonaDeSuSede),
-          {
-            tarjeta: suya,
-            zona: zonaDeSuSede,
-            panel: sesion.idioma,
-            aunNo:
-              confirmarBloqueado ||
-              quiereConfirmarNegocio(accion ? null : texto, pendiente),
-          },
-        );
+        mostradas = [suya.tarjeta, ...mostradas];
+        textoLimpio = suya.texto;
       }
     }
 
@@ -2372,6 +2635,20 @@ export class TurnoNegocioService {
         resumen: `lo del cliente ${sinHacer.clienteId} sin hacer: se dice`,
       });
       textoLimpio = `${textoLimpio} ${sinHacer.linea}`;
+    }
+
+    /* El mensaje para su clienta da por hecho algo que aquí no se ha hecho:
+       se le dice, para que la cita no se quede en la agenda. */
+    const soloElMensaje =
+      cortado || fijo || sustituido || noEsta || porSuEquipo
+        ? null
+        : daPorHechoNegocio(textoLimpio, respaldo(textoLimpio));
+    if (soloElMensaje) {
+      usadas.push({
+        herramienta: 'revisión',
+        resumen: `el mensaje da por hecho «${soloElMensaje}»: se dice que es solo el mensaje`,
+      });
+      textoLimpio = `${textoLimpio}\n\n${avisoDeSoloElMensaje('negocio', idioma, soloElMensaje)}`;
     }
 
     return this.cerrarTurno({

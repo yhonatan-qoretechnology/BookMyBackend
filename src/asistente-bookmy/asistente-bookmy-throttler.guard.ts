@@ -8,6 +8,7 @@ import {
   ThrottlerModuleOptions,
   ThrottlerStorage,
 } from '@nestjs/throttler';
+import { conRelojesPropios } from '../assistant/guards/relojes-propios';
 import { PrismaService } from '../prisma/prisma.service';
 import { Idioma } from './logica/formato';
 import { idiomaDeCuenta } from './servicios/config.service';
@@ -41,7 +42,7 @@ export class AsistenteThrottlerGuard extends ThrottlerGuard {
     reflector: Reflector,
     private readonly prisma: PrismaService,
   ) {
-    super(options, storageService, reflector);
+    super(options, conRelojesPropios(storageService), reflector);
   }
 
   protected async getTracker(req: Record<string, any>): Promise<string> {

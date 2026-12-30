@@ -241,12 +241,20 @@ function montar(op: { datos?: unknown; agenda?: unknown } = {}) {
   );
   const openai = { chat: jest.fn<ReturnType<Chat>, Parameters<Chat>>() };
   const anthropic = { chat: jest.fn<ReturnType<Chat>, Parameters<Chat>>() };
+  /* el filtro de tema (turno-negocio.tema.spec.ts): aquí todo es de Bookmy */
+  const filtroDeTema = {
+    mirar: jest.fn().mockResolvedValue({
+      tema: 'bookmy',
+      tokens: { entrada: 0, salida: 0 },
+    }),
+  };
   const servicio = new TurnoNegocioService(
     prisma as never,
     config as never,
     herramientas,
     anthropic as never,
     openai as never,
+    filtroDeTema as never,
   );
   return { prisma, acciones, openai, servicio };
 }

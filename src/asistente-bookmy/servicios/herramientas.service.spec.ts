@@ -2934,7 +2934,28 @@ describe('HerramientasService · cancelar una cita reservada con su extra', () =
     );
     expect(r.datos.reservada_junto_con).toBeUndefined();
     expect(r.datos.nota).toBe(
-      'Pregúntale si confirma la cancelación y espera su respuesta: NO llames a confirmar en esta misma respuesta.',
+      'Pregúntale si confirma la cancelación y espera su respuesta: NO llames a confirmar en esta misma respuesta. Pregunta solo eso: si además te ha pedido un mensaje o que avises a alguien, no digas nada de ello hasta que esté hecho.',
+    );
+  });
+
+  /* «Cancélala y escríbele a mi marido»: el mensaje va cuando ya está hecho. */
+  it('cancelada, sin otra cita: ahora sí, el mensaje que había pedido', async () => {
+    const m = conCitas();
+    await m.servicio.ejecutar(
+      'preparar_cancelacion',
+      { cita: 'c1' },
+      m.turno(1),
+    );
+    m.reservas.cancelar.mockResolvedValue({ ok: true });
+    const ref = m.ctx.propuesta!.ref;
+    const r = await m.servicio.ejecutar(
+      'confirmar',
+      { propuesta: ref },
+      m.turno(2, { siClaroPara: ref }),
+    );
+    expect(r.tarjetas.map((t) => t.tipo)).toEqual(['cancelada']);
+    expect(r.datos.nota).toBe(
+      'Si te había pedido un mensaje para alguien o que lo avisaras, escribe ahora ese mensaje y di que lo mande la persona.',
     );
   });
 

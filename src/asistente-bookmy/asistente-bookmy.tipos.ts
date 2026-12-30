@@ -263,6 +263,10 @@ export interface CitaGuardada {
   ref: string;
   id: number;
   resumen: string;
+  /** Lo que dice su botón de cancelar. Falta en las memorias de antes. */
+  servicio?: string;
+  fecha?: string;
+  hora?: string;
 }
 
 export interface PerfilCliente {

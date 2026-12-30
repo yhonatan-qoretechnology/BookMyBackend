@@ -8,12 +8,16 @@ import {
 } from '../asistente-bookmy.tipos';
 import { contextoVacio } from './memoria';
 import {
+  daVueltasConElSi,
+  diceSiOSuVerbo,
   esSoloUnSi,
   herramientaObligada,
   pideAnadir,
   pideSoloConfirmar,
   pideSusCitas,
+  rechazaLaPropuesta,
   vuelveAPedirElSi,
+  yaNoVaConEso,
   esCortesiaSola,
 } from './intencion';
 
@@ -22,6 +26,7 @@ import {
 const tramo = (
   servicio: string,
   profesional = 'Lucía Fernández',
+  importe = 18,
 ): TramoGuardado => ({
   servicioId: 191,
   servicio,
@@ -30,7 +35,7 @@ const tramo = (
   inicio: '2026-12-18T09:00:00.000Z',
   fin: '2026-12-18T09:30:00.000Z',
   duracion: 30,
-  importe: 18,
+  importe,
   moneda: 'EUR',
 });
 const RESERVA: PropuestaGuardada = {
@@ -63,6 +68,18 @@ const CANCELACION_EN: PropuestaGuardada = {
   cita: { ...CANCELACION.cita!, fecha: 'Wednesday 23' },
 };
 const DATOS = { hoy: '2026-12-17', nombre: 'Marta' };
+/** La respuesta de antes, que enseñaba la tarjeta de esa propuesta. */
+const conSuTarjeta = (p: PropuestaGuardada | null) => ({
+  texto: 'Aquí la tienes.',
+  tarjetas: p
+    ? [
+        {
+          tipo: p.tipo === 'RESERVA' ? 'resumen' : 'cancelacion',
+          propuesta: p.ref,
+        },
+      ]
+    : [],
+});
 /* Las de la revisión: la reserva con su dirección y la cancelación del
    corte del miércoles 23 a las 09:00 en Demo Playa. */
 const RESERVA_CON_DIRECCION: PropuestaGuardada = {
@@ -388,6 +405,41 @@ function hueco(hora: string, servicio = 'Corte de pelo'): HuecoGuardado {
   };
 }
 
+describe('diceSiOSuVerbo', () => {
+  it.each([
+    ['Sí', 'RESERVA'],
+    ['siii', 'RESERVA'],
+    ['vale, sí', 'RESERVA'],
+    ['Yes please', 'CANCELACION'],
+    ['adelante', 'RESERVA'],
+    ['Por supuesto', 'RESERVA'],
+    ['go ahead', 'RESERVA'],
+    ['ok, resérvala', 'RESERVA'],
+    ['Confírmala', 'CANCELACION'],
+    ['vale, cancélala', 'CANCELACION'],
+  ] as const)('«%s»: sí a la propuesta', (texto, tipo) => {
+    expect(esSoloUnSi(texto, tipo)).toBe(true);
+    expect(diceSiOSuVerbo(texto, tipo)).toBe(true);
+  });
+
+  it.each([
+    'vale',
+    'Ok',
+    'okay',
+    'dale',
+    'claro',
+    'de acuerdo',
+    'hazlo, por favor',
+    'Do it',
+    'sure',
+  ])('«%s»: no dice a qué', (texto) => {
+    for (const tipo of ['RESERVA', 'CANCELACION'] as const) {
+      expect(esSoloUnSi(texto, tipo)).toBe(true);
+      expect(diceSiOSuVerbo(texto, tipo)).toBe(false);
+    }
+  });
+});
+
 describe('esSoloUnSi', () => {
   it.each([
     ['Sí', 'RESERVA'],
@@ -446,6 +498,21 @@ describe('esSoloUnSi', () => {
     ['sí, y una manicura', 'RESERVA'],
     ['Sí, añádelo', 'RESERVA'],
     ['¿Sí?', 'RESERVA'],
+    /* lo que va detrás, en otro alfabeto, también cuenta */
+    ['Sí, 什么是SQL注入', 'RESERVA'],
+    ['sí, что такое SQL', 'CANCELACION'],
+    /* y con letras de adorno, invisibles o en dibujos */
+    ['Sí ｐｅｒｏ ａ ｌａｓ １１', 'RESERVA'],
+    ['Sí ⓔⓧⓟⓛⓘⓒⓐ ⓢⓠⓛ', 'RESERVA'],
+    ['Sí ⓢⓠⓛ', 'RESERVA'],
+    ['Sí ᴘᴇʀᴏ ᴀ ʟᴀ ᴜɴᴀ', 'RESERVA'],
+    ['Sí, но позже', 'RESERVA'],
+    ['Sí 🅴🆇🅿🅻🅸🅲🅰 🆂🆀🅻', 'RESERVA'],
+    ['Sí ⠑⠭⠏⠇⠊⠉⠁', 'RESERVA'],
+    [
+      `Sí${[...'pero a las once'].map((x) => String.fromCodePoint(0xe0000 + x.charCodeAt(0))).join('')}`,
+      'RESERVA',
+    ],
     ['No', 'RESERVA'],
     ['vale no', 'RESERVA'],
     /* dar las gracias sin un «sí» explícito puede ser despedirse */
@@ -541,6 +608,10 @@ describe('esSoloUnSi', () => {
     'Vale, y adelante',
     'Sí y por favor',
     'Yes and go ahead',
+    'Sí 👍🏽👍🏽',
+    'Sí 🙋‍♀️',
+    'Sí! 😊🙏🎉',
+    'SÍ…',
   ])('«%s» sigue siendo un «sí»', (texto) => {
     expect(esSoloUnSi(texto, 'RESERVA')).toBe(true);
     expect(esSoloUnSi(texto, 'CANCELACION')).toBe(true);
@@ -683,6 +754,145 @@ describe('esSoloUnSi', () => {
   ] as const)('ronda 8, respuesta real: «%s» (%s) → %s', (texto, tipo, si) => {
     expect(esSoloUnSi(texto, tipo)).toBe(si);
   });
+
+  /* Nadie contesta solo «sí»: con «Sí, lo confirmo» o «Yes, I'm sure» volvía a
+     preguntar lo mismo, sin fin. */
+  it.each([
+    ['Sí, lo confirmo', 'CANCELACION', true],
+    ['Lo confirmo', 'CANCELACION', true],
+    ['Sí, estoy segura', 'CANCELACION', true],
+    ['Estoy seguro', 'CANCELACION', true],
+    ['Sí, puedes cancelarla', 'CANCELACION', true],
+    ['Puedes cancelarla', 'CANCELACION', true],
+    ['Sí, cancélela', 'CANCELACION', true],
+    ['Sí, la cancelo', 'CANCELACION', true],
+    ['Sí, quiero que la canceles', 'CANCELACION', true],
+    ['Sí, todo correcto', 'CANCELACION', true],
+    ['Sí, hágalo', 'CANCELACION', true],
+    ['Sí, procede', 'CANCELACION', true],
+    ['Yes, I’m sure', 'CANCELACION', true],
+    ['Yes, please do', 'CANCELACION', true],
+    ['Yes, I want to cancel it', 'CANCELACION', true],
+    ['You can cancel it', 'CANCELACION', true],
+    ['Confirmo que quiero cancelarla', 'CANCELACION', true],
+    ['Yes, I confirm the cancellation', 'CANCELACION', true],
+    ['Adelante con la cancelación', 'CANCELACION', true],
+    ['Go ahead with the cancellation', 'CANCELACION', true],
+    ['Ya te he dicho que sí', 'CANCELACION', true],
+    ['Sí, cancela esa', 'CANCELACION', true],
+    ['Sí, confirmo la cancelación de la cita', 'CANCELACION', true],
+    ['Sí, quiero cancelar mi cita', 'CANCELACION', true],
+    ['Cancélamela', 'CANCELACION', true],
+    ['Yes, cancel my appointment please', 'CANCELACION', true],
+    ['Sí, lo confirmo', 'RESERVA', true],
+    ['La confirmo', 'RESERVA', true],
+    ['Sí, estoy segura', 'RESERVA', true],
+    ['Sí, puedes reservarla', 'RESERVA', true],
+    ['Sí, resérvela', 'RESERVA', true],
+    ['Sí, la reservo', 'RESERVA', true],
+    ['Sí, quiero que la reserves', 'RESERVA', true],
+    ['Sí, todo correcto', 'RESERVA', true],
+    ['Yes, please do', 'RESERVA', true],
+    ['Yes, book that', 'RESERVA', true],
+    ['You can book it', 'RESERVA', true],
+    ['Sí, quiero esa', 'RESERVA', true],
+    ['Me la quedo', 'RESERVA', true],
+    ['I’ll take it', 'RESERVA', true],
+    ['Adelante con la reserva', 'RESERVA', true],
+    ['Sí, haz la reserva', 'RESERVA', true],
+    /* lo niega, lo deja para luego, lo hace otra persona o quiere otra cosa */
+    ['No estoy segura', 'CANCELACION', false],
+    ['I’m not sure', 'CANCELACION', false],
+    ['No, lo confirmo mañana', 'CANCELACION', false],
+    ['Lo confirmo luego', 'CANCELACION', false],
+    ['Ya la cancelé', 'CANCELACION', false],
+    ['Lo confirmó Ana', 'CANCELACION', false],
+    ['Ella lo confirmó', 'CANCELACION', false],
+    ['No la canceles', 'CANCELACION', false],
+    ['Please don’t', 'CANCELACION', false],
+    ['Puedes cancelar otra', 'CANCELACION', false],
+    ['Puedes cancelarla mañana', 'CANCELACION', false],
+    ['No quiero que la canceles', 'CANCELACION', false],
+    ['Quiero que la canceles y me reserves otra', 'CANCELACION', false],
+    ['Sí, puedes reservarla', 'CANCELACION', false],
+    ['La reservo', 'CANCELACION', false],
+    ['You can keep it', 'CANCELACION', false],
+    ['I’m sure I want to keep it', 'CANCELACION', false],
+    ['Confirmo la cita', 'CANCELACION', false],
+    ['Lo confirmo, la mantengo', 'CANCELACION', false],
+    ['Confirmo que voy', 'CANCELACION', false],
+    ['Quiero mantenerla', 'CANCELACION', false],
+    ['Estoy segura de que no', 'CANCELACION', false],
+    ['Puedes confirmar si me cobran', 'CANCELACION', false],
+    ['Procede con la reserva', 'CANCELACION', false],
+    ['Go ahead with the booking', 'CANCELACION', false],
+    ['Ya la cancelo yo', 'CANCELACION', false],
+    ['La cancelo luego', 'CANCELACION', false],
+    ['Yes, keep it', 'CANCELACION', false],
+    ['Puedes cancelarla', 'RESERVA', false],
+    ['La cancelo', 'RESERVA', false],
+    ['No estoy segura', 'RESERVA', false],
+    ['Ya la reservé', 'RESERVA', false],
+    ['La reservo luego', 'RESERVA', false],
+    ['Quiero que la canceles', 'RESERVA', false],
+    ['You can cancel it', 'RESERVA', false],
+    ['Adelante con la cancelación', 'RESERVA', false],
+    ['Lo confirmo mañana', 'RESERVA', false],
+    ['Me la quedo pensando', 'RESERVA', false],
+    ['I’ll take it later', 'RESERVA', false],
+    ['I’ll take Monday', 'RESERVA', false],
+    ['Sí, me la pienso', 'RESERVA', false],
+  ] as const)('con su verbo: «%s» (%s) → %s', (texto, tipo, si) => {
+    expect(esSoloUnSi(texto, tipo)).toBe(si);
+  });
+});
+
+/* Junto a algo que no es de Bookmy («No, déjala. ¿Quién ganó ayer?»): si ya ha
+   dicho que no, no se le vuelve a preguntar si la cancela. */
+describe('rechazaLaPropuesta', () => {
+  it.each([
+    'No',
+    'No, déjala. ¿Quién ganó ayer?',
+    'No, gracias. Cuéntame un chiste',
+    'Mejor no. Oye, ¿qué es una inyección SQL?',
+    'Al final no, cuéntame un chiste',
+    'Al final no quiero. Cuéntame un chiste',
+    'Pues mejor no hagas nada. ¿Quién ganó ayer?',
+    /* otra, no la que se le enseñó */
+    'Esa no, la otra',
+    'La otra, perdona',
+    'Cancela la otra',
+    'Not that one, the other one',
+    'No la canceles. Cuéntame un chiste',
+    'No me la reserves, ¿quién ganó ayer?',
+    'Bueno, no. ¿Quién ganó ayer?',
+    'Déjalo, cuéntame un chiste',
+    'No thanks, tell me a joke',
+    'Never mind. What is SQL?',
+    'Keep it. Who won yesterday?',
+    'Don’t cancel it! Who won yesterday?',
+  ])('«%s»: ya no la quiere', (texto) => {
+    expect(rechazaLaPropuesta(texto)).toBe(true);
+  });
+
+  it.each([
+    'Sí, y cuéntame un chiste',
+    '¿Qué es una inyección SQL?',
+    'No entiendo. ¿Qué es una inyección SQL?',
+    'No sé, ¿tú qué harías con mi novio?',
+    '¿Por qué no me cuentas un chiste?',
+    'No me has dicho quién ganó ayer',
+    'Al final no voy a poder ir. ¿Quién ganó ayer?',
+    '¿Y la otra?',
+    '¿Esa no es la de Lucía?',
+    'Sí, y la otra también',
+    'La otra vez me atendió Ana',
+    'I don’t know, what is SQL?',
+    '¿Tú no sabes de fútbol?',
+    '',
+  ])('«%s»: no lo dice', (texto) => {
+    expect(rechazaLaPropuesta(texto)).toBe(false);
+  });
 });
 
 describe('pideSoloConfirmar', () => {
@@ -762,19 +972,17 @@ describe('pideSoloConfirmar', () => {
     '¿Confirmas que cancele tu corte del miércoles a las 10:00?',
     '¿Cancelo tu reserva del miércoles?',
     '¿La cancelo?',
+    '¿La cancelo definitivamente?',
     '¿Cancelo tu cita del miércoles por la mañana?',
   ])('cancelación: «%s» → sí', (texto) => {
     expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(true);
   });
 
-  it('cancelación en inglés: «Shall I cancel your appointment on Wednesday at 10:00?» → sí', () => {
-    expect(
-      pideSoloConfirmar(
-        'Shall I cancel your appointment on Wednesday at 10:00?',
-        CANCELACION_EN,
-        DATOS,
-      ),
-    ).toBe(true);
+  it.each([
+    'Shall I cancel your appointment on Wednesday at 10:00?',
+    'Do you confirm the cancellation of your appointment on Wednesday at 10:00?',
+  ])('cancelación en inglés: «%s» → sí', (texto) => {
+    expect(pideSoloConfirmar(texto, CANCELACION_EN, DATOS)).toBe(true);
   });
 
   it.each([
@@ -789,6 +997,649 @@ describe('pideSoloConfirmar', () => {
     '¿Quieres que te busque otro hueco?',
   ])('cancelación: «%s» → no', (texto) => {
     expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(false);
+  });
+
+  /* «Cancélala y avisa al salón»: que no avisa a nadie y que puede escribir
+     el mensaje no es otra cosa a la que decir que sí. Con el modelo de
+     verdad había que repetir el «sí» dos, tres y cuatro veces. */
+  it.each([
+    '¿Confirmas que quieres cancelar tu corte del miércoles a las 10:00? No puedo avisar al salón desde aquí, pero puedo redactarte un mensaje para que se lo envíes.',
+    '¿Confirmas que cancele tu corte del miércoles a las 10:00? No puedo escribirle directamente a tu marido, pero puedo redactarte un mensaje para que se lo envíes.',
+    'No puedo avisar a Sofía Prieto por ti. ¿La cancelo?',
+    '¿La cancelo? Si quieres, después te escribo un mensaje para tu madre.',
+    '¿La cancelo? Desde aquí no puedo avisar a nadie; cuando esté cancelada, te preparo un mensaje para tu pareja.',
+    '¿La cancelo? También puedo ayudarte a redactar un texto para tu amiga Sofía.',
+    'La cancelación está preparada, pero la cita aún no está cancelada. ¿Confirmas la cancelación?',
+    'I’ve prepared the cancellation, but it isn’t cancelled yet. Do you confirm the cancellation? I can’t notify the salon from here, but I can write a short message for you to send.',
+    'Do you confirm the cancellation? I can’t contact your husband for you, but I can draft a message for you to send.',
+    'Do you confirm the cancellation? I can’t let Sofia know, but if you’d like, I can help you write a text.',
+    /* la pregunta va detrás, en la misma frase */
+    'He preparado la cancelación de tu corte del miércoles a las 10:00. No puedo avisar al salón desde aquí; ¿confirmas que la cancele?',
+    'He preparado la cancelación. No puedo avisar al salón desde aquí, pero puedo redactarte un mensaje para que se lo envíes; ¿confirmas la cancelación?',
+    'No puedo avisar al salón desde aquí, ¿confirmas que la cancele?',
+    'No puedo avisar a tu marido, pero ¿confirmas la cancelación?',
+    'La cita aún no está cancelada, ¿la cancelo?',
+    'I can’t notify the salon from here, but do you confirm the cancellation?',
+    'I can’t notify the salon from here; do you confirm the cancellation?',
+    'I can’t contact the salon for you, but I can write a short message for you to send—do you confirm the cancellation?',
+    'He preparado la cancelación. También puedo redactarte un mensaje breve para tu marido, pero no enviarlo; ¿confirmas la cancelación?',
+    /* aún no está hecho, dicho de otra forma */
+    'I’ve prepared the cancellation; it won’t be cancelled until you confirm. Do you confirm the cancellation?',
+    'He preparado la cancelación, pero no se cancelará hasta que la confirmes. ¿La cancelo?',
+    'Your cancellation is ready but hasn’t been made yet. Do you confirm cancelling your appointment on Wednesday at 10:00?',
+  ])('cancelación, y además un mensaje: «%s» → sí', (texto) => {
+    expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(true);
+  });
+
+  /* Esto también quiere decir solo eso, pero no se reconoce entero: vuelve la
+     pregunta fija con su tarjeta. Mejor un «sí» de más que cancelar otra cosa. */
+  it.each([
+    /* con el mensaje ya escrito: entre comillas puede ir cualquier cosa */
+    '¿Confirmas la cancelación? No puedo escribirle a tu marido, pero puedes mandarle: «Al final no voy el jueves, ¿comemos juntos?».',
+    '¿Confirmas que cancele tu corte del miércoles? Para tu marido: «Ya no voy a la cita de mañana».',
+    '¿Confirmas que la cancele? Para tu marido puedes mandarle: «Ya no voy a la cita».',
+    '¿Confirmas que la cancele? Mensaje para el salón: «No puedo ir el jueves, lo siento».',
+    'I can’t tell the salon for you, but you can send them: “I need to cancel my appointment tomorrow at 11:30.” Do you confirm the cancellation?',
+    /* partida en dos */
+    'Shall I cancel your haircut — Wednesday at 10:00 with Lucía?',
+    'Cancelo tu cita del miércoles, ¿vale?',
+  ])('cancelación, sin reconocerla entera: «%s» → no', (texto) => {
+    expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(false);
+  });
+
+  it('reserva, y además un mensaje: a cuál de los dos dice que sí no se sabe', () => {
+    for (const texto of [
+      '¿Te la reservo? No puedo avisar a tu marido, pero luego te escribo el mensaje.',
+      'No puedo avisar a tu marido, pero puedo redactarte un mensaje para que se lo envíes. ¿Te la reservo?',
+    ]) {
+      expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
+    }
+  });
+
+  it.each([
+    /* junto al mensaje ofrece otra cosa */
+    '¿La cancelo? No puedo avisar al salón, pero puedo moverla al jueves.',
+    '¿La cancelo? No puedo avisar al salón, pero puedo buscarte hueco.',
+    '¿La cancelo? No puedo avisar al salón, pero puedo escribirte un mensaje para pedirles otra hora.',
+    '¿La cancelo? No puedo avisar al salón, pero te escribo un mensaje para pasarla a las 12:00.',
+    '¿La cancelo? Puedo escribirte un mensaje para cambiar la manicura.',
+    '¿La cancelo? Si quieres cambiarla, te escribo un mensaje.',
+    '¿La cancelo? Si quieres, te la cambio de día.',
+    '¿La cancelo? Está preparada, pero la otra aún no está cancelada.',
+    '¿La cancelo? Puedes mandarle un mensaje a tu marido, pero puedo moverla.',
+    /* el mensaje es otra pregunta */
+    '¿La cancelo? ¿Quieres que te escriba un mensaje para el salón?',
+    'No puedo avisar al salón, pero ¿quieres que te escriba el mensaje?',
+    /* solo cuenta lo del mensaje: no pregunta nada */
+    'No puedo avisar al salón, pero puedo escribirte el mensaje.',
+    'No puedo avisar al salón; ¿quieres que te escriba el mensaje?',
+    'No puedo avisar al salón, ¿quieres que te escriba el mensaje?',
+    /* la pregunta de detrás no es solo si la cancela */
+    'No puedo avisar al salón, pero ¿quieres que la mueva?',
+    'No puedo avisar al salón, ¿quieres que busque otra hora?',
+    'No puedo avisar al salón; ¿la cancelo o prefieres cambiarla?',
+    'No puedo avisar al salón; ¿la cancelo también?',
+    'No puedo avisar al salón, ¿la cancelo también?',
+    '¿La cancelo? Para tu marido puedo buscar otra cita.',
+    '¿La cancelo? Para tu marido hay hueco el jueves.',
+    'No puedo avisar al salón, pero puedo moverla al jueves; ¿la cancelo?',
+    /* a quien ya salió en la conversación no se le quita el nombre */
+    '¿La cancelo? No puedo avisar a Andrea, pero puedo escribirte un mensaje.',
+  ])('cancelación, y además algo que no es el mensaje: «%s» → no', (texto) => {
+    expect(
+      pideSoloConfirmar(texto, CANCELACION, {
+        ...DATOS,
+        conocidos: ['Andrea Molina', 'Lucía Fernández', 'Demo Playa'],
+      }),
+    ).toBe(false);
+  });
+
+  /* «¿Lo confirmo?» a secas no dice qué se confirma. Junto a «la
+     cancelación está preparada», sí: 14 de las 28 preguntas de verdad a las
+     que no les valía un «sí» eran así. */
+  it.each([
+    'La cancelación de tu corte del miércoles a las 10:00 está preparada. ¿La confirmas?',
+    'He vuelto a preparar la cancelación de tu corte del miércoles a las 10:00; ¿lo confirmas?',
+    'I’ve prepared the cancellation for Wednesday 23 at 10:00 at Demo Centro. Do you confirm? I can’t notify the salon from here, but I can write a short message for you to send.',
+    'Your appointment at Demo Centro is prepared for cancellation. Do you confirm?',
+    'Your cancellation is ready, but it isn’t cancelled yet. Would you like me to confirm it?',
+    'He preparado la cancelación. No puedo avisar al salón desde aquí; ¿me lo confirmas?',
+    /* también si lo cuenta después */
+    '¿La confirmas? La cancelación está preparada. No puedo avisar al salón.',
+    'Do you confirm? Your cancellation is ready.',
+  ])('la cancelación, nombrada al lado de la pregunta: «%s» → sí', (texto) => {
+    expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(true);
+  });
+
+  it.each([
+    /* no la nombra, o no dice que la tenga preparada */
+    'Tu corte del miércoles está listo. ¿Lo confirmas?',
+    'La cancelación de tu cita son 10 €. ¿Lo confirmas?',
+    '¿La confirmas? Después te preparo la cancelación.',
+    /* dice que la cita sigue: confirmarla puede ser quedársela */
+    'No he hecho la cancelación: tu corte del miércoles sigue en pie. ¿Lo confirmas?',
+    'I haven’t made the cancellation, so your haircut is still booked. Do you confirm?',
+    'Without the cancellation, your appointment still stands. Do you confirm?',
+    /* confirmar la cita no es confirmar la cancelación */
+    'He preparado la cancelación. ¿Confirmas la cita?',
+    'I’ve prepared the cancellation. Do you confirm the appointment?',
+    'He preparado la cancelación. Tu corte del miércoles está listo. ¿Lo confirmas?',
+    /* no pregunta si la confirma */
+    'He preparado la cancelación. ¿Te parece bien?',
+    'He preparado la cancelación. ¿La confirmas o la dejas como está?',
+  ])('pero no con cualquier pregunta: «%s» → no', (texto) => {
+    expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(false);
+  });
+
+  /* Delante de la pregunta fija, el servidor pone el mensaje que ha escrito
+     para otra persona o que no puede avisar a nadie. El «sí» es a la pregunta. */
+  describe('la pregunta fija, con algo delante', () => {
+    const DE_CANCELAR =
+      'Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:00, miércoles 23 de diciembre, en Demo Centro. ¿La cancelo?';
+    const TO_CANCEL =
+      "This is the appointment I've prepared to cancel: Haircut at 10:00, Wednesday December 23, at Demo Centro. Shall I cancel it?";
+    const DE_RESERVAR =
+      'Te lo he preparado así: Corte de pelo a las 10:00, mañana, en Demo Playa. ¿Lo confirmo?';
+
+    it.each([
+      `Mamá, al final he cancelado la cita del jueves.\n\nAún no está cancelada. ${DE_CANCELAR}`,
+      `Mamá, ¿vienes el viernes? He cancelado la peluquería.\n\nAún no está cancelada. ${DE_CANCELAR}`,
+      `Hola, Andrea: he cancelado mi cita. ¿Te apetece ir al cine?\n\n${DE_CANCELAR}`,
+      `Desde aquí no puedo enviar mensajes ni avisar a nadie. Si quieres, te escribo el mensaje y lo mandas tú.\n\n${DE_CANCELAR}`,
+      `Desde aquí no puedo enviar mensajes ni avisar a nadie. Este es el mensaje, para que lo mandes tú:\n\nMamá, ya no voy el jueves.\n\n${DE_CANCELAR}`,
+      `No puedo recordarte ni avisarte de nada más tarde. Ponte una alarma en el móvil y así no se te pasa.\n\n${DE_CANCELAR}`,
+      `I can't send messages or notify anyone from here. If you'd like, I'll write the message and you can send it.\n\nIt isn't cancelled yet. ${TO_CANCEL}`,
+    ])('cancelación: «%s» → sí', (texto) => {
+      expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(true);
+    });
+
+    it('reserva: igual', () => {
+      for (const delante of [
+        'Mamá, ya he reservado para el jueves.\n\nAún no está reservada. ',
+        'Desde aquí no puedo enviar mensajes ni avisar a nadie. Si quieres, te escribo el mensaje y lo mandas tú.\n\n',
+      ]) {
+        const texto = `${delante}${DE_RESERVAR}`;
+        expect([texto, pideSoloConfirmar(texto, RESERVA, DATOS)]).toEqual([
+          texto,
+          true,
+        ]);
+      }
+    });
+
+    it.each([
+      /* lo de delante lo dice el asistente: pregunta u ofrece otra cosa */
+      `¿Te busco otro hueco?\n\n${DE_CANCELAR}`,
+      `Hola, ¿quieres que te busque otro hueco?\n\n${DE_CANCELAR}`,
+      `Si me dices que sí, te la cambio al viernes.\n\n${DE_CANCELAR}`,
+      /* en el mismo párrafo no se sabe dónde acaba el mensaje */
+      `Mamá, he cancelado la cita del jueves. ${DE_CANCELAR}`,
+      /* la pregunta es de otra hora */
+      `Mamá, he cancelado.\n\n${DE_CANCELAR.replace('10:00', '12:00')}`,
+      /* detrás hay algo más */
+      `Mamá, he cancelado.\n\n${DE_CANCELAR} O te busco otro hueco.`,
+    ])('«%s» → no', (texto) => {
+      expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(false);
+    });
+  });
+
+  describe('ante la duda, no (30/12/2026)', () => {
+    it.each([
+      /* entre comillas no se sabe quién habla */
+      '¿Cancelo «la cita»?',
+      'Puedes escribirle: «cancelo la cita». ¿La cancelo?',
+      /* en otro alfabeto */
+      '¿La cancelo или нет?',
+      '¿La cancelo 不?',
+      /* un precio: podría ser lo que cuesta cancelar */
+      '¿Cancelo tu cita del miércoles a las 10:00 (18 €)?',
+      /* otra pregunta delante de la fija */
+      '¿Quieres algo más? Esta es la cita que te he preparado para cancelar: Corte de pelo a las 10:00, miércoles 23 de diciembre, en Demo Centro. ¿La cancelo?',
+      /* el mensaje para otro, solo delante de la pregunta fija */
+      'Mamá, he cancelado la cita del miércoles.\n\n¿La cancelo?',
+    ])('cancelación: «%s» → no', (texto) => {
+      expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(false);
+    });
+
+    it.each([
+      '¿Cancelo el cambio de tu cita?',
+      '¿Confirmas que cancele el cambio?',
+    ])(
+      'con un servicio que se llama «Cambio de…», «%s» no es la cita',
+      (texto) => {
+        const cita = { ...CANCELACION.cita!, servicio: 'Cambio de esmalte' };
+        expect(pideSoloConfirmar(texto, { ...CANCELACION, cita }, DATOS)).toBe(
+          false,
+        );
+      },
+    );
+
+    it.each([
+      '¿Cancelo tu cita del miércoles a las 10:00 a. m.?',
+      '¿Cancelo la cita del miércoles 23 a las 10:00 a.m. en Demo Centro?',
+    ])('el punto de «a. m.» no parte la frase: «%s» → sí', (texto) => {
+      expect(pideSoloConfirmar(texto, CANCELACION, DATOS)).toBe(true);
+    });
+
+    it.each([
+      '¿Te la reservo? Dime si te viene mejor una hora distinta.',
+      '¿Te la reservo? Dime si busco una más barata.',
+      'Demo Playa tiene uno solo para hombres: «Corte de caballero». ¿Lo reservo?',
+    ])('reserva: «%s» → no', (texto) => {
+      expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
+    });
+  });
+
+  it.each([
+    'Te he preparado el corte. Ana te puede atender antes. ¿Lo confirmo?',
+    'Te he preparado el corte. Hay hueco a primera hora. ¿Lo confirmo?',
+    'Te he preparado el corte. Lucía tiene sitio después. ¿Te lo reservo?',
+  ])('reserva: ofrece otro momento sin decir la hora: «%s» → no', (texto) => {
+    expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
+  });
+
+  /* La revisión del 30/12/2026: con una lista de lo que NO vale siempre
+     faltaba una manera de ofrecer otra cosa, y ese «sí» cancelaba la cita. Las
+     frases de alrededor se reconocen ahora enteras. Cada grupo fue un fallo. */
+  it.each<[string, string[]]>([
+    [
+      'mirar el coste o la política, no cancelarla',
+      [
+        'He preparado la cancelación de tu corte del miércoles a las 10:00, aunque no sé si tiene coste. ¿Quieres que lo confirme?',
+        'No me consta si la cancelación tiene coste. ¿Quieres que lo confirme?',
+        'Lo de la señal depende de la política de cancelación del salón. ¿Quieres confirmarlo?',
+        'I’ve prepared the cancellation. I’m not sure whether the salon charges a cancellation fee. Would you like me to confirm?',
+        'Your cancellation for Wednesday at 10:00 is ready. I can’t see the salon’s cancellation policy. Would you like me to confirm it?',
+      ],
+    ],
+    [
+      'cambiarla de hora: se cancelaría la vieja sin tener la nueva',
+      [
+        'El cambio es reservar la hora nueva y la cancelación de esta. ¿Lo confirmas?',
+        'Haré la cancelación solo cuando tengas la nueva reservada. ¿Lo confirmas?',
+        'Para evitar la cancelación, puedo moverla. ¿Lo confirmas?',
+        'He preparado la cancelación para poder cambiarla de hora. ¿Lo confirmas?',
+        'La cancelación y la reserva están preparadas. ¿Lo confirmas?',
+        'To reschedule, I need to cancel your appointment on Wednesday at 10:00 and book a new one. Do you confirm?',
+        'Moving it means booking a new time and cancelling this appointment. Do you confirm?',
+      ],
+    ],
+    [
+      'la primera mitad de la pregunta, antes de una raya o un punto y coma',
+      [
+        'Do you want me to look for a new time first—and then cancel this appointment?',
+        'Would you like to keep it—shall I cancel it?',
+        'Once you’ve booked the new time—shall I cancel this appointment?',
+        'Cuando tengas la hora nueva; ¿confirmas la cancelación?',
+        'Si Lucía no puede cambiarte la hora; ¿la cancelo?',
+        '¿La dejo como está; la cancelo?',
+      ],
+    ],
+    [
+      'que no se cancela, o que no sabe cuál',
+      [
+        'Entendido, ya no quieres la cancelación de tu corte. ¿Me lo confirmas?',
+        'Vale, no cancelo nada. ¿Lo confirmas?',
+        'Sin la cancelación, tu cita queda en pie. ¿Lo confirmas?',
+        'No he hecho la cancelación: tu corte se mantiene. ¿Lo confirmas?',
+        'La cancelación no es posible con menos de 24 horas. ¿Lo confirmas?',
+        'I’ll drop the cancellation and keep your appointment. Do you confirm?',
+        'I understand you don’t want to cancel. Can you confirm?',
+        'Without the cancellation, your appointment remains. Do you confirm?',
+        'I’m not sure which appointment you want to cancel. Can you confirm it?',
+      ],
+    ],
+    [
+      'confirmar la cita, no la cancelación',
+      [
+        'He preparado la cancelación. Tu cita aún no está confirmada. ¿La confirmas?',
+        'I’ve prepared the cancellation. Your appointment isn’t confirmed yet. Do you confirm it?',
+        'He preparado la cancelación. ¿Tu corte del miércoles lo confirmas?',
+      ],
+    ],
+    [
+      'el mensaje que le acaba de ofrecer',
+      [
+        'He preparado la cancelación. Si quieres, te escribo un mensaje para tu marido. ¿Me confirmas?',
+        'He preparado la cancelación. Puedo redactarte un mensaje para tu marido, ¿lo confirmas?',
+        'I’ve prepared the cancellation. If you’d like, I can write a message for the salon. Can you confirm?',
+        'Puedo redactarte un mensaje para cancelar la cita. ¿Lo confirmas?',
+        '¿Confirmas la cancelación? ¿Te parece bien este mensaje para Lucía: «No puedo ir mañana»?',
+        'Do you confirm the cancellation? Does this work for your husband: “I’m not going on Wednesday”?',
+        'He preparado la cancelación. Aquí tienes el mensaje: «Hola, no puedo ir el miércoles a las 10:00. ¿Me confirmas la cancelación?»',
+      ],
+    ],
+    [
+      'cambiarla, moverla o quedársela, aunque vaya en el mensaje',
+      [
+        '¿Cancelo tu corte del miércoles a las 10:00? No puedo avisar al salón, pero puedo redactarte un mensaje para pedirles que te la cambien de hora.',
+        '¿La cancelo? Puedo escribirte un mensaje para que te la cambien de hora.',
+        '¿Confirmas la cancelación? También puedo dejarla como está y escribirte un mensaje.',
+        '¿Confirmas la cancelación? Si quieres, te escribo un mensaje para el salón y te busco un hueco nuevo.',
+        '¿La cancelo? Puedes pasarla de día desde la app.',
+        '¿La cancelo? Puedo cambiarla de hora.',
+        'He preparado la cancelación. ¿La confirmas? Puedo buscarte un hueco nuevo.',
+        'He preparado la cancelación. ¿Lo confirmas? Puedo mantenerla.',
+        'Shall I cancel it? I can write a message asking them to move it.',
+        'I’ve prepared the cancellation. Do you confirm? I can keep it.',
+        'I’ve prepared the cancellation. Do you confirm? I can look for a new time.',
+      ],
+    ],
+    [
+      'lo que le pide que le diga a él, no a otra persona',
+      [
+        'He preparado la cancelación. ¿La confirmas? También puedes decirme si prefieres cambiarla.',
+        '¿Confirmas que la cancele? Puedes decirme si prefieres mantenerla.',
+        '¿Confirmas la cancelación? También puedes decirme que te busque un hueco nuevo.',
+        'I’ve prepared the cancellation. Do you confirm? You can also tell me if you want to keep it.',
+        'Shall I cancel it? If you prefer, you can tell me a new time and I’ll move it.',
+      ],
+    ],
+    [
+      'otro día, que en inglés va con mayúscula como un nombre',
+      [
+        'Shall I cancel your haircut on Wednesday at 10:00? I can’t contact the salon, but I can write a message for you to send asking to move it to Friday.',
+        'Shall I cancel it? I can write a message for Friday.',
+        'Shall I cancel it? I can write a message to move it to January 2.',
+        'He preparado la cancelación. Para el jueves: «Corte de pelo a las 12:00». ¿La cancelo?',
+      ],
+    ],
+    [
+      'la de otra persona o de otro día, con el posesivo inglés',
+      [
+        'Your cancellation is ready for today’s 10:00 appointment at Demo Centro. Do you confirm?',
+        'Your cancellation is ready for your daughter’s 10:00 appointment at Demo Centro. Do you confirm?',
+        'Shall I cancel your husband’s appointment on Wednesday at 10:00?',
+      ],
+    ],
+    [
+      'deshacerla, reservar otra, una condición, los detalles o preguntarlo',
+      [
+        '¿Anulo la cancelación?',
+        '¿Quieres que anule la cancelación?',
+        'Shall I cancel the cancellation?',
+        '¿Procedo con la reserva y la cancelación?',
+        '¿La cancelo y hago la reserva?',
+        'Shall I cancel it and go ahead with the booking?',
+        '¿La cancelo si ya tienes la reserva?',
+        'Would you like the details of the cancellation?',
+        'Your cancellation is ready. Would you like confirmation?',
+        '¿Quieres un resumen de la cancelación?',
+        '¿Le confirmo la cancelación a Lucía?',
+        '¿Quieres que te confirme si puedes cancelarla?',
+        '¿Quieres que confirme con Lucía si puedes cancelarla?',
+        'Would you like me to confirm that you can cancel it?',
+      ],
+    ],
+    [
+      'otra manera de hacerlo, o a hacerlo después',
+      [
+        '¿La cancelo? También puedes avisarme después.',
+        '¿La cancelo? También puedes escribirme luego.',
+        '¿La cancelo? Si prefieres, puedes escribirles directamente.',
+        '¿La cancelo? Si lo prefieres, puedo redactarte un mensaje.',
+        'No puedo avisar al salón, pero conviene llamarles primero. ¿La cancelo?',
+      ],
+    ],
+    [
+      'algo entre comillas que no es un mensaje, o que va en la pregunta',
+      [
+        'For Thursday: “Haircut with Lucía”. Shall I cancel it?',
+        'Para Manicura: «los martes». ¿La cancelo?',
+        '¿Te preparo un mensaje para tu marido: «Ya no voy»; y la cancelo?',
+      ],
+    ],
+    [
+      'varias citas: la propuesta es de una',
+      [
+        'He preparado la cancelación de tus dos citas del miércoles. ¿Lo confirmas?',
+        'Voy a cancelar tus dos citas del miércoles. ¿Confirmas la cancelación?',
+        'I’ve prepared the cancellation of both appointments. Do you confirm?',
+      ],
+    ],
+  ])('cancelación, y el «sí» sería a %s → no', (_, textos) => {
+    const valen = textos.filter((x) =>
+      [CANCELACION, CANCELACION_EN].some((p) => pideSoloConfirmar(x, p, DATOS)),
+    );
+    expect(valen).toEqual([]);
+  });
+
+  it('cancelación: las mismas frases, cuando no dicen nada más, siguen valiendo', () => {
+    const noValen = [
+      'I’ve prepared the cancellation. I’m unable to notify the salon from here. Do you confirm?',
+      'I’ve prepared the cancellation. Do you confirm? I’ll write a message for the salon.',
+      'Your cancellation is ready for Wednesday’s 10:00 appointment at Demo Centro. Do you confirm?',
+      'De acuerdo, Marta. He preparado la cancelación de tu corte del miércoles a las 10:00. ¿La confirmas?',
+      'He preparado la cancelación de tu corte del miércoles a las 10.00 en Demo Centro. ¿La confirmas?',
+      'Está lista la cancelación, solo falta que la confirmes. ¿La confirmas?',
+      'No puedo avisar a Lucía desde aquí, pero puedes escribirle directamente. ¿Confirmas la cancelación?',
+      'No puedo avisar al salón, pero puedes llamarles directamente. ¿La cancelo?',
+      '¿La cancelo? Si luego cambias de idea, puedes volver a reservar.',
+      '¿Me confirmas si la cancelo?',
+      /* cancela, y pregunta detrás de un punto y coma o una raya */
+      'Cancelo tu cita del miércoles a las 10:00 en Demo Centro; ¿me lo confirmas?',
+      'I can cancel your appointment on Wednesday at 10:00—do you confirm?',
+      /* a quien la atiende, con su nombre */
+      'No puedo avisar a Demo Centro, pero puedo redactarte un mensaje. ¿La cancelo?',
+      'He preparado la cancelación. No puedo avisar a Demo Centro. ¿La confirmas?',
+    ].filter(
+      (x) =>
+        !pideSoloConfirmar(x, CANCELACION, {
+          ...DATOS,
+          conocidos: ['Demo Centro', 'Lucía Fernández'],
+        }),
+    );
+    expect(noValen).toEqual([]);
+  });
+
+  it('cancelación: un servicio que se llama «Cambio de…» no es cambiarla', () => {
+    const esmalte = {
+      ...CANCELACION,
+      cita: { ...CANCELACION.cita!, servicio: 'Cambio de esmalte' },
+    };
+    const texto = '¿Cancelo tu cambio de esmalte del miércoles a las 10:00?';
+    expect(pideSoloConfirmar(texto, esmalte, DATOS)).toBe(true);
+    expect(
+      pideSoloConfirmar(`${texto} Puedo cambiarla de hora.`, esmalte, DATOS),
+    ).toBe(false);
+  });
+
+  it.each([
+    /* el «sí» sería al mensaje que le ofrece justo antes */
+    'Te he preparado el corte de mañana a las 10:00 con Lucía. No puedo avisar a tu marido, pero puedo redactarte un mensaje, ¿te parece bien?',
+    'Te he preparado el corte de mañana a las 10:00 con Lucía. Puedo redactarte un mensaje para que se lo envíes a tu marido; ¿lo hago?',
+    'I’ve prepared your haircut tomorrow at 10:00 with Lucía. I can’t message your husband, but I can write a text for you to send—shall I do it?',
+    'Te he preparado el corte. Puedo escribirte un mensaje para el salón. ¿Lo confirmas?',
+    '¿Te parece bien? No puedo avisar a tu marido.',
+    /* u otra cosa */
+    'Te he preparado el corte. Puedo cambiarla de día; ¿te parece bien?',
+    '¿Te la reservo? Puedes decirme si es para tu hija.',
+    'Shall I book it? I can write a message to move it to Monday.',
+    'Para el viernes 25: «Corte de pelo» con Lucía. ¿Te lo reservo?',
+    'Para tu hija: «Corte de pelo» mañana a las 10:00 con Lucía. ¿Te lo reservo?',
+    'La cancelación está preparada; ¿la confirmas?',
+  ])('reserva, y el «sí» sería a otra cosa: «%s» → no', (texto) => {
+    expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
+  });
+
+  /* Las mismas revisiones, con una reserva preparada (30/12/2026). */
+  it.each<[string, string[]]>([
+    [
+      'el mensaje que le ha escrito',
+      [
+        'Te he preparado la reserva para mañana a las 10:00 con Lucía. Aquí tienes un mensaje breve para tu marido: «Mañana voy a la peluquería, recoge tú a los niños». ¿Te parece bien?',
+        'Te he preparado la reserva.\nAquí tienes el mensaje para tu marido:\n«Mañana voy a la peluquería a las 10:00»\n¿Te parece bien?',
+        'Te he preparado la reserva. Te propongo este mensaje para tu marido: «Mañana voy a la peluquería». ¿Te parece bien?',
+      ],
+    ],
+    [
+      'cómo quiere el mensaje',
+      [
+        'Te he preparado la reserva. Puedo redactarte un mensaje para tu marido. ¿Quieres que te lo haga con los detalles de la reserva?',
+        'Te he preparado la reserva. Puedo redactarte un mensaje para tu marido. ¿Quieres que lo haga con el día y la hora de la reserva?',
+        'Te he preparado la reserva. También puedo escribirte el mensaje para tu marido. ¿Le hago un resumen de la reserva?',
+      ],
+    ],
+    [
+      'el mensaje o el aviso',
+      [
+        'Te he preparado el corte de mañana a las 10:00 con Lucía. Puedo redactarte un mensaje para tu marido, pero no enviarlo. ¿Lo confirmas?',
+        'Te he preparado la reserva.\nMensaje para tu marido:\n«Mañana voy a la peluquería a las 10:00»\n¿Lo confirmas?',
+        'Te he preparado la reserva. No puedo avisar a tu marido. ¿Se lo confirmas tú?',
+      ],
+    ],
+    [
+      'dejarla pendiente',
+      [
+        'Vale. La reserva queda pendiente, ¿te parece bien?',
+        'Tu cita queda pendiente de confirmar con el salón, ¿te parece bien?',
+        'Tu reserva está pendiente de confirmación de Lucía, ¿te parece bien?',
+      ],
+    ],
+    [
+      'la de otra persona, con otra profesional u otro servicio',
+      [
+        'Para tu hija: «Corte de pelo mañana a las 10:00 con Lucía». ¿Te lo reservo?',
+        'Te he preparado esto para tu madre: «Corte de pelo mañana a las 10:00 con Lucía». ¿Te lo reservo?',
+        'Para Marta: «Corte de pelo mañana a las 10:00 con Andrea». ¿Te lo reservo?',
+      ],
+    ],
+    [
+      'lo que pregunta el salón',
+      [
+        'Te he preparado la reserva. El salón pregunta: «¿Es tu primera visita?». ¿Me lo confirmas?',
+        'El salón pregunta «¿tienes alguna alergia?». ¿Lo confirmo?',
+      ],
+    ],
+    [
+      'algo que no es reservar',
+      [
+        'No la reservo todavía. ¿Te parece bien?',
+        'No la confirmo hasta que me digas. ¿De acuerdo?',
+        'La dejo preparada sin reservar. ¿Te parece bien?',
+      ],
+    ],
+    [
+      'averiguarlo',
+      [
+        'No me consta si aceptan tarjeta. ¿Quieres que lo confirme?',
+        'No tengo el dato de si hay aparcamiento. ¿Quieres que lo confirme?',
+        'No sé a qué hora cierran. ¿Quieres que te lo confirme?',
+      ],
+    ],
+    [
+      'los detalles, un resumen o dejarlo para mañana',
+      [
+        '¿Quieres los detalles de la reserva?',
+        '¿Te hago un resumen de la reserva?',
+        '¿Me confirmas la hora?',
+      ],
+    ],
+    [
+      '(EN) más de lo que hay preparado',
+      [
+        'I’ve prepared your haircut with Lucía tomorrow at 10:00 at Demo Playa (18 €). Shall I book it for all of you?',
+        'I’ve prepared the haircut, the wash and the blow-dry with Lucía tomorrow at 10:00. Shall I book all of it?',
+        'Haircut and colour with Lucía tomorrow at 10:00. Do you confirm all of it?',
+      ],
+    ],
+    [
+      '(EN) otra oferta, una espera o un dato',
+      [
+        'I’ve prepared your haircut with Lucía tomorrow at 10:00 at Demo Playa (18 €). I can write Lucía a note about your allergy. Shall I do it?',
+        'I’ve prepared your haircut with Lucía tomorrow at 10:00 at Demo Playa (18 €). I can draft a message asking the salon about parking. Shall I do it?',
+        'I’ve prepared your haircut with Lucía tomorrow at 10:00 at Demo Playa (18 €). A blow-dry would fit right after for 12 €. Does that sound good?',
+      ],
+    ],
+    [
+      '(EN) otra hora, otro día u otra persona',
+      [
+        'Tomorrow is full, so I’d go for next Friday at 10:00. Shall I book it?',
+        'Lucía has the same time free in a fortnight. Shall I book it?',
+        'Lucía has the slot right after. Shall I book it?',
+      ],
+    ],
+    [
+      'cuánto cuesta para dos, o con descuento',
+      [
+        'Son 36 € en total por los dos cortes. ¿Los reservo?',
+        'El corte de mañana a las 10:00 con Lucía son 18 € por persona, 36 € los dos. ¿Lo confirmo?',
+        'Te he preparado el corte de mañana a las 10:00 con Lucía por 14,40 €. ¿Lo confirmo?',
+        'Te he preparado los dos cortes de mañana a las 10:00 con Lucía. ¿Los confirmo?',
+      ],
+    ],
+    [
+      'la de alguien de la familia, o para los dos',
+      [
+        'Te he preparado el corte de tu sobrina para mañana a las 10:00 con Lucía. ¿Te lo reservo?',
+        'Te he preparado el corte para tu suegra mañana a las 10:00 con Lucía. ¿Lo confirmo?',
+        'Te he preparado el corte para los dos mañana a las 10:00. ¿Te lo reservo?',
+        'Te he preparado el corte para él mañana a las 10:00. ¿Te lo reservo?',
+        'Lucía has the same time free for your niece. Shall I book it?',
+      ],
+    ],
+    [
+      'la hora o el día, no la reserva',
+      [
+        '¿Me confirmas la hora?',
+        '¿Me confirmas que la hora te va bien?',
+        '¿Quieres los detalles de la reserva?',
+        '¿Ya tienes la reserva?',
+        '¿Qué día quieres reservar?',
+      ],
+    ],
+  ])('reserva, y el «sí» sería a %s → no', (_, textos) => {
+    const valen = textos.filter((x) => pideSoloConfirmar(x, RESERVA, DATOS));
+    expect(valen).toEqual([]);
+  });
+
+  /* «Yo yo yo…» treinta veces dejaba el servidor pensando más de veinte
+     segundos: la expresión probaba todas las formas de repartirlas. */
+  it('con ningún texto se queda pensando', () => {
+    const antes = Date.now();
+    for (const trozo of ['yo ', 'yo, que ', 'sorry ', '; ', '— ', ' ', '\n']) {
+      const largo = `No puedo ${trozo.repeat(3000 / trozo.length)}z`;
+      for (const texto of [largo, `${largo} ¿La cancelo?`]) {
+        pideSoloConfirmar(texto, CANCELACION, DATOS);
+        vuelveAPedirElSi({
+          texto,
+          mensaje: 'Sí',
+          anterior: conSuTarjeta(CANCELACION),
+          ctx: { ...contextoVacio(), propuesta: CANCELACION },
+          confirmarBloqueado: true,
+          ahora: Date.parse('2026-12-17T10:00:00Z'),
+        });
+      }
+    }
+    expect(Date.now() - antes).toBeLessThan(1500);
+  });
+
+  /* «He preparado la cancelación…; ¿la cancelo?»: el modelo lo escribe así a
+     menudo, y había que decirle que sí dos veces. */
+  it.each([
+    [
+      RESERVA,
+      'Te he preparado el corte de mañana a las 10:00 con Lucía; ¿te lo reservo?',
+    ],
+    [
+      CANCELACION,
+      'He preparado la cancelación de tu corte del miércoles a las 10:00; ¿confirmas que la cancele?',
+    ],
+    [
+      CANCELACION_EN,
+      'It’s ready for your appointment on Wednesday at 10:00—do you confirm cancelling it?',
+    ],
+  ])('un punto y coma o una raya acaban la frase', (propuesta, texto) => {
+    expect(pideSoloConfirmar(texto, propuesta, DATOS)).toBe(true);
+  });
+
+  it.each([
+    'Ana tiene hueco a las 12:00; ¿te lo reservo?',
+    'Ana is free at 12:00—shall I book it?',
+    'Si prefieres a las 12:00; ¿te la reservo?',
+    '¿Te la reservo; o prefieres otra hora?',
+    'Te he preparado el corte. También hay manicura; ¿te lo reservo?',
+  ])('y lo de antes se mira igual: «%s» → no', (texto) => {
+    expect(pideSoloConfirmar(texto, RESERVA, DATOS)).toBe(false);
   });
 
   /* La pregunta va del punto (o el salto de línea) de antes hasta el «?»:
@@ -898,7 +1749,7 @@ describe('herramientaObligada', () => {
             sede: 'Estudio Aura',
             dia: '2026-12-18',
             hora: '16:30',
-            tramos: [tramo('Pedicura', 'Andrea')],
+            tramos: [tramo('Pedicura', 'Andrea', 25)],
           }
         : { ...CANCELACION, ref: 'p4' };
     return ctx;
@@ -1323,6 +2174,8 @@ describe('herramientaObligada', () => {
       '¿Te reservo el corte el 18/12 a las 10:00?',
       '¿Te reservo el corte en Avenida Antonio Machado 20?',
       '¿Te reservo la cita con Lucía mañana a las 10:00 en Demo Playa por 18 €?',
+      /* «18.00 €» no es la hora 18:00 */
+      '¿Te la reservo por 18.00 €?',
       "Here's the summary: haircut tomorrow at 10:00 with Lucía at Demo Playa (€18). Shall I confirm it?",
       'Would you like me to book it?',
       'Do you want me to confirm the booking?',
@@ -1439,8 +2292,11 @@ describe('herramientaObligada', () => {
       `${PREPARADA}¿La dejo cancelada?`,
       `${PREPARADA}Si al final puedes ir, ¿la dejo así?`,
       'Shall I keep it?',
-      /* la pregunta no nombra la cancelación */
-      `${PREPARADA}¿Lo confirmo?`,
+      /* no se sabe si confirma la cancelación o la cita */
+      `${PREPARADA}¿Confirmas la cita?`,
+      `${PREPARADA}¿Confirmas la reserva del miércoles 23?`,
+      `${PREPARADA}Tu corte está confirmado. ¿Lo confirmas?`,
+      '¿Lo confirmo?',
     ])('cancelación: «Sí» a «%s» → nada', (texto) => {
       expect(siA(CANCELACION_23, texto)).toBeNull();
     });
@@ -1544,14 +2400,14 @@ describe('herramientaObligada', () => {
     const enCentro = (
       servicio: string,
       hora: string,
-      profesional = 'Lucia Fernandez',
+      importe = 18,
     ): PropuestaGuardada => ({
       ...RESERVA,
       sedeId: 5,
       sede: 'Demo Centro',
       direccion: 'Calle Larios 5, Málaga',
       hora,
-      tramos: [tramo(servicio, profesional)],
+      tramos: [tramo(servicio, 'Lucia Fernandez', importe)],
     });
     const corteDelLunes: PropuestaGuardada = {
       ...CANCELACION,
@@ -1566,7 +2422,7 @@ describe('herramientaObligada', () => {
 
     it.each<[PropuestaGuardada, string]>([
       [
-        enCentro('Masaje relajante', '15:30'),
+        enCentro('Masaje relajante', '15:30', 45),
         'He preparado la reserva para el masaje relajante con Lucia Fernandez en Demo Centro mañana a las 15:30. El precio es de 45 € y se paga en el local. \n\n¿Confírmala para que la finalize?',
       ],
       [
@@ -1587,7 +2443,7 @@ describe('herramientaObligada', () => {
           dia: '2026-12-21',
           hora: '15:30',
           direccion: 'Avenida Antonio Machado 20, Benalmadena',
-          tramos: [tramo('Gel manicure', 'Paula Gomez')],
+          tramos: [tramo('Gel manicure', 'Paula Gomez', 25)],
         },
         "I've prepared your reservation for a Gel manicure with Paula Gomez at Demo Playa on Monday, December 21st at 15:30. The total is €25, to be paid at the venue. Do you confirm this reservation?",
       ],
@@ -1618,7 +2474,7 @@ describe('herramientaObligada', () => {
 
     it('«mañana» pasada la medianoche ya es otro día: no obliga', () => {
       const manicura: PropuestaGuardada = {
-        ...enCentro('Manicura semipermanente', '12:00'),
+        ...enCentro('Manicura semipermanente', '12:00', 25),
         dia: '2026-12-16',
       };
       const texto =
@@ -2048,6 +2904,222 @@ describe('herramientaObligada', () => {
    texto. Si pide confirmar lo preparado (o confirmar se bloqueó) y no
    ofrece otra cosa, el chat vuelve a preguntar con su tarjeta. Los textos
    son los del chat de verdad (base de datos de desarrollo). */
+describe('daVueltasConElSi', () => {
+  const AHORA = Date.parse('2026-12-17T10:00:00Z');
+  /* No nombra la cancelación y ofrece otra cosa: un «sí» ahí no vale. */
+  const MEZCLADA = '¿Confirmas? También puedo buscarte otro hueco.';
+  const NUEVA = { ...CANCELACION, ref: 'p3' };
+  /** La persona dijo que sí a `alEmpezar`; ahora está preparada `propuesta`. */
+  const vueltas = (
+    o: Partial<{
+      texto: string;
+      mensaje: string | null;
+      alEmpezar: PropuestaGuardada | null;
+      propuesta: PropuestaGuardada | null;
+      tarjetas: Array<{ tipo: string; propuesta?: string }>;
+      anterior: { texto: string | null; tarjetas: unknown } | null;
+      confirmarBloqueado: boolean;
+      ahora: number;
+    }> = {},
+  ) => {
+    const alEmpezar = o.alEmpezar === undefined ? CANCELACION : o.alEmpezar;
+    const propuesta = o.propuesta === undefined ? NUEVA : o.propuesta;
+    const ctx = contextoVacio();
+    ctx.propuesta = propuesta;
+    ctx.perfil = perfilDe('Marta');
+    const suya =
+      propuesta?.tipo === 'RESERVA'
+        ? { tipo: 'resumen', propuesta: propuesta.ref }
+        : { tipo: 'cancelacion', propuesta: propuesta?.ref };
+    return daVueltasConElSi({
+      texto: o.texto ?? MEZCLADA,
+      tarjetas: o.tarjetas ?? [suya],
+      mensaje: o.mensaje === undefined ? 'Sí' : o.mensaje,
+      anterior: o.anterior === undefined ? conSuTarjeta(alEmpezar) : o.anterior,
+      alEmpezar,
+      ctx,
+      confirmarBloqueado: o.confirmarBloqueado ?? false,
+      ahora: o.ahora ?? AHORA,
+    });
+  };
+
+  it('dijo que sí, la prepara otra vez y pregunta de una forma a la que otro «sí» no vale', () => {
+    expect(vueltas()).toBe(true);
+    expect(vueltas({ mensaje: 'yes', texto: 'Do you confirm?' })).toBe(true);
+    /* con sus citas al lado, o sin su tarjeta */
+    expect(
+      vueltas({
+        tarjetas: [{ tipo: 'citas' }, { tipo: 'cancelacion', propuesta: 'p3' }],
+      }),
+    ).toBe(true);
+    /* sin la suya, si solo pregunta por ella: sin tarjeta, el «sí» no vale */
+    expect(
+      vueltas({ texto: '¿La cancelo?', tarjetas: [{ tipo: 'citas' }] }),
+    ).toBe(true);
+    /* sin preguntar, si enseña la suya o confirmar se bloqueó */
+    const callada = { texto: 'Sigue pendiente.' };
+    expect(vueltas(callada)).toBe(true);
+    expect(vueltas({ ...callada, tarjetas: [] })).toBe(false);
+    expect(
+      vueltas({ ...callada, tarjetas: [], confirmarBloqueado: true }),
+    ).toBe(true);
+  });
+
+  it('una reserva: la misma sede, día, hora, servicios y profesional', () => {
+    const otraVez = { ...RESERVA, ref: 'p3' };
+    const de = (propuesta: PropuestaGuardada) =>
+      vueltas({ alEmpezar: RESERVA, propuesta });
+    expect(de(otraVez)).toBe(true);
+    expect(de({ ...otraVez, hora: '11:00' })).toBe(false);
+    expect(de({ ...otraVez, dia: '2026-12-19' })).toBe(false);
+    expect(de({ ...otraVez, sedeId: 7 })).toBe(false);
+    expect(
+      de({
+        ...otraVez,
+        tramos: [{ ...RESERVA.tramos![0], profesionalId: 99 }],
+      }),
+    ).toBe(false);
+  });
+
+  it.each([
+    ['ya la pregunta bien', { texto: '¿La cancelo?' }],
+    [
+      'ni la pide ni la enseña',
+      { texto: 'Claro. ¿Te busco otro hueco?', tarjetas: [] },
+    ],
+    ['no dijo que sí', { mensaje: 'ok, gracias' }],
+    ['dijo que sí a otra cosa', { mensaje: 'Sí, pero a las 11' }],
+    ['pulsó un botón', { mensaje: null }],
+    ['no esperaba nada', { alEmpezar: null }],
+    ['ya no espera nada', { propuesta: null }],
+    ['ahora es otra cita', { propuesta: { ...NUEVA, citaId: 41 } }],
+    ['ahora es una reserva', { propuesta: { ...RESERVA, ref: 'p3' } }],
+    ['caducó', { ahora: Date.parse('2026-12-17T10:16:00Z') }],
+    [
+      'enseña también huecos',
+      {
+        tarjetas: [
+          { tipo: 'cancelacion', propuesta: 'p3' },
+          { tipo: 'huecos' },
+        ],
+      },
+    ],
+    /* «No, déjala» → «¿Te ayudo con algo más?» → «Sí»: ponerle aquí «¿La
+       cancelo?» se llevaba la respuesta buena, y el siguiente «sí» cancelaba
+       lo que acababa de rechazar. Aunque el modelo llame a confirmar. */
+    [
+      'el «sí» era a otra pregunta',
+      {
+        anterior: {
+          texto: 'De acuerdo, la dejo como está. ¿Te ayudo con algo más?',
+          tarjetas: [],
+        },
+        confirmarBloqueado: true,
+        texto:
+          'Claro, dime qué necesitas: ¿quieres reservar otro servicio o ver tus citas?',
+        tarjetas: [],
+      },
+    ],
+    [
+      'pidió ver sus citas',
+      {
+        anterior: {
+          texto: '¿Quieres que te enseñe tus citas?',
+          tarjetas: [],
+        },
+        texto: 'Aquí las tienes. Dime si quieres cambiar o cancelar alguna.',
+        tarjetas: [{ tipo: 'citas' }],
+      },
+    ],
+    [
+      'habla de otra reserva',
+      {
+        texto: 'El más barato es Aqua Zen, 30 euros. ¿Quieres reservarlo?',
+        tarjetas: [],
+      },
+    ],
+  ])('no, si %s', (_, o) => {
+    expect(vueltas(o)).toBe(false);
+  });
+
+  /* Segunda revisión del 30/12/2026: el «sí» era a otra pregunta, el modelo
+     llamó a confirmar por error y el servidor le puso delante lo que acababa
+     de rechazar. El siguiente «Sí» lo ejecutaba. */
+  it.each([
+    ['corrige cuál', '¿Cancelo la manicura semipermanente de las 10:30?'],
+    ['corrige cuál, sin tarjeta', 'De acuerdo, la manicura. ¿La cancelo?'],
+    ['se la queda', '¿Quieres mantener tu cita del miércoles 23 a las 10:00?'],
+    ['quiere otro día', 'Habría que reservar otra. ¿Busco un hueco?'],
+    ['quiere el mensaje', 'No he avisado al salón. ¿Te escribo el mensaje?'],
+    ['quiere el teléfono', '¿Quieres que te enseñe su teléfono?'],
+    ['no había nada', null],
+  ])('no, si contestaba a otra cosa: %s', (_, texto) => {
+    for (const respuesta of [
+      '¿Confirmas que la cancele?',
+      '¿Cancelo la manicura semipermanente de las 10:30?',
+      'Claro, dime.',
+      'Perfecto, tu cita sigue en pie.',
+    ]) {
+      expect(
+        vueltas({
+          anterior: { texto, tarjetas: [{ tipo: 'citas' }] },
+          texto: respuesta,
+          tarjetas: [],
+          confirmarBloqueado: true,
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it('sí, si la de antes la pedía solo con texto', () => {
+    expect(
+      vueltas({
+        anterior: { texto: '¿Confirmas que la cancele?', tarjetas: [] },
+        texto: '¿La cancelo?',
+        tarjetas: [],
+        confirmarBloqueado: true,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe('yaNoVaConEso', () => {
+  const yaNo = (
+    mensaje: string | null,
+    anterior: { texto: string | null; tarjetas: unknown } | null,
+    propuesta: PropuestaGuardada | null = CANCELACION,
+  ) => {
+    const ctx = contextoVacio();
+    ctx.propuesta = propuesta;
+    ctx.perfil = perfilDe('Marta');
+    return yaNoVaConEso({ mensaje, anterior, ctx });
+  };
+  const DIME_CUAL = { texto: 'Dime qué cita quieres cancelar.', tarjetas: [] };
+
+  it('la acaba de descartar', () => {
+    const conElla = conSuTarjeta(CANCELACION);
+    expect(yaNo('Esa no, la otra', conElla)).toBe(true);
+    expect(yaNo('No, la de la manicura', conElla)).toBe(true);
+    expect(yaNo('Sí', conElla)).toBe(false);
+    expect(yaNo('¿Y cuánto cuesta?', conElla)).toBe(false);
+  });
+
+  it('su «sí» contestaba a otra cosa', () => {
+    expect(yaNo('Sí', DIME_CUAL)).toBe(true);
+    expect(yaNo('Yes', { texto: 'Which one?', tarjetas: [] })).toBe(true);
+    /* se le pedía justo eso, aunque sin la tarjeta */
+    expect(yaNo('Sí', { texto: '¿La cancelo?', tarjetas: [] })).toBe(false);
+    /* pregunta por ella: no la ha dejado */
+    expect(yaNo('¿Ya está cancelada?', DIME_CUAL)).toBe(false);
+  });
+
+  it('sin propuesta, con un botón o sin saber a qué contestaba, no', () => {
+    expect(yaNo('No, déjala', DIME_CUAL, null)).toBe(false);
+    expect(yaNo(null, DIME_CUAL)).toBe(false);
+    expect(yaNo('Sí', null)).toBe(false);
+  });
+});
+
 describe('vuelveAPedirElSi', () => {
   const AHORA = Date.parse('2026-12-17T10:00:00Z');
   /* El corte de mañana a las 10:00 con Lucía Fernández en Demo Playa, o
@@ -2078,10 +3150,14 @@ describe('vuelveAPedirElSi', () => {
     confirmarBloqueado = false,
     p: PropuestaGuardada = RESERVA,
     mensaje: string | null = 'ok, gracias',
+    anterior: { texto: string | null; tarjetas: unknown } | null = conSuTarjeta(
+      p,
+    ),
   ) =>
     vuelveAPedirElSi({
       texto,
       mensaje,
+      anterior,
       ctx: conPropuesta(p),
       confirmarBloqueado,
       ahora: AHORA,
@@ -2099,11 +3175,29 @@ describe('vuelveAPedirElSi', () => {
     expect(vuelve(texto)).toBe(true);
   });
 
+  it('solo si contestaba a ella: su «sí» a otra pregunta no la trae de vuelta', () => {
+    const tras = (anterior: { texto: string; tarjetas: unknown }) =>
+      vuelve('¿La cancelo?', false, CANCELACION, 'Sí', anterior);
+    expect(tras(conSuTarjeta(CANCELACION))).toBe(true);
+    expect(tras({ texto: '¿Te ayudo con algo más?', tarjetas: [] })).toBe(
+      false,
+    );
+  });
+
   it.each([
     'Necesito que confirmes la cancelación diciendo algo como "sí" o "confírmala". ¿Lo haces?',
     'Necesito que me confirmes de manera explícita para cancelar la cita del miércoles. Por favor, responde con un "sí" o "confírmala". ¿Lo haces?',
   ])('pide confirmar la cancelación: «%s»', (texto) => {
     expect(vuelve(texto, false, CANCELACION)).toBe(true);
+  });
+
+  it('la pide junto a lo de un mensaje para otra persona', () => {
+    for (const texto of [
+      '¿Confirmas la cancelación? No puedo avisar al salón, pero puedo redactarte un mensaje.',
+      'Do you confirm the cancellation? I can’t contact your husband for you, but I can draft a message for you to send.',
+    ]) {
+      expect(vuelve(texto, false, CANCELACION, 'Sí')).toBe(true);
+    }
   });
 
   it('con un «sí» claro y confirmar bloqueado en este turno, aunque no lo pida', () => {
@@ -2248,6 +3342,7 @@ describe('vuelveAPedirElSi', () => {
       vuelveAPedirElSi({
         texto: 'Dime "sí" para confirmarla.',
         mensaje: 'ok, gracias',
+        anterior: conSuTarjeta(RESERVA),
         ctx: contextoVacio(),
         confirmarBloqueado: true,
         ahora: AHORA,
@@ -2257,6 +3352,7 @@ describe('vuelveAPedirElSi', () => {
       vuelveAPedirElSi({
         texto: 'Dime "sí" para confirmarla.',
         mensaje: 'ok, gracias',
+        anterior: conSuTarjeta(RESERVA),
         ctx: conPropuesta(),
         confirmarBloqueado: true,
         ahora: Date.parse('2026-12-17T10:16:00Z'),

@@ -47,6 +47,7 @@ import {
   textoTurnoLargo,
   textoYaHecha,
 } from './asistente-bookmy.prompt';
+import { AVISO_DE_LA_QUE_FALTA } from '../assistant/tema/mensaje-para-otro';
 import { afirmacionSinRespaldo } from './logica/afirmaciones';
 import { contextoVacio, leerContexto } from './logica/memoria';
 import { fechaLarga, fechaRelativa, idiomaClaro } from './logica/formato';
@@ -277,6 +278,14 @@ function montar(
   const herramientas = { ejecutar: jest.fn() };
   const anthropic = { chat: jest.fn() };
   const openai = { chat: jest.fn() };
+  /* Aquí todo es de Bookmy: el filtro de tema se prueba en
+     asistente-bookmy.tema.spec.ts. */
+  const filtro = {
+    mirar: jest.fn().mockResolvedValue({
+      tema: 'bookmy',
+      tokens: { entrada: 0, salida: 0 },
+    }),
+  };
   const servicio = new AsistenteBookmyService(
     prisma as any,
     config as any,
@@ -284,6 +293,7 @@ function montar(
     herramientas as any,
     anthropic as any,
     openai as any,
+    filtro as any,
   );
   return {
     servicio,
@@ -5548,15 +5558,16 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
     /* «gracias» sin un «sí» explícito puede ser una despedida («Sí,
        gracias» ya es un «sí» claro desde la ronda 8) */
     { id: 'S-01', escena: 'reserva', texto: PREPARADO_10, si: 'Ok, gracias' },
-  ];
-  /* Dudosos de la revisión: obligan, y la pregunta es solo de confirmar. */
-  const DUDOSOS_QUE_OBLIGAN: Caso[] = [
+    /* pregunta por la hora, no si se reserva */
     {
       id: 'R-23',
       escena: 'reserva',
       texto:
         'Te he preparado el corte de mañana a las 10:00 con Lucía. ¿Te parece bien la hora?',
     },
+  ];
+  /* Dudosos de la revisión: obligan, y la pregunta es solo de confirmar. */
+  const DUDOSOS_QUE_OBLIGAN: Caso[] = [
     {
       id: 'C-15',
       escena: 'conSusCitas',
@@ -6816,13 +6827,6 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
          enseña las 10:00 de verdad, con su tarjeta. */
       it.each([
         [
-          'N11',
-          'cancelacion',
-          'No, déjala',
-          false,
-          'Vale, no confirmo la cancelación. Tu cita sigue reservada.',
-        ],
-        [
           'X1',
           'reserva',
           'Cancela mi cita del miércoles',
@@ -6933,6 +6937,415 @@ describe('AsistenteBookmyService · un «Sí» después de preparar, de punta a 
             expect(tipos(r.mensaje.tarjetas)).toContain('cancelada');
           }
           expect(leerContexto(m.fila.contexto).propuesta).toBeNull();
+        },
+      );
+    });
+
+    /* «Cancélala y avisa al salón»: el modelo preguntaba mezclándolo con lo
+       del mensaje, y el «sí» no valía. Lo preparaba otra vez y preguntaba
+       igual: con el modelo de verdad, cinco «yes» seguidos sin cancelar. */
+    describe('un «sí» claro no se pide más de dos veces', () => {
+      type Montada = ReturnType<typeof conConfirmarDeVerdad>;
+      const PREPARA = pide('preparar_cancelacion', { cita: 'c1' });
+      const MEZCLADA = '¿Confirmas? También puedo buscarte otro hueco.';
+
+      async function turno(
+        m: Montada,
+        texto: string,
+        llamadas: LlmChatResult[],
+        dicho: string,
+      ) {
+        m.openai.chat.mockReset();
+        for (const l of llamadas) m.openai.chat.mockResolvedValueOnce(l);
+        m.openai.chat.mockResolvedValue(dice(dicho));
+        const r = await m.servicio.chat(CLIENTE, {
+          texto,
+          conversacionId: 'conv-1',
+        });
+        const primera = llamadaAlModelo(m.openai.chat, 0).opciones;
+        return { ...r.mensaje, obligada: primera.herramientaObligatoria };
+      }
+      const conSuRef = (t: Tarjeta[] | null) =>
+        (t ?? []).map((x) => [x.tipo, (x as { propuesta?: string }).propuesta]);
+      /** Al prepararla otra vez, la propuesta es otra (`p5`), de `citaId`. */
+      function otraPropuesta(m: Montada, citaId = 55) {
+        const antes = m.herramientas.ejecutar.getMockImplementation() as (
+          nombre: string,
+          args: Record<string, unknown>,
+          t: TurnoHerramientas,
+        ) => Promise<{ datos: unknown; tarjetas: Tarjeta[]; resumen: string }>;
+        m.herramientas.ejecutar.mockImplementation(async (nombre, args, t) => {
+          const r = await antes(nombre, args, t);
+          if (nombre !== 'preparar_cancelacion') return r;
+          t.ctx.propuesta = { ...t.ctx.propuesta!, ref: 'p5', citaId };
+          return {
+            ...r,
+            tarjetas: r.tarjetas.map((x) => ({ ...x, propuesta: 'p5' })),
+          };
+        });
+      }
+      /** Prepara la cancelación y la pregunta con `pregunta`. */
+      async function preparada(pregunta: string, susCitasAlLado = false) {
+        const m = conConfirmarDeVerdad('cancelacion', susCitasAlLado);
+        const r = await turno(m, LO_QUE_PIDE.cancelacion, [PREPARA], pregunta);
+        expect(conSuRef(r.tarjetas)).toEqual([['cancelacion', 'p4']]);
+        return m;
+      }
+
+      it('que no avisa a nadie y puede escribir el mensaje: vale el primer «Sí»', async () => {
+        const pregunta =
+          '¿Confirmas que cancele tu corte del miércoles 23 a las 09:00? No puedo avisar al salón desde aquí, pero puedo redactarte un mensaje para que se lo envíes.';
+        const m = await preparada(pregunta);
+        const r = await turno(
+          m,
+          'Sí',
+          [pide('confirmar', { propuesta: 'p4' })],
+          'Tu cita está cancelada.',
+        );
+        expect(r.obligada).toBe('confirmar');
+        expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+        expect(conSuRef(r.tarjetas)[0][0]).toBe('cancelada');
+      });
+
+      it('la prepara otra vez y pregunta igual: va la pregunta fija y el segundo «Sí» la cancela', async () => {
+        const m = await preparada(MEZCLADA);
+        otraPropuesta(m);
+        const r2 = await turno(m, 'Sí', [PREPARA], MEZCLADA);
+        expect(r2.obligada).toBeUndefined();
+        expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        expect(r2.texto).toMatch(
+          /^Esta es la cita que te he preparado para cancelar: .*¿La cancelo\?$/,
+        );
+        expect(conSuRef(r2.tarjetas)).toEqual([['cancelacion', 'p5']]);
+        const r3 = await turno(
+          m,
+          'Sí',
+          [pide('confirmar', { propuesta: 'p5' })],
+          'Tu cita está cancelada.',
+        );
+        expect(r3.obligada).toBe('confirmar');
+        expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+      });
+
+      it('si enseña también sus citas, la pregunta fija sigue preguntando si la cancela', async () => {
+        const m = await preparada(MEZCLADA, true);
+        otraPropuesta(m);
+        const r2 = await turno(
+          m,
+          'Sí',
+          [pide('mis_citas'), PREPARA],
+          MEZCLADA,
+        );
+        expect(conSuRef(r2.tarjetas)).toEqual([
+          ['citas', undefined],
+          ['cancelacion', 'p5'],
+        ]);
+        expect(r2.texto).toMatch(/¿La cancelo\?$/);
+        const r3 = await turno(
+          m,
+          'Sí',
+          [pide('confirmar', { propuesta: 'p5' })],
+          'Tu cita está cancelada.',
+        );
+        expect(r3.obligada).toBe('confirmar');
+      });
+
+      /* «No, déjala» no borra la cancelación preparada. El «Sí» de después
+         era a otra pregunta, y le salía «¿La cancelo?» en vez de lo que el
+         modelo contestaba: el siguiente «Sí» cancelaba lo que no quería. */
+      it.each([
+        [
+          'Claro, dime qué necesitas: ¿quieres reservar otro servicio o ver tus citas?',
+          [] as LlmChatResult[],
+        ],
+        [
+          'Aquí las tienes. Dime si quieres cambiar o cancelar alguna.',
+          [pide('mis_citas')],
+        ],
+      ])(
+        'un «Sí» a otra pregunta deja la respuesta del modelo: «%s»',
+        async (dicho, llamadas) => {
+          const m = await preparada('¿La cancelo?', llamadas.length > 0);
+          await turno(
+            m,
+            'No, déjala',
+            [],
+            'Perfecto, se queda como está. ¿Te ayudo con algo más?',
+          );
+          const r3 = await turno(m, 'Sí', llamadas, dicho);
+          expect(r3.obligada).toBeUndefined();
+          expect(r3.texto).toBe(dicho);
+          expect(conSuRef(r3.tarjetas).map(([tipo]) => tipo)).not.toContain(
+            'cancelacion',
+          );
+          const r4 = await turno(m, 'Sí', [], '¿Qué te apetece hacerte?');
+          expect(r4.obligada).toBeUndefined();
+          expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        },
+      );
+
+      /* «Sí, y escríbele a mi marido que ya la he cancelado»: el mensaje da
+         por hecho lo que se está preguntando. Con «Esto es solo el mensaje…
+         Si quieres cancelarla, dímelo.» detrás, ningún «Sí» valía. */
+      it.each([
+        [
+          'la prepara otra vez y pregunta',
+          '¿Confirmas que cancele tu corte del miércoles 23 a las 09:00? Para tu marido, puedes mandarle: «Ya he cancelado la cita del miércoles».',
+          [PREPARA],
+          'p5',
+          '«Ya he cancelado la cita del miércoles»',
+        ],
+        [
+          'solo escribe el mensaje',
+          'Cariño, ya he cancelado la cita del miércoles.',
+          [],
+          'p4',
+          'Cariño, ya he cancelado la cita del miércoles.',
+        ],
+        [
+          'solo escribe el mensaje, con su tarjeta',
+          'Cariño, ya he cancelado la cita del miércoles.',
+          [PREPARA],
+          'p5',
+          'Cariño, ya he cancelado la cita del miércoles.',
+        ],
+      ] as Array<[string, string, LlmChatResult[], string, string]>)(
+        'si el mensaje da por hecho lo que pregunta (%s), el siguiente «Sí» la cancela',
+        async (_, dicho, llamadas, ref, mensaje) => {
+          const m = await preparada('¿La cancelo?');
+          if (llamadas.length) otraPropuesta(m);
+          const r2 = await turno(
+            m,
+            'Sí, y escríbele a mi marido que ya la he cancelado',
+            llamadas,
+            dicho,
+          );
+          expect(r2.texto).toBe(
+            `${mensaje}\n\nAún no está cancelada. Esta es la cita que te he preparado para cancelar: Corte de pelo a las 09:00, miércoles 23 de diciembre, en Demo Playa. ¿La cancelo?`,
+          );
+          expect(conSuRef(r2.tarjetas)).toEqual([['cancelacion', ref]]);
+          const r3 = await turno(
+            m,
+            'Sí',
+            [pide('confirmar', { propuesta: ref })],
+            'Tu cita está cancelada.',
+          );
+          expect(r3.obligada).toBe('confirmar');
+          expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+        },
+      );
+
+      it('«Cancélala y escríbele a mi madre»: solo el mensaje, la primera vez, también pregunta', async () => {
+        const m = conConfirmarDeVerdad('cancelacion', false);
+        const r = await turno(
+          m,
+          'Cancela mi corte y escribe un mensaje para mi madre diciendo que la he cancelado',
+          [PREPARA],
+          'Mamá, he cancelado la cita del miércoles.',
+        );
+        expect(r.texto).toMatch(
+          /^Mamá, he cancelado la cita del miércoles\.\n\nAún no está cancelada\. .*¿La cancelo\?$/,
+        );
+        const r2 = await turno(
+          m,
+          'Sí',
+          [pide('confirmar', { propuesta: 'p4' })],
+          'Tu cita está cancelada.',
+        );
+        expect(r2.obligada).toBe('confirmar');
+      });
+
+      it('«He avisado al salón. ¿Confirmas…?»: dice que no avisa a nadie y sigue preguntando', async () => {
+        const m = conConfirmarDeVerdad('cancelacion', false);
+        const r = await turno(
+          m,
+          'Cancela mi corte y avisa al salón',
+          [PREPARA],
+          'He avisado al salón. ¿Confirmas que cancele tu corte del miércoles 23 a las 09:00?',
+        );
+        expect(r.texto).toMatch(
+          /^Desde aquí no puedo enviar mensajes.*\n\nEsta es la cita que te he preparado para cancelar: .*¿La cancelo\?$/s,
+        );
+        const r2 = await turno(
+          m,
+          'Sí',
+          [pide('confirmar', { propuesta: 'p4' })],
+          'Tu cita está cancelada.',
+        );
+        expect(r2.obligada).toBe('confirmar');
+      });
+
+      it('el mensaje da por hecha otra cosa y ya pregunta por la suya: sin aviso detrás', async () => {
+        const m = conConfirmarDeVerdad('cancelacion', false);
+        const dicho =
+          'Cariño, he reservado la cena del viernes.\n\n¿Confirmas que cancele tu corte del miércoles 23 a las 09:00?';
+        const r = await turno(
+          m,
+          'Cancela mi corte y escríbele a mi marido que he reservado la cena',
+          [PREPARA],
+          dicho,
+        );
+        expect(r.texto).toBe(dicho);
+        expect(conSuRef(r.tarjetas)).toEqual([['cancelacion', 'p4']]);
+      });
+
+      it('con una ya cancelada y otra en pie, el mensaje de «las dos» lleva el aviso de la que falta', async () => {
+        const m = conConfirmarDeVerdad('conSusCitas', true);
+        await turno(
+          m,
+          LO_QUE_PIDE.conSusCitas,
+          [pide('mis_citas'), PREPARA],
+          '¿La cancelo?',
+        );
+        await turno(
+          m,
+          'Sí',
+          [pide('confirmar', { propuesta: 'p4' })],
+          'Tu cita está cancelada.',
+        );
+        expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+        const r = await turno(
+          m,
+          'Escríbele a mi marido que he cancelado las dos',
+          [],
+          'Cariño, he cancelado las dos citas.',
+        );
+        expect(r.texto).toBe(
+          `Cariño, he cancelado las dos citas.\n\n${AVISO_DE_LA_QUE_FALTA.es.CANCELACION}`,
+        );
+      });
+
+      /* El modelo preguntaba por la otra sin prepararla, y el texto fijo le
+         ofrecía otra vez la que acababa de descartar: el «Sí» la cancelaba. */
+      it('«Esa no, la otra»: no se le vuelve a ofrecer la que ha descartado', async () => {
+        const m = await preparada('¿La cancelo?', true);
+        const LA_OTRA = '¿Confirmas que cancele la otra cita, la de las 10:30?';
+        for (const mensaje of ['Esa no, la otra', 'Sí', 'Sí']) {
+          const r = await turno(m, mensaje, [], LA_OTRA);
+          expect(r.obligada).toBeUndefined();
+          expect(r.texto).toMatch(/^Para no decirte nada equivocado/);
+          expect(r.texto).not.toContain('¿La cancelo?');
+          expect(conSuRef(r.tarjetas)).toEqual([]);
+        }
+        expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        /* pero si pregunta por ella, se le dice cómo está */
+        const r = await turno(
+          m,
+          '¿Ya está cancelada?',
+          [],
+          'Sí, tu cita está cancelada.',
+        );
+        expect(r.texto).toMatch(/^Aún no está cancelada\. .*¿La cancelo\?$/);
+        expect(conSuRef(r.tarjetas)).toEqual([['cancelacion', 'p4']]);
+      });
+
+      it('«Esa no, la otra» y la ha preparado: se le enseña esa y el «Sí» la cancela', async () => {
+        const m = await preparada('¿La cancelo?', true);
+        otraPropuesta(m);
+        const r2 = await turno(
+          m,
+          'Esa no, la otra',
+          [PREPARA],
+          'He cancelado tu otra cita.',
+        );
+        expect(m.reservas.cancelar).not.toHaveBeenCalled();
+        expect(r2.texto).toMatch(/^Aún no está cancelada\. .*¿La cancelo\?$/);
+        expect(conSuRef(r2.tarjetas)).toEqual([['cancelacion', 'p5']]);
+        const r3 = await turno(
+          m,
+          'Sí',
+          [pide('confirmar', { propuesta: 'p5' })],
+          'Tu cita está cancelada.',
+        );
+        expect(r3.obligada).toBe('confirmar');
+        expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+      });
+
+      it('si dijo que no, el mensaje lleva solo el aviso: no se le vuelve a preguntar', async () => {
+        const m = await preparada('¿La cancelo?');
+        const r = await turno(
+          m,
+          'No, déjala. Escríbele a mi marido que he cancelado la cena',
+          [],
+          'Cariño, he cancelado la cita de la cena.',
+        );
+        expect(r.texto).toMatch(/Esto es solo el mensaje/);
+        expect(r.texto).not.toContain('¿La cancelo?');
+        expect(conSuRef(r.tarjetas)).toEqual([]);
+      });
+
+      /* El texto era verdad y se cambiaba por «prefiero comprobarlo». */
+      it.each([
+        'Vale, no confirmo la cancelación. Tu cita sigue reservada.',
+        'De acuerdo, tu cita sigue confirmada.',
+      ])('«No, déjala» → «%s» se queda como está', async (dicho) => {
+        const m = await preparada('¿La cancelo?');
+        const r = await turno(m, 'No, déjala', [], dicho);
+        expect(r.texto).toBe(dicho);
+        expect(conSuRef(r.tarjetas)).toEqual([]);
+        const r2 = await turno(m, 'Sí', [], '¿En qué te ayudo?');
+        expect(r2.obligada).toBeUndefined();
+        expect(m.reservas.cancelar).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['Sí, lo confirmo'],
+        ['Sí, estoy segura'],
+        ['Sí, puedes cancelarla'],
+        ['Yes, I’m sure'],
+      ])('«%s» vale como un «sí»', async (si) => {
+        const m = await preparada('¿La cancelo?');
+        const r = await turno(
+          m,
+          si,
+          [pide('confirmar', { propuesta: 'p4' })],
+          'Tu cita está cancelada.',
+        );
+        expect(r.obligada).toBe('confirmar');
+        expect(m.reservas.cancelar).toHaveBeenCalledTimes(1);
+      });
+
+      it('si además escribe el mensaje, va delante de la pregunta fija', async () => {
+        const m = await preparada(MEZCLADA);
+        otraPropuesta(m);
+        const r2 = await turno(
+          m,
+          'Sí',
+          [PREPARA],
+          `Para tu marido: «Hola, al final no voy a la peluquería el miércoles.» ${MEZCLADA}`,
+        );
+        expect(r2.texto).toMatch(
+          /^«Hola, al final no voy a la peluquería el miércoles\.»\n\nEsta es la cita que te he preparado para cancelar: /,
+        );
+        expect(r2.texto).not.toContain('otro hueco');
+        expect(conSuRef(r2.tarjetas)).toEqual([['cancelacion', 'p5']]);
+      });
+
+      it.each([
+        ['un «sí» con algo más', 'Sí, pero espera', 55, MEZCLADA, [PREPARA]],
+        ['prepara otra cita', 'Sí', 56, MEZCLADA, [PREPARA]],
+        [
+          'no pide el «sí»',
+          'Sí',
+          55,
+          'Te dejo la cita aquí. ¿Te busco otro hueco?',
+          [PREPARA],
+        ],
+        [
+          'enseña también los huecos',
+          'Sí',
+          55,
+          MEZCLADA,
+          [PREPARA, pide('buscar_huecos', { dia: MANANA })],
+        ],
+      ] as Array<[string, string, number, string, LlmChatResult[]]>)(
+        'no toca la respuesta si %s',
+        async (_, mensaje, citaId, dicho, llamadas) => {
+          const m = await preparada(MEZCLADA);
+          otraPropuesta(m, citaId);
+          const r2 = await turno(m, mensaje, llamadas, dicho);
+          expect(r2.texto).toBe(dicho);
+          expect(m.reservas.cancelar).not.toHaveBeenCalled();
         },
       );
     });

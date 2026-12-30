@@ -25,11 +25,19 @@
      tampoco, salvo que además pregunte algo de ellas o quiera
      cancelar o cambiar una.
 ============================================================ */
+import { sinMensajeNiAvisos } from '../../assistant/tema/mensaje-para-otro';
 import {
   ContextoConversacion,
   PropuestaGuardada,
 } from '../asistente-bookmy.tipos';
 import { fechaLarga, fechaRelativa } from './formato';
+import {
+  DATO,
+  queDiceDeCancelar,
+  queDiceDelMensaje,
+  soloPideCancelar,
+  type QueDice,
+} from './frases-de-cancelar';
 import { normalizarClave } from './horario';
 import {
   DIA_DE_LA_SEMANA,
@@ -736,6 +744,95 @@ const DELANTE = new Set([
 ]);
 
 /**
+ * Lo mismo dicho de otra manera, como lo lee esSoloUnSi. Sin esto, «Sí, lo
+ * confirmo», «Sí, puedes cancelarla» o «Yes, I'm sure» no valían nunca: la
+ * pregunta volvía una y otra vez. Aquí no hay signos ni tildes, así que
+ * «cancelé» y «cancele» se leen igual: solo valen con «quiero que la…».
+ */
+const DE_OTRA_MANERA: Array<[RegExp, string]> = [
+  /* «Sí, estoy segura», «ya te he dicho que sí», «yes, I do» */
+  [
+    /\bestoy (?:(?:muy|totalmente|completamente) )?segur[oa](?: de que(?= quiero ))?/g,
+    'si',
+  ],
+  [/\b(?:im|i am) (?:(?:very|totally|absolutely) )?sure\b/g, 'yes'],
+  [/\b(?:seguro|por supuesto|desde luego) que si\b/g, 'si'],
+  [
+    /\b(?:(?:ya )?te (?:he dicho|dije|digo)|ya (?:he dicho|dije)) que si\b/g,
+    'si',
+  ],
+  [/^que si$/g, 'si'],
+  [/\bi (?:already )?said yes\b/g, 'yes'],
+  [/\byes i do\b/g, 'yes'],
+  [/\bplease do(?: it| so)?\b(?! not\b)/g, 'do it'],
+  [/\b(?:hagalo|hacelo)\b/g, 'hazlo'],
+  /* «Adelante con la cancelación»: a la reserva no le vale */
+  [
+    /\b(?:adelante|proced[ea]|proceed|go ahead) (?:con|with) (?:la|the|mi|my) (?=(?:cancelacion|cancellation|reserva|booking|reservation)\b)/g,
+    'confirmo la ',
+  ],
+  [/\b(?:proced[ea]|proceed)\b/g, 'adelante'],
+  /* «confirmo que quiero cancelarla», «I'd like to cancel it» */
+  [/\bconfirmo que (?=(?:si$|quiero ))/g, ''],
+  [/\bi confirm (?:that )?(?=i(?:d| would)? (?:want|like) to )/g, ''],
+  [/\bi(?:d| would)? (?:want|like) to (?=(?:cancel|book|confirm)\b)/g, ''],
+  [
+    /\b(confirmo la cancelacion|confirm the cancellation) (?:de|of) (?:la|mi|esta|esa|the|my|this|that) (?:cita|reserva|appointment|booking|reservation)\b/g,
+    '$1',
+  ],
+  /* «puedes cancelarla», «you can cancel it» */
+  [/\b(?:puedes?|podes) (?=(?:confirm|cancel|anul|reserv)ar(?:l[ao])?\b)/g, ''],
+  [/\byou can (?=(?:cancel|book|confirm)\b)/g, ''],
+  /* «lo confirmo», «la cancelo», «quiero que la canceles», «cancélela» */
+  [/\b(?:te )?l[ao] confirmo\b/g, 'confirmo'],
+  [/\b(?:l[ao] )?(cancel|anul|reserv)o\b/g, '$1ala'],
+  [/\bquiero que (?:me )?l[ao] (cancel|anul|reserv|confirm)es?\b/g, '$1ala'],
+  [/\b(cancel|anul|reserv|confirm)e(?:me)?(l[ao])\b/g, '$1a$2'],
+  /* «cancela esa», «cancel that», «cancélala ya» */
+  [
+    /\b(cancela|anula|reserva) es[t]?a(?= por favor| porfa| gracias|$)/g,
+    '$1la',
+  ],
+  [/\b(cancel|book) (?:that|this)(?= please| thanks| thank you|$)/g, '$1 it'],
+  [/\breserve it\b/g, 'book it'],
+  [
+    /\b((?:cancela|anula|reserva|confirma)l[ao]|hazlo|(?:cancel|book|confirm|do) it) (?:ya|ahora(?: mismo)?|now|right (?:now|away))\b/g,
+    '$1',
+  ],
+  /* quedarse el hueco: a una cancelación no le vale, sería lo contrario */
+  [/\bme l[ao] quedo\b|\bquiero es(?:t)?[ae]$/g, 'reservala'],
+  [/\bi(?:ll| will) take it\b/g, 'book it'],
+  [/\b(?:haz|haga)(?:me)? (?:la|mi) (?:reserva|cita)\b/g, 'reservala'],
+  /* de acuerdo con lo dicho, junto a un «sí»: «Sí, todo correcto» */
+  [
+    /\b(?:(?:esta )?todo(?: esta)?|es|esta) (?:correct[oa]|perfect[oa]|bien|ok)\b/g,
+    'correcto',
+  ],
+  [
+    /\bthat(?:s| is) (?:right|correct|perfect|fine|ok|okay|good|great)\b/g,
+    'correct',
+  ],
+  [
+    /\b(?:exacto|exactamente|exactly|absolutely|definitely|definitivamente|desde luego|sin duda|seguro|segura|venga)\b/g,
+    'correcto',
+  ],
+  [/\bporfis?\b/g, 'porfa'],
+  [/\bpl[sz]\b/g, 'please'],
+];
+
+/** Las palabras del mensaje, sin tildes ni signos, dichas como siempre. */
+function palabrasDelSi(texto: string): string[] {
+  let t = normalizar(texto.normalize('NFKC'))
+    .replace(/['’‘`´]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .join(' ');
+  if (t.length > 120) return [];
+  for (const [como, dicho] of DE_OTRA_MANERA) t = t.replace(como, dicho);
+  return t.split(' ').filter(Boolean);
+}
+
+/**
  * ¿Dice que sí a la propuesta, sin nada más? Vale:
  *  · un «sí» explícito (sí, claro que sí, por supuesto, yes, yep, yeah,
  *    of course) o dar paso a hacerlo (adelante, hazlo, go ahead, do it);
@@ -744,7 +841,9 @@ const DELANTE = new Set([
  *    «cancélala», «cancelar» o «confirmo la cancelación» a una
  *    cancelación;
  *  · un «sí» a secas que no es explícito (vale, ok, dale, claro, de
- *    acuerdo, sure), solo o con los de arriba.
+ *    acuerdo, sure), solo o con los de arriba;
+ *  · lo mismo de otra manera (DE_OTRA_MANERA): «lo confirmo», «estoy
+ *    segura», «puedes cancelarla», «quiero que la canceles», «please do».
  * Con un «sí» explícito o un verbo de confirmar, puede llevar además
  * cortesía o acuerdo: «Sí, gracias», «Sí, me va bien», «Yes, that works».
  * Sin ellos no: «ok, gracias», «Perfecto» o «Sounds good» pueden ser
@@ -754,9 +853,14 @@ const DELANTE = new Set([
  * Entonces decide el modelo, que tiene que preguntar.
  */
 export function esSoloUnSi(texto: string, tipo: TipoPropuesta): boolean {
-  const t = normalizar(texto);
+  /* «Sí» y algo más en otro alfabeto, con letras de adorno o en más de seis
+     dibujos: abajo solo se miran las letras a-z. */
+  const t = normalizar(texto.normalize('NFKC'));
+  if (/[^\P{L}a-z]/u.test(t)) return false;
+  const dibujos = t.match(/[^\p{L}\p{N}\p{P}\p{M}\s\u200D]/gu) ?? [];
+  if (dibujos.length > 6) return false;
   if (!t || /[?¿]/.test(t)) return false;
-  const p = t.split(/[^a-z0-9]+/).filter(Boolean);
+  const p = palabrasDelSi(texto);
   if (p.length === 0 || p.length > 8) return false;
   /* «Sí, y», «ok y», «Yes, and»: se envió a medias, falta lo que venía */
   if (A_MEDIAS.has(p[p.length - 1])) return false;
@@ -815,6 +919,38 @@ export function esSoloUnSi(texto: string, tipo: TipoPropuesta): boolean {
     }
   }
   return dice && (explicito || !cortes);
+}
+
+/**
+ * «No, déjala», «mejor no», «esa no, la otra», «keep it»: ya no quiere lo que
+ * se le preguntaba. «No entiendo» o «No sé» no lo dicen, y «al final no voy»
+ * es que sí la quiere cancelar.
+ */
+const YA_NO_LA_QUIERE = [
+  /^(?:(?:ay|uy|ah|oh|pues|bueno|perdona|sorry|espera|wait)\W+)*(?:mejor |al final |que )?(?:no|nope|nah)(?=\W*$|\s*[,.;:!]|\s+(?:gracias|thanks|thank you)\b)/,
+  /\b(?:mejor|al final) no\b(?! (?:voy|vamos|ire|iremos|puedo|podemos|podre)\b)/,
+  /\bno (?:me )?l[oa] (?:cancel|anul|reserv|confirm|hag)\w*/,
+  /\b(?:deja|olvida|dejemos)l[oa]\b|\b(?:keep|leave|forget) it\b|\bnever ?mind\b|\bdon'?t (?:cancel|book|confirm|do)\b/,
+  /(?<!¿\s*)\b(?:es[ae]|est[ae]) no(?=\W*$|\s*[,.;:!]| (?:es|era)\b)|\bnot (?:that|this) (?:one|appointment)\b/,
+  /^(?:(?:no|mejor|perdona|digo|sorry|sino)\W+)*(?:(?:la|el) otr[ao](?! (?:vez|dia|semana|mes|tarde|noche|manana)\b)|(?:the )?other one)\b|\b(?:cancel|anul|reserv|quier)\w* (?:la|el) otr[ao]\b|\b(?:cancel|book|want) the other\b/,
+];
+export const rechazaLaPropuesta = (texto: string): boolean => {
+  const t = normalizar(texto.replace(/[’‘`´]/g, "'"));
+  return YA_NO_LA_QUIERE.some((patron) => patron.test(t));
+};
+
+/** Con una de estas no hay duda de que es un «sí». */
+const SIN_DUDA = /^(?:si+|yes|yep|yeah|adelante|supuesto|course|ahead)$/;
+
+/**
+ * De un «sí» a la propuesta (esSoloUnSi), ¿lleva un «sí» o su verbo? «Vale»,
+ * «ok», «dale» o «hazlo» no dicen a qué: justo detrás de un «con eso no puedo
+ * ayudarte» pueden ir por lo que no se le contestó.
+ */
+export function diceSiOSuVerbo(texto: string, tipo: TipoPropuesta): boolean {
+  return palabrasDelSi(texto).some(
+    (w) => SIN_DUDA.test(w) || CONFIRMAR.has(w) || VERBOS_DE[tipo].has(w),
+  );
 }
 
 /* ── ¿La respuesta de antes solo pedía confirmar? ─────────── */
@@ -999,33 +1135,12 @@ const VERBO_DE: Record<TipoPropuesta, RegExp> = {
   RESERVA: /^(reserv|book|agend)/,
   CANCELACION: /^(cancel|anul)/,
 };
-/** En una cancelación, «¿Cancelo tu reserva?»: la reserva es la cita que se cancela. */
-const LA_CITA_QUE_SE_CANCELA = new Set(['reserva', 'booking', 'reservation']);
 /**
  * Dejarla como está, mantenerla o quedársela: con un «sí» a «¿La dejo
  * así?» quiere que siga, no que se cancele ni que se reserve otra cosa.
  */
 const LA_DEJA =
   /\b(?:dej\w*|manten\w*|mantien\w*|mantuv\w*|conserv\w*|qued\w*\s+con|quedar(?:te|se|me|nos)\w*|(?:te|se|me|nos)\s+(?:la|lo|las|los)\s+qued\w*|keep\w*|kept|leav\w*|left|stay\w*)\b/;
-/** Lo que nombra la cancelación («¿La cancelo?», «¿Confirmas la cancelación?»). */
-const NOMBRA_LA_CANCELACION = /\b(?:cancel|anul)\w*/;
-/** Más de una cita, o todas: una cancelación es de una sola. */
-const VARIAS = new Set([
-  'las',
-  'los',
-  'les',
-  'todo',
-  'toda',
-  'todas',
-  'todos',
-  'ambas',
-  'ambos',
-  'dos',
-  'them',
-  'both',
-  'all',
-  'everything',
-]);
 /** «Mañana» detrás de esto es la franja («por la mañana»), no el día. */
 const ANTES_DE_LA_FRANJA = new Set(['la', 'esta', 'cada', 'toda', 'media']);
 /**
@@ -1083,6 +1198,55 @@ const OTRA_PERSONA = new Set([
   'hermana',
   'abuelo',
   'abuela',
+  'sobrino',
+  'sobrina',
+  'sobrinos',
+  'sobrinas',
+  'suegro',
+  'suegra',
+  'suegros',
+  'nieto',
+  'nieta',
+  'nietos',
+  'nietas',
+  'primo',
+  'prima',
+  'primos',
+  'primas',
+  'cunado',
+  'cunada',
+  'cunados',
+  'cunadas',
+  'tio',
+  'tia',
+  'tios',
+  'tias',
+  'padres',
+  'abuelos',
+  'hermanos',
+  'hermanas',
+  'yerno',
+  'nuera',
+  'ahijado',
+  'ahijada',
+  'bebe',
+  'familia',
+  'familiar',
+  'familiares',
+  'peque',
+  'pequeno',
+  'pequena',
+  'vecino',
+  'vecina',
+  'companero',
+  'companera',
+  'companeros',
+  'companeras',
+  'jefe',
+  'jefa',
+  'acompanante',
+  'acompanantes',
+  'grupo',
   'personas',
   'daughter',
   'kid',
@@ -1103,6 +1267,39 @@ const OTRA_PERSONA = new Set([
   'dad',
   'brother',
   'sister',
+  'niece',
+  'nephew',
+  'nieces',
+  'nephews',
+  'cousin',
+  'cousins',
+  'grandma',
+  'grandpa',
+  'grandmother',
+  'grandfather',
+  'granddaughter',
+  'grandson',
+  'grandchild',
+  'grandchildren',
+  'parents',
+  'baby',
+  'toddler',
+  'aunt',
+  'uncle',
+  'fiance',
+  'fiancee',
+  'family',
+  'relative',
+  'relatives',
+  'colleague',
+  'colleagues',
+  'coworker',
+  'neighbor',
+  'neighbour',
+  'boss',
+  'group',
+  'guest',
+  'guests',
   'people',
 ]);
 /** «son» en inglés es «hijo»; en español, «son las 10:00». */
@@ -1370,6 +1567,12 @@ interface DiaDicho {
 const PRECIO =
   /(?:[$€]\s*\d[\d.,]*)|(?:\b\d[\d.,]*\s*(?:€|eur\b|euros?\b|usd\b|cop\b|pesos?\b|dolares\b|dollars?\b))/g;
 
+/** «Tomorrow's», «your daughter's»: con el posesivo, el día o la persona se leen igual. */
+const SU_POSESIVO = new RegExp(
+  String.raw`\b(today|tonight|yesterday|tomorrow|${[...DIA_DE_LA_SEMANA.keys(), ...OTRA_PERSONA].join('|')})[’'\`´]s\b`,
+  'gi',
+);
+
 /**
  * Como normalizar, pero sin juntar las líneas (una lista sin puntos no es
  * parte de la pregunta) y sin los precios, que no cambian lo que se
@@ -1378,9 +1581,14 @@ const PRECIO =
  */
 const normalizarRespuesta = (texto: string) =>
   normalizarClave(texto)
+    .replace(SU_POSESIVO, '$1')
     .replace(/[’'`´]/g, '')
     .replace(/[^\S\n]+/g, ' ')
     .replace(PRECIO, ' ')
+    /* ni espacios ni líneas vacías seguidas: varias expresiones de aquí
+       tardan muchísimo con mil juntos */
+    .replace(/ {2,}/g, ' ')
+    .replace(/ ?\n[ \n]*/g, '\n')
     .replace(/\b(\d{1,2})\.(\d{2})\b/g, '$1:$2')
     .replace(/\b([ap])\.\s?m\b\.?/g, '$1m');
 
@@ -1756,9 +1964,30 @@ const OTRO_MOMENTO = new RegExp(
     String.raw`\b(?:earlier|later|sooner)\b`,
     String.raw`\bthe\s+(?:next|following|previous|other)\s+day\b|\bthe\s+day\s+(?:after|before)\b|\bnext\s+day\b`,
     String.raw`\b(?:hours?|minutes?|mins?|days?|weeks?)\s+(?:before|after)\b`,
-    String.raw`\bin\s+(?:a|an|one|two|three|four|five|a\s+couple\s+of|a\s+few|\d+)\s+(?:hours?|days?|weeks?)\b`,
+    String.raw`\bin\s+(?:a|an|one|two|three|four|five|ten|a\s+couple\s+of|a\s+few|\d+)\s+(?:hours?|days?|weeks?)\b`,
   ].join('|'),
 );
+
+/**
+ * Lo mismo, de otras maneras que solo se miran para reservar (una cancelación
+ * se reconoce entera): «right after», «half ten», «every Friday», «cada
+ * viernes», «in a fortnight», «te puede atender antes». «Next Friday» puede ser el de la otra semana.
+ */
+const OTRO_MOMENTO_AL_RESERVAR = new RegExp(
+  [
+    String.raw`\b(?:every|any|next|following|last|first|cada|todos\s+los)\s+(?:day|week|dia|semana|dias|slot|monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|miercoles|jueves|viernes|sabados?|domingos?)\b`,
+    String.raw`\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+after\b`,
+    String.raw`\b(?:right|just|straight|soon)\s+(?:after|before)\b|\bslot\s+after\b|\bjusto\s+(?:antes|despues)\b`,
+    String.raw`\bhalf\s+(?:past|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|\b(?:ten|five|quarter|twenty)\s+(?:past|to)\b`,
+    String.raw`\bfortnight\b|\bdays?\s+from\s+now\b|\bnew\s+year\b|\bholidays?\b|\b(?:after|before)\s+(?:lunch|work)\b|\blunchtime\b|\bfirst\s+thing\b|\bend\s+of\s+the\s+day\b|\blate\s+slot\b`,
+    String.raw`\bdifferent\s+(?:day|time)\b|\bhalf\s+an\s+hour\s+on\b|\bpush\w*\b`,
+    /* «Ana te puede atender antes», «hay hueco a primera hora» */
+    String.raw`\b(?:puede[ns]?|puedo|podemos|podria[ns]?|atiende[ns]?|hueco|sitio|libre|disponible)\b[^.!?\n]{0,40}\b(?:antes|despues|(?:primera|ultima)\s+hora)\b`,
+  ].join('|'),
+);
+/** «Para los dos», «both of you», «para ella»: no es solo para quien escribe. */
+const PARA_MAS_O_PARA_OTRO =
+  /\bpara\s+(?:l[oa]s\s+(?:dos|tres)|ell[oa]s?|vosotr[oa]s|ustedes)\b|\b(?:for|see)\s+(?:both|two|them|her|him)\b|\bboth\s+of\s+you\b|\byou\s+together\b|\blittle\s+(?:girl|boy|one)\b/;
 
 /**
  * Un consejo o un aviso sobre la cita, en una frase que no pregunta:
@@ -1905,6 +2134,7 @@ function nombresPropios(texto: string): string[] {
   const limpio = texto
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
+    .replace(SU_POSESIVO, '$1')
     .replace(/[’'`´]/g, '')
     .replace(/\b([AaPp])\.\s?[Mm]\b\.?/g, '$1M');
   for (const frase of limpio.split(/[.!?:\n]+/)) {
@@ -2056,29 +2286,81 @@ function nombraAlgoMas(
   );
 }
 
-/** ¿Esta pregunta solo pide confirmar esa propuesta? Sus horas y días ya están mirados. */
-function preguntaSoloConfirma(
+/** ¿Los precios que dice son los suyos? «Son 36 € por los dos cortes» no. */
+function diceOtroPrecio(t: string, propuesta: PropuestaGuardada): boolean {
+  const suyos = [
+    propuesta.total,
+    ...(propuesta.tramos ?? []).map((x) => x?.importe),
+  ].filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+  if (suyos.length === 0) return false;
+  return (normalizarClave(t).match(PRECIO) ?? []).some((precio) => {
+    const n = precio.replace(/[^\d.,]/g, '').replace(/[.,]+$/, '');
+    /* «45.000» son miles; «18,50» y «18.00», decimales */
+    const enteros = n.replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.');
+    return !suyos.some((x) => Math.abs(x - Number(enteros)) < 0.005);
+  });
+}
+
+/**
+ * Nombra la reserva o confirmar, pero decir que sí no sería «resérvala»: qué
+ * día la quiere, si ya la tiene, verle el resumen, confirmársela otro día, o
+ * reservar también lo que acaba de contar («Shall I book it all?»).
+ */
+const NO_ES_RESERVARLA =
+  /\bque\s+(?:dia|hora)\b|\bconfirmas\s+(?:que\s+)?(?:la\s+hora|el\s+dia)\b|\b(?:la\s+hora|el\s+dia)\s*\?|\b(?:reservaste|reservad[oa]s?|booked)\b|(?<!\b(?:aqui|here)\b.*)\b(?:tienes|resumen|detalles|summary|details)\b|\bconfirm\w*\s+(?:(?:it|this)\s+)?(?:manana|hoy|tomorrow|today)\b|\b(?:it|you)\s+all\b/;
+/** «Dime si es para ti», «tell me if…»: pregunta otra cosa, sin interrogación. */
+const PIDE_QUE_LE_DIGA =
+  /\b(?:dime|avisame|cuentame|tell\s+me|let\s+me\s+know)\s+(?:si|que|cual|cuando|if|whether|what|which|when)\b(?!\s+(?:necesitas|you\s+need)\s+(?:algo|anything))/;
+const NIEGA_ALGO =
+  /\b(?:no|ni|sin|tampoco|not|never|nothing|(?:ca|wo|do|did|does|is|are|have|has|could|should|would)nt|cannot)\b/;
+/** De la reserva se habla así: «Te he preparado la cita…», «Te propongo…». */
+const HABLA_DE_ELLA =
+  /\b(?:reserv|cita|propuesta|propongo|prepar|book|appointment)\w*/;
+/** Un mensaje para otro, cancelar o dejarla pendiente: el «sí» puede ir a eso. */
+const OTRO_ENCARGO =
+  /\b(?:mensaje|texto|nota|avis|escrib|redact|cancel|anul|pendiente|message|text|note|writ|draft|pending|wait|hold\s+off|until|screen|replac|room\s+for|espero|piens|pantalla|sustituy)\w*/;
+
+/** ¿Esta pregunta solo pide hacer esa reserva? Sus horas y días ya están mirados. */
+function preguntaSoloReserva(
   pregunta: string,
+  frases: string[],
   propuesta: PropuestaGuardada,
   suyas: ReadonlySet<string>,
 ): boolean {
   const resto = diasDe(horasDe(pregunta).resto).resto;
   const palabras = resto.split(/[^a-z0-9]+/).filter(Boolean);
   /* «¿La dejo así?», «¿La mantengo?»: un «sí» ahí es que siga como está */
-  if (LA_DEJA.test(resto)) return false;
-  const cancela = propuesta.tipo === 'CANCELACION';
-  /* Una cancelación se nombra en la pregunta, y es de una sola cita:
-     «¿Lo confirmo?» a secas no dice qué se confirma. */
-  if (
-    cancela &&
-    (!NOMBRA_LA_CANCELACION.test(resto) || palabras.some((p) => VARIAS.has(p)))
-  ) {
-    return false;
-  }
-  const suVerbo = VERBO_DE[propuesta.tipo];
+  if (LA_DEJA.test(resto) || NO_ES_RESERVARLA.test(pregunta)) return false;
+  if (frases.some((f) => PIDE_QUE_LE_DIGA.test(f))) return false;
+  const suVerbo = VERBO_DE.RESERVA;
   if (!palabras.some((p) => suVerbo.test(p)) && !PIDE_CONFIRMAR.test(resto)) {
     return false;
   }
+  /* «¿Lo confirmas?», «¿Te parece bien?», «Shall I do it?» no nombran la
+     reserva: el «sí» va a lo de justo antes. */
+  if (!palabras.some((p) => suVerbo.test(p) || /^(cita|appoint)/.test(p))) {
+    const justoAntes = frases
+      .slice(0, frases.indexOf(pregunta))
+      .filter((f) => /[a-z0-9]/.test(f))
+      .pop();
+    if (justoAntes && !CONSEJO.test(justoAntes)) {
+      if (OTRO_ENCARGO.test(justoAntes) || NIEGA_ALGO.test(justoAntes)) {
+        return false;
+      }
+    }
+    const pideConfirmarla = palabras.some((p) => p.startsWith('confirm'));
+    if (!pideConfirmarla) {
+      if (justoAntes && !HABLA_DE_ELLA.test(justoAntes)) return false;
+      if (frases.some((f) => OTRO_ENCARGO.test(f))) return false;
+    }
+  }
+  /* «¿Los reservo?», de un solo servicio: son dos, y se reservaría uno */
+  const varios =
+    (propuesta.tramos ?? []).length < 2 &&
+    palabras.some(
+      (p, i) => /^l[oa]s$/.test(p) && !suyas.has(palabras[i + 1] ?? ''),
+    );
+  if (varios) return false;
   return palabras.every((p, i) => {
     /* la franja ya está mirada en toda la respuesta */
     if (
@@ -2088,41 +2370,259 @@ function preguntaSoloConfirma(
       return true;
     }
     if (PREGUNTA_DE_CONFIRMAR.has(p) || suyas.has(p)) return true;
-    if (/^confirm/.test(p) || /^finali[sz]/.test(p) || suVerbo.test(p)) {
-      return true;
-    }
-    return cancela && LA_CITA_QUE_SE_CANCELA.has(p);
+    return /^confirm/.test(p) || /^finali[sz]/.test(p) || suVerbo.test(p);
   });
+}
+
+/* ── Las partes de una respuesta ──────────────────────────── */
+
+const ENTRE_COMILLAS = /«[^«»]*»|“[^“”]*”|"[^"\n]*"/g;
+/**
+ * Dónde empieza otra parte de la frase: «…, pero puedo redactarte…»,
+ * «…; ¿la cancelo?», «Claro, ¿la cancelo?», «…—shall I cancel it?».
+ */
+const OTRA_PARTE =
+  /\s*,?\s+(?:pero|aunque|but|although|though)\s+|\s*,\s*(?=¿)|\s*[;—]\s*|\s*:(?!\d)\s*/iu;
+/** A quién iba el aviso: «a tu marido», «to your husband», «a Juan Pérez». */
+const A_QUIEN_IBA =
+  /(?<!\p{L})(?:[Aa]l?|[Pp]ara|[Tt]o|[Ff]or|notify|contact|message|text|tell|reach|call|e-?mail|let)\s+(?:(?:la|el|los|las|tus?|sus?|the|your)\s+)?(?!(?:para|to|for)\s)(\p{L}[\p{L}'’-]*)((?:\s+\p{Lu}[\p{L}'’-]+)*)/gu;
+/** «Glow Nails», «Peluquería Ana»: otro negocio, no a quien se escribe. */
+const UN_NEGOCIO =
+  /^(?:salon|peluqueria|barberia|clinica|estudio|centro|spa|beauty|nails|hair|barber\w*|studio|cent(?:er|re))$/;
+/**
+ * Las que no son un dato de la cita aunque su servicio o su sede las lleven
+ * («Cambio de esmalte»): sueltas, cambian lo que se pregunta.
+ */
+const NO_ES_UN_DATO =
+  /^(?:no|ni|sin|si|not|dont|and|or|if|but|pero|nuev[oa]s?|new|otr[oa]s?|other|another|tod[oa]s?|all|dos|two|both|amb[oa]s|mas|more|(?:cambi|chang|mov|cancel|anul|confirm|prepar|reserv|cita|appointment|book|mensaj|messag)\w*)$/;
+
+/** Una parte de la respuesta, y lo que dice si se reconoce entera. */
+interface Parte {
+  texto: string;
+  dice: QueDice | null;
+}
+const DEL_MENSAJE: ReadonlySet<QueDice | null> = new Set<QueDice | null>([
+  'no avisa',
+  'lo escribe',
+  'lo mandas',
+]);
+
+/**
+ * El texto sin a quién iba el aviso: «a tu marido», «to Sofía Prieto». Quien
+ * ya salió en la conversación se queda, y también otro negocio, y un día o un
+ * mes, que en inglés van con mayúscula: «to move it to Friday» es otro día.
+ */
+function sinAQuien(texto: string, deAntes: ReadonlySet<string>): string {
+  return texto.replace(
+    A_QUIEN_IBA,
+    (todo: string, quien: string, resto: string) => {
+      const suyos = palabrasDe(`${quien} ${resto}`);
+      const esAlguien =
+        /^\p{Lu}/u.test(quien) ||
+        OTRA_PERSONA.has(suyos[0]) ||
+        /^sons?$/.test(quien);
+      return esAlguien &&
+        !suyos.some((x) => deAntes.has(x) || esDiaOMes(x) || UN_NEGOCIO.test(x))
+        ? ' '
+        : todo;
+    },
+  );
+}
+
+/** Sin tildes, con DATO donde va entero el nombre del servicio, la sede o el profesional. */
+function conSusDatos(texto: string, propuesta: PropuestaGuardada): string {
+  const llano = (x: string) =>
+    x
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .replace(/[’`´]/g, "'");
+  const nombres = [
+    propuesta.sede,
+    ...(propuesta.tramos ?? []).flatMap((t) => [t?.servicio, t?.profesional]),
+    propuesta.cita?.servicio,
+    propuesta.cita?.sede,
+    propuesta.cita?.profesional,
+  ]
+    .filter((x): x is string => typeof x === 'string' && x.trim().length >= 3)
+    .map((x) => llano(x.trim()).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .sort((a, b) => b.length - a.length);
+  const limpio = llano(texto).replace(/[^\S\n]+/g, ' ');
+  if (nombres.length === 0) return limpio;
+  return limpio.replace(
+    new RegExp(
+      `(?<![\\p{L}\\d])(?:${nombres.join('|')})(?![\\p{L}\\d])`,
+      'giu',
+    ),
+    'Xdatox',
+  );
+}
+
+/** Las partes de un texto con sus datos ya puestos (conSusDatos), y qué dice cada una. */
+function partesDe(
+  texto: string,
+  suyas: ReadonlySet<string>,
+  deAntes: ReadonlySet<string>,
+): Parte[] {
+  const esUnDato = (p: string) =>
+    p.length >= 3 &&
+    suyas.has(p) &&
+    !VACIA.has(p) &&
+    !FRANJAS[p] &&
+    !NO_ES_UN_DATO.test(p);
+  const enLlano = (x: string) =>
+    x
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+      .map((p) => (esUnDato(p) ? DATO : p))
+      .join(' ');
+  const queDice = (parte: string): QueDice | null => {
+    const pregunta = /[¿?]/.test(parte);
+    const delMensaje = pregunta
+      ? null
+      : queDiceDelMensaje(
+          enLlano(normalizarRespuesta(sinAQuien(parte, deAntes))),
+        );
+    if (delMensaje) return delMensaje;
+    const sinCuando = diasDe(horasDe(normalizarRespuesta(parte)).resto).resto;
+    return queDiceDeCancelar(enLlano(sinCuando), pregunta);
+  };
+  return (
+    (
+      texto
+        /* que el punto de «10.30» o de «a. m.» no parta la frase */
+        .replace(/\b(\d{1,2})\.(\d{2})\b/g, '$1:$2')
+        .replace(/\b([ap])\.\s?m\b\.?/gi, '$1m')
+        .match(/[^.!?…\n]+[.!?…]*/g) ?? []
+    )
+      .flatMap((frase) => frase.split(OTRA_PARTE))
+      .filter((parte) => /[\p{L}\d]/u.test(parte))
+      .map((parte) => ({ texto: parte, dice: queDice(parte) }))
+  );
+}
+
+/** La pregunta fija de una cancelación (conLoPreparado, en afirmaciones.ts), sin tildes. */
+const PREGUNTA_FIJA =
+  /(?:Aun no esta cancelada\. )?Esta es la cita que te he preparado para cancelar: [^\n¿?«»“”"]+\. ¿La cancelo\?\s*$|(?:It isn't cancelled yet\. )?This is the appointment I've prepared to cancel: [^\n?«»“”"]+\. Shall I cancel it\?\s*$/;
+/** Y la de una reserva, en su propio párrafo. */
+const PARRAFO_FIJO =
+  /^(?:(?:Aún no está (?:cancelada|reservada)\. )?(?:Esta es la cita que te he preparado para cancelar|Te lo he preparado así): [^\n¿?«»“”"]+\. ¿(?:La cancelo|Lo confirmo)\?|(?:It isn't (?:cancelled|booked) yet\. )?(?:This is the appointment I've prepared to cancel|I've prepared it like this): [^\n?«»“”"]+\. Shall I (?:cancel|book) it\?)\s*$/;
+
+/**
+ * Si acaba en la pregunta fija, sin lo que el servidor le pone delante: el
+ * mensaje que ha escrito para otra persona («Mamá, he cancelado la cita…») o
+ * que desde aquí no avisa a nadie. El «sí» es a la pregunta.
+ */
+function sinElMensajeDeDelante(
+  texto: string,
+  suNombre: string | null | undefined,
+): string {
+  const corte = texto.lastIndexOf('\n\n');
+  const fija = texto.slice(corte + 2);
+  if (corte < 0 || !PARRAFO_FIJO.test(fija)) return texto;
+  return `${sinMensajeNiAvisos(texto.slice(0, corte), suNombre)}\n\n${fija}`;
+}
+
+/**
+ * ¿La respuesta solo pregunta si se cancela esa cita? Cada una de sus partes
+ * tiene que ser una de las de frases-de-cancelar.ts, sin comillas ni precios.
+ * Si acaba en la pregunta fija, delante puede ir lo que le puso el servidor:
+ * el «con eso no puedo ayudarte» o el mensaje para otra persona.
+ */
+function soloPideCancelarla(
+  original: string,
+  propuesta: PropuestaGuardada,
+  datos: DatosDeLaPregunta,
+  suyas: ReadonlySet<string>,
+): boolean {
+  const deAntes = new Set(
+    (datos.conocidos ?? []).flatMap((c) => palabrasDe(c)),
+  );
+  const texto = conSusDatos(original, propuesta);
+  const fija = PREGUNTA_FIJA.exec(texto);
+  const propio = fija ? fija[0] : texto;
+  /* otro alfabeto, comillas o un precio: no se sabe todo lo que dice */
+  if (/[^\P{L}a-zA-Z]|[^\P{N}\d]|[«»“”"]/u.test(propio)) return false;
+  if (normalizarClave(propio).search(PRECIO) >= 0) return false;
+  const delante = sinAQuien(
+    texto.slice(0, fija?.index ?? 0).replace(ENTRE_COMILLAS, ' '),
+    deAntes,
+  );
+  if (/[¿?]/.test(delante)) return false;
+  const partes = partesDe(propio, suyas, deAntes);
+  if (!soloPideCancelar(partes.map((x) => x.dice))) return false;
+  const deLaCita = [
+    delante,
+    ...partes.filter((x) => !DEL_MENSAJE.has(x.dice)).map((x) => x.texto),
+  ].join('. ');
+  return !nombraAlgoMas(
+    normalizarRespuesta(deLaCita),
+    deLaCita,
+    propuesta,
+    datos,
+    new Set([...suyas, DATO]),
+  );
 }
 
 /**
  * ¿La respuesta anterior solo preguntaba si confirma ESTA propuesta?
- * Tiene que hacer una sola pregunta: desde el punto, la exclamación, la
- * interrogación o el salto de línea de antes hasta «?» (la parte de antes
- * de «¿» y de una coma es de la pregunta). Esa pregunta pide confirmarla
- * («¿Lo confirmo?», «¿Te la reservo?», «¿Confirmas que cancele tu corte
- * del miércoles a las 10:00?») sin nada más, sin dejarla como está («¿La
- * dejo así?») y, si es una cancelación, nombrándola («¿La cancelo?»). Y en
- * toda la respuesta no sale nada que no sea de la propuesta: ni otra
- * hora, día, sede, servicio o profesional, ni otra cita, ni otra persona,
- * ni una opción o una condición («si prefieres», «o», «también»). Un texto
- * que no preguntaba nada (un aviso, el texto fijo de un turno cortado) no
- * cuenta: un «vale» ahí no es un «sí» a la propuesta. Ante la duda, no.
+ *  · Una cancelación: todo lo que dice se reconoce (soloPideCancelarla).
+ *  · Una reserva: hace una sola pregunta, desde el punto, la exclamación, la
+ *    interrogación o el salto de línea de antes hasta «?» (la parte de antes
+ *    de «¿» y de una coma es de la pregunta). Esa pregunta pide confirmarla
+ *    («¿Lo confirmo?», «¿Te la reservo?») sin nada más y sin dejarla como
+ *    está («¿La dejo así?»). Y en toda la respuesta no sale nada que no sea
+ *    de la propuesta: ni otra hora, día, sede, servicio, profesional o
+ *    precio, ni otra cita, ni otra persona, ni una opción o una condición
+ *    («si prefieres», «o», «también»).
+ * Un texto que no preguntaba nada (un aviso, el texto fijo de un turno
+ * cortado) no cuenta: un «vale» ahí no es un «sí» a la propuesta. Ante la
+ * duda, no.
  */
 export function pideSoloConfirmar(
   texto: string | null | undefined,
   propuesta: PropuestaGuardada,
   datos: DatosDeLaPregunta = {},
 ): boolean {
-  const original = sinSuNombre(texto ?? '', propuesta, datos);
-  const t = normalizarRespuesta(original);
-  const preguntas = (t.match(/[^.!?\n]+[.!?]*/g) ?? []).filter(
+  const original = sinSuNombre(
+    sinElMensajeDeDelante(texto ?? '', datos.nombre),
+    propuesta,
+    datos,
+  );
+  const suyas = palabrasDeLaPropuesta(propuesta, datos);
+  if (propuesta.tipo === 'CANCELACION') {
+    return soloPideCancelarla(original, propuesta, datos, suyas);
+  }
+  /* «Te he preparado el corte; ¿te lo reservo?»: ahí empieza la pregunta */
+  const t = normalizarRespuesta(original).replace(
+    /\s*[;—]\s*(?=¿|(?:shall|should|do|would|can|could)\b)/g,
+    '. ',
+  );
+  const frases = t.match(/[^.!?\n]+[.!?]*/g) ?? [];
+  const preguntas = frases.filter(
     (f) => /\?/.test(/[.!?]*$/.exec(f)?.[0] ?? '') && /[a-z0-9]/.test(f),
   );
-  if (preguntas.length !== 1) return false;
-  const suyas = palabrasDeLaPropuesta(propuesta, datos);
+  if (preguntas.length !== 1 || diceOtroPrecio(original, propuesta)) {
+    return false;
+  }
   if (nombraAlgoMas(t, original, propuesta, datos, suyas)) return false;
-  return preguntaSoloConfirma(preguntas[0], propuesta, suyas);
+  /* con dos servicios, «la manicura justo después» es la suya */
+  const deDespues =
+    (propuesta.tramos ?? []).length > 1
+      ? t.replace(
+          /\b(?:justo\s+despues|(?:right|straight|just)\s+after)\b/g,
+          ' ',
+        )
+      : t;
+  if (OTRO_MOMENTO_AL_RESERVAR.test(sinConsejos(deDespues))) return false;
+  if (PARA_MAS_O_PARA_OTRO.test(t) || /\bpara él(?!\p{L})/iu.test(original)) {
+    return false;
+  }
+  /* «Puedes pasarte a «Corte y color»»: entre comillas, solo lo suyo */
+  const citado = (
+    sinFormasDelSi(normalizarRespuesta(original)).match(ENTRE_COMILLAS) ?? []
+  ).flatMap((x) => palabrasDe(x));
+  if (citado.some((p) => !suyas.has(p) && !VACIA.has(p))) return false;
+  return preguntaSoloReserva(preguntas[0], frases, propuesta, suyas);
 }
 
 /* ── La herramienta de la primera llamada ─────────────────── */
@@ -2137,6 +2637,10 @@ const tarjetasDe = (r: RespuestaAnterior | null) =>
   Array.isArray(r?.tarjetas)
     ? (r.tarjetas as Array<{ tipo?: unknown; propuesta?: unknown }>)
     : [];
+
+/** Las tarjetas que solo informan junto a esa propuesta (ver herramientaObligada). */
+const soloInformaJuntoA = (tipo: unknown, propuesta: PropuestaGuardada) =>
+  tipo === 'cliente' || (tipo === 'citas' && propuesta.tipo === 'CANCELACION');
 
 /**
  * ¿Acaba de elegir un hueco de la lista? Su mensaje anterior lleva la hora
@@ -2254,23 +2758,20 @@ export function herramientaObligada(p: {
        del lunes» obliga a mis_citas, y en el mismo turno se prepara la
        cancelación). Lo que diga la respuesta de otra cita lo mira
        pideSoloConfirmar con sus citas. */
-    const soloInforma = (tipo: unknown) =>
-      tipo === 'cliente' ||
-      (tipo === 'citas' && propuesta.tipo === 'CANCELACION');
     const otraEleccion = tarjetas.some(
       (t) =>
-        !soloInforma(t?.tipo) &&
+        !soloInformaJuntoA(t?.tipo, propuesta) &&
         !(t?.tipo === suTarjeta && t?.propuesta === propuesta.ref),
     );
     if (
       laEnseno &&
       !otraEleccion &&
       esSoloUnSi(p.texto, propuesta.tipo) &&
-      pideSoloConfirmar(p.anterior?.texto, propuesta, {
-        hoy: hoyDelCliente(p.ctx, p.ahora),
-        nombre: p.ctx.perfil?.nombre,
-        conocidos: lugaresYNombres(p.ctx),
-      })
+      pideSoloConfirmar(
+        p.anterior?.texto,
+        propuesta,
+        datosDeLaPregunta(p.ctx, p.ahora),
+      )
     ) {
       return 'confirmar';
     }
@@ -2392,13 +2893,122 @@ export function esCortesiaSola(texto: string | null | undefined): boolean {
   return true;
 }
 
+/** «¿Quieres reservar algo más?», «Anything else?»: no es por la propuesta. */
+const ALGO_MAS =
+  /\b(?:algo|nada|alguna?|cita|reserva)\s+mas\b|\balg(?:un|una)\s+otr[oa]\b|\b(?:any|some)thing\s+else\b|\banother\b/;
+
+/** «Dime qué cita quieres cancelar», «which one?»: no se contesta con un «sí». */
+const PREGUNTA_CUAL =
+  /\b(?:cual|cuales|which)\b|\b(?:que|what) (?:cita|reserva|servicio|hora|dia|appointment|booking|service|time|day)\b/;
+
+const datosDeLaPregunta = (
+  ctx: ContextoConversacion,
+  ahora?: number,
+): DatosDeLaPregunta => ({
+  hoy: hoyDelCliente(ctx, ahora),
+  nombre: ctx.perfil?.nombre,
+  conocidos: lugaresYNombres(ctx),
+});
+
+/**
+ * ¿Pide el «sí» de esa propuesta, sin nombrar nada que no sea de ella? Con lo
+ * del mensaje para otra persona fuera («No puedo avisar al salón»): eso no
+ * cambia lo que pide. Ni si lo niega («no la confirmo», «I won't book it»), ni
+ * si lo deja para luego («tómate tu tiempo»). `deSuTipo`: con palabras de
+ * cancelar para una cancelación, y sin ninguna para una reserva.
+ */
+function pideElSiDe(
+  texto: string | null | undefined,
+  propuesta: PropuestaGuardada,
+  datos: DatosDeLaPregunta,
+): { pide: boolean; deSuTipo: boolean; soloEso: boolean } {
+  const suyas = new Set([...palabrasDeLaPropuesta(propuesta, datos), DATO]);
+  const deAntes = new Set(
+    (datos.conocidos ?? []).flatMap((c) => palabrasDe(c)),
+  );
+  const conDatos = conSusDatos(
+    sinSuNombre(texto ?? '', propuesta, datos),
+    propuesta,
+  );
+  const original = (conDatos.match(/[^.!?\n]+[.!?]*|[.!?\n]/g) ?? [])
+    .map((frase) => {
+      const partes = partesDe(frase, suyas, deAntes);
+      const quedan = partes.filter((x) => !DEL_MENSAJE.has(x.dice));
+      if (quedan.length === partes.length) return frase;
+      return quedan.map((x) => `${x.texto}. `).join('');
+    })
+    .join('');
+  const normal = normalizarRespuesta(original);
+  const t = sinFormasDelSi(normal.replace(NIEGA_CONFIRMAR, ' '));
+  const luego = PARA_LUEGO.test(normal) || PARA_LUEGO.test(t);
+  const pide =
+    !luego && !ALGO_MAS.test(t) && !PREGUNTA_CUAL.test(t) && PIDE_EL_SI.test(t);
+  return {
+    pide,
+    deSuTipo:
+      pide &&
+      (propuesta.tipo === 'CANCELACION') === PALABRAS_DE_CANCELAR.test(t),
+    soloEso:
+      !luego &&
+      !nombraAlgoMas(
+        t,
+        original.replace(/["“”«»][^"“”«»\n]{1,20}["“”«»]/g, ' '),
+        propuesta,
+        datos,
+        suyas,
+      ),
+  };
+}
+
+/**
+ * ¿Era a esta propuesta a lo que contestaba? La respuesta de antes enseñaba su
+ * tarjeta o pedía confirmarla, sin nada más. Si no, su «sí» iba a otra cosa:
+ * tras un «No, déjala» y un «¿Te ayudo con algo más?», volver a «¿La cancelo?»
+ * haría que el siguiente «sí» cancelara lo que ya había dicho que no.
+ */
+function leContestabaA(
+  propuesta: PropuestaGuardada,
+  anterior: RespuestaAnterior | null,
+  datos: DatosDeLaPregunta,
+): boolean {
+  if (tarjetasDe(anterior).some((t) => t?.propuesta === propuesta.ref)) {
+    return true;
+  }
+  const { deSuTipo, soloEso } = pideElSiDe(anterior?.texto, propuesta, datos);
+  return deSuTipo && soloEso;
+}
+
+/**
+ * ¿Ya no va con lo que sigue preparado? Lo acaba de descartar («Esa no, la
+ * otra»), o su «sí» contestaba a otra cosa (leContestabaA). Volver a
+ * enseñárselo con «¿La cancelo?» haría que un «Sí» distraído cancelara justo
+ * la que no era.
+ */
+export function yaNoVaConEso(p: {
+  /** Lo que escribió en este turno; null si pulsó un botón. */
+  mensaje: string | null | undefined;
+  /** La respuesta a la que contestaba. */
+  anterior: RespuestaAnterior | null;
+  ctx: ContextoConversacion;
+  ahora?: number;
+}): boolean {
+  const { propuesta } = p.ctx;
+  if (!propuesta || !p.mensaje) return false;
+  if (rechazaLaPropuesta(p.mensaje)) return true;
+  return (
+    !!p.anterior &&
+    esSoloUnSi(p.mensaje, propuesta.tipo) &&
+    !leContestabaA(propuesta, p.anterior, datosDeLaPregunta(p.ctx, p.ahora))
+  );
+}
+
 /**
  * ¿Hay que volver a preguntar por la propuesta viva con su tarjeta? Tras
  * un «no-sí» («ok, gracias»), confirmar se bloquea y el modelo vuelve a
  * pedir el «sí» solo con texto («Para confirmar la reserva, dime "sí" o
  * "confírmala"»). Sin la tarjeta en esa respuesta, el «Sí» de después
- * tampoco valdría y la persona daría vueltas. Solo si lo que escribió en
- * este turno (no un botón) es:
+ * tampoco valdría y la persona daría vueltas. Solo si contestaba a esa
+ * propuesta (leContestabaA) y lo que escribió (no un botón) es:
  *  · cortesía sola («ok, gracias», «perfecto»), y la respuesta pide
  *    confirmar algo de su tipo (o confirmar se bloqueó y la respuesta
  *    pide el «sí»). Un «¡De nada!» sin preguntar se queda tal cual.
@@ -2407,16 +3017,17 @@ export function esCortesiaSola(texto: string | null | undefined): boolean {
  *    la respuesta pide confirmar algo de su tipo.
  * Un «no», «lo pienso», un cambio («Sí, pero a las 11», «mejor el
  * sábado») o una pregunta nunca: ahí la respuesta del modelo se queda
- * como está, aunque diga «¿Lo confirmo?». Tampoco si la respuesta lo
- * niega («no la confirmo», «I won't book it»), nombra algo que no es de
- * la propuesta (otra hora, día, profesional, servicio u opción) o lo deja
- * para luego («tómate tu tiempo», «si decides confirmarla»). Las tarjetas
- * de la respuesta las mira el chat: con cualquiera, no.
+ * como está, aunque diga «¿Lo confirmo?». Tampoco si la respuesta nombra algo
+ * que no es de la propuesta (otra hora, día, profesional, servicio u opción),
+ * lo niega o lo deja para luego (pideElSiDe). Las tarjetas de la respuesta las
+ * mira el chat: con cualquiera, no.
  */
 export function vuelveAPedirElSi(p: {
   texto: string | null | undefined;
   /** Lo que escribió en este turno; null si pulsó un botón. */
   mensaje: string | null | undefined;
+  /** La respuesta a la que contestaba. */
+  anterior: RespuestaAnterior | null;
   ctx: ContextoConversacion;
   confirmarBloqueado: boolean;
   ahora?: number;
@@ -2431,30 +3042,86 @@ export function vuelveAPedirElSi(p: {
   if (!p.mensaje) return false;
   const siClaro = esSoloUnSi(p.mensaje, propuesta.tipo);
   if (!siClaro && !esCortesiaSola(p.mensaje)) return false;
-  const datos: DatosDeLaPregunta = {
-    hoy: hoyDelCliente(p.ctx, p.ahora),
-    nombre: p.ctx.perfil?.nombre,
-    conocidos: lugaresYNombres(p.ctx),
-  };
-  const original = sinSuNombre(p.texto ?? '', propuesta, datos);
-  const normal = normalizarRespuesta(original);
-  const t = sinFormasDelSi(normal.replace(NIEGA_CONFIRMAR, ' '));
-  if (PARA_LUEGO.test(normal) || PARA_LUEGO.test(t)) return false;
-  const pide = PIDE_EL_SI.test(t);
-  /* Pide confirmar algo de su tipo: palabras de cancelar para una
-     cancelación, ninguna para una reserva. */
-  const deSuTipo =
-    pide && (propuesta.tipo === 'CANCELACION') === PALABRAS_DE_CANCELAR.test(t);
+  const datos = datosDeLaPregunta(p.ctx, p.ahora);
+  if (!leContestabaA(propuesta, p.anterior, datos)) return false;
+  const { pide, deSuTipo, soloEso } = pideElSiDe(p.texto, propuesta, datos);
   const toca = siClaro
     ? deSuTipo || p.confirmarBloqueado
     : pide && (deSuTipo || p.confirmarBloqueado);
-  if (!toca) return false;
-  const suyas = palabrasDeLaPropuesta(propuesta, datos);
-  return !nombraAlgoMas(
-    t,
-    original.replace(/["“”«»][^"“”«»\n]{1,20}["“”«»]/g, ' '),
-    propuesta,
-    datos,
-    suyas,
+  return toca && soloEso;
+}
+
+/** ¿Es la misma reserva o cancelación, aunque se haya preparado otra vez? */
+function esLaMisma(a: PropuestaGuardada, b: PropuestaGuardada): boolean {
+  if (a.ref === b.ref) return true;
+  if (a.tipo !== b.tipo) return false;
+  if (a.tipo === 'CANCELACION') return !!a.citaId && a.citaId === b.citaId;
+  const queSeReserva = (p: PropuestaGuardada) =>
+    JSON.stringify([
+      p.sedeId,
+      p.dia,
+      p.hora,
+      (p.tramos ?? []).map((t) => [t.servicioId, t.profesionalId]),
+    ]);
+  return queSeReserva(a) === queSeReserva(b);
+}
+
+/**
+ * ¿Se queda dando vueltas con el «sí»? Dijo que sí, sin más, a una propuesta
+ * que esperaba (leContestabaA); no se ha hecho nada; y la respuesta vuelve a
+ * la misma (pregunta por ella, enseña su tarjeta sin preguntar otra cosa, o se
+ * bloqueó confirmarla) de una forma a la que otro «sí» tampoco le valdría («Do
+ * you confirm? …but I can also…»). El modelo la prepara otra vez en cada
+ * vuelta, y con cinco «yes» seguidos la cita seguía sin cancelar. Ahí va la
+ * pregunta fija, y el siguiente «sí» vale. Con otra tarjeta, otra propuesta u
+ * otra cosa que decir, no.
+ */
+export function daVueltasConElSi(p: {
+  texto: string | null | undefined;
+  tarjetas: ReadonlyArray<{ tipo: string; propuesta?: string }>;
+  /** Lo que escribió en este turno; null si pulsó un botón. */
+  mensaje: string | null | undefined;
+  /** La respuesta a la que contestaba. */
+  anterior: RespuestaAnterior | null;
+  /** La propuesta que esperaba su respuesta al empezar el turno. */
+  alEmpezar: PropuestaGuardada | null | undefined;
+  ctx: ContextoConversacion;
+  confirmarBloqueado: boolean;
+  ahora?: number;
+}): boolean {
+  const { propuesta } = p.ctx;
+  if (!propuesta || !p.alEmpezar || !esLaMisma(p.alEmpezar, propuesta)) {
+    return false;
+  }
+  if (!(new Date(propuesta.expiraEn).getTime() > (p.ahora ?? Date.now()))) {
+    return false;
+  }
+  if (!p.mensaje || !esSoloUnSi(p.mensaje, propuesta.tipo)) return false;
+  if (
+    p.tarjetas.some(
+      (t) =>
+        t.propuesta !== propuesta.ref && !soloInformaJuntoA(t.tipo, propuesta),
+    )
+  ) {
+    return false;
+  }
+  const datos = datosDeLaPregunta(p.ctx, p.ahora);
+  if (!leContestabaA(p.alEmpezar, p.anterior, datos)) return false;
+  const { pide, deSuTipo } = pideElSiDe(p.texto, propuesta, datos);
+  const vuelveAElla =
+    p.confirmarBloqueado ||
+    deSuTipo ||
+    (p.tarjetas.some((x) => x.propuesta === propuesta.ref) &&
+      (pide || !/[?¿]/.test(p.texto ?? '')));
+  if (!vuelveAElla) return false;
+  return (
+    herramientaObligada({
+      texto: 'Sí',
+      toque: false,
+      ctx: p.ctx,
+      anterior: { texto: p.texto ?? null, tarjetas: p.tarjetas },
+      mensajeAnterior: null,
+      ahora: p.ahora,
+    }) !== 'confirmar'
   );
 }

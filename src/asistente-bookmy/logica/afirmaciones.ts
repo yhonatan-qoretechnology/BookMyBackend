@@ -50,6 +50,17 @@
     · Huecos, una propuesta o una reserva «para los dos servicios» con
       lo de un solo servicio en pantalla.
 ============================================================ */
+import {
+  diceQueAvisa,
+  diceQueLoAvisaran,
+  type Encargo,
+  type Hecho as HechoDelMensaje,
+  huboQueHacer,
+  mensajeAparte,
+  NOTA_NO_AVISAS,
+  textoNoEnvio,
+  YA_CANCELADA,
+} from '../../assistant/tema/mensaje-para-otro';
 import { fechaLarga, formatearPrecio, Idioma } from './formato';
 import { formasDeLosNombres, palabrasDelNombre } from './profesionales';
 import { DIA_DE_LA_SEMANA, diaSemanaDeDia, sumarDias } from './tiempo';
@@ -80,7 +91,9 @@ export type TipoAfirmacion =
   /** «Katy no hace ese servicio», «no hay hueco con Katy», sin buscar con ella */
   | 'profesional_sin_buscar'
   /** «a las 9:00 para los dos servicios» con los huecos o la propuesta de uno */
-  | 'dos_servicios_sin_respaldo';
+  | 'dos_servicios_sin_respaldo'
+  /** «ya se lo he enviado»: desde el chat no se envía nada */
+  | 'mensaje_enviado';
 
 export type Sobre = 'RESERVA' | 'CANCELACION';
 
@@ -254,14 +267,48 @@ export interface Respaldo {
   serviciosDeLosHuecos?: string[];
   /**
    * La propuesta guardada sigue viva y esta respuesta no enseña ninguna
-   * otra tarjeta que la suya («Cliente habitual» solo informa). Con su
+   * otra tarjeta que la suya («Cliente habitual» solo informa; al
+   * repreguntar tras un «sí» suyo, tampoco cuenta la de sus citas). Con su
    * tarjeta, que el texto fijo lleva siempre, un «Sí» a una pregunta que
    * solo pide confirmarla la confirma (herramientaObligada). Sin esto, el
    * texto fijo nunca pide un «sí»: ese «sí» no se tomaría por claro y
    * confirmar no se ejecutaría.
    */
   soloLaPropuesta?: boolean;
+  /**
+   * La persona ha pedido una cuenta con el precio (ver pideUnaCuenta): los
+   * importes del texto son lo que ha calculado, y no se comparan con los de
+   * la propuesta. El día, la hora, la sede y el servicio, sí.
+   */
+  cuenta?: boolean;
+  /**
+   * El mensaje que le pide para otra persona («escríbele a mi marido»). Lo
+   * de dentro no lo dice el asistente: aquí no se mira.
+   */
+  encargo?: Encargo | null;
+  /** Tiene citas por delante, aunque el chat no las haya mirado. */
+  tieneCitas?: boolean;
 }
+
+/** Con un descuento, en otra moneda, al mes, por persona o entre varios. */
+const UNA_CUENTA =
+  /\b(?:en|a|in|into|to) (?:pesos|dolares|euros?|libras|soles|reales|bolivares|quetzales|colones|dollars?|pounds?|usd|cop|eur|mxn|gbp)\b|\b(?:mi|otra|my|another) (?:moneda|currency)\b|\b(?:al|por|cada) (?:mes|ano|semana)\b|\bmensual|\bentre (?:dos|tres|cuatro|cinco|todas|todos|ambas|ambos)\b|\bpor (?:persona|cabeza)\b|\bnos toca\b|\bper (?:month|week|year|person)\b|\bsplit\b|%|\bdescuento|\brebaja|\bpropina|\bcupon|\b(?:un|el|mi) (?:vale|bono)\b|\bdiscount|\btip\b|\bvoucher\b/;
+
+/** «Somos dos», «cada una», «dos veces»: solo si además habla de dinero. */
+const QUIZA_UNA_CUENTA =
+  /\bentre l[ao]s\b(?! \d)(?! [a-z]+ y\b)|\bcada un[oa]\b|\bsomos\b|\b(?:dos|tres|cuatro|cinco|\d+) veces\b|\ba (?:month|week|year|person)\b|\beach\b|\b(?:two|three|four|five|\d+) times\b|\btwice\b/;
+const POR_EL_DINERO =
+  /\bcuanto\b|\bprecio|\bcuesta|\bcostar|\bsale\b|\bsaldria|\btoca|\bpag(?:o|a|ar|amos|ariamos)\b|\bgast|\bhow much\b|\bcost|\bprice|\bpay\b|€|\$/;
+
+/**
+ * ¿Pide echar una cuenta con el precio? Se mira lo que pide, y no lo que
+ * contesta el modelo: «36 € mensuales», «tocáis a 12,50 €»… se dice de muchas
+ * formas, y el texto fijo le quitaba la respuesta.
+ */
+export const pideUnaCuenta = (texto: string): boolean => {
+  const t = normalizarTexto(texto);
+  return UNA_CUENTA.test(t) || (QUIZA_UNA_CUENTA.test(t) && POR_EL_DINERO.test(t));
+};
 
 /**
  * Un texto fijo y la tarjeta de lo preparado que tiene que ir con él (la
@@ -339,8 +386,8 @@ const ENTRE = String.raw`(?:[^\s.,;!?¡¿]+\s+){0,12}?`;
  */
 const APOSICION = String.raw`(?:[^\s.,;!?¡¿]+,\s+(?!(?:si|if|cuando|when|once|en cuanto|una vez)\b)[^.,;!?¡¿]{1,60},\s+)?`;
 
-/** Los servicios más corrientes, como objeto de «he eliminado tu corte». */
-const UN_SERVICIO = String.raw`(?:corte(?: de pelo)?|manicura|pedicura|masaje|barba|tinte|mechas|depilacion|limpieza facial|facial|peinado|keratina|tratamiento|haircut|manicure|pedicure|massage|beard trim|beard|colou?r|highlights|waxing|facial|blow ?dry|treatment)`;
+/** Los servicios más corrientes, como objeto de «he eliminado tu corte»; también varios. */
+const UN_SERVICIO = String.raw`(?:cortes?(?: de pelo)?|manicuras?|pedicuras?|masajes?|barbas?|tintes?|mechas|depilacion(?:es)?|limpiezas? facial(?:es)?|facial(?:es)?|peinados?|keratinas?|tratamientos?|haircuts?|manicures?|pedicures?|massages?|beard trims?|beards?|colou?rs?|highlights|waxing|facials?|blow ?dry|treatments?)`;
 /**
  * Uno o dos adverbios entre el verbo y el participio: «has been
  * successfully cancelled», «are both booked», «have both been
@@ -616,7 +663,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     marcar(
       DE_LOS_DOS,
       new RegExp(
-        String.raw`\b(los dos|las dos|ambos|ambas)\s+(citas|reservas|servicios)\s+(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
+        String.raw`\b(los dos|las dos|ambos|ambas)\s+(citas|reservas|servicios|${UN_SERVICIO})\s+(ya\s+)?(estan|quedan|han quedado|han sido|fueron|siguen)\s+${ADVERBIO_ES}(confirmad|reservad|agendad)[ao]s\b`,
       ),
     ),
     /* Sin verbo, al empezar la frase: «Both booked.», «Listo, ambas
@@ -716,7 +763,7 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
     /* Los dos a la vez: «están las dos canceladas», «tanto el corte como la manicura están cancelados». */
     /\b(estan|quedan|han quedado)\s+(ya\s+)?(los dos|las dos|ambos|ambas)\s+(ya\s+)?(cancelad|anulad)[ao]s\b/,
     new RegExp(
-      String.raw`\b(los dos|las dos|ambos|ambas)\s+(ya\s+)?(estan|quedan|han quedado|han sido|fueron)\s+${ADVERBIO_ES}(cancelad|anulad)[ao]s\b`,
+      String.raw`\b(los dos|las dos|ambos|ambas)\s+((citas|reservas|servicios|${UN_SERVICIO})\s+)?(ya\s+)?(estan|quedan|han quedado|han sido|fueron)\s+${ADVERBIO_ES}(cancelad|anulad)[ao]s\b`,
     ),
     new RegExp(
       String.raw`\btanto\s+${ENTRE}como\s+${ENTRE}(ya\s+)?(estan|quedan|han quedado|han sido|fueron)\s+${ADVERBIO_ES}(cancelad|anulad)[ao]s\b`,
@@ -795,6 +842,14 @@ const PATRONES: Record<TipoDeFrase, RegExp[]> = {
       String.raw`\b(your|the)\s+([a-z0-9:]+\s+){0,2}?(booking|appointment|reservation|${UN_SERVICIO})\b[^.!?]{0,60}?\b(is|has been|was)\s+(now\s+)?(updated|changed|modified|moved|rescheduled)\b`,
     ),
     /\byour\s+(booking|appointment|reservation)\s+(is now|now is)\s+(on|at|for|with)\b/,
+    /* «Cambio hecho: mañana a las 10:00», «el cambio está confirmado», «ya está
+       cambiada», «tu corte pasa a mañana»: se reservó otra y la de antes
+       sigue en pie. */
+    /\b(cambio|change)\s+(ya\s+)?((esta|queda|ha quedado|is|has been)\s+((ya|now)\s+)?)?(hecho|realizado|completado|confirmado|done|made|completed?|confirmed)\b/,
+    /\b(ya|todo|listo|hecho|its|it is|all)\s*[,:]?\s+(ya\s+)?((esta|queda|quedo|ha quedado|now)\s+)?(cambiad[ao]|movid[ao]|reprogramad[ao]|changed|moved|rescheduled)\b/,
+    new RegExp(
+      String.raw`\b(tu|la)\s+(cita|reserva|${UN_SERVICIO})\s+(ya\s+)?pasa\s+(al?|para)\b`,
+    ),
   ],
   preparada: [
     /\b(he|hemos|te he|te hemos|le he|ya he|ya te he)\s+(\w+\s+){0,2}preparad[oa]s?\b/,
@@ -2421,12 +2476,16 @@ function datosQueNoSon(
     ...[...otras, ...c.conocidas].filter((f): f is DatosDeReserva => !!f),
   ];
   const { texto, indice } = trozoDeLaAfirmacion(e, c.frases, propias, c.sedes);
-  const dichos = dichosEn(texto, c.sedes);
+  const leer = (trozo: string): Dichos => {
+    const d = dichosEn(trozo, c.sedes);
+    return c.r.cuenta ? { ...d, importes: [] } : d;
+  };
+  const dichos = leer(texto);
   if (!hayDatos(dichos)) return false;
   if (propias.some((f) => encaja(dichos, f, c.hoy))) return false;
   const pedazos = partir(texto, ENTRE_PIEZAS_O_DE_PASO).map((p) => ({
     ...p,
-    dichos: dichosEn(p.texto, c.sedes),
+    dichos: leer(p.texto),
   }));
   const suyo =
     indice < 0
@@ -2901,6 +2960,62 @@ function pideSuSiDespues(e: Encontrada, c: Contexto): boolean {
   );
 }
 
+/** «Tu cita sigue confirmada», «your appointment is still booked», «¡nos vemos el miércoles!». */
+const SIGUE_EN_PIE =
+  /\b(?:sigue|continua|mantengo|se mantiene|nos vemos|te esperamos|still|stays|remains|see you)\b/;
+
+/** «Tus dos citas», «ambas», «los dos cortes»; no «a las dos». */
+const VARIAS =
+  /(?<!\b(?:a|de|desde|hasta|sobre|hacia)\s)\bl[oa]s\s+(?:dos|tres)\b|\b(?:tus|your|the)\s+(?:dos|tres|two|three)\b|\bamb[oa]s\b|\bboth\b/;
+
+/** Cuántas dice que son: 2 en «tus dos citas» y «ambas», 3 en «las tres»; si no lo dice, 0. */
+function cuantasDice(texto: string): number {
+  const dicho = VARIAS.exec(texto)?.[0];
+  if (!dicho) return 0;
+  return /tres|three/.test(dicho) ? 3 : 2;
+}
+
+/**
+ * Cuántas citas distintas son. La misma llega de su tarjeta y de la memoria, a
+ * veces sin el día: contada dos veces, con una hecha valía «las dos».
+ */
+function cuantasCitas(hechas: Fuentes): number {
+  const vistas: Array<{ dia: string | null; clave: string }> = [];
+  for (const f of hechas) {
+    for (const x of f?.citas ?? []) {
+      const dia = f?.dia ?? null;
+      const clave = `${x.hora} ${normalizarTexto(x.servicio)}`;
+      const yaEsta = vistas.some(
+        (v) => v.clave === clave && (!v.dia || !dia || v.dia === dia),
+      );
+      if (!yaEsta) vistas.push({ dia, clave });
+    }
+  }
+  return vistas.length;
+}
+
+/**
+ * «He cancelado tus dos citas» con una sola hecha: preparar la segunda
+ * sustituye a la primera, y su «sí» solo hace una. Si dice un día («los dos
+ * cortes están reservados para mañana»), no vale la que tiene otro día.
+ */
+function diceMasDeLasHechas(
+  e: Encontrada,
+  c: Contexto,
+  hechas: Fuentes,
+): boolean {
+  const { texto } = fraseDe(c.frases, e.indice);
+  const dice = cuantasDice(texto);
+  if (!dice) return false;
+  const { dias } = dichosEn(texto, c.sedes);
+  const suyas =
+    dias.length === 1
+      ? hechas.filter((f) => !!f && mismoDia(dias[0], f, c.hoy))
+      : hechas;
+  const cuantas = cuantasCitas(suyas);
+  return cuantas > 0 && cuantas < dice;
+}
+
 /**
  * Lo que falla en una afirmación: ella misma si nada la respalda, un
  * detalle distinto si la respalda algo con otros datos, o null.
@@ -2959,6 +3074,7 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
     case 'reserva_hecha':
       if (!tiene('confirmada')) return a;
       return datosQueNoSon(e, c, [r.confirmada], todo) ||
+        diceMasDeLasHechas(e, c, [r.confirmada, ...reservasHechas]) ||
         despuesDiceOtraCosa(e, c, [r.confirmada]) ||
         otroServicioHecho(e, c, [r.confirmada], otrasReservas, LO_RESERVADO)
         ? detalle('confirmada')
@@ -2966,6 +3082,7 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
     case 'cancelacion_hecha':
       if (!tiene('cancelada')) return a;
       return datosQueNoSon(e, c, [r.cancelada], todo) ||
+        diceMasDeLasHechas(e, c, [r.cancelada, ...cancelacionesHechas]) ||
         cancelaOtraMas(e, c, [r.cancelada, ...cancelacionesHechas]) ||
         despuesDiceOtraCosa(e, c, [r.cancelada]) ||
         otroServicioHecho(
@@ -3005,6 +3122,7 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
       ];
       if (tiene('confirmada')) {
         return datosQueNoSon(e, c, [r.confirmada, ...suyas], todo) ||
+          diceMasDeLasHechas(e, c, [r.confirmada, ...suyas]) ||
           despuesDiceOtraCosa(e, c, [r.confirmada, ...suyas]) ||
           otroServicioHecho(
             e,
@@ -3015,6 +3133,16 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
           )
           ? detalle('confirmada')
           : null;
+      }
+      /* «No, déjala» → «De acuerdo, tu cita sigue confirmada»: la que iba a
+         cancelar y aún espera su «sí» sigue en pie. */
+      if (
+        r.pendiente === 'CANCELACION' &&
+        r.cancelacion &&
+        SIGUE_EN_PIE.test(fraseDe(c.frases, e.indice).texto) &&
+        !datosQueNoSon(e, c, [r.cancelacion])
+      ) {
+        return null;
       }
       const hecha = r.ejecutada === 'RESERVA' || reservasHechas.length > 0;
       if (!tiene('citas') && !hecha && c.conocidas.length === 0) return a;
@@ -3038,6 +3166,7 @@ function faltaRespaldo(e: Encontrada, c: Contexto): Afirmacion | null {
       if (tiene('cancelada')) {
         const canceladas = [r.cancelada, ...cancelacionesHechas];
         return datosQueNoSon(e, c, canceladas, todo) ||
+          diceMasDeLasHechas(e, c, canceladas) ||
           cancelaOtraMas(e, c, canceladas) ||
           despuesDiceOtraCosa(e, c, canceladas) ||
           otroServicioHecho(e, c, canceladas, otrasCanceladas, LO_CANCELADO)
@@ -4527,6 +4656,24 @@ export function afirmacionSinRespaldo(
   texto: string,
   r: Respaldo,
 ): Afirmacion | null {
+  const { suyo } = mensajeAparte(texto, r.encargo);
+  if (
+    diceQueAvisa(suyo, avisaBookmy(r)) ||
+    (seCancela(r) && !avisaBookmy(r) && diceQueLoAvisaran(suyo))
+  ) {
+    return { tipo: 'mensaje_enviado', sobre: null };
+  }
+  return (
+    loSuyoSinRespaldo(suyo, r) ??
+    /* Un botón que no está sobra también dentro del mensaje. */
+    (frasesConBotonSinTarjeta(normalizarTexto(texto), r).length > 0
+      ? { tipo: 'boton_sin_tarjeta', sobre: null }
+      : null)
+  );
+}
+
+/** Lo mismo, de lo que dice el asistente (sin el mensaje que escribe). */
+function loSuyoSinRespaldo(texto: string, r: Respaldo): Afirmacion | null {
   const t = normalizarTexto(texto);
   if (!t) return null;
   const c = contextoDe(t, frasesDe(t), r);
@@ -4557,10 +4704,90 @@ export function afirmacionSinRespaldo(
   if (extraSinOfrecer(t, r)) {
     return { tipo: 'extra_inventado', sobre: null };
   }
-  if (frasesConBotonSinTarjeta(t, r).length > 0) {
-    return { tipo: 'boton_sin_tarjeta', sobre: null };
-  }
   return null;
+}
+
+/* ── El mensaje que escribe para otra persona ─────────────── */
+
+/** Al reservar, Bookmy avisa al negocio. Al cancelar, no: solo lo ve en su
+    agenda, y el aviso le llega a quien tenía la cita. */
+const avisaBookmy = (r: Respaldo): boolean =>
+  r.ejecutada === 'RESERVA' ||
+  !!r.hechoEnElChat?.includes('RESERVA') ||
+  r.tarjetas.has('confirmada');
+/** De cancelar una cita, al negocio no le llega nada. */
+const seCancela = (r: Respaldo): boolean =>
+  r.pendiente === 'CANCELACION' ||
+  r.ejecutada === 'CANCELACION' ||
+  r.tarjetas.has('cancelacion') ||
+  r.tarjetas.has('cancelada');
+
+const HECHO_DE: Partial<Record<TipoAfirmacion, HechoDelMensaje>> = {
+  reserva_hecha: 'RESERVA',
+  cancelacion_hecha: 'CANCELACION',
+  cita_cancelada: 'CANCELACION',
+  reserva_cambiada: 'CAMBIO',
+};
+
+/**
+ * Lo que el mensaje para otra persona da por hecho y en este chat no se ha
+ * hecho: «Mamá, he cancelado la cita» sin haberla cancelado. El mensaje se
+ * queda como está (puede que ya lo haya hecho por su cuenta), pero se dice.
+ */
+export function daPorHecho(texto: string, r: Respaldo): HechoDelMensaje | null {
+  const { mensaje } = mensajeAparte(texto, r.encargo);
+  const t = normalizarTexto(mensaje);
+  if (!t) return null;
+  const consta = new Set<HechoDelMensaje>(r.hechoEnElChat);
+  if (r.tieneCitas || r.conocidas?.length || r.tarjetas.has('confirmada')) {
+    consta.add('RESERVA');
+  }
+  if (r.tarjetas.has('cancelada')) consta.add('CANCELACION');
+  if (consta.has('CANCELACION') && consta.has('RESERVA')) consta.add('CAMBIO');
+  const dichos = [
+    huboQueHacer(mensaje),
+    ...contextoDe(t, frasesDe(t), r).lista.map(({ a }) => HECHO_DE[a.tipo]),
+  ];
+  const sinHacer = dichos.find((hecho) => hecho && !consta.has(hecho));
+  if (sinHacer) return sinHacer;
+  /* Una hecha no vale por otra: «he cancelado las dos» con una cancelada. */
+  return (
+    (['CANCELACION', 'RESERVA'] as const).find(
+      (hecho) => dichos.includes(hecho) && nombraUnaSinHacer(t, r, hecho),
+    ) ?? null
+  );
+}
+
+/**
+ * ¿Da el mensaje por hecha una que no lo está? La que aún espera su «sí», o
+ * (por cancelada) otra de sus citas, que sigue en pie. Con varias («las dos»)
+ * basta con que quede una.
+ */
+function nombraUnaSinHacer(t: string, r: Respaldo, hecho: Sobre): boolean {
+  const hoy = r.hoy ?? null;
+  const hechas = datosDeAntes({ ...r, conocidas: [], susCitas: null }, hecho);
+  const conocidas = r.conocidas ?? [];
+  const suyas = hecho === 'RESERVA' ? [...hechas, ...conocidas] : hechas;
+  const esLaMisma = (a: DatosDeReserva, b: DatosDeReserva) =>
+    a.dia === b.dia && JSON.stringify(a.citas) === JSON.stringify(b.citas);
+  const enPie = [
+    loPreparadoDe(r, hecho),
+    ...(hecho === 'CANCELACION' ? conocidas : []),
+  ].filter(
+    (f): f is DatosDeReserva => !!f && !suyas.some((s) => esLaMisma(s, f)),
+  );
+  if (enPie.length === 0) return false;
+  const cuantas = cuantasDice(t);
+  if (cuantas) return cuantasCitas(suyas) < cuantas;
+  const d = dichosEn(t, r.sedes ?? []);
+  const tipos = new Set(tiposDeServicio(suyas));
+  return enPie.some((f) =>
+    d.servicios.length > 0
+      ? tiposDeServicio([f]).some((s) => d.servicios.includes(s) && !tipos.has(s))
+      : hayCuando(d) &&
+        encaja(d, f, hoy) &&
+        !suyas.some((s) => encaja(d, s, hoy)),
+  );
 }
 
 /* ── Los datos de una tarjeta o de la memoria ─────────────────
@@ -4786,6 +5013,34 @@ function cancelacionHecha(r: Respaldo): DatosDeReserva | null {
 const hoyDe = (r: Respaldo) =>
   r.hoy ?? r.busqueda?.hoy ?? r.huecos?.hoy ?? null;
 
+const SIN_CONFIRMAR =
+  'No llames a confirmar en esta revisión: eso solo lo decide la persona, con su «sí» en un mensaje nuevo o con el botón Confirmar.';
+
+/** Lo que da por hecho un mensaje y cómo se hace desde aquí. */
+const HACERLO_ANTES: Record<HechoDelMensaje, [que: string, como: string]> = {
+  RESERVA: [
+    'la cita está reservada',
+    'busca el hueco (buscar_huecos) y prepárale la reserva (preparar_reserva)',
+  ],
+  CANCELACION: [
+    'la cita está cancelada',
+    'prepárale la cancelación (mis_citas y preparar_cancelacion)',
+  ],
+  CAMBIO: [
+    'la cita está cambiada',
+    'busca el hueco nuevo (buscar_huecos) y prepárale la reserva (preparar_reserva); la de antes se cancela aparte',
+  ],
+};
+
+/**
+ * Pedía hacer algo y, además, un mensaje («cancela la cita y avisa a mi
+ * madre»), y el mensaje lo da por hecho: primero se prepara.
+ */
+export function notaDeHacerloAntes(hecho: HechoDelMensaje): string {
+  const [que, como] = HACERLO_ANTES[hecho];
+  return `REVISIÓN DEL SISTEMA: el mensaje que has escrito da por hecho que ${que}, pero en este chat no se ha hecho. Si la persona te ha pedido hacerlo, ${como} y espera su «sí»: el mensaje va después, cuando esté hecho. Si solo te ha pedido el mensaje, repítelo tal cual. ${SIN_CONFIRMAR}`;
+}
+
 /**
  * Nota de sistema para que el modelo lo arregle en una llamada más. Nunca
  * le empuja a confirmar: en la revisión, confirmar no se ejecuta (solo
@@ -4798,8 +5053,10 @@ export function notaDeRevision(
 ): string {
   const recortado = texto.length > 300 ? `${texto.slice(0, 300)}…` : texto;
   const inicio = `REVISIÓN DEL SISTEMA: tu respuesta («${recortado}»)`;
-  const sinConfirmar =
-    'No llames a confirmar en esta revisión: eso solo lo decide la persona, con su «sí» en un mensaje nuevo o con el botón Confirmar.';
+  const sinConfirmar = SIN_CONFIRMAR;
+  if (a.tipo === 'mensaje_enviado') {
+    return `${inicio} ${NOTA_NO_AVISAS} ${sinConfirmar}`;
+  }
   const cancelacion =
     a.sobre === 'CANCELACION' ||
     a.tipo === 'cancelacion_hecha' ||
@@ -4948,9 +5205,9 @@ function hayPreparado(r: Respaldo, cancelacion: boolean): boolean {
  * siempre con el texto: el chat la pone si esta respuesta no la trae.
  * Si es lo único que enseña la respuesta, acaba en una sola pregunta que
  * solo pide confirmarla («¿Lo confirmo?», «¿La cancelo?»), sin nada más:
- * un «Sí» después la confirma. Con otras tarjetas ese «Sí» no se tomaría
- * por claro, así que se le dice que pulse Confirmar: nunca se le pide un
- * «sí» que no confirmaría nada. Null si no hay nada de su clase preparado.
+ * un «Sí» después la confirma. Con otras tarjetas (`soloLaPropuesta` sin
+ * poner) ese «Sí» no se tomaría por claro, así que se le dice que pulse
+ * Confirmar: nunca se le pide un «sí» que no confirmaría nada. Null si no hay nada de su clase preparado.
  */
 function conLoPreparado(
   r: Respaldo,
@@ -5190,6 +5447,12 @@ export function respuestaSinRespaldo(
   idioma: Idioma,
   original?: string,
 ): TextoFijo {
+  if (a.tipo === 'mensaje_enviado') {
+    const texto = textoNoEnvio(idioma, original, r.encargo);
+    return sinTarjeta(
+      r.tarjetas.has('cancelada') ? `${YA_CANCELADA[idioma]} ${texto}` : texto,
+    );
+  }
   if (a.tipo === 'detalle_distinto') return textoDeDetalles(a, r, idioma);
   if (a.tipo === 'boton_sin_tarjeta') {
     const resto = original ? sinLosBotonesQueNoEstan(original, r) : null;
