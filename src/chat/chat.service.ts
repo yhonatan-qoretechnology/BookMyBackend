@@ -1,33 +1,19 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
+const ACTUALIZA_LA_APP =
+  'Para hablar conmigo, actualiza la app de Bookmy desde la tienda. Mientras, puedes reservar como siempre.';
+
+/**
+ * El chat de las apps de antes de la 1.0.26 (la voz va ahora por
+ * /api/assistant). Reenviaba a OpenAI, con nuestra clave, cualquier
+ * conversación que llegara, sin instrucciones ni filtro. Ya no llama a
+ * nadie: contesta siempre lo mismo, con la forma que esperan esas apps.
+ */
 @Injectable()
 export class ChatService {
-  async getAiResponse(messages: any[]) {
-    try {
-      const response = await fetch(
-        'https://api.openai.com/v1/chat/completions',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-          },
-          body: JSON.stringify({
-            model: 'gpt-4o-mini',
-            messages: messages,
-            temperature: 0.7,
-          }),
-        },
-      );
-
-      const data = await response.json();
-      return data;
-    } catch (error) {
-      console.error('Error conectando con OpenAI:', error);
-      throw new HttpException(
-        'Error en el asistente',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
+  getAiResponse() {
+    return {
+      choices: [{ message: { role: 'assistant', content: ACTUALIZA_LA_APP } }],
+    };
   }
 }
