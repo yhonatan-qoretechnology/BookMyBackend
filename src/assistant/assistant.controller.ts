@@ -5,13 +5,18 @@ import {
   HttpStatus,
   Post,
   Req,
+  SetMetadata,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AssistantService } from './assistant.service';
 import { AssistantChatDto } from './dto/assistant-chat.dto';
-import { AssistantThrottlerGuard } from './guards/assistant-throttler.guard';
+import {
+  AssistantThrottlerGuard,
+  MENSAJES_POR_MINUTO,
+  SIN_CUPO_DE_VUELTAS,
+} from './guards/assistant-throttler.guard';
 
 @ApiTags('Assistant')
 @Controller('api/assistant')
@@ -21,11 +26,11 @@ export class AssistantController {
   @Post('chat')
   @HttpCode(HttpStatus.OK)
   @UseGuards(AssistantThrottlerGuard)
-  @Throttle({ default: { limit: 8, ttl: 60000 } })
+  @Throttle({ default: { limit: MENSAJES_POR_MINUTO, ttl: 60000 } })
   @ApiOperation({
     summary: 'Chat con el asistente virtual (function calling)',
     description:
-      'Recibe el historial de mensajes de la conversación y devuelve la respuesta del modelo en formato compatible con OpenAI (choices[0].message), incluyendo tool_calls cuando el modelo decide usar una tool. El header "Authorization: Bearer <token>" es opcional: si se envía, se usa para limitar por usuario (en vez de por IP) y para logging; el endpoint funciona igual sin él.',
+      'Recibe el historial de mensajes de la conversación y devuelve la respuesta del modelo en formato compatible con OpenAI (choices[0].message), incluyendo tool_calls cuando el modelo decide usar una tool. Si el último mensaje de la persona no es de Bookmy, contesta un texto fijo, sin tool_calls. Límite por usuario y minuto: 12 mensajes de la persona y, aparte, 40 vueltas de herramientas (las llamadas cuyo último mensaje es "tool").',
   })
   @ApiBody({
     type: AssistantChatDto,
@@ -78,7 +83,8 @@ export class AssistantController {
   @ApiResponse({ status: 200, description: 'Respuesta del asistente.' })
   @ApiResponse({
     status: 429,
-    description: 'Demasiadas solicitudes (rate limit).',
+    description:
+      'Demasiados mensajes o demasiadas vueltas en un minuto (trae retryAfterSeconds).',
   })
   async chat(@Body() dto: AssistantChatDto, @Req() req: any) {
     const userContext = req.assistantUserId
@@ -92,6 +98,7 @@ export class AssistantController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(AssistantThrottlerGuard)
   @Throttle({ default: { limit: 8, ttl: 60000 } })
+  @SetMetadata(SIN_CUPO_DE_VUELTAS, true)
   @ApiOperation({
     summary: '[Solo pruebas] Chat con el loop de tools ya resuelto',
     description:

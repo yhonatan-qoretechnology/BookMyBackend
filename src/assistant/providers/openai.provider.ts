@@ -53,8 +53,9 @@ export class OpenAiProvider implements LlmProvider {
     return key;
   }
 
+  /** Sin OPENAI_MODEL, gpt-6-luna: gpt-4o-mini se apaga el 14/01/2027. */
   private get model(): string {
-    return this.configService.get<string>('OPENAI_MODEL') ?? 'gpt-4o-mini';
+    return this.configService.get<string>('OPENAI_MODEL') ?? 'gpt-6-luna';
   }
 
   async chat(

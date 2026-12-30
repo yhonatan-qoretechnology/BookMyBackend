@@ -170,7 +170,7 @@ export interface DatosTurno {
  * Hoy y los 6 días siguientes, con su nombre y su fecha: «el viernes» o
  * «tomorrow» se resuelven con esta lista y no de memoria.
  */
-function proximosDias(hoy: string): string {
+export function proximosDias(hoy: string): string {
   return Array.from({ length: 7 }, (_, i) => {
     const dia = sumarDias(hoy, i);
     const nombre = `${diaDeLaSemana(dia)} (${diaDeLaSemana(dia, 'en')}) ${dia}`;

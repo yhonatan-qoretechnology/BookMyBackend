@@ -156,4 +156,21 @@ describe('Proveedores de IA · esfuerzo de razonamiento de OpenAI', () => {
     expect(m.cuerpo().model).toBe('gpt-6-luna');
     expect(m.cuerpo().reasoning_effort).toBe('none');
   });
+
+  it.each([
+    ['sin OPENAI_MODEL va gpt-6-luna', undefined, 'gpt-6-luna', 'none'],
+    ['con OPENAI_MODEL manda ella', 'gpt-4o', 'gpt-4o', undefined],
+  ])('%s', async (_nombre, puesta, modelo, esfuerzo) => {
+    const m = montar(openai);
+    (m.entorno.get as jest.Mock).mockImplementation((clave: string) =>
+      clave === 'OPENAI_MODEL' ? puesta : 'clave',
+    );
+    await new OpenAiProvider(m.http, m.entorno).chat(
+      mensajes,
+      herramientas,
+      true,
+    );
+    expect(m.cuerpo().model).toBe(modelo);
+    expect(m.cuerpo().reasoning_effort).toBe(esfuerzo);
+  });
 });

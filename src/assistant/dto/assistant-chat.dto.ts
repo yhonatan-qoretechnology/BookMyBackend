@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -82,8 +83,12 @@ export class AssistantMessageDto {
 }
 
 export class AssistantChatDto {
-  @ApiProperty({ type: [AssistantMessageDto] })
+  /* La app manda los 40 últimos (hasta la 1.3.0, los 10 últimos). Los textos
+     largos no se rechazan: se recortan antes de llamar al modelo
+     (sanearHistorial). */
+  @ApiProperty({ type: [AssistantMessageDto], maxItems: 100 })
   @IsArray()
+  @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => AssistantMessageDto)
   messages: AssistantMessageDto[];
