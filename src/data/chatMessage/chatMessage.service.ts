@@ -95,21 +95,40 @@ export class ChatMessageService {
       },
     } as const;
 
-    const igual = { equals: email, mode: 'insensitive' as const };
+    /* Las tres búsquedas comparan en SQL a mano, con
+       LOWER(columna) = LOWER(correo). No se usa el filtro de Prisma
+       `{ equals, mode: 'insensitive' }` porque en PostgreSQL Prisma lo
+       convierte en un ILIKE que no escapa los comodines: con `%` o `_`,
+       cualquiera con sesión sacaba el correo, el rol y la empresa de
+       cualquier usuario, administradores incluidos. El correo viaja
+       siempre como parámetro, nunca pegado al SQL. */
 
-    const usuario = await this.prisma.users.findFirst({
-      where: {
-        OR: [{ email: igual }, { UserData: { email: igual } }],
-      },
-      select,
-    });
-    if (usuario) return usuario;
+    /* 1 y 2: el correo de acceso o el de los datos personales; si
+       encajan dos personas distintas, gana el de acceso */
+    const [porUsuario] = await this.prisma.$queryRaw<{ id: number }[]>`
+      SELECT u."id"
+      FROM "users" u
+      LEFT JOIN "user_data" d ON d."user_id" = u."id"
+      WHERE LOWER(u."email") = LOWER(${email})
+         OR LOWER(d."email") = LOWER(${email})
+      ORDER BY (LOWER(u."email") = LOWER(${email})) DESC, u."id"
+      LIMIT 1`;
+    if (porUsuario) {
+      const usuario = await this.prisma.users.findUnique({
+        where: { id: porUsuario.id },
+        select,
+      });
+      if (usuario) return usuario;
+    }
 
-    /* Correo real de un especialista */
-    const profesional = await this.prisma.profesional.findFirst({
-      where: { emailPersonal: igual, user_id: { not: null } },
-      select: { user_id: true },
-    });
+    /* 3: el correo real de un especialista */
+    const [profesional] = await this.prisma.$queryRaw<{ user_id: number }[]>`
+      SELECT p."user_id"
+      FROM "profesionales" p
+      WHERE LOWER(p."email_personal") = LOWER(${email})
+        AND p."user_id" IS NOT NULL
+      ORDER BY p."id"
+      LIMIT 1`;
     if (profesional?.user_id) {
       const especialista = await this.prisma.users.findUnique({
         where: { id: profesional.user_id },
@@ -118,11 +137,15 @@ export class ChatMessageService {
       if (especialista) return especialista;
     }
 
-    /* El correo de una empresa: se habla con su administrador */
-    const empresa = await this.prisma.empresa.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
-      select: { id: true, nombre: true },
-    });
+    /* 4: el correo de una empresa: se habla con su administrador */
+    const [empresa] = await this.prisma.$queryRaw<
+      { id: number; nombre: string }[]
+    >`
+      SELECT e."id", e."nombre"
+      FROM "empresas" e
+      WHERE LOWER(e."email") = LOWER(${email})
+      ORDER BY e."id"
+      LIMIT 1`;
     if (!empresa) return null;
 
     /* Su administrador de empresa; si no tiene, el de alguna de sus sedes
